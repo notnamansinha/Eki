@@ -48,7 +48,7 @@ import { createRouteSaveBodyParser } from "./lib/routeSaveBody";
 import { requireAdmin } from "./middleware/requireAdmin";
 import { clientRequestErrorHandler, notFoundHandler, REQUEST_ERROR_CODES, unhandledRequestErrorHandler } from "./lib/requestErrors";
 import { assertRetentionConfiguration } from "./services/retentionSweeper";
-import { startWorkerCoordinator } from "./services/workerCoordinator";
+import { startWorkerCoordinator, lastLeaseRenewalAt } from "./services/workerCoordinator";
 import { getTripStateQueueStatus } from "./services/tripStateEngine";
 import { getLiveBusProjectionStatus } from "./services/liveBusProjection";
 import busRoutes from "./routes/buses";
@@ -234,8 +234,18 @@ registerOperationalMetrics({
 const probeFirestore = () => db.collection("_health").limit(1).get();
 const probeRtdb = () => probeRtdbConnection(rtdb);
 void health.probe(probeFirestore, probeRtdb);
+// Firestore freshness (issue #596, D6): the leader's last successful lease
+// renewal replaces the query; every other instance queries once a minute.
+// RTDB is still probed every 30 s.
+const FIRESTORE_QUERY_EVERY_MS = 55_000;
+let lastFirestoreQuery = performance.now();
 const healthProbeTimer = setInterval(() => {
-  void health.probe(probeFirestore, probeRtdb);
+  const renewed = lastLeaseRenewalAt();
+  const renewedAt = renewed !== null && performance.now() - renewed < 45_000 ? renewed : null;
+  if (renewedAt !== null) health.noteFirestoreFresh(renewedAt);
+  const due = renewedAt === null && performance.now() - lastFirestoreQuery >= FIRESTORE_QUERY_EVERY_MS;
+  if (due) lastFirestoreQuery = performance.now();
+  void health.probe(due ? probeFirestore : null, probeRtdb);
 }, 30_000);
 healthProbeTimer.unref();
 

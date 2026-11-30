@@ -17,6 +17,14 @@ const LEASE_DURATION_MS = 45_000;
 const RENEW_INTERVAL_MS = 15_000;
 export const FLEET_RECONCILE_INTERVAL_MS = 60 * 60 * 1000;
 
+let leaseRenewedAt: number | null = null;
+/**
+ * performance.now() of this instance's last successful lease renewal, or null
+ * when it is not the leader. /health uses it as the Firestore freshness signal
+ * on the leader instead of a separate query (issue #596, D6).
+ */
+export function lastLeaseRenewalAt(): number | null { return leaseRenewedAt; }
+
 /** Coordinates singleton background work under a renewable Firestore lease. */
 export function startWorkerCoordinator(): () => Promise<void> {
   if (!readBooleanEnv("WORKER_ENABLED", true)) {
@@ -54,6 +62,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
       return;
     }
     active = false;
+    leaseRenewedAt = null;
     setWorkerLeadership(false);
     const stopTripEngineNow = stopTripEngine;
     const stopProjectionNow = stopProjection;
@@ -182,6 +191,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
         });
         console.log(`[Worker] Leadership acquired by ${ownerId}.`);
       } else fence!.extend(deadline);
+      leaseRenewedAt = performance.now();
       if (expiryTimer) clearTimeout(expiryTimer);
       expiryTimer = setTimeout(() => {
         transition += 1;

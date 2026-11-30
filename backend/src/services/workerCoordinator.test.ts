@@ -24,7 +24,7 @@ vi.mock("../lib/workerFence", async importOriginal => {
     actual.assertWorkerLeadership(); return result;
   } };
 });
-import { startWorkerCoordinator } from "./workerCoordinator";
+import { startWorkerCoordinator, lastLeaseRenewalAt } from "./workerCoordinator";
 import { requestFleetReconcile } from "./fleetMutationLock";
 
 describe("worker leadership expiry", () => {
@@ -136,6 +136,17 @@ describe("worker leadership expiry", () => {
     const stop = startWorkerCoordinator(); await vi.advanceTimersByTimeAsync(0);
     expect(mocks.fleet.mock.calls.map(args => args[3])).toEqual(["previous-page", "page-2", "page-3"]);
     expect(mocks.cursorWrites.map(data => data.cursor)).toEqual(["page-2", "page-3", null]); await stop();
+  });
+  it("exposes the last successful lease renewal while leader and clears it on loss", async () => {
+    expect(lastLeaseRenewalAt()).toBeNull();
+    const stop = startWorkerCoordinator(); await vi.advanceTimersByTimeAsync(0);
+    const first = lastLeaseRenewalAt(); expect(first).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(lastLeaseRenewalAt()! - first!).toBe(15_000);
+    mocks.transaction.mockImplementation(() => new Promise(() => undefined));
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(lastLeaseRenewalAt()).toBeNull();
+    await stop();
   });
   it("reconciles the fleet hourly, and once more after each admin fleet change", async () => {
     const stop = startWorkerCoordinator(); await vi.advanceTimersByTimeAsync(0);
