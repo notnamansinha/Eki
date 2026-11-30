@@ -1,0 +1,154 @@
+import { ApiError } from "./apiClient";
+
+/** Gaps after each check: 15-30-60-120-240 s, then a 300 s ceiling (issue #592 D1). */
+export const STATUS_BACKOFF_STEPS_MS = [15_000, 30_000, 60_000, 120_000, 240_000, 300_000] as const;
+export const STATUS_FIRST_CHECK_MAX_MS = 5_000;
+export const STATUS_ONLINE_SPREAD_MS = 5_000;
+export const STATUS_JITTER = 0.2;
+export const STATUS_MIN_RECHECK_MS = 15_000;
+export const STATUS_ABSENCE_LIMIT_MS = 30 * 60_000;
+export const STATUS_TROUBLE_AFTER_FAILURES = 3;
+
+/** Thrown by the check itself for a failure that must stop polling (identity mismatch). */
+export class FatalStatusError extends Error {}
+
+const TRANSIENT_CODES = new Set(["NETWORK_TIMEOUT", "BACKEND_UNAVAILABLE"]);
+
+/** Offline, timeouts, 408, 429, 5xx and the 10 s auth timeout retry; denial, 404 and mismatch stop (D4). */
+export function isTransientStatusError(error: unknown): boolean {
+  if (error instanceof FatalStatusError) return false;
+  if (error instanceof ApiError) {
+    if (error.status === null) return true;
+    if (error.status === 408 || error.status === 429 || error.status >= 500) return true;
+    return TRANSIENT_CODES.has(error.code);
+  }
+  return error instanceof Error && /timed out/i.test(error.message);
+}
+
+export function jitteredDelayMs(level: number, random: () => number): number {
+  const base = STATUS_BACKOFF_STEPS_MS[Math.min(Math.max(level, 0), STATUS_BACKOFF_STEPS_MS.length - 1)];
+  return Math.round(base * (1 + (random() * 2 - 1) * STATUS_JITTER));
+}
+
+export type StatusCheckOutcome = "nonterminal" | "done";
+export interface StatusPollerEnv {
+  now(): number;
+  random(): number;
+  setTimer(fn: () => void, ms: number): unknown;
+  clearTimer(handle: unknown): void;
+  /** True while the tab is visible and the browser is online. */
+  isEligible(): boolean;
+}
+export interface StatusPollerHandlers {
+  run(signal: AbortSignal): Promise<StatusCheckOutcome>;
+  onFatal(error: unknown): void;
+  onPaused(paused: boolean): void;
+  onTrouble(trouble: boolean): void;
+}
+
+/**
+ * Backoff state for one joined session. It outlives effect re-runs: stop() only detaches
+ * the timer and in-flight check, so the level, last-check time and absence clock survive.
+ * Create a new poller to reset (bus reappeared, new ride, Retry / Check now).
+ */
+export class JoinedRideStatusPoller {
+  private level = 0;
+  private failures = 0;
+  private lastCheckAt: number | null = null;
+  private nextDueAt: number | null = null;
+  private absenceStartedAt: number | null = null;
+  private timer: unknown;
+  private running = false;
+  private active = false;
+  private paused = false;
+  private ended = false;
+  private generation = 0;
+  private controller: AbortController | null = null;
+  private handlers: StatusPollerHandlers | null = null;
+
+  constructor(private readonly env: StatusPollerEnv) {}
+
+  /** Attach to a (new) effect run. Applies the return rule: check at once only if the last check is over 15 s old. */
+  start(handlers: StatusPollerHandlers) {
+    this.handlers = handlers; this.active = true; this.generation += 1; this.controller?.abort(); this.controller = new AbortController();
+    this.running = false;
+    this.absenceStartedAt ??= this.env.now();
+    if (this.ended || this.paused) return;
+    if (this.lastCheckAt === null) { this.nextDueAt ??= this.env.now() + this.env.random() * STATUS_FIRST_CHECK_MAX_MS; this.schedule(); return; }
+    this.returned(0);
+  }
+
+  stop() {
+    this.active = false; this.generation += 1; this.running = false; this.controller?.abort(); this.controller = null; this.clear();
+  }
+
+  /** Tab became visible or hidden, browser went online or offline. */
+  resume(kind: "return" | "online" = "return") {
+    if (!this.active || this.ended) return;
+    if (this.paused) {
+      if (!this.env.isEligible()) return;
+      this.paused = false; this.absenceStartedAt = this.env.now(); this.handlers?.onPaused(false);
+    }
+    this.returned(kind === "online" ? STATUS_ONLINE_SPREAD_MS : 0);
+  }
+
+  private returned(spreadMs: number) {
+    if (!this.env.isEligible()) { this.clear(); return; }
+    if (this.running) return;
+    const last = this.lastCheckAt;
+    if (last !== null && this.env.now() - last >= STATUS_MIN_RECHECK_MS) {
+      if (spreadMs > 0) { this.nextDueAt = this.env.now() + this.env.random() * spreadMs; this.schedule(); }
+      else void this.check();
+    } else this.schedule();
+  }
+
+  private clear() { if (this.timer !== undefined) { this.env.clearTimer(this.timer); this.timer = undefined; } }
+
+  private schedule() {
+    this.clear();
+    if (!this.active || this.paused || this.ended || this.running || !this.env.isEligible()) return;
+    const delay = Math.max(0, (this.nextDueAt ?? this.env.now()) - this.env.now());
+    this.timer = this.env.setTimer(() => { this.timer = undefined; void this.check(); }, delay);
+  }
+
+  private async check() {
+    if (!this.active || this.paused || this.ended || this.running || !this.env.isEligible() || !this.handlers || !this.controller) return;
+    this.clear(); this.running = true; this.lastCheckAt = this.env.now();
+    const generation = this.generation, handlers = this.handlers, signal = this.controller.signal;
+    const stale = () => generation !== this.generation || signal.aborted;
+    try {
+      const outcome = await handlers.run(signal);
+      if (stale()) return;
+      this.running = false; this.failures = 0; handlers.onTrouble(false);
+      if (outcome === "done") { this.ended = true; return; }
+      this.afterCheck(undefined);
+    } catch (error) {
+      if (stale()) return;
+      this.running = false;
+      if (!isTransientStatusError(error)) { this.ended = true; handlers.onFatal(error); return; }
+      this.failures += 1;
+      if (this.failures >= STATUS_TROUBLE_AFTER_FAILURES) handlers.onTrouble(true);
+      this.afterCheck(error instanceof ApiError ? error.retryAfterMs : undefined);
+    }
+  }
+
+  private afterCheck(retryAfterMs: number | undefined) {
+    const now = this.env.now();
+    let delay = jitteredDelayMs(this.level, this.env.random);
+    this.level = Math.min(this.level + 1, STATUS_BACKOFF_STEPS_MS.length - 1);
+    if (retryAfterMs !== undefined && retryAfterMs > delay) delay = retryAfterMs;
+    this.nextDueAt = now + delay;
+    if (this.nextDueAt - (this.absenceStartedAt ?? now) > STATUS_ABSENCE_LIMIT_MS) {
+      this.paused = true; this.handlers?.onPaused(true); return;
+    }
+    this.schedule();
+  }
+}
+
+export const browserStatusPollerEnv: StatusPollerEnv = {
+  now: () => Date.now(),
+  random: () => Math.random(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  isEligible: () => document.visibilityState === "visible" && navigator.onLine,
+};

@@ -55,7 +55,13 @@ vi.mock("next/dynamic", () => ({ default: (loader: () => unknown) => {
   return function FixturePanel() { return <div>Fixture map or panel</div>; };
 } }));
 import PassengerWorkspace from "./PassengerWorkspace";
-const flush = async () => { for (let step = 0; step < 6; step++) await Promise.resolve(); };
+// Math.random is pinned to 0, so the first status check fires after 0 ms and later gaps are the
+// schedule's 15 s minus 20% jitter. flush also lets that zero-delay timer run.
+const flush = async () => {
+  for (let step = 0; step < 6; step++) await Promise.resolve();
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0); else await new Promise(resolve => setTimeout(resolve, 0));
+  for (let step = 0; step < 6; step++) await Promise.resolve();
+};
 function bus(sessionId = "old", routeId = "A") { return { busId: "bus", routeId, sessionId, driverId: "driver", lat: 23, lng: 72,
   timestamp: Date.now(), backendReceivedAt: Date.now(), deviceState: "online", status: "active", tripState: "in_service", direction: "forward", directionState: "resolved", motionState: "moving" }; }
 function emit(routeId: string, value: BusSnapshot, source: Delivery = "listener") {
@@ -79,6 +85,7 @@ beforeEach(() => {
   fixture.catalogError = null; fixture.projectionReady = true; fixture.catalogReady = true; fixture.revision = 0;
   fixture.activeB = 1; fixture.availableB = 0; fixture.carousel = null;
   fixture.visibility = "visible"; fixture.online = true;
+  vi.spyOn(Math, "random").mockReturnValue(0);
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => fixture.visibility);
   vi.spyOn(navigator, "onLine", "get").mockImplementation(() => fixture.online);
 });
@@ -162,7 +169,7 @@ describe("scoped passenger acceptance", () => {
     await mountJoined();
     let answer!: (value: { sessionId: string; busId: string; routeId: string; status: string }) => void;
     fixture.status.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
-    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); });
+    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); }); await act(flush);
     expect(fixture.status).toHaveBeenCalledOnce();
     act(() => { refresh(); refresh(); emit("A", { bus_A: bus("next") }); });
     expect(fixture.status).toHaveBeenCalledOnce();
@@ -175,7 +182,7 @@ describe("scoped passenger acceptance", () => {
 
   it.each(["interrupted", "failed", "active"])("never converts oracle %s into completion or feedback", async status => {
     await mountJoined(); fixture.status.mockResolvedValue({ sessionId: "old", busId: "bus", routeId: "A", status });
-    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); });
+    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); }); await act(flush);
     expect(fixture.status).toHaveBeenCalledOnce();
     expect(screen.queryByText("Route ended")).toBeNull();
     vi.useFakeTimers(); await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
@@ -184,7 +191,7 @@ describe("scoped passenger acceptance", () => {
 
   it("surfaces joined-status denial and retries that bounded query only after Retry", async () => {
     const user = await mountJoined(); fixture.status.mockRejectedValue(new Error("PERMISSION_DENIED"));
-    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); });
+    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); }); await act(flush);
     expect(screen.getByRole("alert")).toBeTruthy(); expect(fixture.status).toHaveBeenCalledOnce();
     act(() => { refresh(); emit("A", { bus_A: bus("next") }); });
     expect(fixture.status).toHaveBeenCalledOnce();
@@ -197,7 +204,7 @@ describe("scoped passenger acceptance", () => {
     await mountJoined();
     let answer!: (value: { sessionId: string; busId: string; routeId: string; status: string }) => void;
     fixture.status.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
-    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); });
+    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); }); await act(flush);
     const staleAnswer = answer;
     act(() => { fixture.generation++; refresh(); });
     await act(async () => { staleAnswer({ sessionId: "old", busId: "bus", routeId: "A", status: "completed" }); await flush(); });
@@ -207,7 +214,7 @@ describe("scoped passenger acceptance", () => {
 
   it("rejects a completed oracle response for a different bus or route", async () => {
     await mountJoined(); fixture.status.mockResolvedValue({ sessionId: "old", busId: "different", routeId: "B", status: "completed" });
-    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); });
+    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); }); await act(flush);
     expect(screen.getByRole("alert")).toBeTruthy();
     expect(screen.queryByText("Route ended")).toBeNull();
     expect(screen.queryByText("Feedback old")).toBeNull();
@@ -215,7 +222,7 @@ describe("scoped passenger acceptance", () => {
 
   it("never treats a missing or inaccessible joined session as a completed ride", async () => {
     await mountJoined(); fixture.status.mockRejectedValue(new Error("Ride not found or inaccessible"));
-    await act(async () => { emit("A", null); await flush(); });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
     expect(screen.getByRole("alert")).toBeTruthy();
     expect(screen.queryByText("Route ended")).toBeNull();
     expect(screen.queryByText("Feedback old")).toBeNull();
@@ -225,9 +232,9 @@ describe("scoped passenger acceptance", () => {
     await mountJoined(); vi.useFakeTimers();
     fixture.status.mockResolvedValueOnce({ sessionId: "old", busId: "bus", routeId: "A", status })
       .mockResolvedValueOnce({ sessionId: "old", busId: "bus", routeId: "A", status: "completed" });
-    await act(async () => { emit("A", null); await flush(); });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
     expect(fixture.status).toHaveBeenCalledOnce(); expect(screen.queryByText("Route ended")).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_999); });
     expect(fixture.status).toHaveBeenCalledOnce();
     await act(async () => { await vi.advanceTimersByTimeAsync(2); await flush(); });
     expect(fixture.status).toHaveBeenCalledTimes(2); expect(screen.getByText("Route ended")).toBeTruthy();
@@ -237,7 +244,7 @@ describe("scoped passenger acceptance", () => {
 
   it("never overlaps requests while a joined-status response remains in flight", async () => {
     await mountJoined(); vi.useFakeTimers(); fixture.status.mockImplementation(() => new Promise(() => {}));
-    await act(async () => { emit("A", null); await flush(); });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
     act(() => { window.dispatchEvent(new Event("online")); document.dispatchEvent(new Event("visibilitychange")); refresh(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
     expect(fixture.status).toHaveBeenCalledOnce();
@@ -246,7 +253,7 @@ describe("scoped passenger acceptance", () => {
   it.each(["hidden", "offline"] as const)("suspends the nonterminal timer while %s and resumes only one visible online request", async reason => {
     await mountJoined(); vi.useFakeTimers();
     fixture.status.mockResolvedValue({ sessionId: "old", busId: "bus", routeId: "A", status: "active" });
-    await act(async () => { emit("A", null); await flush(); });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
     act(() => {
       if (reason === "hidden") { fixture.visibility = "hidden"; document.dispatchEvent(new Event("visibilitychange")); }
       else { fixture.online = false; window.dispatchEvent(new Event("offline")); }
@@ -264,7 +271,7 @@ describe("scoped passenger acceptance", () => {
   it.each(["auth", "presence", "unmount"] as const)("stops the nonterminal timer after %s", async stop => {
     await mountJoined(); vi.useFakeTimers();
     fixture.status.mockResolvedValue({ sessionId: "old", busId: "bus", routeId: "A", status: "active" });
-    await act(async () => { emit("A", null); await flush(); });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
     act(() => {
       if (stop === "auth") { fixture.generation++; refresh(); }
       else if (stop === "presence") emit("A", { bus_A: bus() });
@@ -276,7 +283,7 @@ describe("scoped passenger acceptance", () => {
 
   it("does not automatically retry a membership denial on the nonterminal timer or online event", async () => {
     await mountJoined(); vi.useFakeTimers(); fixture.status.mockRejectedValue(new Error("PERMISSION_DENIED"));
-    await act(async () => { emit("A", null); await flush(); });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
     act(() => { window.dispatchEvent(new Event("online")); document.dispatchEvent(new Event("visibilitychange")); });
     await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
     expect(fixture.status).toHaveBeenCalledOnce(); expect(screen.getByRole("alert")).toBeTruthy();
@@ -306,10 +313,75 @@ describe("scoped passenger acceptance", () => {
     await mountJoined();
     let answer!: (value: { sessionId: string; busId: string; routeId: string; status: string }) => void;
     fixture.status.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
-    await act(async () => { emit("A", null); await flush(); });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
     expect(fixture.status).toHaveBeenCalledOnce();
     act(() => { fixture.projectionReady = false; refresh(); });
     await act(async () => { answer({ sessionId: "old", busId: "bus", routeId: "A", status: "completed" }); await flush(); });
     expect(screen.queryByText("Route ended")).toBeNull(); expect(screen.queryByText("Feedback old")).toBeNull();
+  });
+  it("keeps the status backoff when the effect re-runs on reconnect or resume", async () => {
+    await mountJoined(); vi.useFakeTimers();
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
+    expect(fixture.status).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(fixture.status).toHaveBeenCalledTimes(2);
+    // Re-runs inside 15 s of the last check must not check again or restart the 15 s level.
+    for (let step = 0; step < 4; step++) await act(async () => { fixture.connectionGeneration++; fixture.resumeGeneration++; refresh(); await flush(); });
+    expect(fixture.status).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(fixture.status).toHaveBeenCalledTimes(2); // the gap is now 24 s (30 s minus jitter), not 12 s
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_001); });
+    expect(fixture.status).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries transient failures quietly and shows a notice only after three", async () => {
+    await mountJoined(); vi.useFakeTimers();
+    fixture.status.mockRejectedValue(Object.assign(new Error("down"), { status: 503, code: "BACKEND_UNAVAILABLE" }));
+    const { ApiError } = await import("@/lib/apiClient");
+    fixture.status.mockRejectedValue(new ApiError("down", "BACKEND_UNAVAILABLE", 503));
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
+    expect(screen.queryByRole("alert")).toBeNull(); expect(screen.queryByText(/Having trouble/)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(screen.queryByText(/Having trouble/)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(24_000); });
+    expect(fixture.status).toHaveBeenCalledTimes(3);
+    expect(screen.getByText(/Having trouble checking your ride status/)).toBeTruthy(); expect(screen.queryByRole("alert")).toBeNull();
+    fixture.status.mockResolvedValue({ sessionId: "old", busId: "bus", routeId: "A", status: "active" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(48_000); });
+    expect(screen.queryByText(/Having trouble/)).toBeNull();
+  });
+
+  it("still stops with the banner on a 403", async () => {
+    await mountJoined(); vi.useFakeTimers();
+    const { ApiError } = await import("@/lib/apiClient");
+    fixture.status.mockRejectedValue(new ApiError("denied", "FORBIDDEN", 403));
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+    expect(fixture.status).toHaveBeenCalledOnce();
+  });
+
+  it("pauses after 30 minutes with a quiet line and Check now resumes from 15 s", async () => {
+    await mountJoined(); vi.useFakeTimers();
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
+    await act(async () => { await vi.advanceTimersByTimeAsync(31 * 60_000); });
+    const calls = fixture.status.mock.calls.length;
+    expect(calls).toBeGreaterThanOrEqual(8); expect(calls).toBeLessThanOrEqual(12);
+    expect(screen.getByText(/Status checks paused/)).toBeTruthy(); expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60_000); });
+    expect(fixture.status).toHaveBeenCalledTimes(calls);
+    await act(async () => { screen.getByRole("button", { name: "Check now" }).click(); await flush(); });
+    expect(fixture.status).toHaveBeenCalledTimes(calls + 1);
+    expect(screen.queryByText(/Status checks paused/)).toBeNull();
+  });
+
+  it("clears the joined-ride pointer once the live data completes the session", async () => {
+    await mountJoined();
+    expect(localStorage.getItem("eki:joinedRide:passenger")).toBeTruthy();
+    await act(async () => {
+      emit("A", { bus_A: { ...bus("next"), tripState: "pre_departure", direction: "reverse", lastCompletedSessionId: "old", lastCompletedAt: Date.now(), lastCompletedRouteId: "A" } });
+      await flush();
+    });
+    expect(localStorage.getItem("eki:joinedRide:passenger")).toBeNull();
   });
 });
