@@ -72,7 +72,7 @@ export const OTHER_STORES = Object.freeze({
     _fleet_reconciliation_jobs: 'Admin operations; administrator UID', _fleet_operations: 'Fleet mutation audit; administrator UID',
     _fleet_lock_recoveries: 'Lock recovery audit; administrator UID', _ride_history_deletion_jobs: 'Session ID retry marker',
     _retention_deletion_jobs: 'Session ID retry marker', _ride_session_creation_keys: 'Ride start idempotency; driver scope',
-    _device_diagnostics: 'Tracker diagnostics', _rtdb_retention_inventory: 'RTDB paths of operational data', _health: 'Health probe',
+    _device_diagnostics: 'Tracker diagnostics', _rtdb_retention_inventory: 'RTDB paths of operational data', _health: 'Health probe', _retention_state: 'Last retention sweep completion time; no personal data',
     messages: 'Subcollection; see chatMessage', archivedMessages: 'Subcollection; see archivedMessage',
     messageRateLimits: 'Subcollection; see chatRateLimit', _reconciliation_cursors: 'Scan cursors; see privacyCursor',
     _fleet_reconciliation_locks: 'Fleet mutex; see fleetLock',
@@ -82,7 +82,7 @@ export const OTHER_STORES = Object.freeze({
     publicRouteBuses: 'Public vehicle projection', liveRouteCatalog: 'Route availability',
     clientProjectionStatus: 'Projection readiness', driverRouteAssignments: 'Operator assignments',
     _deviceRateLimits: 'Tracker rate limits', _deviceCredentialVersions: 'Tracker credential versions',
-    _health: 'Health probe', messages: 'Legacy tree; no current writer (rtdbRetention.ts)', '.info': 'SDK connection metadata',
+    _health: 'Health probe', _retention_state: 'Last retention sweep completion time; no personal data', messages: 'Legacy tree; no current writer (rtdbRetention.ts)', '.info': 'SDK connection metadata',
   },
 });
 
