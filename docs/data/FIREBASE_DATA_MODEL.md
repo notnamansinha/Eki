@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 4.2 | Current | 2026-11-30 |
+| EKI-DAT-001 | 4.3 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -158,6 +158,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `mapMatchSeq`, `mapMatchSampledAt`, `mapMatchUpdatedAt` | integer, epoch ms, RTDB server time | Fix identity of the last matching pass |
 | `rerouteRequestId`, `lastRerouteAttemptAt`, `rerouteError`, `rerouteCompletedAt`, `rerouteFailedAt` | string, epoch ms, string, server time, server time | Reroute request state |
 | `rerouteRetry` | object or null | `{context, failures, nextAttemptAt}` backoff |
+| `rerouteGuard` | object | `{sessionId, sessionCount, leg, legCount, notBefore}` success rate guard: reroutes claimed this session and leg, and the earliest epoch ms of the next reroute. Not a route-context field, so a direction reset or an on-route fix does not clear it; a new session replaces it |
 | `routeComputedAt`, `routeTrafficState` | epoch ms; `pending`, `current` or `fallback` | Provider route time and traffic data state |
 | `departureRoute` | object or null | `{context, phase, state, requestId, attempts, nextAttemptAt, computedAt}` departure route request |
 
