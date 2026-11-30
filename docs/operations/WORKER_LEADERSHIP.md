@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-026 | 2.0 | Current | 2026-11-21 |
+| EKI-OPS-026 | 2.1 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -57,9 +57,11 @@ Firestore and RTDB cannot share one lease atomically. An RTDB generation check a
 
 ### 3.4 Single-instance deployments
 
-The staging Cloud Run service (`deploy/cloud-run/staging.service.yaml`) runs at most one instance per revision (`maxScale` 1) with `WORKER_ENABLED=true` and CPU that is not throttled outside requests, so outside a deploy that instance is the worker leader while it runs. Each process starts the coordinator when its HTTP listener starts, and its first renewal runs at once and takes the lease when it is free or expired more than 2 s ago. Orderly shutdown on `SIGTERM` releases the lease when the process holds it and no renewal is in flight, so another instance takes it at its next renewal. After a crash, the lease stays held until 45 s after the last renewal, and another instance takes it at its first renewal more than 2 s after that.
+The staging Cloud Run service (`deploy/cloud-run/staging.service.yaml`) runs at most one instance per revision (`maxScale` 1) with `WORKER_ENABLED=true` and CPU that is not throttled outside requests, so outside a deploy that instance is the worker leader while it runs. With `WORKER_START_MODE=eager` (the code default) each process starts the coordinator when its HTTP listener starts; with `lazy` (set in the manifest) it starts once per process on the first authenticated trigger (see below), through `ensureWorkersStarted` in `services/workerStartup.ts`. Its first renewal runs at once and takes the lease when it is free or expired more than 2 s ago. Orderly shutdown on `SIGTERM` releases the lease when the process holds it and no renewal is in flight, so another instance takes it at its next renewal. After a crash, the lease stays held until 45 s after the last renewal, and another instance takes it at its first renewal more than 2 s after that.
 
 During a backend deploy, `deploy-backend-staging` gates a candidate revision on its `/health` before moving traffic to it (`.github/workflows/deploy.yml`), so the candidate's instance can run beside the serving one. The instance that holds the lease keeps it; the other runs no leader work until the lease is released or expires.
+
+Lazy start triggers: an authenticated tracker request (telemetry accepted, diagnostics accepted, firmware check with an accepted credential), an authenticated admin request, the passenger privacy-deletion request once queued, and the daily `POST /internal/worker-tick`. A wake by a bot, a 401, a 404 or any other passenger call starts nothing and logs no `Leadership acquired`. The tick is verified with a Google-signed OIDC token (`WORKER_TICK_AUDIENCE`, `WORKER_TICK_SERVICE_ACCOUNT`), starts the workers, waits up to 45 s for the lease and answers 204; without a valid token it answers 401 before any database call. Cloud Scheduler job `eki-worker-tick` (`30 23 * * *`, Asia/Kolkata) calls it, so retention and privacy deletion run on days without tracker traffic. Setup steps are in the [staging runtime configuration](STAGING_RUNTIME_CONFIG.md#9-daily-worker-tick).
 
 While no instance runs, no leader work runs. When an instance takes the lease, the trip state engine rereads current state ([work admission](WORK_ADMISSION.md#32-lifecycle-recovery-after-overload)) and, with `RETENTION_SWEEPER_ENABLED=true`, the retention sweep runs at once. The staging minimum-instance schedule and wake-on-traffic behaviour are described in the [staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts). Before starting a local backend against shared staging, set `WORKER_ENABLED=false` in `backend/.env`. The example sets `true`, which allows the local process to acquire the shared lease and run stop progress, retention and other leader work against staging.
 

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 3.4 | Current | 2026-11-11 |
+| EKI-API-001 | 3.5 | Current | 2026-11-30 |
 
 ## 1. Introduction
 
@@ -207,6 +207,14 @@ Each operation lists its caller, request, success response and the statuses spec
 - Caller: public.
 - Success: 200 `{"status":"ok"}` when the cached Firestore and RTDB probes are ready.
 - Errors: 503 `{"status":"degraded"}` otherwise. Probe timing is in the [package guide](README.md#6-health-and-liveness).
+
+#### 3.1.2a Worker tick
+
+`POST /internal/worker-tick`
+
+- Caller: Cloud Scheduler with a Google-signed OIDC token (`Authorization: Bearer <token>`) whose audience is `WORKER_TICK_AUDIENCE` and whose email is `WORKER_TICK_SERVICE_ACCOUNT`.
+- Success: 204 after the background workers are started and the process holds the worker lease, or 45 s have passed.
+- Errors: 401 `{"error":"Invalid worker tick credentials."}` for any missing, invalid or unconfigured credential, before any database call.
 
 #### 3.1.3 Detailed health
 
