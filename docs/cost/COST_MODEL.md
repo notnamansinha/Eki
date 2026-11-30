@@ -457,7 +457,7 @@ The credential cache TTL, the telemetry route cache TTL and the lease renewal in
 
 Current behaviour:
 
-- A passenger listens only to the selected route (the first live route when none is selected) and a joined ride's route (`frontend/src/components/passenger/PassengerWorkspace.tsx:330,345,366`), not to the fleet.
+- A passenger listens only to the selected route while tracking and a joined ride's route (`frontend/src/components/passenger/PassengerWorkspace.tsx:330,345,366`), not to the fleet.
 - The public projection publishes only listed fields (`backend/src/services/liveBusProjection.ts:15-23,36-43`), about 1.35 KB for a record with every field, and each publication sends only the fields that changed (Section 3.3).
 - The admin fleet view listens to every route, so its download grows with `B`.
 

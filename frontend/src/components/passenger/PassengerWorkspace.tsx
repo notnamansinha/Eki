@@ -252,9 +252,10 @@ export default function PassengerWorkspace() {
   const [completedRide, setCompletedRide] = useState<TrackedRide | null>(null);
   const [trackedSessionId, setTrackedSessionId] = useState("");
   const [joinedRouteId, setJoinedRouteId] = useState("");
-  const [detailDataError, setDetailDataError] = useState<string | null>(null);
-  // The route whose stream has delivered authoritatively since it attached.
-  const [liveRouteReady, setLiveRouteReady] = useState("");
+  // Stream errors by route so a detached route cannot keep an error alive.
+  const [detailErrors, setDetailErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // Routes whose stream has delivered authoritatively since they attached.
+  const [liveReadyRoutes, setLiveReadyRoutes] = useState<ReadonlySet<string>>(() => new Set());
   // Routes whose detail read was denied and has not delivered since. Tracked per
   // route so another route's network failure cannot clear an unresolved denial.
   const [detailDeniedRoutes, setDetailDeniedRoutes] = useState<ReadonlySet<string>>(() => new Set());
@@ -264,7 +265,6 @@ export default function PassengerWorkspace() {
   const [restoredBoarding, setRestoredBoarding] = useState<{
     uid: string; sessionId: string; boardingStopId: string; alightingStopId: string | null;
   } | null>(null);
-  const liveDataError = catalogError || detailDataError || rideRecoveryError;
   const trackedRideRef = useRef<TrackedRide | null>(null);
   const pendingCompletionSessionIdRef = useRef<string | null>(null);
   const latestTripStatesRef = useRef<Map<string, ActiveBusData["tripState"]>>(new Map());
@@ -310,15 +310,6 @@ export default function PassengerWorkspace() {
     return availability && (availability.active > 0 || availability.available > 0) &&
       ((route.stops?.length ?? 0) > 0 || (route.waypoints?.length ?? 0) > 0);
   });
-  const displayRoutes = isConnected && !liveDataError ? catalogRoutes : [];
-  const liveDataLoaded = isConnected && !liveDataError && projectionReady && catalogReady;
-  // While the tour runs, its ride is listed first as a live route, standing in
-  // for the configured route's own card, and the demo ride is not listed.
-  const homeRoutes = tourRide && liveDataLoaded
-    ? [tourRide.route, ...displayRoutes.filter(route => route.id !== tourRide.baseRouteId)]
-    : displayRoutes;
-  // Shown with the live routes, once live data has loaded.
-  const showDemoRide = demoRideEnabled && liveDataLoaded && !tourRide;
   // Keep observing the chosen route through temporary catalog/data gaps.
   // Hiding choices after a detail error must not detach the listener needed
   // to recover them. Catalog scope and user-selectable availability differ.
@@ -328,6 +319,19 @@ export default function PassengerWorkspace() {
   // theirs. Only denials on routes still subscribed count.
   // Stream the selected route only while its map is on screen; a joined ride stays observable.
   const streamRouteId = currentView === "tracking" ? effectiveRouteId : "";
+  // The effect depends on the subscribed set, so a joined ride's listener survives Back and re-entry.
+  const subscribedRouteKey = [...new Set([streamRouteId, joinedRouteId].filter(Boolean))].sort().join(",");
+  const detailDataError = [...detailErrors].find(([routeId]) => routeId === streamRouteId || routeId === joinedRouteId)?.[1] ?? null;
+  const liveDataError = catalogError || detailDataError || rideRecoveryError;
+  const displayRoutes = isConnected && !liveDataError ? catalogRoutes : [];
+  const liveDataLoaded = isConnected && !liveDataError && projectionReady && catalogReady;
+  // While the tour runs, its ride is listed first as a live route, standing in
+  // for the configured route's own card, and the demo ride is not listed.
+  const homeRoutes = tourRide && liveDataLoaded
+    ? [tourRide.route, ...displayRoutes.filter(route => route.id !== tourRide.baseRouteId)]
+    : displayRoutes;
+  // Shown with the live routes, once live data has loaded.
+  const showDemoRide = demoRideEnabled && liveDataLoaded && !tourRide;
   const detailAccessDenied = [...detailDeniedRoutes].some(routeId => routeId === streamRouteId || routeId === joinedRouteId);
   const liveAccessDenied = Boolean((catalogError && catalogAccessDenied) || (detailDataError && detailAccessDenied));
 
@@ -342,7 +346,7 @@ export default function PassengerWorkspace() {
     const current = () => alive && authGeneration === getAuthVerificationGeneration();
     const rawBuses = rawLiveBusesRef.current;
     // Keep an explicitly joined ride observable while browsing another route.
-    const subscribedRoutes = [...new Set([streamRouteId, joinedRouteId].filter((id): id is string => Boolean(id)))];
+    const subscribedRoutes = subscribedRouteKey ? subscribedRouteKey.split(",") : [];
     const authoritative = new Set<string>();
     // A detached route leaves no stale buses, error or readiness behind.
     const keepSubscribed = <T extends { routeId: string }>(buses: T[]) => {
@@ -354,8 +358,14 @@ export default function PassengerWorkspace() {
       if (!current()) return;
       setActiveBuses(keepSubscribed);
       setAvailableBuses(keepSubscribed);
-      setLiveRouteReady(ready => subscribedRoutes.includes(ready) ? ready : "");
-      if (subscribedRoutes.length === 0) setDetailDataError(null);
+      setLiveReadyRoutes(ready => {
+        const kept = new Set([...ready].filter(routeId => subscribedRoutes.includes(routeId)));
+        return kept.size === ready.size ? ready : kept;
+      });
+      setDetailErrors(errors => {
+        const kept = new Map([...errors].filter(([routeId]) => subscribedRoutes.includes(routeId)));
+        return kept.size === errors.size ? errors : kept;
+      });
     });
     const markRouteDenied = (routeId: string, denied: boolean) => setDetailDeniedRoutes(previous => {
       if (previous.has(routeId) === denied) return previous;
@@ -422,9 +432,15 @@ export default function PassengerWorkspace() {
         ));
         if (isAuthoritativeLiveBusDelivery(change.source)) {
           authoritative.add(routeId);
-          setLiveRouteReady(routeId);
+          setLiveReadyRoutes(ready => ready.has(routeId) ? ready : new Set(ready).add(routeId));
+          setDetailErrors(errors => {
+            if (!errors.has(routeId)) return errors;
+            const next = new Map(errors);
+            next.delete(routeId);
+            return next;
+          });
           markRouteDenied(routeId, false);
-          if (authoritative.size === subscribedRoutes.length) { setDetailDataError(null); if (!catalogError) markSnapshotReceived(); }
+          if (authoritative.size === subscribedRoutes.length && !catalogError) markSnapshotReceived();
         }
         if (change.source === "invalidation") authoritative.delete(routeId);
       }, (error) => {
@@ -435,9 +451,10 @@ export default function PassengerWorkspace() {
         // not evidence that access returned. Only an authoritative delivery
         // from this route clears its denial.
         if (denied) markRouteDenied(routeId, true);
-        setDetailDataError(denied
+        const message = denied
           ? "Live bus data could not be loaded: access to live data was denied."
-          : `Live bus data could not be loaded. ${error.message}. Retry after checking your connection.`);
+          : `Live bus data could not be loaded. ${error.message}. Retry after checking your connection.`;
+        setDetailErrors(errors => new Map(errors).set(routeId, message));
       }));
 
     return () => {
@@ -446,7 +463,7 @@ export default function PassengerWorkspace() {
       rawBuses.clear();
       activeLiveBusesRef.current.clear();
     };
-  }, [user, projectionReady, catalogReady, catalogError, streamRouteId, joinedRouteId, trackedSessionId, connectionGeneration, markSnapshotReceived, resumeGeneration]);
+  }, [user, projectionReady, catalogReady, catalogError, subscribedRouteKey, trackedSessionId, connectionGeneration, markSnapshotReceived, resumeGeneration]);
 
   useEffect(() => {
     if (projectionReady && catalogReady && !catalogError && !detailDataError && !streamRouteId && !joinedRouteId) markSnapshotReceived();
@@ -531,7 +548,7 @@ export default function PassengerWorkspace() {
   // can still be waiting on the backend projection.
   // Until the route's first authoritative delivery, the stream is connecting; that is not "no bus" or "paused".
   const connectingToBus = currentView === "tracking" && Boolean(streamRouteId) && !isSimulatedRouteId(streamRouteId) &&
-    liveRouteReady !== streamRouteId && isConnected && !isResuming && !liveDataError;
+    !liveReadyRoutes.has(streamRouteId) && isConnected && !isResuming && !liveDataError;
   const pausedNotice = connectingToBus
     ? { title: "Connecting to live bus", detail: "Getting the latest bus location. This usually takes a moment." }
     : !isConnected
