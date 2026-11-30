@@ -5,6 +5,7 @@ import { requireAdmin } from "../middleware/requireAdmin";
 import { ipKeyGenerator } from "../lib/rateLimitIdentity";
 import { readRateLimitShardFactor, shardedLimit } from "../lib/rateLimitShard";
 import { db } from "../lib/firebaseAdmin";
+import { ensureWorkersStarted } from "../services/workerStartup";
 import { singleRouteParam } from "../lib/requestParams";
 import { TelemetryExecutionFailure } from "../lib/executionDeadline";
 import {
@@ -154,6 +155,8 @@ router.post(
         accepted: true,
         duplicate: result.duplicate,
       });
+      // After the response: the credential was accepted, and the start never slows the 202.
+      ensureWorkersStarted("device");
     } catch (error) {
       recordTelemetryRejection();
       recordDiagnosticRejection("dependency");
@@ -193,6 +196,7 @@ router.get(
         return;
       }
       const assignment = credential.assignment;
+      ensureWorkersStarted("device");
 
       const configuration = readFirmwareRelease();
       if (configuration.state === "invalid") {
@@ -301,6 +305,7 @@ router.post(
         return;
       }
       res.status(202).json({ accepted: true });
+      ensureWorkersStarted("device");
     } catch (error) {
       console.error("[Devices] Diagnostics ingestion failed:", error);
       res.status(503).json({ error: "Diagnostics service unavailable." });

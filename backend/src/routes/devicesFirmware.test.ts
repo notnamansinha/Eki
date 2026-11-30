@@ -90,6 +90,7 @@ vi.mock("../services/deviceDiagnostics", () => ({
   parseDeviceDiagnosticsValue: () => ({ ok: false }),
 }));
 
+import { configureWorkerStartup, resetWorkerStartupForTests } from "../services/workerStartup";
 import devicesRouter, { devicesV2Router } from "./devices";
 import { createBrowserAdmission, createBrowserIngressLimiter } from "../lib/browserAdmission";
 import { isDeviceIngressPath } from "../lib/deviceIngressPolicy";
@@ -130,7 +131,12 @@ afterAll(async () => {
   })));
 });
 
+const workerWatcher = vi.fn(() => () => undefined);
+
 beforeEach(() => {
+  resetWorkerStartupForTests();
+  workerWatcher.mockClear();
+  configureWorkerStartup({ startCoordinator: () => async () => undefined, startRouteWatcher: workerWatcher });
   harness.authenticated = true;
   harness.validSecret = "a".repeat(20);
   harness.deviceEnabled = true;
@@ -406,5 +412,17 @@ describe("device OTA through browser admission and the production router", () =>
     expect(harness.verifyIdentity).toHaveBeenCalledTimes(1);
     expect(harness.credentialChecks).toBe(0);
     expect(harness.maintenance).toBeNull();
+  });
+});
+
+describe("worker start triggers on firmware checks", () => {
+  it("starts the workers after an accepted firmware manifest check only", async () => {
+    harness.authenticated = false;
+    expect((await requestFirmware()).status).toBe(401);
+    expect((await requestFirmware("1", "")).status).toBe(401);
+    expect(workerWatcher).not.toHaveBeenCalled();
+    harness.authenticated = true;
+    expect((await requestFirmware()).status).toBe(200);
+    expect(workerWatcher).toHaveBeenCalledTimes(1);
   });
 });

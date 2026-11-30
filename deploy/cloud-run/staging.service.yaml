@@ -28,6 +28,9 @@ metadata:
     # Service-level minimum instances. The Cloud Scheduler jobs eki-workers-up and
     # eki-workers-down own it (issue #374); the deploy job copies the live value.
     run.googleapis.com/minScale: "${SERVICE_MIN_SCALE}"
+    # Service-level ceiling: one instance, so one lease owner and one set of
+    # lazily started workers (issue #591).
+    run.googleapis.com/maxScale: "1"
 spec:
   template:
     metadata:
@@ -37,8 +40,10 @@ spec:
         # Revision-level minimum stays 0. Two Cloud Scheduler jobs set the
         # service-level minimum instances to 1 from 06:00 to 22:00 IST so the
         # lease-owned workers run in that window (issue #374). Overnight the
-        # service scales to zero and a request that wakes an instance makes it
-        # the worker leader until it idles again.
+        # service scales to zero. WORKER_START_MODE=lazy (issue #591): a request
+        # that wakes an instance starts no workers; only an authenticated
+        # tracker, admin or passenger-deletion request, or the daily
+        # /internal/worker-tick call, does. Bots and 404s start nothing.
         autoscaling.knative.dev/minScale: "0"
         autoscaling.knative.dev/maxScale: "1"
         # Instance-based CPU: the process runs background work outside requests.
@@ -78,6 +83,15 @@ spec:
               value: "90"
             - name: WORKER_ENABLED
               value: "true"
+            # Rollback: set to eager and redeploy (restores the start at listen).
+            - name: WORKER_START_MODE
+              value: lazy
+            # Cloud Scheduler job eki-worker-tick: OIDC audience and the
+            # service account that signs it (set in the console, issue #591).
+            - name: WORKER_TICK_AUDIENCE
+              value: "https://eki-backend-staging-449313371438.asia-south2.run.app/internal/worker-tick"
+            - name: WORKER_TICK_SERVICE_ACCOUNT
+              value: "eki-worker-tick@bustrack-be165.iam.gserviceaccount.com"
             - name: HTTPS_DEVICE_RATE_LIMIT_MODE
               value: distributed
             - name: RATE_LIMIT_SHARD_FACTOR

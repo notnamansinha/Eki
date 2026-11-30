@@ -51,6 +51,18 @@ describe("backend deploy manifest", () => {
     assert.match(manifest, /\n {2}annotations:\r?\n(?: {4}.*\r?\n)*? {4}run\.googleapis\.com\/minScale: "\$\{SERVICE_MIN_SCALE\}"/);
   });
 
+  it("caps the service at one instance and starts workers lazily (issue #591)", () => {
+    const service = yaml.load(manifest.replace(/^\${TRAFFIC}$/m, "    []").replace(/\$\{[A-Z_]+\}/g, "x"));
+    assert.equal(service.metadata.annotations["run.googleapis.com/maxScale"], "1");
+    const container = service.spec.template.spec.containers[0];
+    const env = Object.fromEntries(container.env.map(({ name, value }) => [name, value]));
+    assert.equal(env.WORKER_START_MODE, "lazy");
+    assert.match(env.WORKER_TICK_AUDIENCE, /^https:\/\/.+\/internal\/worker-tick$/);
+    assert.match(env.WORKER_TICK_SERVICE_ACCOUNT, /^eki-worker-tick@.+\.iam\.gserviceaccount\.com$/);
+    assert.equal(container.startupProbe.httpGet.path, "/live");
+    assert.equal(container.livenessProbe.periodSeconds, 30);
+  });
+
   it("keeps the live service-level minimum instances in the applied manifest", { skip: !fullStep && "no bash, jq or envsubst" }, () => {
     const dir = mkdtempSync(path.join(tmpdir(), "eki-candidate-"));
     try {
