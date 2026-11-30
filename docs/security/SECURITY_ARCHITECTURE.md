@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.1 | Current | 2026-11-26 |
+| EKI-SEC-002 | 5.2 | Current | 2026-11-30 |
 
 ## 1. Introduction
 
@@ -199,7 +199,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 
 ### 4.1 Browser users
 
-The browser uses Firebase Authentication with the Google provider only (`frontend/src/lib/firebaseAuth.ts`), by popup or redirect. The session persists in local storage, IndexedDB or session storage, in that order of preference. Until Firebase reports the restored auth state, the browser treats the user as unknown: it mounts no protected view and publishes no signed-out state, and a slow restoration produces a notice with **Reload**, not an access error ([frontend guide](../../frontend/README.md#8-authentication-flow)).
+The browser uses Firebase Authentication with the Google provider only (`frontend/src/lib/firebaseAuth.ts`), by popup or redirect. The session persists in local storage, IndexedDB or session storage, in that order of preference. Until Firebase reports the restored auth state, the browser treats the user as unknown: it mounts no protected view and publishes no signed-out state, and a slow restoration produces a notice with **Reload**, not an access error ([frontend guide](../../frontend/README.md#8-authentication-flow)). The Firebase project enables only the Google provider; Phone sign-in is off, so the project sends no SMS.
 
 After sign-in, the browser calls `POST /api/users/bootstrap`. The backend creates `users/{uid}` with role `passenger` if it is missing and sets only the passenger claim; it never grants `driver` or `admin`. For a profile whose role is `driver` or `admin`, the browser forces a token refresh and requires matching claims (`admin: true` for administrators) before it publishes the user to the app.
 

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.0 | Current | 2026-11-25 |
+| EKI-CST-001 | 3.1 | Current | 2026-11-29 |
 
 ## 1. Purpose and scope
 
@@ -222,7 +222,7 @@ Firestore retention defaults are 180 days for ride sessions, feedback and comple
 
 ### 3.5 Authentication
 
-Eki uses Google sign-in only (`frontend/src/lib/firebaseAuth.ts:30`, `frontend/src/hooks/useAuth.ts:571,616`). There is no phone sign-in, so there are no SMS charges. MAU is at most the number of distinct people who sign in during a month. Every scenario in Section 4 stays below 50,000 MAU.
+Eki uses Google sign-in only (`frontend/src/lib/firebaseAuth.ts:30`, `frontend/src/hooks/useAuth.ts:571,616`). There is no phone sign-in, so there are no SMS charges. The Phone provider is turned off in the Firebase console (checked 2026-11-29). If phone sign-in is ever added, set an SMS region policy that allows only India and the `sent_sms_count` alert before turning it on. MAU is at most the number of distinct people who sign in during a month. Every scenario in Section 4 stays below 50,000 MAU.
 
 ### 3.6 Hosting
 
