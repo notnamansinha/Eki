@@ -1,0 +1,210 @@
+# Cost Guardrails Runbook
+
+| Document ID | Version | Status | Last updated |
+|---|---|---|---|
+| EKI-OPS-031 | 1.0 | Current | 2026-11-30 |
+
+## 1. Purpose
+
+This runbook lists the operations that raise the monthly bill, who may stop them, and the checks that find them. A normal month costs about Rs1,782 at 100 daily users and Rs11,362 at 1,000 users once the backend bills per request. The expensive months come from operational mistakes, not from passengers. The extra cost of each mistake is in [the cost model](../cost/COST_MODEL.md#6-cost-controls) and in Section 4 below.
+
+Every live command in this runbook is read-only. Never paste a device secret, a token or a billing identifier into this file, an issue or a log row. The decisions behind the rules are recorded on [issue #579](https://github.com/notnamansinha/Eki/issues/579).
+
+Two projects matter: `bustrack-be165` (staging and, until a production project exists, the project that serves passengers) and `bustrack-501917` (the Maps browser key).
+
+## 2. Owner, backup and reversible actions
+
+| Role | Holder | Duty |
+|---|---|---|
+| Cost owner | Repository owner | Accountable for this runbook, the monthly review and the bill |
+| Backup maintainer | `TBD: name the backup maintainer here` | Runs the checks when the owner is away |
+
+Both roles need read access to both billing accounts. Until that access exists, the review covers only the billing export that the owner can read, and the Maps account is checked by its administrator.
+
+Any maintainer with project access may take the following reversible actions at once, without waiting for the owner, and shall tell the owner the same day. No other cost action is pre-approved.
+
+| Action | Command or step | Undo |
+|---|---|---|
+| Pause a Scheduler job | `gcloud scheduler jobs pause <job> --location asia-south2 --project bustrack-be165` | Resume only with owner approval |
+| Delete an uptime check | `gcloud monitoring uptime delete <check-id> --project <project-id>` | Create it again only after an approved decision |
+| Power off and disable a bench device | Switch the device off, then `POST /api/devices/<device-id>/disable` ([CI, deployment and releases](CI_CD_AND_RELEASES.md#10-rollback)) | Provision a new secret ([Section 5](#5-qa-devices-and-test-procedure)) |
+| Set the service minimum to 0 | `gcloud run services update eki-backend-staging --region asia-south2 --project bustrack-be165 --min-instances 0` | None needed |
+| Move traffic to the last request-billed revision | `gcloud run services update-traffic eki-backend-staging --to-revisions <revision>=100 --region asia-south2 --project bustrack-be165` | Move traffic back after the fix |
+
+A traffic move during a service block may pause live updates for a short time (not yet measured). Prefer a time outside the blocks in [Section 3](#3-service-blocks).
+
+## 3. Service blocks
+
+A service block is the time a bus is in service. Test runs, backend deploys and the off-hours telemetry check use these hours.
+
+| Rule | Hours |
+|---|---|
+| Primary | From the first stop time to the last stop time of each run in the published route schedule, plus 30 minutes before and after |
+| Fallback until a schedule is published | 06:00 to 22:00 IST |
+
+Until the schedule is copied into this table, use the fallback. Update the table in the same pull request that changes the published schedule.
+
+| Route | Run | Block start (IST) | Block end (IST) |
+|---|---|---|---|
+| TBD | TBD | TBD | TBD |
+
+## 4. Never list
+
+Each line names the mistake and its extra cost per month at 100 daily users on the request-billed stack (an estimate from the cost model; the cost model has the 1,000-user and `main` figures).
+
+| Never | Why | Extra cost |
+|---|---|---|
+| Leave a bench or QA tracker posting | One fix a second, around the clock (E32) | about Rs5,782 |
+| Resume the Scheduler jobs `eki-workers-up` and `eki-workers-down` | Holds an instance 06:00 to 22:00 IST (E16) | about Rs984 |
+| Set a minimum instance, demos included | Hides the 4.2 to 4.9 s cold start and bills idle time (E34) | about Rs1,504 |
+| Turn CPU always-allocated on (instance billing) | Bills every running second (E39) | about Rs1,058 |
+| Create an uptime check, synthetic monitor, status page or OTel exporter against Cloud Run | Keeps the service awake (E17, E39); use the passive alerts from #572 | about Rs23, and about Rs5,026 on instance billing |
+| Resize the service from 1 vCPU and 512 MiB, or raise `maxScale` above 1 | Doubles CPU and memory cost (E40); `maxScale` above 1 also needs distributed rate limiting (Section 9) | about Rs153 to Rs161 |
+| Paste the Cloud Run URL where link previews are fetched | Crawlers wake the backend (E12) | about Rs142 |
+| Enforce App Check | See Section 8 (E27) | Rs0 at 100 users, about Rs899 at 1,000 users |
+| Run replays, load tests or DAST scans against the cloud | See Section 5 (E33) | about Rs79 per 10 replays |
+| After a production project exists, run staging instance-billed, with a minimum above 0, or on a second billing account to double the free tiers | Shares or doubles free tiers | not modelled |
+
+The repository test `scripts/cost-guardrails.test.mjs` fails a pull request that adds a Scheduler resume, a minimum instance, a CPU always-allocated flag, an uptime check, App Check enforcement in the deploy job or a resize in a tracked workflow, script or manifest. A line that must stay needs a row in the test's allow-list with its reason. The manifest values themselves are asserted by `scripts/deploy-backend-manifest.test.mjs`.
+
+## 5. QA devices and test procedure
+
+### 5.1 Where tests may run
+
+Until the production project exists, `bustrack-be165` serves passengers, so test state there is visible to passengers.
+
+| Test | Where |
+|---|---|
+| Replays, load tests, DAST scans | The emulator only |
+| Field tests with a real tracker | The cloud, logged in the test log |
+| Any other cloud run (for example the on-route re-measure in #583) | The cloud, only as a named exception logged in the test log, outside the service blocks |
+
+After the production project exists (#598), cloud tests run in the staging project only, never in production.
+
+### 5.2 QA device list
+
+Two devices are registered. Record the device id, never its secret.
+
+| Device id | Holder | Purpose | Enabled | Last test |
+|---|---|---|---|---|
+| `TBD` | TBD | `TBD: owner marks which of the 2 registered devices is the fleet tracker` | TBD | TBD |
+| `TBD` | TBD | TBD | TBD | TBD |
+
+The fleet tracker is never disabled for a test. Check the id against this table twice before disabling a device: a disabled fleet tracker takes the bus offline until it is provisioned again and restarted.
+
+### 5.3 Procedure for one test
+
+1. Add a row to the test log ([Section 12.1](#121-test-log-and-exceptions)) with the date, tester, tool, project, planned pings and listeners.
+2. Run the test.
+3. Power the bench device off.
+4. Disable it with `POST /api/devices/<device-id>/disable` (administrator).
+5. Run the stale-ride and test-route check from #577 and fill the "cleaned up" column.
+6. Before the next test, provision a new secret: `npm run provision-device --workspace=backend -- --device-id <device-id> --bus-id <bus-id> --route-id <route-id>` (refused during an active ride). Load the secret on the device and restart it; the firmware stays halted after a 401.
+
+### 5.4 Daily off-hours telemetry check
+
+Every day, an owner or backup looks for accepted telemetry outside the service blocks in Section 3. Expect only sessions that the test log lists. A session that the log does not list is a forgotten device: switch it off and disable it (Section 2), then tell the owner. One forgotten day costs about Rs193 (estimate).
+
+## 6. Deploy windows
+
+1. Frontend, Hosting and rules deploy on every green push to `main`; this costs Rs0 in the model.
+2. Dispatch a backend deploy only outside the service blocks. A hotfix inside a block needs the owner's approval.
+3. After a backend deploy, run the post-deploy cost check below and compare with the expected values.
+
+```bash
+# Expect cpu-throttling 'true', minScale '0', maxScale '1', cpu '1', memory 512Mi
+gcloud run services describe eki-backend-staging --region asia-south2 --project bustrack-be165 \
+  --format="yaml(spec.template.metadata.annotations,spec.template.spec.containers[0].resources.limits)"
+gcloud scheduler jobs list --location asia-south2 --project bustrack-be165     # expect PAUSED or none
+gcloud monitoring uptime list-configs --project bustrack-be165                 # expect none
+```
+
+Anything else is drift: take the matching action from Section 2 and open an issue naming the rule.
+
+## 7. Review cadence
+
+For the first month after launch, run the weekly subset every week and the monthly review at the end of the month. After that, run the monthly review only.
+
+| Review | Contents | Time |
+|---|---|---|
+| Weekly subset | The three commands of Section 6, the QA device list against the registry, and telemetry outside service blocks | about 10 min |
+| Monthly review | Section 7.1 | about 30 min |
+
+### 7.1 Monthly review
+
+```bash
+gcloud monitoring policies list --project bustrack-be165 --format="value(displayName)"  # expect the #572 set
+# Instance starts by reason over the month
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="eki-backend-staging" AND textPayload:"Starting new instance"' \
+  --project bustrack-be165 --freshness=31d --limit=500 --format="value(textPayload)" | cut -c1-60 | sort | uniq -c
+```
+
+Run the three commands of Section 6 as well. Expect an autoscaling start count of about 5 a day or less outside logged tests, and 0 starts caused by a minimum instance outside logged demos; above that, find who wakes the service. Also check:
+
+- The month's gross and net cost per service from the billing export, against the budgets set in #572.
+- The Maps spend and its daily cap (#574), by the Maps account administrator.
+- Sign-in providers and the SMS count (#575).
+- The Artifact Registry image count (#578).
+- The last Deploy run's App Check step still reports `UNENFORCED`.
+- The QA device list against the registry.
+- The idle APIs and secrets in [Section 10](#10-idle-apis-and-secrets).
+
+Record the results in the table in [Section 12.2](#122-review-results). If the bill differs from the cost model by more than 50% in two monthly reviews in a row, open an issue against the cost model. A single value outside its expected range opens an issue naming the rule.
+
+## 8. App Check
+
+App Check stays off at launch. Every Hosting deploy forces Firestore and RTDB enforcement to `UNENFORCED` (`scripts/disable-appcheck-enforcement.mjs`), and `scripts/cost-guardrails.test.mjs` fails if either deploy job loses that step. Turning it on needs browser code that does not exist yet; enforcement without it rejects the app's own requests. With one reCAPTCHA assessment per open it adds about Rs899 a month at 1,000 users. Revisit the decision in #598, measuring token exchanges on staging first.
+
+## 9. Thresholds and runtime settings recorded by other changes
+
+| Item | Rule |
+|---|---|
+| Staging rate-limit mode | `HTTPS_DEVICE_RATE_LIMIT_MODE=local` because `maxScale` is 1. Switch to distributed mode before `maxScale` goes above 1 or a second backend runs |
+| Devices per IP | `HTTPS_INGRESS_DEVICES_PER_IP=3` is `ceil(1.5 x senders sharing one public IP)`. Raise it before adding trackers and for load tests |
+| Credential guard | `GET /api/health` reports refusals under `credentialGuard`. A log-based alert on its per-minute summary line may be added under #572 |
+| Budgets, alert recipients, Maps cap, flood guard | Copy the values from #572, #574 and #576 here when they are set: `TBD` |
+
+## 10. Idle APIs and secrets
+
+These APIs have no use today, and the secret is empty. Check in the monthly review that none has traffic or a new value; do not delete anything without the owner.
+
+| Kind | Name |
+|---|---|
+| API | `cloudfunctions` |
+| API | `cloudbuild` |
+| API | `containerregistry` |
+| API | `firebaseapphosting` |
+| API | `firebasestorage` |
+| API | `dataform` |
+| API | `dataplex` |
+| Secret | `otlp-exporter-headers` (empty) |
+
+## 11. Follow-up checks from other changes
+
+| Check | Rule | Source |
+|---|---|---|
+| Retention sweep | Open an issue if the sweep runs more than once per UTC day, if `scanned` plus `currentGeometry` exceeds 120, or if a node exceeds 1 MB | #590 D6 |
+| CORS preflight caching | Consider `Access-Control-Max-Age` as a follow-up if preflight requests are a visible share of requests | #592 D5 |
+| Firestore reads | For 2 weeks after launch, read `firestore.googleapis.com/document/read_count` daily. Under 40,000 a day: stop the check. Over 50,000 a day with chat a main cause: consider a Realtime Database counter | #595 D5 |
+
+## 12. Records
+
+### 12.1 Test log and exceptions
+
+| Date | Who | Tool | Project | Pings | Listeners | Cleaned up |
+|---|---|---|---|---|---|---|
+| TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+
+### 12.2 Review results
+
+| Date | Reviewer | Review | Result | Issues opened |
+|---|---|---|---|---|
+| TBD | TBD | TBD | TBD | TBD |
+
+## 13. References
+
+- [Cost model](../cost/COST_MODEL.md)
+- [CI, deployment and releases](CI_CD_AND_RELEASES.md)
+- [Staging runtime configuration](STAGING_RUNTIME_CONFIG.md)
+- [Telemetry ingestion load test](TELEMETRY_INGESTION_LOAD_TEST.md)
+- [Deployment checklist](UNIVERSITY_DEPLOYMENT_CHECKLIST.md)

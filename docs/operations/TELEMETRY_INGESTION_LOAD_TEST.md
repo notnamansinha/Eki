@@ -2,11 +2,11 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-024 | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-024 | 1.2 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
-This procedure measures telemetry acknowledgement latency and device rate-limit contention on a staging deployment, so that two revisions or two rate-limit lease sizes can be compared. The load writes valid stopped telemetry into the live record of every listed device. Never point it at production.
+This procedure measures telemetry acknowledgement latency and device rate-limit contention on a staging deployment, so that two revisions or two rate-limit lease sizes can be compared. The load writes valid stopped telemetry into the live record of every listed device. Never point it at production. Until a separate production project exists, `bustrack-be165` serves passengers: follow the [cost guardrails](COST_GUARDRAILS.md#51-where-tests-may-run) before any cloud run.
 
 ### 1.1 Rate-limit contract under test
 

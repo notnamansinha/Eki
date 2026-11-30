@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-014 | 1.1 | Current | 2026-11-25 |
+| EKI-TST-014 | 1.2 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -12,6 +12,8 @@
 |---|---|---|
 | Local | `npm run qa:dast` | The compiled backend on `127.0.0.1:3116` against disposable Auth, Firestore and RTDB emulators (project `demo-eki-qa`) |
 | Staging | `npm run qa:dast:staging` | The Cloud Run service `eki-backend-staging` at `https://eki-backend-staging-449313371438.asia-south2.run.app` ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md)), with two dedicated test accounts |
+
+Until a separate production project exists, `bustrack-be165` serves passengers, so the staging profile is a logged exception under the [cost guardrails](../operations/COST_GUARDRAILS.md#51-where-tests-may-run).
 
 The local profile scans every operation and may change any record, because the emulators are discarded afterwards. The staging profile sends only GET requests, within the bounds in Section 3, and ties its evidence to the serving Cloud Run revision. [`scripts/qa/dast-plan.mjs`](../../scripts/qa/dast-plan.mjs) holds every bound; [`scripts/qa/run-dast.mjs`](../../scripts/qa/run-dast.mjs) runs the scans.
 

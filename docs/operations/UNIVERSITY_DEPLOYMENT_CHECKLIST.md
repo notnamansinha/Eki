@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-006 | 1.5 | Current | 2026-11-21 |
+| EKI-OPS-006 | 1.6 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -14,7 +14,7 @@ Each item is complete only when its evidence is recorded in the release evidence
 
 | Area | Owner role | Evidence of completion |
 |---|---|---|
-| Firebase and Google Cloud billing, projects and quotas | Platform owner | Project IDs (recorded privately), budgets and alerts ([cost model](../cost/COST_MODEL.md)) |
+| Firebase and Google Cloud billing, projects and quotas | Platform owner | Project IDs (recorded privately), budgets and alerts ([cost model](../cost/COST_MODEL.md), [cost guardrails](COST_GUARDRAILS.md)) |
 | Backend runtime, DNS and TLS | Platform owner | Runtime manifest, health checks, certificates ([DNS and domains](DNS_AND_DOMAINS.md)) |
 | Release approval | Release manager | Approved `production` environment run |
 | Maps keys and quotas | Platform owner | Key restrictions and quota alerts |
@@ -48,7 +48,7 @@ Each item is complete only when its evidence is recorded in the release evidence
 - [x] Require the Production verification jobs as status checks: the ruleset `Require verified changes on main` requires them and both CodeQL jobs, with branches up to date; the maintain and administrator roles and the account `suryaraj09` keep bypass rights, and the owner decides whether to keep that bypass ([OPS-03](ARCHITECTURE_RISK_REGISTER.md#310-ops-03-the-main-ruleset-requires-no-status-checks), GitHub API, read 2026-11-07).
 - [x] Record a green nightly and a green weekly QA run on `main`, which the scheduled workflows test: every scheduled nightly run from 2026-10-30 to 2026-11-07 (UTC) and the scheduled weekly run of 2026-10-31 passed ([OPS-02](ARCHITECTURE_RISK_REGISTER.md#36-ops-02-scheduled-qa-runs-no-suites), GitHub Actions history, read 2026-11-07).
 - [ ] Confirm that a green push to `main` deploys to staging and that staging checks (Hosting headers, sign-in, role checks, rules) pass before any production dispatch. A push releases Hosting, rules and indexes only; the Deploy workflow changes the staging backend only on a dispatch with `deploy_backend: true` ([CI, deployment and releases](CI_CD_AND_RELEASES.md#51-triggers-and-conditions)).
-- [ ] Confirm that the Deploy run's App Check step reports `UNENFORCED` for Firestore and RTDB. The web app does not use App Check; Security Rules and backend authorization carry identity and role checks.
+- [ ] Confirm that the Deploy run's App Check step reports `UNENFORCED` for Firestore and RTDB. The web app does not use App Check, and it stays off at launch ([cost guardrails](COST_GUARDRAILS.md#8-app-check)); Security Rules and backend authorization carry identity and role checks.
 - [ ] Deploy `firestore.indexes.json` and confirm the readiness gate ([Firestore index deployment](FIRESTORE_INDEX_DEPLOYMENT.md)). Deploy the RTDB `activeBuses` `.indexOn` before relying on indexed stale scans, and run the [matching and lifecycle scan acceptance](MATCHING_AND_LIFECYCLE_SCANS.md).
 - [ ] Confirm exactly one worker lease owner runs lifecycle, stale-state and retention work ([worker leadership](WORKER_LEADERSHIP.md)).
 - [ ] Alert on `/health` readiness, rejected telemetry, credential cache rate, device-to-server, processing and RTDB-write p95 and p99, device watchdog resets and lease changes. Set targets from a load test on the real route ([telemetry ingestion load test](TELEMETRY_INGESTION_LOAD_TEST.md)).
@@ -72,7 +72,7 @@ Each item is complete only when its evidence is recorded in the release evidence
 - [ ] Decide on the residual boarding risk ([SEC-01](ARCHITECTURE_RISK_REGISTER.md#31-sec-01-passengers-can-join-a-ride-without-proof-of-presence)).
 - [ ] Verify Firestore and RTDB rules in the emulator (CI) and in production: `devices`, `active_rides`, `_active_bus_locks`, internal collections and live telemetry are server-only; `feedbacks` and `feedbackCooldowns` are the only client-written collections.
 - [ ] Verify that the deployed service worker has no authenticated or default runtime cache, and that switching accounts on a shared device does not show the previous account's data.
-- [ ] Monitor rejected device authentication, rate limits, stale devices, lease loss, backend errors, Firebase usage and Maps cost.
+- [ ] Monitor rejected device authentication, rate limits, stale devices, lease loss, backend errors, Firebase usage and Maps cost, and follow the [cost guardrails](COST_GUARDRAILS.md) review cadence.
 - [ ] Install each device with fused automotive power conversion, safe antenna placement and protected wiring; keep maintenance records per bus.
 - [ ] Prohibit drivers from operating the web app or a laptop while the vehicle moves.
 

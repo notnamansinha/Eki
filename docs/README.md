@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-002 | 1.7 | Current | 2026-11-25 |
+| EKI-GEN-002 | 1.8 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -19,9 +19,9 @@ Current documents describe the software at the head of the branch that contains 
 | Frontend developer | [Frontend guide](../frontend/README.md), [UI design system](design/UI_DESIGN_SYSTEM.md), [transit artwork delivery](context-docs/TRANSIT_ARTWORK.md), [data model](data/FIREBASE_DATA_MODEL.md), [API reference](../backend/API.md) |
 | Backend developer | [Backend guide](../backend/README.md), [API reference](../backend/API.md), [low-level design](design/LOW_LEVEL_DESIGN.md), [tracking algorithms](design/TRACKING_ALGORITHMS.md), [data model](data/FIREBASE_DATA_MODEL.md) |
 | Firmware developer | [Hardware guide](../hardware/README.md), [hardware telemetry](hardware/HARDWARE_TELEMETRY.md), [fleet security provisioning](security/HARDWARE_SECURITY_PROVISIONING.md) |
-| Operator or administrator | [Getting started](GETTING_STARTED.md), [local testing](operations/LOCAL_TESTING.md), [live demo runbook](operations/LIVE_DEMO_RUNBOOK.md), [CI, deployment and releases](operations/CI_CD_AND_RELEASES.md), [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md), [VPS backup path](../deploy/vps/README.md), [deployment checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) |
+| Operator or administrator | [Getting started](GETTING_STARTED.md), [local testing](operations/LOCAL_TESTING.md), [live demo runbook](operations/LIVE_DEMO_RUNBOOK.md), [CI, deployment and releases](operations/CI_CD_AND_RELEASES.md), [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md), [VPS backup path](../deploy/vps/README.md), [deployment checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md), [cost guardrails](operations/COST_GUARDRAILS.md) |
 | Security reviewer | [Security policy](../SECURITY.md), [security architecture](security/SECURITY_ARCHITECTURE.md), [browser API security](security/BROWSER_API_SECURITY.md), [privileged database authorization](security/PRIVILEGED_DATABASE_AUTHORIZATION.md) |
-| Budget owner | [Cost model](cost/COST_MODEL.md) (Section 1.1 is the summary), [risk register](operations/ARCHITECTURE_RISK_REGISTER.md), [deployment checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) |
+| Budget owner | [Cost model](cost/COST_MODEL.md) (Section 1.1 is the summary), [cost guardrails](operations/COST_GUARDRAILS.md), [risk register](operations/ARCHITECTURE_RISK_REGISTER.md), [deployment checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) |
 
 ## 3. Folder layout
 
@@ -51,7 +51,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-GEN-001 | [Eki Campus Bus Tracking](../README.md) | 1.4 | Current | 2026-11-27 |
-| EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.7 | Current | 2026-11-25 |
+| EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.8 | Current | 2026-11-30 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 2.3 | Current | 2026-11-08 |
 | EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 2.0 | Current | 2026-11-25 |
@@ -122,23 +122,23 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.0 | Current | 2026-11-25 |
+| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.1 | Current | 2026-11-30 |
 
 ### 4.10 Operations (OPS)
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 4.0 | Current | 2026-11-07 |
+| EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 5.1 | Current | 2026-11-30 |
 | EKI-OPS-002 | [DNS and Domains](operations/DNS_AND_DOMAINS.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-003 | [ngrok Tunnel for the Backend](operations/NGROK_TUNNEL.md) | 1.3 | Current | 2026-11-07 |
 | EKI-OPS-004 | [Local Web, Phone and Device Testing](operations/LOCAL_TESTING.md) | 1.3 | Current | 2026-11-07 |
-| EKI-OPS-005 | [Live Demo Runbook](operations/LIVE_DEMO_RUNBOOK.md) | 1.3 | Current | 2026-11-07 |
-| EKI-OPS-006 | [University Deployment Checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) | 1.4 | Current | 2026-11-07 |
+| EKI-OPS-005 | [Live Demo Runbook](operations/LIVE_DEMO_RUNBOOK.md) | 1.4 | Current | 2026-11-30 |
+| EKI-OPS-006 | [University Deployment Checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) | 1.6 | Current | 2026-11-30 |
 | EKI-OPS-007 | [Firestore Index Deployment](operations/FIRESTORE_INDEX_DEPLOYMENT.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-008 | [Field Capture](operations/FIELD_CAPTURE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-010 | [Architecture Risk Register](operations/ARCHITECTURE_RISK_REGISTER.md) | 4.0 | Current | 2026-11-07 |
-| EKI-OPS-011 | [Production Readiness Audit](operations/PRODUCTION_READINESS_AUDIT.md) | 1.0 | Historical | 2026-10-04 |
+| EKI-OPS-011 | [Production Readiness Audit](operations/PRODUCTION_READINESS_AUDIT.md) | 1.1 | Historical | 2026-11-30 |
 | EKI-OPS-012 | [API Read Caching and Compatibility Retirement](operations/API_READS_AND_RETIREMENT.md) | 1.3 | Current | 2026-11-07 |
 | EKI-OPS-013 | [Browser Telemetry Trace](operations/BROWSER_TELEMETRY_TRACE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-014 | [Matching and Stale Presence Scans](operations/MATCHING_AND_LIFECYCLE_SCANS.md) | 1.1 | Current | 2026-11-07 |
@@ -151,13 +151,14 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-021 | [Browser Reconnect and Access Recovery](operations/RTDB_RECONNECT_RECOVERY.md) | 2.1 | Current | 2026-11-07 |
 | EKI-OPS-022 | [RTDB Retention](operations/RTDB_RETENTION.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-023 | [Telemetry Execution Deadlines](operations/TELEMETRY_DEADLINES.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-024 | [Telemetry Ingestion Load Test](operations/TELEMETRY_INGESTION_LOAD_TEST.md) | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-024 | [Telemetry Ingestion Load Test](operations/TELEMETRY_INGESTION_LOAD_TEST.md) | 1.2 | Current | 2026-11-30 |
 | EKI-OPS-025 | [Telemetry Latency Baseline](operations/TELEMETRY_LATENCY_BASELINE.md) | 1.0 | Current | 2026-10-30 |
 | EKI-OPS-026 | [Worker Leadership and Fencing](operations/WORKER_LEADERSHIP.md) | 2.0 | Current | 2026-11-21 |
 | EKI-OPS-027 | [Bounded Work Admission](operations/WORK_ADMISSION.md) | 1.2 | Current | 2026-11-25 |
 | EKI-OPS-028 | [ngrok Removal and Managed Firebase Backend Migration](operations/NGROK_REMOVAL_AND_FIREBASE_BACKEND_MIGRATION.md) | 1.4 | Proposed | 2026-11-07 |
 | EKI-OPS-029 | [Staging Runtime Configuration](operations/STAGING_RUNTIME_CONFIG.md) | 1.5 | Current | 2026-11-08 |
 | EKI-OPS-030 | [Running the Backend on a VPS (Backup Path)](../deploy/vps/README.md) | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-031 | [Cost Guardrails Runbook](operations/COST_GUARDRAILS.md) | 1.0 | Current | 2026-11-30 |
 
 ### 4.11 Hardware and firmware (HW)
 
@@ -203,7 +204,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-TST-011 | [Native Firmware Evidence](../qa/NATIVE_EVIDENCE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-012 | [Reviewed Unit Sub-Oracles](../qa/REVIEWED_UNIT_EVIDENCE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-013 | [Scheduled Reliability Workflows](../qa/SCHEDULED_RELIABILITY.md) | 2.1 | Current | 2026-11-07 |
-| EKI-TST-014 | [Bounded DAST and OpenAPI Scans](../qa/DAST.md) | 1.0 | Current | 2026-11-23 |
+| EKI-TST-014 | [Bounded DAST and OpenAPI Scans](../qa/DAST.md) | 1.2 | Current | 2026-11-30 |
 | EKI-TST-015 | [Load and Fault Drills](../qa/LOAD_DRILLS.md) | 1.0 | Current | 2026-11-25 |
 | EKI-TST-016 | [Observability Drill](../qa/OBSERVABILITY_DRILL.md) | 1.0 | Current | 2026-11-25 |
 | EKI-TST-017 | [Hosting Cache and CDN Matrix](../qa/CACHE_MATRIX.md) | 1.0 | Current | 2026-11-25 |

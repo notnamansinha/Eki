@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-001 | 5.0 | Current | 2026-11-24 |
+| EKI-OPS-001 | 5.1 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -218,7 +218,7 @@ Status: Proposed. The manual deployment job described in Section 5.2 deployed th
 The proposal runs the existing container on Cloud Run in the same Firebase project and keeps Hosting, Authentication, Firestore and the existing RTDB instance unchanged. Cloud Run needs a Cloud Billing account on the project, which moves a Spark project to the Blaze plan [2].
 
 - One public origin through Hosting rewrites for `/api/**`, `/health` and `/live` was evaluated on a preview channel on 2026-11-02 and not adopted ([issue #372](https://github.com/notnamansinha/Eki/issues/372)). Hosting added p50 313 ms and p95 493 ms to `GET /live` over the direct service (p50 55 ms, p95 69 ms), and the backend saw a Google egress pool instead of the caller, which would merge the per-IP rate-limit buckets. Clients call the backend origin directly; a stable API hostname ([DNS and domains](DNS_AND_DOMAINS.md)) remains the option for a fixed origin. `npm run verify:hosting-rewrites -- --hosting <origin> --direct <service-origin>` (`scripts/verify-hosting-rewrites.mjs`) checks such rewrites with GET requests only and reports the latency that Hosting adds ([Hosting rewrite check](../api/HTTP_CONTRACT.md#34-hosting-rewrite-check)).
-- Run at least one instance with instance-based CPU, because the process runs continuous workers outside request handling.
+- Keep request billing and a minimum of 0 instances ([cost guardrails](COST_GUARDRAILS.md#4-never-list)); the lease-owned workers run while an instance is up.
 - Run the service with `NODE_ENV=production`. Production startup requires `CORS_ORIGIN` and `RETENTION_SWEEPER_ENABLED=true`, which turns on retention deletion; review the retention policy before the first production start ([RTDB retention](RTDB_RETENTION.md), [privacy deletion](PRIVACY_DELETION.md)).
 - Move worker leadership deliberately: stop the workstation coordinator, then confirm that the cloud instance holds the lease.
 - Rebuild the frontend and reflash every device with the new origin and its root CA. Retire the tunnel only after the system works with the workstation disconnected.
@@ -249,7 +249,7 @@ The repository had no `DOCKERHUB_*` secrets on 2026-11-07, so every run ended af
 Prerequisites: the change has a pull request to `main`; the backend at `NEXT_PUBLIC_BACKEND_URL` is deployed and healthy. A backend that scaled to zero starts an instance on the first request. Deploy checks the backend only in a production release and in a staging dispatch with `deploy_backend: true` (Section 5.2, step 4); after an automatic staging release, Section 9 checks it.
 
 1. Wait for Production verification and CodeQL on the pull request. Expected: all jobs green.
-2. If the change alters an HTTP contract or a backend behaviour that the new frontend needs, first merge a backend change that accepts both the old and the new form ([compatibility rules](../api/HTTP_CONTRACT.md#4-compatibility-rules)), then dispatch Deploy from `main` with `environment: staging` and `deploy_backend: true`, and merge the frontend change after that run succeeds. Expected: `/health` returns `status: ok`.
+2. If the change alters an HTTP contract or a backend behaviour that the new frontend needs, first merge a backend change that accepts both the old and the new form ([compatibility rules](../api/HTTP_CONTRACT.md#4-compatibility-rules)), then dispatch Deploy from `main` with `environment: staging` and `deploy_backend: true`, and merge the frontend change after that run succeeds. Dispatch a backend deploy only outside the service blocks in [cost guardrails](COST_GUARDRAILS.md). Expected: `/health` returns `status: ok`.
 3. Obtain the approving review and code owner review, then merge. Expected: Production verification runs on the push to `main`.
 4. Watch the Deploy run in the Actions tab. Expected: `deploy-staging` succeeds with its live backend check skipped; `deploy-backend-staging` and `deploy-production` are skipped.
 5. If the release changed firmware, build and flash it separately ([hardware guide](../../hardware/README.md)); vehicles use only the signed procedure in [hardware security provisioning](../security/HARDWARE_SECURITY_PROVISIONING.md).
@@ -260,7 +260,8 @@ Prerequisites: the change has a pull request to `main`; the backend at `NEXT_PUB
 1. Open the site and confirm that the page loads the new build. Expected: no CSP errors in the browser console.
 2. Run `node scripts/check-stationary-runtime.mjs --frontend https://bustrack-be165.web.app --backend <backend-origin>` from the repository root. Expected: every check passes (frontend `200`, backend health `200`, API preflight `204` and unauthenticated Places request `401`, each allowing the frontend origin).
 3. Sign in as an administrator and open Live Ops. Expected: online devices appear and services start as described in [automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md).
-4. Record the release evidence in Section 11.
+4. After a backend deploy, run the post-deploy cost check in [cost guardrails](COST_GUARDRAILS.md). Expected: request billing, minimum 0, maximum 1, no enabled Scheduler job, no uptime check.
+5. Record the release evidence in Section 11.
 
 ## 10. Rollback
 
