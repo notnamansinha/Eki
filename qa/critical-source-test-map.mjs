@@ -254,4 +254,12 @@ export const criticalSourceTestMap = [{
     'The listener attaches only after the auth gate opens, to the session\'s latest 200 messages, oldest first.'),
   link('frontend/src/components/shared/MessagingPanel.test.tsx', 'ride chat user workflows > reads the session\'s latest 200 messages through the query the passenger unread badge also listens to',
     'The chat panel listens to the same bounded query as the unread badge.')],
+}, {
+  caseId: 'SEC04',
+  scope: 'Mocked device-credential cache: a verified pair is trusted for 15 minutes and an unknown device ID stays not-found for 60 seconds before re-reading; deployed provisioning invalidation and physical device acceptance remain separate.',
+  sourcePaths: ['backend/src/services/deviceTelemetryService.ts'],
+  tests: [link('backend/src/services/deviceTelemetryService.test.ts', 'HTTPS device credentials > clears a failed database fill and refreshes after the positive TTL',
+    'A disabled device is refused only after the 15-minute positive credential TTL elapses.'),
+  link('backend/src/services/deviceTelemetryService.test.ts', 'HTTPS device credentials > coalesces and expires negative fills without extending their TTL on access',
+    'An unknown device ID stays not-found for 60 seconds, then a newly provisioned device authenticates.')],
 }];
