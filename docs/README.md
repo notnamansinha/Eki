@@ -95,7 +95,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 3.3 | Current | 2026-11-07 |
+| EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 3.5 | Current | 2026-12-01 |
 | EKI-API-002 | [HTTP Contract](api/HTTP_CONTRACT.md) | 2.3 | Current | 2026-11-07 |
 | EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 2.2 | Current | 2026-11-08 |
 | EKI-API-004 | [Operation Resources](api/OPERATION_RESOURCES.md) | 1.0 | Current | 2026-10-30 |
@@ -114,7 +114,7 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-SEC-001 | [Security Policy](../SECURITY.md) | 1.3 | Current | 2026-11-07 |
 | EKI-SEC-002 | [Security Architecture](security/SECURITY_ARCHITECTURE.md) | 5.2 | Current | 2026-11-30 |
-| EKI-SEC-003 | [Browser API Security](security/BROWSER_API_SECURITY.md) | 3.1 | Current | 2026-11-07 |
+| EKI-SEC-003 | [Browser API Security](security/BROWSER_API_SECURITY.md) | 3.2 | Current | 2026-12-01 |
 | EKI-SEC-004 | [Privileged Database Authorization](security/PRIVILEGED_DATABASE_AUTHORIZATION.md) | 1.1 | Current | 2026-11-07 |
 | EKI-SEC-005 | [Hardware Security Provisioning](security/HARDWARE_SECURITY_PROVISIONING.md) | 1.1 | Current | 2026-11-07 |
 

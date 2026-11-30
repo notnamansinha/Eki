@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 3.4 | Current | 2026-11-11 |
+| EKI-API-001 | 3.5 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -697,7 +697,7 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 
 The client IP is the socket address unless `TRUST_PROXY` names a trusted proxy. Account limiters use the verified UID. Process-local budgets are divided by `RATE_LIMIT_SHARD_FACTOR`, which must equal the number of backend replicas; startup fails when it exceeds a budget. By default the per-device budget is shared across replicas through RTDB. A global cap needs an edge load balancer or firewall. Variables are described in the [configuration reference](../docs/CONFIGURATION.md).
 
-Limiter responses carry `RateLimit-Policy`, `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` headers, and `Retry-After` on 429. Device, chat and feedback 429 bodies also carry `retryAfterMs`.
+Limiter responses, except those of the four device-credential routes, carry `RateLimit-Policy`, `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` headers, and `Retry-After` on 429. Device, chat and feedback 429 bodies also carry `retryAfterMs`.
 
 ### 4.3 Deadlines
 
