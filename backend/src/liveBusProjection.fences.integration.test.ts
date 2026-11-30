@@ -416,4 +416,47 @@ integration("R14 actual SDK publisher fences, recovery and listener isolation", 
     expect(quiet.length).toBeGreaterThanOrEqual(2);
     expect(Math.max(...quiet) - Math.min(...quiet)).toBeLessThanOrEqual(0.1 * Math.min(...quiet));
   }, 120_000);
+
+  it("delivers a packed on-route fix to a route listener in one small publication", async () => {
+    vi.stubEnv("LIVE_PROJECTION_WRITE_MODE", "leaf");
+    vi.stubEnv("LIVE_PROJECTION_PUBLIC_FORMAT", "packed");
+    vi.stubEnv("LIVE_PROJECTION_GATE_MS", "400");
+    const fixes = 10, route = "publicRouteBuses/route:routeA/buses", node = `${route}/node:bus0_routeA`;
+    const onRoute = () => ({ ...fullLive("bus0"), routeState: "ON_ROUTE" });
+    await realtime.ref("activeBuses/bus0_routeA").set(onRoute());
+    await start(); await idle();
+    expect(await read("clientProjectionStatus/public")).toMatchObject({ schemaVersion: 2, ready: true });
+    const stored = await read(node);
+    expect(stored.f).toMatch(/^2;/);
+    expect(stored).not.toHaveProperty("lat");
+    const attach = await wireListener(route); await new Promise(done => setTimeout(done, 150)); const snapshot = attach.read(); attach.close();
+    const listener = await wireListener(route), fleet = await wireListener("publicRouteBuses");
+    try {
+      await new Promise(done => setTimeout(done, 100));
+      listener.reset(); fleet.reset();
+      const before = { ...metrics() };
+      let seq = 100000;
+      for (let fix = 1; fix <= fixes; fix++) {
+        const at = Date.now(), position = { lat: 23.038251 + fix / 100000, lng: 72.553417 + fix / 100000 }; seq++;
+        await realtime.ref("activeBuses/bus0_routeA").update({ ...position, speed: 31.4 + fix / 10, heading: 187.25 + fix / 100, timestamp: at, seq,
+          deviceSentAt: at, backendReceivedAt: at, receivedAt: at,
+          rawLocation: { ...position, speed: 31.4 + fix / 10, heading: 187.25 + fix / 100, gpsHdop: 0.9, motionState: "moving", seq, sampledAt: at } });
+        await new Promise(done => setTimeout(done, 100));
+        await realtime.ref("activeBuses/bus0_routeA").update({ mapMatchSeq: seq, mapMatchSampledAt: at, mapMatchUpdatedAt: at + 1, distanceToActiveRoute: 3.21 + fix / 100,
+          matchedLocation: { ...position, segmentIndex: 41, segmentFraction: 0.4375 + fix / 10000, alongRouteDistanceM: 5120.75 + fix, distanceToRouteM: 3.21 + fix / 100,
+            headingDifference: 1.75, matchConfidence: 0.93, seq, sampledAt: at, routeVersion: 12 } });
+        await eventually(async () => (await read(node))?.f?.includes(`,${seq},`) === true, "packed publication"); await idle();
+      }
+      await new Promise(done => setTimeout(done, 600));
+      const { bytes: delivered, messages } = listener.read(), after = metrics();
+      const result = { fixes, publications: after.committed - before.committed, listenerMessages: messages, listenerBytesPerFix: delivered / fixes,
+        fleetListenerBytesPerFix: fleet.read().bytes / fixes, initialSnapshotBytes: snapshot.bytes, gateHeld: after.gateHeld - before.gateHeld, gateTimeouts: after.gateTimeouts - before.gateTimeouts };
+      process.stdout.write(`R14_PACKED_WIRE_MEASUREMENT ${JSON.stringify(result)}\n`);
+      expect(result.publications).toBe(fixes);
+      expect(result.listenerMessages).toBe(fixes);
+      expect(result.listenerBytesPerFix).toBeLessThanOrEqual(260);
+      expect(result.fleetListenerBytesPerFix).toBeLessThanOrEqual(275);
+      expect(result.initialSnapshotBytes).toBeLessThanOrEqual(1000);
+    } finally { listener.close(); fleet.close(); }
+  }, 120_000);
 });

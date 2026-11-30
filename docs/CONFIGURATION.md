@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.0 | Current | 2026-11-25 |
+| EKI-GEN-005 | 2.1 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -49,6 +49,8 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `FIREBASE_SERVICE_ACCOUNT` | No | Unset | Firebase Admin service-account JSON object. When unset, the backend uses Application Default Credentials [1]. Malformed JSON refuses startup. Prefer Workload Identity or a secret manager in production. | `lib/firebaseAdmin.ts` |
 | `FIREBASE_DATABASE_URL` | In production | None | Realtime Database (RTDB) origin for Firebase Admin. Outside production a missing value lets the process start, but every RTDB feature fails. Must name the same instance as `NEXT_PUBLIC_FIREBASE_DATABASE_URL`. | `lib/firebaseAdmin.ts` |
 | `LIVE_PROJECTION_WRITE_MODE` | No | Unset (leaf writes) | How the worker leader publishes `publicRouteBuses`. Unset, it writes only the changed fields of one bus, fenced by `database.rules.json`; if the deployed rules deny that write, it falls back to whole-route transactions for 5 minutes at a time and logs a warning. `transaction` (trimmed, any case) forces whole-route transactions, which resend every bus on a route to every listener on each publication. See [live projection leaf writes](testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md#6-rollout). | `services/liveBusProjection.ts` |
+| `LIVE_PROJECTION_PUBLIC_FORMAT` | No | `full` | Format of each bus in `publicRouteBuses`. `full` publishes today's record and `clientProjectionStatus/public` schemaVersion 1. `dual` adds the packed fix leaf `f` to that record (schemaVersion 1). `packed` publishes the slow fields plus `f` only and schemaVersion 2. Any other value (trimmed, any case) is `full`. The app reads all three; switch to `packed` only after the app that reads `f` has been live for 7 days, because an older app shows "Live bus data is unavailable" until reloaded. Roll back by setting `full` and deploying. The rules cap `f` at 256 characters. | `services/liveBusProjection.ts`, `lib/packedBusFix.ts` |
+| `LIVE_PROJECTION_GATE_MS` | No | `400` | Milliseconds the projection holds a raw-telemetry publication for the route match of the same fix, so a fix publishes once instead of twice. It holds only while the app would hold the marker anyway (on route, a valid earlier match for the current route version, a resolved direction, a live signal) and releases on the match, a newer fix, a status or trip-state change, a removal, or this cap. `0` turns the gate off; an unset or invalid value is `400`; values above `2000` stop at `2000`. Counters `gateHeld`, `gateReleasedByMatch`, `gateReleasedByNewer`, `gateReleasedByChange` and `gateTimeouts` appear under `workQueues.publicProjection` in `GET /api/health`. | `services/liveBusProjection.ts` |
 | `GOOGLE_MAPS_API_KEY` | For route geometry | None | Server key for the Google Routes API (`computeRoutes`: route geometry, reroutes and departure traffic) and Places API (New) Text Search (admin place search). Without it, route computation and place search fail and `npm run seed` stops. Use this server key, not the browser key, also in a local `backend/.env`, and restrict it to these two APIs. The staging key has no application restriction, because Cloud Run egress addresses are not fixed; Cloud Run reads it from the Secret Manager secret `google-maps-server-key`. | `lib/googleMaps.ts`, `routes/polyline.ts`, `routes/places.ts` |
 
 ### 3.3 Ride lifecycle and live state

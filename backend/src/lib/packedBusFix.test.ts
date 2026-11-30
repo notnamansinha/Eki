@@ -37,11 +37,20 @@ describe("packed bus fix leaf", () => {
     expect(f.length).toBeLessThan(180);
   });
   it("matches the golden string the frontend decoder is tested against", () => {
-    expect(packBusFix(record())).toBe("2;3,10.123457,20.765432,8.457,123.456,1800000000123,4021,150,902,948,4020,-1000,1203,0.912,3.211,=,=,=,=,1.234,=,=,=,10.123333,20.765556,12,0.456789,1234.568,3.211,7.5,=,=,=,=");
+    expect(packBusFix(record())).toBe("2;3,10.123457,20.765432,8.457,123.456,1800000000123,4021,150,902,948,4020,-1000,1203,0.912,3.211,1.234,,,,,,,,10.123333,20.765556,12,0.456789,1234.568,3.211,7.5");
   });
-  it("repeats the fix and the match in the raw and matched groups with one character each", () => {
+  it("leaves a value that repeats the fix or the match empty, and leaves out a trailing run of them", () => {
     const f = packBusFix(record())!;
-    expect(f.split(",").filter(token => token === "=")).toHaveLength(11);
+    expect(f.endsWith(",7.5")).toBe(true);
+    expect(f).not.toContain("=");
+  });
+  it("marks a repeating value that is absent with a dash", () => {
+    const source = record();
+    const { speed: _speed, ...rawWithoutSpeed } = source.rawLocation;
+    source.rawLocation = rawWithoutSpeed as typeof source.rawLocation;
+    const f = packBusFix(source)!;
+    expect(f).toContain("1.234,,,-,");
+    expect(unpackBusFix(f, { motionState: "moving", routeVersion: 7 })!.rawLocation).not.toHaveProperty("speed");
   });
   it("carries a raw position that differs from the fix and a match for a different sample", () => {
     const source = record();
@@ -76,6 +85,7 @@ describe("packed bus fix leaf", () => {
     expect(unpackBusFix("2;3,abc")).toBeNull();
     expect(unpackBusFix("2;9,1")).toBeNull();
     expect(unpackBusFix("2;0,=")).toBeNull();
+    expect(unpackBusFix("2;1,,,,,,,,,,,,,,,,,,,,,,")).toBeNull();
     expect(unpackBusFix("2;0,,,,,,,5")).toBeNull();
     expect(unpackBusFix("")).toBeNull();
     expect(unpackBusFix(42)).toBeNull();

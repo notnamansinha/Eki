@@ -78,6 +78,10 @@ spec:
               value: "90"
             - name: WORKER_ENABLED
               value: "true"
+            - name: LIVE_PROJECTION_PUBLIC_FORMAT
+              value: full
+            - name: LIVE_PROJECTION_GATE_MS
+              value: "400"
             - name: HTTPS_DEVICE_RATE_LIMIT_MODE
               value: distributed
             - name: RATE_LIMIT_SHARD_FACTOR

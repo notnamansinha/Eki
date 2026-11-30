@@ -211,6 +211,35 @@ rulesDescribe("Firebase security rules integration", () => {
     }
   });
 
+  it("lets the projection writer publish a packed fix leaf f of at most 256 characters beside the bus identity leaves", async () => {
+    const writer = environment.authenticatedContext("eki:live-projection-writer");
+    const route = (context: ReturnType<typeof environment.authenticatedContext>) => ref(context.database(), "publicRouteBuses/route:route_1");
+    const f = "buses/node:bus_1_route_1/f";
+    try {
+      // Seeded state: generation 7, revision 1.
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 2, [f]: "2;".padEnd(257, "1") }));
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 2, [f]: 12 }));
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 2, [f]: { fix: "2;1" } }));
+      await assertSucceeds(update(route(writer), { _workerGeneration: 7, revision: 2, [f]: "2;".padEnd(256, "1") }));
+      // A packed bus keeps busId and routeId as plain leaves next to f.
+      await assertSucceeds(update(route(writer), { _workerGeneration: 7, revision: 3, "buses/node:bus_3_route_1": { busId: "bus_3", routeId: "route_1", f: "2;3,1,2" } }));
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 4, "buses/node:bus_3_route_1": { f: "2;3,1,2" } }));
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 4, "buses/node:bus_3_route_1": { busId: "bus_3", routeId: "route_1", f: "2;".padEnd(300, "1") } }));
+      await assertSucceeds(update(route(writer), { _workerGeneration: 7, revision: 4, "buses/node:bus_3_route_1": null }));
+      // Nobody else writes f, and signed-in clients read it with the rest of the bus.
+      for (const other of [environment.authenticatedContext("route_viewer", { role: "passenger" }),
+        environment.authenticatedContext("fleet_viewer", { role: "admin", admin: true, authorizationVersion: "current" }), environment.unauthenticatedContext()]) {
+        await assertFails(update(route(other), { _workerGeneration: 7, revision: 5, [f]: "2;1" }));
+        await assertFails(set(ref(other.database(), `publicRouteBuses/route:route_1/${f}`), "2;1"));
+      }
+      const passenger = environment.authenticatedContext("route_viewer", { role: "passenger" });
+      expect((await assertSucceeds(get(ref(passenger.database(), `publicRouteBuses/route:route_1/${f}`)))).val()).toHaveLength(256);
+    } finally {
+      await environment.withSecurityRulesDisabled(context => set(ref(context.database(), "publicRouteBuses/route:route_1"),
+        { _workerGeneration: 7, revision: 1, buses: { "node:bus_1_route_1": { busId: "bus_1", routeId: "route_1", lat: 23 } } }));
+    }
+  });
+
   it("grants the projection writer identity only a route write fenced by the stored generation and the next revision", async () => {
     // The backend reaches this rule through an Admin auth override with this
     // uid; ordinary sign-in cannot produce it, and minting a custom token for

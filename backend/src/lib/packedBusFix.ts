@@ -8,12 +8,15 @@
  *
  * - The version leads the string; a reader drops a bus with an unknown version.
  * - `mask` bit 1: `rawLocation` present; bit 2: `matchedLocation` present.
- * - An empty value is absent. A trailing run of empty values is left out.
- * - `=` in the raw or matched groups repeats the top-level counterpart (the raw
- *   position, speed, heading, sequence and sample time are normally the fix
- *   itself; the matched confidence, sequence and sample time are normally the
- *   match fields), and `routeVersion` `=` repeats the record's `routeVersion`
- *   leaf; raw `motionState` `=` repeats the record's `motionState` leaf.
+ * - In the top-level group an empty value is absent. A trailing run of empty
+ *   values is left out.
+ * - In the raw and matched groups a value that normally repeats the fix is
+ *   empty: the raw position, speed, heading, sequence and sample time repeat the
+ *   top-level values, the matched confidence, sequence and sample time repeat
+ *   the top-level match fields, the matched `routeVersion` repeats the record's
+ *   `routeVersion` leaf and the raw `motionState` repeats the record's
+ *   `motionState` leaf. Such a value that is absent is `-`. Other values in
+ *   these groups are absent when empty.
  * - Stamps are stored as integer offsets from `timestamp`.
  * - Coordinates keep 6 decimals (about 0.1 m); other fractions keep 3
  *   (`segmentFraction` 6).
@@ -35,9 +38,10 @@ const TOP: readonly Slot[] = [
   { key: "matchConfidence", kind: "num" }, { key: "distanceToActiveRoute", kind: "num" },
 ];
 const RAW: readonly Slot[] = [
+  { key: "gpsHdop", kind: "num" },
   { key: "lat", kind: "coord", same: "lat" }, { key: "lng", kind: "coord", same: "lng" },
   { key: "speed", kind: "num", same: "speed" }, { key: "heading", kind: "num", same: "heading" },
-  { key: "gpsHdop", kind: "num" }, { key: "motionState", kind: "text", same: "@motionState" },
+  { key: "motionState", kind: "text", same: "@motionState" },
   { key: "seq", kind: "int", same: "seq" }, { key: "sampledAt", kind: "delta", same: "timestamp" },
 ];
 const MATCH: readonly Slot[] = [
@@ -80,9 +84,10 @@ function packGroup(slots: readonly Slot[], source: Fields, top: Fields, origin: 
     const value = source[slot.key];
     let token = encode(slot.kind, value, origin);
     if (token === null) return null;
-    if (token !== undefined && slot.same) {
+    if (slot.same) {
       const counterpart = slot.same.startsWith("@") ? record[slot.same.slice(1)] : top[slot.same];
-      if (counterpart !== undefined && encode(slot.kind, counterpart, origin) === token) token = "=";
+      if (token === undefined) token = "-";
+      else if (counterpart !== undefined && encode(slot.kind, counterpart, origin) === token) token = "";
     }
     values.push(token ?? "");
   }
@@ -137,8 +142,8 @@ function decodeGroup(slots: readonly Slot[], tokens: string[], top: Fields, orig
   for (const [index, slot] of slots.entries()) {
     const token = tokens[index] ?? "";
     let value: number | string | undefined | null;
-    if (token === "=" ) {
-      if (!slot.same) return null;
+    if (slot.same && token === "-") value = undefined;
+    else if (slot.same && token === "") {
       value = slot.same.startsWith("@") ? (base as Fields)[slot.same.slice(1)] as number | string | undefined : top[slot.same] as number | string | undefined;
       if (value === undefined) return null;
     } else value = decodeValue(slot.kind, token, origin);
