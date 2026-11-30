@@ -54,7 +54,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.7 | Current | 2026-11-25 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 2.3 | Current | 2026-11-08 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 2.0 | Current | 2026-11-25 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 2.1 | Current | 2026-12-01 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 2.3 | Current | 2026-11-07 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
@@ -105,7 +105,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 3.0 | Current | 2026-11-25 |
+| EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 4.1 | Current | 2026-12-01 |
 | EKI-DAT-002 | [Eki Storage Architecture](data/STORAGE_ARCHITECTURE.md) | 2.2 | Current | 2026-11-08 |
 
 ### 4.8 Security (SEC)
@@ -122,7 +122,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.0 | Current | 2026-11-25 |
+| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.1 | Current | 2026-12-01 |
 
 ### 4.10 Operations (OPS)
 

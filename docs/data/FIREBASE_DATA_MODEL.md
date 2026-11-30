@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 4.0 | Current | 2026-11-26 |
+| EKI-DAT-001 | 4.1 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -214,6 +214,8 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 | Client rule | `buses` read, signed in; root read, current admin (`database.rules.json:17`). No client write. The backend's projection writer (`auth.uid` `eki:live-projection-writer`, set by an Admin SDK auth override) may update a route node under the generation and revision conditions above; every bus it writes keeps string `busId` and `routeId` values that match its keys, `route:{routeId}` and `node:{busId}_{routeId}`; removing a bus or one of its other fields is allowed (`database.rules.json:20-27`) |
 | Retention | Follows `activeBuses`: an entry is removed when its source node is removed |
 
+
+**Packed fix leaf `f`.** With `LIVE_PROJECTION_PUBLIC_FORMAT=dual` or `packed` (default `full`), a bus also carries `f`, one string holding the fast-changing fields of the latest fix: `lat`, `lng`, `speed`, `heading`, `timestamp`, `seq`, the stamps `deviceSentAt`, `backendReceivedAt` and `receivedAt` (as offsets from `timestamp`), `mapMatchSeq`, `mapMatchSampledAt`, `mapMatchUpdatedAt`, `matchConfidence`, `distanceToActiveRoute`, `rawLocation` and `matchedLocation`. It starts with the format version (`2;`), keeps coordinates at 6 decimals and is at most 256 characters; `database.rules.json` rejects a longer or non-string `f`. In `packed` the fields it holds are not written as leaves: the bus keeps `busId` and `routeId` (which the rules check) and the slow fields (status, trip state, stop index, route context, `atStopIndex`, `unobservedStopIndices`, `lastCompleted*`) as ordinary leaves written only when they change. A fix that cannot be packed exactly is published in the full shape. The browser's shared live-bus store decodes `f` back into the full record for passengers and admin Live Ops (`frontend/src/lib/packedBusFix.ts`); the format is defined in `backend/src/lib/packedBusFix.ts`. With `LIVE_PROJECTION_GATE_MS` above 0 the leader holds a raw-telemetry publication for the route match of the same fix when the app would hold the marker anyway, so a fix publishes once; see [configuration](../CONFIGURATION.md).
 ### 3.4 `liveRouteCatalog`
 
 | Field | Type | Meaning |
@@ -226,7 +228,7 @@ Writer: leader. Reader: the passenger route list (`frontend/src/hooks/useLiveRou
 
 ### 3.5 `clientProjectionStatus/public`
 
-`{schemaVersion: 1, ready: boolean}`. The leader sets `ready` once the startup backfill of the public projection has settled. Browsers treat a missing, incompatible or not-ready status as "live updates unavailable", not as an empty fleet (`frontend/src/hooks/useLiveRouteCatalog.ts:34`). Client rule: `public` read, signed in (`database.rules.json:28`).
+`{schemaVersion: 1 or 2, ready: boolean}`. Version 1 is the full bus record; version 2 is published only when `LIVE_PROJECTION_PUBLIC_FORMAT=packed` and means every bus carries its fast fields in the packed leaf `f` (Section 3.3). The browser accepts both. The leader sets `ready` once the startup backfill of the public projection has settled. Browsers treat a missing, incompatible or not-ready status as "live updates unavailable", not as an empty fleet (`frontend/src/hooks/useLiveRouteCatalog.ts:34`). Client rule: `public` read, signed in (`database.rules.json:28`).
 
 ### 3.6 Backend-only paths
 

@@ -46,7 +46,8 @@ describe("packed bus fix leaf", () => {
   });
   it("marks a repeating value that is absent with a dash", () => {
     const source = record();
-    const { speed: _speed, ...rawWithoutSpeed } = source.rawLocation;
+    const rawWithoutSpeed: Record<string, unknown> = { ...source.rawLocation };
+    delete rawWithoutSpeed.speed;
     source.rawLocation = rawWithoutSpeed as typeof source.rawLocation;
     const f = packBusFix(source)!;
     expect(f).toContain("1.234,,,-,");
@@ -61,7 +62,8 @@ describe("packed bus fix leaf", () => {
     expect(out.matchedLocation).toMatchObject({ seq: 4019, sampledAt: AT - 2000, routeVersion: 8 });
   });
   it("round-trips a record with no raw or matched location, and no match fields", () => {
-    const { rawLocation: _raw, matchedLocation: _matched, mapMatchSeq: _a, mapMatchSampledAt: _b, mapMatchUpdatedAt: _c, matchConfidence: _d, distanceToActiveRoute: _e, ...bare } = record();
+    const bare: Record<string, unknown> = record();
+    for (const key of ["rawLocation", "matchedLocation", "mapMatchSeq", "mapMatchSampledAt", "mapMatchUpdatedAt", "matchConfidence", "distanceToActiveRoute"]) delete bare[key];
     const out = unpackBusFix(packBusFix(bare)!)!;
     expect(out).toEqual({ lat: 10.123457, lng: 20.765432, speed: 8.457, heading: 123.456, timestamp: AT, seq: 4021, deviceSentAt: AT + 150, backendReceivedAt: AT + 902, receivedAt: AT + 948 });
   });
