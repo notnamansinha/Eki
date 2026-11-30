@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.1 | Current | 2026-11-30 |
+| EKI-GEN-005 | 2.2 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -240,7 +240,7 @@ The release flow is described in [CI, deployment and releases](operations/CI_CD_
 
 Eki signs users in with Google through Firebase Authentication. Firebase App Check is not used: the browser sends no App Check token, and the backend relies on Firebase ID tokens and trusted role claims.
 
-1. In the Firebase console of the development project, enable the Google sign-in provider. `localhost` is an authorized domain by default; add any other host you open the app from.
+1. In the Firebase console of the development project, enable the Google sign-in provider and leave every other provider, including Phone, disabled. `localhost` is an authorized domain by default; add any other host you open the app from.
 2. Use the same Firebase project in `backend/.env` and `frontend/.env.local`. A token issued by one project is rejected by a backend configured for another.
 3. If App Check enforcement was ever enabled for Firestore or RTDB in the project, disable it. Otherwise every browser read fails with a permission error. The Deploy workflow runs `node scripts/disable-appcheck-enforcement.mjs --project <project-id> --disable` with `FIREBASE_TOKEN`; without `--disable` the script only verifies. Changing code does not change a deployed project.
 4. Roles come from custom claims that only the backend writes. A first sign-in creates a passenger profile. To make an account an administrator, set `role` to `admin` in its `users/<uid>` Firestore document, run `npm run sync-role-claims --workspace=backend`, then sign out and in again. Admin access needs `role: "admin"`, `admin: true` and a current `authorizationVersion`; editing the profile or Auth claims by hand grants nothing. See [privileged database authorization](security/PRIVILEGED_DATABASE_AUTHORIZATION.md).

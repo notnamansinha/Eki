@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 4.1 | Current | 2026-11-30 |
+| EKI-DAT-001 | 4.3 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -212,7 +212,7 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 | Item | Value |
 |---|---|
 | Readers | Passenger map (one route's `buses`), and admin Live Ops and fleet management (whole root) (`frontend/src/lib/liveBusStore.ts:17`, `frontend/src/lib/createLiveBusStore.ts:182`) |
-| Client rule | `buses` read, signed in; root read, current admin (`database.rules.json:17`). No client write. The backend's projection writer (`auth.uid` `eki:live-projection-writer`, set by an Admin SDK auth override) may update a route node under the generation and revision conditions above; every bus it writes keeps string `busId` and `routeId` values that match its keys, `route:{routeId}` and `node:{busId}_{routeId}`; removing a bus or one of its other fields is allowed (`database.rules.json:20-27`) |
+| Client rule | `buses` read, signed in; root read, current admin (`database.rules.json:17`). No client write. The backend's projection writer (`auth.uid` `eki:live-projection-writer`, set by an Admin SDK auth override) may update a route node under the generation and revision conditions above; every bus it writes keeps string `busId` and `routeId` values that match its keys, `route:{routeId}` and `node:{busId}_{routeId}`; a route node may hold only `buses`, `revision` and `_workerGeneration` (numbers for the two counters), and any other child is refused; removing a bus or one of its other fields is allowed (`database.rules.json:20-30`) |
 | Retention | Follows `activeBuses`: an entry is removed when its source node is removed |
 
 ### 3.4 `liveRouteCatalog`
@@ -346,7 +346,7 @@ The durable record of one ride.
 | `archivedMessages/{id}` | Copy of a cleared message | Admin message clear (`shifts.ts:435`) | Read by a session operator (`firestore.rules:135`) |
 | `messageRateLimits/{uid}` | `userId`, `sentAt` (Timestamp array), `lastSentAt`. Limits: 60 per hour, 10 per minute, 3 s gap (`backend/src/services/chatRateLimit.ts:1`) | Message endpoint, in the same transaction as the message | Owner read, when also allowed to read the session (`firestore.rules:140`) |
 
-Browsers read the latest 200 messages (`frontend/src/lib/rideChatMessages.ts:10-16`): the chat panel while it is open, and, for the ride a passenger has joined, the unread badge for the whole ride (`frontend/src/hooks/useRideChatUnread.ts:72-86`). Both use the same query, so an open chat shares the badge's watch target.
+Browsers use two queries on this collection (`frontend/src/lib/rideChatMessages.ts`, window sizes in `rideChatWindows.ts`): the chat panel reads the latest 200 messages while it is open, and, for the ride a passenger has joined, the unread badge reads only the latest 10 for the whole ride (`frontend/src/hooks/useRideChatUnread.ts`). The two are separate listeners, so opening the chat reads up to 200 documents, and while it is open each new message is read by both.
 
 ### 4.8 `bus_locations/{busId}`
 
