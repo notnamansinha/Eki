@@ -207,7 +207,7 @@ export default function AccountTab({ onReplayTour }: { onReplayTour?: () => void
         <footer className="pp-footnote">
           {links.length > 0 && (
             <nav aria-label="University links" className="pp-footnote-links">
-              {links.map(link => <a key={link.label} href={link.href}>{link.label}</a>)}
+              {links.map(link => <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer">{link.label}<span className="sr-only"> (opens in a new tab)</span></a>)}
             </nav>
           )}
           <p>
