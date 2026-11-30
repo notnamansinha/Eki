@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.0 | Current | 2026-11-25 |
+| EKI-ARC-003 | 4.1 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -172,7 +172,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 | Module | Responsibility | Key exports |
 |---|---|---|
 | `privacyDeletionRequests.ts` | Request, list and recover passenger deletions | `requestPrivacyDeletion`, `recoverPrivacyDeletion` |
-| `privacyDeletionWorker.ts` | Queue processing every 60 s | `startPrivacyDeletionWorker` |
+| `privacyDeletionWorker.ts` | Queue processing every 15 min and at once when a request is created | `startPrivacyDeletionWorker` |
 | `retentionSweeper.ts` | Daily age-based deletion of Firestore records, then the RTDB sweep | `startRetentionSweeper`, `runRetentionSweep` |
 | `rtdbRetention.ts`, `firebaseRtdbRetention.ts` | RTDB retention policy and its Firebase store | `runRtdbRetentionSweep`, `firebaseRtdbRetentionStore` |
 | `rideHistoryDeletion.ts` | Admin deletion of a terminal ride and its projections | `deleteTerminalRideHistory` |
@@ -238,7 +238,7 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 
 | Work | Runs on | Schedule | Bound | Source |
 |---|---|---|---|---|
-| Health probes of Firestore and RTDB | Every replica | 30 s | 5 s per probe; result fresh for 65 s | `server.ts:236`, `backend/src/lib/healthState.ts:39` |
+| Health probes of Firestore and RTDB | Every replica | RTDB every 30 s; Firestore by `_health` query every 60 s, or on the leader by its last lease renewal (no query) | 5 s per probe; result fresh for 75 s | `server.ts`, `backend/src/lib/healthState.ts` |
 | Route catalog watcher | Every replica | Firestore listener | Entries cached 5 min, 1,000 routes | `backend/src/services/telemetryRouteService.ts:54` |
 | Matching scheduler | Every replica | Per accepted fix | 1 running and 1 newest waiting per node; 8 running, 256 waiting nodes, 5 s queue age | `telemetryRouteService.ts:1290`, `backend/src/lib/boundedKeyedExecutor.ts:43` |
 | Reroute scheduler | Every replica | On confirmed deviation | 2 running, 64 waiting nodes | `telemetryRouteService.ts:1335` |

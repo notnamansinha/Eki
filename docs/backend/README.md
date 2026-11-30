@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-001 | 1.4 | Current | 2026-11-07 |
+| EKI-PKG-001 | 1.5 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -80,7 +80,7 @@ On `SIGTERM` or `SIGINT` the process stops accepting connections, stops the work
 | `GET /health` | Load balancer, release workflow | `200 {"status":"ok"}` when both stores are ready, otherwise `503 {"status":"degraded"}` |
 | `GET /api/health` | Admin | Store status plus process-local telemetry, queue and background-failure counters. See [API.md](API.md). |
 
-All three send `Cache-Control: no-store`. Readiness comes from cached probes, not from a database read per request. Every 30 s the backend runs a one-document query on the Firestore `_health` collection and reads the RTDB `.info/connected` flag; RTDB is ready only when that flag is `true`. Each probe has a 5 s deadline and a result stays valid for 65 s. A probe that completes after its deadline cannot mark the store ready. Background-task failures are reported by `/api/health` but do not affect readiness.
+All three send `Cache-Control: no-store`. Readiness comes from cached probes, not from a database read per request. Every 30 s the backend reads the RTDB `.info/connected` flag; RTDB is ready only when that flag is `true`. Firestore freshness comes from one of two signals. On the worker leader it is the last successful lease renewal (every 15 s, no extra query), so `/health` now means "the lease transaction reached Firestore within the last 45 s". On every other instance it is a one-document query on the `_health` collection once a minute. A leader whose renewals stall for 45 s falls back to the query. Each probe has a 5 s deadline and a result stays valid for 75 s. A probe that completes after its deadline cannot mark the store ready. Background-task failures are reported by `/api/health` but do not affect readiness.
 
 Use `/live` to decide whether to restart the process and `/health` to decide whether to route traffic to it. With placeholder or unreachable Firebase settings, `/health` returns 503 while `/live` returns 200.
 

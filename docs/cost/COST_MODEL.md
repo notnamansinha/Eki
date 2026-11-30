@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.0 | Current | 2026-11-25 |
+| EKI-CST-001 | 3.1 | Current | 2026-12-01 |
 
 ## 1. Purpose and scope
 
@@ -184,9 +184,9 @@ Firestore bills one read per document returned, with a minimum of one read per q
 |---|---|---|---|---|
 | Worker lease renewal (leader) | Every 15 s | 5,760 | 5,760 | `backend/src/services/workerCoordinator.ts:15-16,96,109,199` |
 | Worker lease attempt (each other replica) | Every 15 s | 5,760 | 0 | same |
-| Health probe of `_health` (each process) | Every 30 s | 2,880 | 0 | `backend/src/server.ts:233-238` |
-| Privacy deletion queue scan: cursor, pending-request query, lease | Every 60 s | 4,320 | 1,440 | `backend/src/services/privacyDeletionWorker.ts:92-95,112-114,126` |
-| Fleet authorization reconciliation: cursor, fleet lock, driver page, then driver, authorization and bus documents per driver | Every 10 min | `144 * (5 + 4 * drivers)` (estimate) | 288, plus 144 deletes | `backend/src/services/workerCoordinator.ts:139-155,171`, `backend/src/routes/fleet.ts:27,82,181`, `backend/src/services/userAuthorization.ts:24-27`, `backend/src/services/fleetMutationLock.ts:18-29` |
+| Health probe of `_health` (each process that is not the leader; the leader uses its lease renewal as the Firestore signal and runs no query) | Every 60 s | 1,440 (0 on the leader) | 0 | `backend/src/server.ts` (health timer), `backend/src/services/workerCoordinator.ts` (`lastLeaseRenewalAt`) |
+| Privacy deletion queue scan: cursor, pending-request query, lease; also run at once when a deletion request is created; the cursor is written only when it changes | Every 15 min | 288 | About 96 | `backend/src/services/privacyDeletionWorker.ts:92-95,112-114,126` |
+| Fleet authorization reconciliation: cursor, fleet lock, driver page, then driver, authorization and bus documents per driver; also run once after each administrator fleet change | Hourly | `24 * (5 + 4 * drivers)` (estimate) | 48, plus 24 deletes | `backend/src/services/workerCoordinator.ts:139-155,171`, `backend/src/routes/fleet.ts:27,82,181`, `backend/src/services/userAuthorization.ts:24-27`, `backend/src/services/fleetMutationLock.ts:18-29` |
 | Abandoned ride reconciliation: cursor, ride page, lease | Hourly | 96 or more | 24 or more | `backend/src/services/abandonedRideReconciler.ts:18,232-240,249` |
 | Retention sweep | At lease takeover, then daily, only with `RETENTION_SWEEPER_ENABLED=true` | Varies | Deletes | `backend/src/services/retentionSweeper.ts:184-191`, `backend/.env.example` |
 
@@ -197,7 +197,7 @@ Usage that scales with the fleet and with passengers:
 | Device credential cache fills: 3 reads per device per 60 s while sending | `180 * H * B` reads per day | `backend/src/services/deviceTelemetryService.ts:49,462,480-483` |
 | Telemetry route cache: 1 read per route in use per 5 min while fixes arrive | Up to `12 * H * R` reads per day | `backend/src/services/telemetryRouteService.ts:54,173-180` |
 | Tracker diagnostics: the latest report replaces one `_device_diagnostics` document every 5 min | `12 * H * B` writes per day | `backend/src/services/deviceDiagnostics.ts:120` |
-| Tracker powered without a ride: restore attempt | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
+| Tracker powered without a ride: restore attempt (a blocked setup waits 30 s; an error waits 2 s, doubling to 60 s, and resets on success) | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
 | Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1132-1176` |
 | Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:465-478,710-762` |
 | Passenger app open: settings listener, user document, `routes` collection listener (one read per route), stored geometry, and the route schedule listener when the passenger opens the Routes tab | `R + 4` reads (upper bound: the Routes tab opened on every app open) | `frontend/src/hooks/useSettings.ts:68`, `frontend/src/hooks/useAuth.ts:293`, `frontend/src/hooks/useRoutes.ts:51`, `backend/src/services/routeGeometryReads.ts:22-24`, `frontend/src/hooks/usePassengerRouteConfig.ts:47` |
