@@ -5,6 +5,7 @@ import { startTripStateEngine } from "./tripStateEngine";
 import { startLiveBusProjection } from "./liveBusProjection";
 import { startRetentionSweeper } from "./retentionSweeper";
 import { reconcileFleetAuthorization } from "../routes/fleet";
+import { setFleetReconcileKick } from "./fleetMutationLock";
 import { startPrivacyDeletionWorker } from "./privacyDeletionWorker";
 import { startAbandonedRideReconciler } from "./abandonedRideReconciler";
 import { recordWorkerRun, setWorkerLeadership } from "../lib/metrics";
@@ -14,6 +15,7 @@ import { readBooleanEnv } from "../lib/booleanEnv";
 const LEASE_ID = WORKER_LEASE_ID;
 const LEASE_DURATION_MS = 45_000;
 const RENEW_INTERVAL_MS = 15_000;
+export const FLEET_RECONCILE_INTERVAL_MS = 60 * 60 * 1000;
 
 /** Coordinates singleton background work under a renewable Firestore lease. */
 export function startWorkerCoordinator(): () => Promise<void> {
@@ -58,6 +60,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
     const stopRetentionNow = stopRetention;
     const stopPrivacyDeletionNow = stopPrivacyDeletion;
     const stopRideReconciliationNow = stopRideReconciliation;
+    setFleetReconcileKick(null);
     if (fleetReconcileTimer) clearInterval(fleetReconcileTimer);
     stopTripEngine = null;
     stopProjection = null;
@@ -156,20 +159,26 @@ export function startWorkerCoordinator(): () => Promise<void> {
             } while (cursor);
             return !partialFailure;
           };
+          let fleetRerun = false;
           const runFleet = () => {
-            if (stopped || !active || fence !== currentFence || fleetInFlight) return;
+            if (stopped || !active || fence !== currentFence) return;
+            if (fleetInFlight) { fleetRerun = true; return; }
             const running = runFleetPages().then(
               complete => recordWorkerRun("fleet_reconciliation", complete === false ? "failure" : "success"),
               (error) => {
                 recordWorkerRun("fleet_reconciliation", "failure");
                 console.error("[Worker] Fleet reconciliation failed:", error);
               },
-            ).finally(() => { if (fleetInFlight === running) fleetInFlight = null; });
+            ).finally(() => {
+              if (fleetInFlight === running) fleetInFlight = null;
+              if (fleetRerun) { fleetRerun = false; runFleet(); }
+            });
             fleetInFlight = running;
           };
           runFleet();
-          fleetReconcileTimer = setInterval(runFleet, 10 * 60 * 1000);
+          fleetReconcileTimer = setInterval(runFleet, FLEET_RECONCILE_INTERVAL_MS);
           fleetReconcileTimer.unref();
+          setFleetReconcileKick(runFleet);
         });
         console.log(`[Worker] Leadership acquired by ${ownerId}.`);
       } else fence!.extend(deadline);

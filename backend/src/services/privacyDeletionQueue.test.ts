@@ -35,16 +35,39 @@ import { recoverPrivacyDeletion, requestPrivacyDeletion, privacyExecutions } fro
 import { recoverFleetLock } from "./httpOperations";
 import { runPrivacyDeletionQueue, drainPrivacyDeletions, privacyQueueStatus, startPrivacyDeletionWorker } from "./privacyDeletionWorker";
 let tick: () => void;
+let tickMs = 0;
 let stop: (() => void) | undefined;
 beforeEach(() => {
   state.docs.clear(); state.deleted = []; state.hold = null; state.claims = {}; state.tail = Promise.resolve();
   for (let index = 0; index < 20; index++) state.docs.set(`_privacy_deletion_requests/poison_${String(index).padStart(2, "0")}`, { status: "pending", attempts: 0 });
   state.docs.set("_privacy_deletion_requests/user_later", { status: "pending", attempts: 0 });
-  vi.spyOn(global, "setInterval").mockImplementation(((work: () => void) => { tick = work; return { unref() {} }; }) as any);
+  vi.spyOn(global, "setInterval").mockImplementation(((work: () => void, ms?: number) => { tick = work; tickMs = Number(ms); return { unref() {} }; }) as any);
   vi.spyOn(global, "clearInterval").mockImplementation(() => {});
 });
 afterEach(async () => { stop?.(); stop = undefined; await drainPrivacyDeletions(false); vi.restoreAllMocks(); });
 describe("privacy queue recovery", () => {
+  it("scans every 15 minutes and immediately when a deletion request is created", async () => {
+    state.docs.clear();
+    stop = startPrivacyDeletionWorker();
+    expect(tickMs).toBe(15 * 60_000);
+    await drainPrivacyDeletions(false);
+    await requestPrivacyDeletion("fresh_passenger");
+    await vi.waitFor(() => expect(state.deleted).toContain("fresh_passenger"), { timeout: 1000 });
+    stop(); stop = undefined;
+    state.docs.clear(); state.deleted = [];
+    await requestPrivacyDeletion("after_stop"); await drainPrivacyDeletions(false);
+    expect(state.deleted).toEqual([]);
+  });
+  it("writes the scan checkpoint only when the cursor changes", async () => {
+    state.docs.clear();
+    const cursorPath = "_reconciliation_cursors/privacy-deletions";
+    state.docs.set(cursorPath, { cursor: null, marker: "untouched" });
+    await runPrivacyDeletionQueue();
+    expect(state.docs.get(cursorPath)).toEqual({ cursor: null, marker: "untouched" });
+    for (let index = 0; index < 20; index++) state.docs.set(`_privacy_deletion_requests/p_${String(index).padStart(2, "0")}`, { status: "pending", nextAttemptAt: Date.now() + 3_600_000 });
+    await runPrivacyDeletionQueue();
+    expect(state.docs.get(cursorPath)).toMatchObject({ cursor: "p_19" });
+  });
   it("requeues a failed passenger request on resubmission while preserving attempt history", async () => {
     state.docs.clear();
     state.docs.set("_privacy_deletion_requests/passenger", { status: "failed", attempts: 5, failures: 5, generation: 8,

@@ -25,6 +25,7 @@ vi.mock("../lib/workerFence", async importOriginal => {
   } };
 });
 import { startWorkerCoordinator } from "./workerCoordinator";
+import { requestFleetReconcile } from "./fleetMutationLock";
 
 describe("worker leadership expiry", () => {
   beforeEach(() => {
@@ -136,11 +137,34 @@ describe("worker leadership expiry", () => {
     expect(mocks.fleet.mock.calls.map(args => args[3])).toEqual(["previous-page", "page-2", "page-3"]);
     expect(mocks.cursorWrites.map(data => data.cursor)).toEqual(["page-2", "page-3", null]); await stop();
   });
+  it("reconciles the fleet hourly, and once more after each admin fleet change", async () => {
+    const stop = startWorkerCoordinator(); await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.fleet).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(59 * 60 * 1000);
+    expect(mocks.fleet).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60 * 1000);
+    expect(mocks.fleet).toHaveBeenCalledTimes(2);
+    requestFleetReconcile(); await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.fleet).toHaveBeenCalledTimes(3);
+    await stop();
+    requestFleetReconcile(); await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.fleet).toHaveBeenCalledTimes(3);
+  });
+  it("runs a change made during a reconciliation once that run ends", async () => {
+    let settle!: (value: unknown) => void;
+    mocks.fleet.mockImplementationOnce(() => new Promise(done => { settle = done; }));
+    const stop = startWorkerCoordinator(); await vi.advanceTimersByTimeAsync(0);
+    requestFleetReconcile(); await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.fleet).toHaveBeenCalledTimes(1);
+    settle({ checked: 0, repaired: 0, failed: 0, records: [], nextCursor: null, timeBudgetExceeded: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.fleet).toHaveBeenCalledTimes(2); await stop();
+  });
   it("retains the failed page cursor and resumes it on the next scheduled scan", async () => {
     mocks.fleet.mockResolvedValueOnce({ checked: 100, failed: 0, nextCursor: "page-2" }).mockRejectedValueOnce(Error("page unavailable"));
     const stop = startWorkerCoordinator(); await vi.advanceTimersByTimeAsync(0);
     expect(mocks.cursor).toBe("page-2");
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
     expect(mocks.fleet.mock.calls.at(-1)?.[3]).toBe("page-2"); await stop();
   });
   it("does not checkpoint a held page after independent leadership expiry", async () => {

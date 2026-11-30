@@ -4,9 +4,10 @@ import { assertWorkerLeadership, workerTransaction } from "../lib/workerFence";
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { withFleetLock, FleetReconciliationBusy } from "./fleetMutationLock";
 import { OPERATION_EXECUTOR_ID } from "./httpOperations";
-import { passengerIdentity, PrivacyConflict, PRIVACY_REQUESTS, PRIVACY_FAILURE_LIMIT, privacyExecutions } from "./privacyDeletionRequests";
+import { passengerIdentity, PrivacyConflict, PRIVACY_REQUESTS, PRIVACY_FAILURE_LIMIT, privacyExecutions, setPrivacyScanKick } from "./privacyDeletionRequests";
 
 const BATCH_SIZE = 200;
+export const PRIVACY_SCAN_INTERVAL_MS = 15 * 60_000;
 const executor = new BoundedKeyedExecutor<string>({ maxConcurrent: 1, maxPending: 20, maxPendingPerKey: 1, maxQueueAgeMs: 2_000 });
 const scanner = new BoundedKeyedExecutor<string>({ maxConcurrent: 1, maxPending: 1, maxPendingPerKey: 1, maxQueueAgeMs: 2_000 });
 let draining = false;
@@ -108,9 +109,12 @@ export async function runPrivacyDeletionQueue(isStopped: () => boolean = () => f
         void raw.catch(() => { console.warn("[Privacy] Execution stopped; inspect durable recovery state."); }).finally(() => privacyExecutions.delete(request.id));
       } catch { privacyExecutions.delete(request.id); return; }
     }
+    // Write the checkpoint only when it changes (issue #596, D7).
+    const nextCursor = page.size === 20 ? page.docs.at(-1)!.id : null;
+    if (nextCursor === (typeof cursor === "string" && cursor ? cursor : null)) return;
     await workerTransaction(db, async transaction => {
       if (draining || isStopped()) return;
-      transaction.set(checkpoint, { cursor: page.size === 20 ? page.docs.at(-1)!.id : null, updatedAt: FieldValue.serverTimestamp() });
+      transaction.set(checkpoint, { cursor: nextCursor, updatedAt: FieldValue.serverTimestamp() });
     });
   });
 }
@@ -123,6 +127,8 @@ export async function drainPrivacyDeletions(stopAdmission = true): Promise<void>
 export function startPrivacyDeletionWorker(): () => void {
   let stopped = false;
   const run = () => { void runPrivacyDeletionQueue(() => stopped).catch(() => console.warn("[Privacy] Queue scan stopped; the durable cursor is retained.")); };
-  run(); const timer = setInterval(run, 60_000); timer.unref();
-  return () => { stopped = true; clearInterval(timer); };
+  run(); const timer = setInterval(run, PRIVACY_SCAN_INTERVAL_MS); timer.unref();
+  // A new deletion request scans at once instead of waiting for the next tick.
+  setPrivacyScanKick(run);
+  return () => { stopped = true; clearInterval(timer); setPrivacyScanKick(null); };
 }

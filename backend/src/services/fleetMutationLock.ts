@@ -4,6 +4,12 @@ import { db } from "../lib/firebaseAdmin";
 import { workerTransaction } from "../lib/workerFence";
 import { OPERATION_EXECUTOR_ID, trackFleetLock, type OperationExecutionContext } from "./httpOperations";
 
+/** Set by the leader's coordinator (issue #596, D7); a no-op on instances that are not leader. */
+let reconcileKick: (() => void) | null = null;
+export function setFleetReconcileKick(kick: (() => void) | null): void { reconcileKick = kick; }
+/** Asks the leader to run one fleet reconciliation soon, after an admin fleet change. */
+export function requestFleetReconcile(): void { try { reconcileKick?.(); } catch { /* the hourly run still happens */ } }
+
 export class FleetReconciliationBusy extends Error {
   constructor() {
     super("Fleet authorization is running or awaiting stopped-executor recovery. Inspect GET /api/v2/fleet-reconciliation-jobs/lock and use guarded recovery only after verifying the previous executor has stopped.");
