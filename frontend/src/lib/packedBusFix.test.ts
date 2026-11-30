@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { expandPackedBus, packedBusDropCount, unpackBusFix } from "./packedBusFix";
+
+const AT = 1_800_000_000_123;
+/** The string the backend encoder produces for a synthetic fix (backend/src/lib/packedBusFix.test.ts holds the same golden). */
+const GOLDEN = "2;3,10.123457,20.765432,8.457,123.456,1800000000123,4021,150,902,948,4020,-1000,1203,0.912,3.211,1.234,,,,,,,,10.123333,20.765556,12,0.456789,1234.568,3.211,7.5";
+const BASE = { motionState: "moving", routeVersion: 7 };
+const EXPECTED = {
+  lat: 10.123457, lng: 20.765432, speed: 8.457, heading: 123.456, timestamp: AT, seq: 4021,
+  deviceSentAt: AT + 150, backendReceivedAt: AT + 902, receivedAt: AT + 948,
+  mapMatchSeq: 4020, mapMatchSampledAt: AT - 1000, mapMatchUpdatedAt: AT + 1203, matchConfidence: 0.912, distanceToActiveRoute: 3.211,
+  rawLocation: { lat: 10.123457, lng: 20.765432, speed: 8.457, heading: 123.456, gpsHdop: 1.234, motionState: "moving", seq: 4021, sampledAt: AT },
+  matchedLocation: { lat: 10.123333, lng: 20.765556, segmentIndex: 12, segmentFraction: 0.456789, alongRouteDistanceM: 1234.568, distanceToRouteM: 3.211,
+    headingDifference: 7.5, matchConfidence: 0.912, seq: 4020, sampledAt: AT - 1000, routeVersion: 7 },
+};
+
+describe("packed bus fix reader", () => {
+  it("decodes the backend's string into the fields the app validates", () => {
+    expect(unpackBusFix(GOLDEN, BASE)).toEqual(EXPECTED);
+  });
+  it("decodes a raw position and a match that differ from the fix", () => {
+    const f = "2;3,10.1,20.2,1,2,1800000000123,5,0,0,0,4,-2000,0,0.9,1,1.5,10.5,,1.5,,,4,-2000,10.2,20.3,1,0.5,100,2,,0.8,4,-2000,8";
+    const out = unpackBusFix(f, BASE)!;
+    expect(out.rawLocation).toMatchObject({ lat: 10.5, lng: 20.2, speed: 1.5, seq: 4, sampledAt: AT - 2000, gpsHdop: 1.5, motionState: "moving" });
+    expect(out.matchedLocation).toMatchObject({ seq: 4, sampledAt: AT - 2000, routeVersion: 8, matchConfidence: 0.8 });
+    expect(out.matchedLocation).not.toHaveProperty("headingDifference");
+  });
+  it("leaves out a field marked absent with a dash", () => {
+    const f = GOLDEN.replace("1.234,,,,,", "1.234,,,-,,");
+    expect(unpackBusFix(f, BASE)!.rawLocation).not.toHaveProperty("speed");
+  });
+  it("decodes a fix with no raw or matched location", () => {
+    expect(unpackBusFix("2;0,10.1,20.2,1,2,1800000000123,5")).toEqual({ lat: 10.1, lng: 20.2, speed: 1, heading: 2, timestamp: AT, seq: 5 });
+  });
+  it("rejects an unknown version, a wrong value count and malformed values", () => {
+    for (const bad of [GOLDEN.replace("2;", "3;"), GOLDEN.replace("2;", ""), `${GOLDEN}${",1".repeat(10)}`, `${GOLDEN},1`.replace("7.5,1", "7.5,x"), "2;3,abc", "2;9,1", "2;0,=", "", "2;0," + "1".repeat(300),
+      GOLDEN.replace("1234.568", "12e4")]) expect(unpackBusFix(bad, BASE)).toBeNull();
+    expect(unpackBusFix(42)).toBeNull();
+    expect(unpackBusFix(GOLDEN, {})).toBeNull();
+  });
+  it("passes a record without f through unchanged", () => {
+    const record = { busId: "bus1", routeId: "route1", lat: 1, lng: 2, timestamp: AT };
+    expect(expandPackedBus(record)).toBe(record);
+  });
+  it("replaces f with today's fields beside the slow leaves, in packed and dual records", () => {
+    const slow = { busId: "bus1", routeId: "route1", status: "active", tripState: "in_service", ...BASE };
+    expect(expandPackedBus({ ...slow, f: GOLDEN })).toEqual({ ...slow, ...EXPECTED });
+    expect(expandPackedBus({ ...slow, lat: 1, lng: 2, f: GOLDEN })).toEqual({ ...slow, ...EXPECTED });
+  });
+  it("drops a record whose f cannot be read and counts it", () => {
+    const before = packedBusDropCount();
+    expect(expandPackedBus({ busId: "bus1", routeId: "route1", f: "9;0" })).toBeNull();
+    expect(packedBusDropCount()).toBe(before + 1);
+  });
+});

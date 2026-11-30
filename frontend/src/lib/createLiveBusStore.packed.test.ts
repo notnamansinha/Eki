@@ -1,0 +1,74 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Snapshot = { key: string | null; val: () => unknown };
+type Listener = { path: string; next: (snapshot: Snapshot) => void; fail: (error: Error) => void; detach: ReturnType<typeof vi.fn> };
+const fixture = vi.hoisted(() => ({ values: [] as Listener[], changes: [] as Listener[], disposals: [] as Array<() => void> }));
+vi.mock("./authState", () => ({ waitForAuth: () => Promise.resolve(), getAuthVerificationGeneration: () => 1, onAuthVerificationStarted: () => () => {} }));
+vi.mock("./firebaseDatabase", () => ({ rtdb: {} }));
+vi.mock("./serverClockSync", () => ({ attachServerClock: () => () => {} }));
+vi.mock("./telemetryTrace", () => ({
+  recordRealtimePayload: vi.fn(), recordRealtimeWatch: vi.fn(), recordTelemetryListenerDelivery: vi.fn(),
+  setTelemetryServerTimeOffset: vi.fn(), telemetryTraceEnabled: () => false,
+}));
+vi.mock("firebase/database", () => {
+  const attach = (field: "values" | "changes") => (reference: { path: string }, next: Listener["next"], fail: Listener["fail"]) => {
+    const detach = vi.fn(); fixture[field].push({ path: reference.path, next, fail, detach }); return detach;
+  };
+  return { ref: (_database: unknown, path: string) => ({ path }), onValue: attach("values"), onChildChanged: attach("changes"), onChildAdded: () => vi.fn(), onChildRemoved: () => vi.fn() };
+});
+const flush = async () => { for (let step = 0; step < 6; step++) await Promise.resolve(); };
+const snapshot = (value: unknown, key: string | null = null): Snapshot => ({ key, val: () => value });
+
+const NOW = 2_000_000, AT = 1_999_500;
+/** The backend's string for a synthetic fix at AT (offsets from the sample time, so only the first stamp differs from the backend golden). */
+const F = `2;3,10.123457,20.765432,8.457,123.456,${AT},4021,150,902,948,4020,-1000,1203,0.912,3.211,1.234,,,,,,,,10.123333,20.765556,12,0.456789,1234.568,3.211,7.5`;
+const slow = { busId: "bus1", routeId: "A", status: "active", sessionId: "ride", tripState: "in_service", deviceState: "online", motionState: "moving", routeVersion: 7, routeState: "ON_ROUTE" };
+const full = {
+  ...slow, lat: 10.123457, lng: 20.765432, speed: 8.457, heading: 123.456, timestamp: AT, seq: 4021, deviceSentAt: AT + 150, backendReceivedAt: AT + 902, receivedAt: AT + 948,
+  mapMatchSeq: 4020, mapMatchSampledAt: AT - 1000, mapMatchUpdatedAt: AT + 1203, matchConfidence: 0.912, distanceToActiveRoute: 3.211,
+  rawLocation: { lat: 10.123457, lng: 20.765432, speed: 8.457, heading: 123.456, gpsHdop: 1.234, motionState: "moving", seq: 4021, sampledAt: AT },
+  matchedLocation: { lat: 10.123333, lng: 20.765556, segmentIndex: 12, segmentFraction: 0.456789, alongRouteDistanceM: 1234.568, distanceToRouteM: 3.211,
+    headingDifference: 7.5, matchConfidence: 0.912, seq: 4020, sampledAt: AT - 1000, routeVersion: 7 },
+};
+
+beforeEach(() => { vi.resetModules(); vi.useFakeTimers(); vi.setSystemTime(NOW); fixture.values = []; fixture.changes = []; fixture.disposals = []; });
+afterEach(() => { fixture.disposals.forEach(dispose => dispose()); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+const formats = { full, dual: { ...full, f: F }, packed: { ...slow, f: F } } as const;
+
+describe("live bus store decoding of the packed fix leaf", () => {
+  it.each(Object.keys(formats) as Array<keyof typeof formats>)("delivers the same bus from a %s record in the initial snapshot", async name => {
+    const { createLiveBusStore } = await import("./createLiveBusStore");
+    const next = vi.fn();
+    fixture.disposals.push(createLiveBusStore("publicRouteBuses/route:A/buses").subscribeSnapshot(next)); await flush();
+    fixture.values[0].next(snapshot({ "node:bus1_A": formats[name] }));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": full }, "listener");
+  });
+  it.each(Object.keys(formats) as Array<keyof typeof formats>)("delivers the same bus from a %s record in a later change", async name => {
+    const { createLiveBusStore } = await import("./createLiveBusStore");
+    const next = vi.fn();
+    fixture.disposals.push(createLiveBusStore("publicRouteBuses/route:A/buses").subscribeSnapshot(next)); await flush();
+    fixture.values[0].next(snapshot({}));
+    fixture.changes[0].next(snapshot(formats[name], "node:bus1_A"));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": full }, "listener");
+  });
+  it("decodes packed buses for the admin fleet store, which listens to the whole projection root", async () => {
+    const { createLiveBusStore } = await import("./createLiveBusStore");
+    const next = vi.fn();
+    fixture.disposals.push(createLiveBusStore("publicRouteBuses", true).subscribeSnapshot(next)); await flush();
+    fixture.values[0].next(snapshot({ "route:A": { buses: { "node:bus1_A": { ...slow, f: F } } } }));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": full }, "listener");
+    fixture.changes[0].next(snapshot({ buses: { "node:bus1_A": { ...slow, f: F.replace(",4021,", ",4022,") } } }, "route:A"));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": { ...full, seq: 4022, rawLocation: { ...full.rawLocation, seq: 4022 } } }, "listener");
+  });
+  it("drops a bus whose f has an unknown version, in the snapshot and in a later change, and keeps the others", async () => {
+    const { createLiveBusStore } = await import("./createLiveBusStore");
+    const next = vi.fn();
+    fixture.disposals.push(createLiveBusStore("publicRouteBuses/route:A/buses").subscribeSnapshot(next)); await flush();
+    const other = { ...full, busId: "bus2" };
+    fixture.values[0].next(snapshot({ "node:bus1_A": { ...slow, f: F.replace("2;", "9;") }, "node:bus2_A": other }));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus2_A": other }, "listener");
+    fixture.changes[0].next(snapshot({ ...slow, busId: "bus2", f: F.replace("2;", "9;") }, "node:bus2_A"));
+    expect(next).toHaveBeenLastCalledWith(null, "listener");
+  });
+});

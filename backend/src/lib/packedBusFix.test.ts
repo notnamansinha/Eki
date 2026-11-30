@@ -79,9 +79,10 @@ describe("packed bus fix leaf", () => {
   });
   it("rejects an unknown version, a bad value count and malformed values", () => {
     const f = packBusFix(record())!;
-    expect(unpackBusFix(f.replace(/^2;/, "3;"))).toBeNull();
+    expect(unpackBusFix(f.replace(/^2;/, "3;"), { motionState: "moving", routeVersion: 7 })).toBeNull();
     expect(unpackBusFix(f.replace(/^2;/, ""))).toBeNull();
-    expect(unpackBusFix(`${f},1`)).toBeNull();
+    expect(unpackBusFix(`${f}${",1".repeat(10)}`, { motionState: "moving", routeVersion: 7 })).toBeNull();
+    expect(unpackBusFix(`${f},x`, { motionState: "moving", routeVersion: 7 })).toBeNull();
     expect(unpackBusFix("2;3,abc")).toBeNull();
     expect(unpackBusFix("2;9,1")).toBeNull();
     expect(unpackBusFix("2;0,=")).toBeNull();
