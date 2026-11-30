@@ -446,11 +446,15 @@ export async function checkDeviceCredentials(
       return { status: "invalid" };
     }
   }
+  // Count the check as a failure before awaiting, so concurrent checks from one
+  // IP cannot all pass the budget read; it is given back unless the pair is invalid.
+  if (!reserved) credentialGuard.recordFailure(context.clientIp, deviceId, now);
   try {
     const result = await fillDeviceCredentials(deviceId, secret, now, suppliedDigest, cacheKey, reserved);
-    if (!reserved && result.status === "invalid") credentialGuard.recordFailure(context.clientIp, deviceId, now);
+    if (!reserved && result.status !== "invalid") credentialGuard.releaseFailure(context.clientIp, deviceId, now);
     return result;
   } catch (error) {
+    if (!reserved) credentialGuard.releaseFailure(context.clientIp, deviceId, now);
     // Only a pair that verified before, was never invalidated, and cannot get
     // a reserved refill slot may keep its assignment, for a bounded grace.
     if (

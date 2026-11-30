@@ -105,3 +105,20 @@ describe("DeviceCredentialGuard", () => {
     expect(guard.snapshot().refusedByIp).toBe(4);
   });
 });
+
+describe("device credential guard release", () => {
+  it("gives back a reserved failure in the same window but not after the window rolled over", () => {
+    const guard = new DeviceCredentialGuard(config, vi.fn());
+    for (let i = 0; i < 3; i += 1) guard.recordFailure("ip:a", "d1", 1_000);
+    expect(() => guard.assertAdmitted("ip:a", "d1", false, 1_001)).toThrow(DeviceCredentialThrottledError);
+    guard.releaseFailure("ip:a", "d1", 1_000);
+    expect(() => guard.assertAdmitted("ip:a", "d1", false, 1_001)).not.toThrow();
+    guard.recordFailure("ip:b", "d1", 2_000_000);
+    guard.recordFailure("ip:b", "d1", 2_000_000);
+    // The window the failure was counted in is gone, so releasing it must not erode the new one.
+    guard.releaseFailure("ip:b", "d1", 1_000);
+    guard.recordFailure("ip:b", "d1", 2_000_001);
+    expect(() => guard.assertAdmitted("ip:b", "d1", false, 2_000_002)).toThrow(DeviceCredentialThrottledError);
+  });
+});
+

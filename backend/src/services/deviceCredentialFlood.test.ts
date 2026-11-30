@@ -51,6 +51,26 @@ beforeEach(() => {
 });
 
 describe("failed-login flood guard on the credential path (#576)", () => {
+  it("admits only the checks that fit the IP budget when they arrive concurrently", async () => {
+    await provision("flood_concurrent");
+    for (let i = 0; i < 19; i += 1) await checkDeviceCredentials("flood_concurrent", wrong(i), 1_000, { clientIp: "ip:7.7.7.1" });
+    const reads = harness.reads.length;
+    const results = await Promise.allSettled(Array.from({ length: 16 }, (_, i) =>
+      checkDeviceCredentials("flood_concurrent", wrong(100 + i), 1_001, { clientIp: "ip:7.7.7.1" })));
+    const throttled = results.filter(r => r.status === "rejected" && r.reason instanceof DeviceCredentialThrottledError);
+    expect(throttled).toHaveLength(15);
+    expect(harness.reads.length - reads).toBeLessThanOrEqual(1);
+  });
+  it("does not spend the IP budget on a check that verifies", async () => {
+    await provision("flood_release_bad");
+    await provision("flood_release_ok");
+    for (let i = 0; i < 19; i += 1) await checkDeviceCredentials("flood_release_bad", wrong(i), 1_000, { clientIp: "ip:7.7.7.2" });
+    expect((await checkDeviceCredentials("flood_release_ok", SECRET, 1_001, { clientIp: "ip:7.7.7.2" })).status).toBe("assigned");
+    expect(await checkDeviceCredentials("flood_release_bad", wrong(50), 1_002, { clientIp: "ip:7.7.7.2" })).toEqual({ status: "invalid" });
+    await expect(checkDeviceCredentials("flood_release_bad", wrong(51), 1_003, { clientIp: "ip:7.7.7.2" }))
+      .rejects.toBeInstanceOf(DeviceCredentialThrottledError);
+  });
+
   it("refuses the 21st failed check from one IP before any Firestore read", async () => {
     await provision("flood_ip");
     await failTwentyTimes("ip:1.1.1.1", "flood_ip", 1_000);

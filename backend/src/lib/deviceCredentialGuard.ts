@@ -116,6 +116,22 @@ export class DeviceCredentialGuard {
     this.bump(this.devices, deviceId, now);
   }
 
+  /**
+   * Gives back a failure recorded before the check settled, when it turned out
+   * not to be a failure (assigned, unassigned or an infrastructure error).
+   * Skipped when the window the failure was counted in has already rolled over.
+   */
+  releaseFailure(clientIp: string | undefined, deviceId: string, reservedAt: number): void {
+    const release = (map: Map<string, Window>, key: string) => {
+      const window = map.get(key);
+      if (!window || window.startedAt > reservedAt) return;
+      if (window.count <= 1) map.delete(key);
+      else window.count -= 1;
+    };
+    if (clientIp !== undefined) release(this.ips, clientIp);
+    release(this.devices, deviceId);
+  }
+
   markNotFound(deviceId: string, now: number): void {
     this.notFound.delete(deviceId);
     if (this.notFound.size >= MAX_TRACKED_KEYS) {
