@@ -39,8 +39,8 @@ beforeEach(() => { localStorage.clear(); fixture.listeners.clear(); fixture.mark
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 async function join() {
   render(<PassengerWorkspace />);
-  act(() => deliver("A"));
   fireEvent.click(await screen.findByRole("button", { name: "Track A" }));
+  act(() => deliver("A"));
   fireEvent.click(await screen.findByRole("button", { name: "Join joined" }));
   await act(async () => { await Promise.resolve(); });
 }
@@ -57,7 +57,6 @@ describe("passenger route recovery", () => {
     const pair = (...sessions: string[]) => ({ type: "reset" as const, source: "listener" as const,
       snapshot: Object.fromEntries(sessions.map(session => [`node:${session}_A`, { ...bus("A", session), busId: session }])) });
     render(<PassengerWorkspace />);
-    act(() => fixture.listeners.get("A")?.next(pair("first", "second")));
     fireEvent.click(await screen.findByRole("button", { name: "Track A" }));
     act(() => fixture.listeners.get("A")!.next(pair("first", "second")));
     expect(await screen.findByRole("button", { name: "Join first" })).toBeTruthy();
@@ -83,7 +82,8 @@ describe("passenger route recovery", () => {
     expect(fixture.mark).not.toHaveBeenCalled();
   });
   it("shows detail permission denial and retries without treating invalidation as an empty fleet", async () => {
-    render(<PassengerWorkspace />); await act(async () => { await Promise.resolve(); });
+    render(<PassengerWorkspace />); fireEvent.click(await screen.findByRole("button", { name: "Track A" }));
+    await act(async () => { await Promise.resolve(); });
     act(() => fixture.listeners.get("A")!.error(new Error("permission denied")));
     expect(screen.getByRole("alert").textContent).toContain("Live bus data");
     fireEvent.click(screen.getByRole("button", { name: "Retry" })); await waitFor(() => expect(fixture.invalidate).toHaveBeenCalledOnce());

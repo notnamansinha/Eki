@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useSyncExternalStore } from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -63,9 +63,9 @@ function emit(routeId: string, value: BusSnapshot, source: Delivery = "listener"
 }
 async function mountJoined() {
   render(<PassengerWorkspace />);
-  act(() => emit("A", { bus_A: bus() }));
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Track A" }));
+  act(() => emit("A", { bus_A: bus() }));
   await user.click(screen.getByRole("button", { name: "Join old" }));
   act(() => emit("A", { bus_A: bus() }));
   return user;
@@ -85,28 +85,72 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("scoped passenger acceptance", () => {
-  it("keeps catalog-only direction unknown until scoped details explicitly report pending or resolved", async () => {
+  const activeRoutes = () => fixture.listeners.filter(listener => listener.active).map(listener => listener.routeId);
+
+  it("keeps the home card direction unknown for every route; the stream carries direction only on tracking", async () => {
     render(<PassengerWorkspace />);
-    act(() => emit("A", { bus_A: bus() }));
-    expect(fixture.carousel!.getDirectionState("A")).toBe("forward");
+    expect(fixture.carousel!.getDirectionState("A")).toBe("unknown");
     expect(fixture.carousel!.getDirectionState("B")).toBe("unknown");
-    expect(fixture.listeners.filter(listener => listener.active).map(listener => listener.routeId)).toEqual(["A"]);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Track B" }));
-    act(() => emit("B", { bus_B: { ...bus("other", "B"), direction: null, directionState: "pending" } }));
-    expect(fixture.carousel!.getDirectionState("B")).toBe("pending");
-    act(() => emit("B", { bus_B: { ...bus("other", "B"), direction: "reverse", directionState: "resolved" } }));
-    expect(fixture.carousel!.getDirectionState("B")).toBe("reverse");
   });
 
-  it("passes fresh catalog availability to an unselected stationary preview card without subscribing its detail", () => {
-    fixture.activeB = 0; fixture.availableB = 1;
+  it("attaches no route listener on home, Routes or Profile while no ride is joined", async () => {
     render(<PassengerWorkspace />);
-    expect(fixture.carousel!.getAvailableBusesCount("B")).toBe(1);
-    expect(fixture.listeners.filter(listener => listener.active).map(listener => listener.routeId)).toEqual(["A"]);
+    const user = userEvent.setup();
+    expect(fixture.listeners).toHaveLength(0);
+    const nav = within(screen.getByRole("navigation", { name: "Passenger sections" }));
+    for (const name of ["Routes", "Profile", "Live"]) {
+      await user.click(nav.getByRole("button", { name }));
+      expect(fixture.listeners).toHaveLength(0);
+    }
+  });
+
+  it("attaches exactly one listener in tracking and detaches it in the same render on Back", async () => {
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Track B" }));
+    expect(activeRoutes()).toEqual(["B"]);
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    expect(activeRoutes()).toEqual([]);
+  });
+
+  it("keeps a joined ride's stream on home, and still completes it with feedback from home", async () => {
+    const user = await mountJoined();
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    expect(activeRoutes()).toEqual(["A"]);
+    vi.useFakeTimers();
+    await act(async () => {
+      emit("A", { bus_A: { ...bus("next"), tripState: "pre_departure", direction: "reverse", lastCompletedSessionId: "old", lastCompletedAt: Date.now(), lastCompletedRouteId: "A" } });
+      await flush();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.getByText("Feedback old")).toBeTruthy();
+  });
+
+  it("shows Connecting to live bus on entry until the route's first authoritative delivery, then clears it", async () => {
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Track B" }));
+    expect(screen.getByText("Connecting to live bus")).toBeTruthy();
+    expect(screen.queryByText("Live tracking paused")).toBeNull();
+    act(() => emit("B", { bus_B: bus("other", "B") }));
+    expect(screen.queryByText("Connecting to live bus")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    await user.click(screen.getByRole("button", { name: "Track B" }));
+    expect(screen.getByText("Connecting to live bus")).toBeTruthy();
+  });
+
+  it("does not keep home empty with an error raised in tracking after Back", async () => {
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Track B" }));
+    act(() => fixture.listeners.find(listener => listener.active)!.fail(new Error("offline")));
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows detailed permission failures and offers an explicit Retry", async () => {
     render(<PassengerWorkspace />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Track A" }));
     act(() => fixture.listeners.find(listener => listener.active)!.fail(new Error("PERMISSION_DENIED")));
     expect(screen.getByRole("alert")).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
@@ -115,6 +159,8 @@ describe("scoped passenger acceptance", () => {
 
   it("keeps an unresolved catalog denial visible after a successful detailed delivery", async () => {
     render(<PassengerWorkspace />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Track A" }));
+    fixture.mark.mockClear();
     act(() => { fixture.catalogError = "PERMISSION_DENIED"; refresh(); });
     act(() => emit("A", { bus_A: bus() }));
     expect(screen.getByRole("alert")).toBeTruthy();
@@ -138,8 +184,8 @@ describe("scoped passenger acceptance", () => {
   it("gates boarding while direction is pending and never invents a session for device preview", async () => {
     render(<PassengerWorkspace />);
     const user = userEvent.setup();
-    act(() => emit("A", { bus_A: { ...bus(), direction: null, directionState: "pending" } }));
     await user.click(screen.getByRole("button", { name: "Track A" }));
+    act(() => emit("A", { bus_A: { ...bus(), direction: null, directionState: "pending" } }));
     expect(screen.queryByRole("button", { name: "Join old" })).toBeNull();
     act(() => emit("A", { bus_A: { busId: "bus", routeId: "A", lat: 23, lng: 72, deviceState: "online", timestamp: Date.now() } }));
     expect(screen.queryByRole("button", { name: /Join / })).toBeNull();

@@ -253,6 +253,8 @@ export default function PassengerWorkspace() {
   const [trackedSessionId, setTrackedSessionId] = useState("");
   const [joinedRouteId, setJoinedRouteId] = useState("");
   const [detailDataError, setDetailDataError] = useState<string | null>(null);
+  // The route whose stream has delivered authoritatively since it attached.
+  const [liveRouteReady, setLiveRouteReady] = useState("");
   // Routes whose detail read was denied and has not delivered since. Tracked per
   // route so another route's network failure cannot clear an unresolved denial.
   const [detailDeniedRoutes, setDetailDeniedRoutes] = useState<ReadonlySet<string>>(() => new Set());
@@ -324,7 +326,9 @@ export default function PassengerWorkspace() {
     ? selectedRouteId : catalogRoutes[0]?.id ?? "";
   // A permission denial is not a connection problem; never tell riders to check
   // theirs. Only denials on routes still subscribed count.
-  const detailAccessDenied = [...detailDeniedRoutes].some(routeId => routeId === effectiveRouteId || routeId === joinedRouteId);
+  // Stream the selected route only while its map is on screen; a joined ride stays observable.
+  const streamRouteId = currentView === "tracking" ? effectiveRouteId : "";
+  const detailAccessDenied = [...detailDeniedRoutes].some(routeId => routeId === streamRouteId || routeId === joinedRouteId);
   const liveAccessDenied = Boolean((catalogError && catalogAccessDenied) || (detailDataError && detailAccessDenied));
 
   // Listen to Firebase Realtime Database for active buses using the existing
@@ -338,8 +342,21 @@ export default function PassengerWorkspace() {
     const current = () => alive && authGeneration === getAuthVerificationGeneration();
     const rawBuses = rawLiveBusesRef.current;
     // Keep an explicitly joined ride observable while browsing another route.
-    const subscribedRoutes = [...new Set([effectiveRouteId, joinedRouteId].filter((id): id is string => Boolean(id)))];
+    const subscribedRoutes = [...new Set([streamRouteId, joinedRouteId].filter((id): id is string => Boolean(id)))];
     const authoritative = new Set<string>();
+    // A detached route leaves no stale buses, error or readiness behind.
+    const keepSubscribed = <T extends { routeId: string }>(buses: T[]) => {
+      const kept = buses.filter(bus => subscribedRoutes.includes(bus.routeId));
+      return kept.length === buses.length ? buses : kept;
+    };
+    // Deferred out of the effect body (react-hooks/set-state-in-effect).
+    queueMicrotask(() => {
+      if (!current()) return;
+      setActiveBuses(keepSubscribed);
+      setAvailableBuses(keepSubscribed);
+      setLiveRouteReady(ready => subscribedRoutes.includes(ready) ? ready : "");
+      if (subscribedRoutes.length === 0) setDetailDataError(null);
+    });
     const markRouteDenied = (routeId: string, denied: boolean) => setDetailDeniedRoutes(previous => {
       if (previous.has(routeId) === denied) return previous;
       const next = new Set(previous);
@@ -405,6 +422,7 @@ export default function PassengerWorkspace() {
         ));
         if (isAuthoritativeLiveBusDelivery(change.source)) {
           authoritative.add(routeId);
+          setLiveRouteReady(routeId);
           markRouteDenied(routeId, false);
           if (authoritative.size === subscribedRoutes.length) { setDetailDataError(null); if (!catalogError) markSnapshotReceived(); }
         }
@@ -428,11 +446,11 @@ export default function PassengerWorkspace() {
       rawBuses.clear();
       activeLiveBusesRef.current.clear();
     };
-  }, [user, projectionReady, catalogReady, catalogError, effectiveRouteId, joinedRouteId, trackedSessionId, connectionGeneration, markSnapshotReceived, resumeGeneration]);
+  }, [user, projectionReady, catalogReady, catalogError, streamRouteId, joinedRouteId, trackedSessionId, connectionGeneration, markSnapshotReceived, resumeGeneration]);
 
   useEffect(() => {
-    if (projectionReady && catalogReady && !catalogError && !detailDataError && !effectiveRouteId && !joinedRouteId) markSnapshotReceived();
-  }, [projectionReady, catalogReady, catalogError, detailDataError, effectiveRouteId, joinedRouteId, markSnapshotReceived]);
+    if (projectionReady && catalogReady && !catalogError && !detailDataError && !streamRouteId && !joinedRouteId) markSnapshotReceived();
+  }, [projectionReady, catalogReady, catalogError, detailDataError, streamRouteId, joinedRouteId, markSnapshotReceived]);
 
   const joinedProjectionPresent = activeBuses.some(bus => bus.sessionId === trackedSessionId);
   useEffect(() => {
@@ -511,7 +529,12 @@ export default function PassengerWorkspace() {
   const activeBusHealth = activeBusOnRoute ? liveBusHealth(activeBusOnRoute, availabilityNow) : undefined;
   // Blame the connection only while the socket is down; a connected client
   // can still be waiting on the backend projection.
-  const pausedNotice = !isConnected
+  // Until the route's first authoritative delivery, the stream is connecting; that is not "no bus" or "paused".
+  const connectingToBus = currentView === "tracking" && Boolean(streamRouteId) && !isSimulatedRouteId(streamRouteId) &&
+    liveRouteReady !== streamRouteId && isConnected && !isResuming && !liveDataError;
+  const pausedNotice = connectingToBus
+    ? { title: "Connecting to live bus", detail: "Getting the latest bus location. This usually takes a moment." }
+    : !isConnected
     ? { title: "Live tracking paused", detail: "This device is reconnecting to live bus data. The last known location is shown; live ETAs and boarding resume when the connection returns." }
     : liveAccessDenied
       ? { title: "Live tracking paused", detail: `${PASSENGER_LIVE_ACCESS_DENIED_MESSAGE} The last known location is shown.` }
@@ -907,6 +930,8 @@ export default function PassengerWorkspace() {
     getAvailableBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 0 : routeCatalog[routeId]?.available ?? 0,
     getDirectionState: (routeId: string) => {
       if (isSimulatedRouteId(routeId)) return "forward" as const;
+      // Home never streams a route it is not tracking, so there is no direction to show.
+      if (routeId !== streamRouteId && routeId !== joinedRouteId) return "unknown" as const;
       const bus = activeBuses.find((entry) => entry.routeId === routeId && isPassengerBusSelectable(entry, availabilityNow));
       if (!bus) return "unknown" as const;
       return bus?.directionState === "pending" ? "pending" as const : normalizeRideDirection(bus?.direction);
@@ -1128,7 +1153,7 @@ export default function PassengerWorkspace() {
                   ) : (
                     <div className="pp-float-card min-w-0 flex-1 flex flex-col justify-center gap-1 p-3 pointer-events-auto">
                       <p className="pp-status-title">
-                        Waiting for live bus data…
+                        {connectingToBus ? "Connecting to live bus" : "Waiting for live bus data…"}
                       </p>
                       <p className="pp-tracking-route break-words text-pretty">
                         {mapRoute.name}
