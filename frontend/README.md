@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-002 | 5.0 | Current | 2026-11-25 |
+| EKI-PKG-002 | 5.1 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -117,7 +117,7 @@ The browser reads live and configuration data directly from Firebase and sends e
 
 | Data | Location | Mechanism | Code |
 |---|---|---|---|
-| Live buses of one route | RTDB `publicRouteBuses/route:<routeId>/buses` | One snapshot, then child deltas. One shared store per route, disposed when the last subscriber leaves. | `lib/liveBusStore.ts`, `lib/createLiveBusStore.ts` |
+| Live buses of one route | RTDB `publicRouteBuses/route:<routeId>/buses` | One snapshot, then child deltas. One shared store per route, disposed when the last subscriber leaves. The passenger workspace subscribes only while the tracking view is open, plus a joined ride's route. | `lib/liveBusStore.ts`, `lib/createLiveBusStore.ts` |
 | Live fleet (admin) | RTDB `publicRouteBuses` | Same store in fleet scope. | same |
 | Route availability | RTDB `liveRouteCatalog/values`, `clientProjectionStatus/public` | `onValue` | `hooks/useLiveRouteCatalog.ts` |
 | Reroute geometry | RTDB `activeRouteGeometry/<node>/<version>` | Read once per geometry version. | `lib/activeRouteGeometry.ts` |
