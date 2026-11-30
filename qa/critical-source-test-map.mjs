@@ -238,7 +238,7 @@ export const criticalSourceTestMap = [{
     'Only the value true, trimmed and in any case, lists the demo ride; unset, false and 1 hide it.')],
 }, {
   caseId: 'CHAT13',
-  scope: 'In-memory Firestore listener: the passenger unread badge counts only messages from others that arrive while the joined ride\'s chat is closed, the badge listens to its own latest-10 query and the open chat panel to its latest-200 query; real Firestore rules and browser acceptance remain separate except the emulator test of the 10-document first snapshot.',
+  scope: 'In-memory Firestore listener: the passenger unread badge counts only messages from others that arrive while the joined ride\'s chat is closed, the badge listens to its own latest-10 query and the open chat panel to its latest-200 query; real Firestore rules and browser acceptance remain separate. The 10-document first snapshot is covered by the emulator test in backend/src/rulesIntegration.test.ts, outside the reviewed-unit scope.',
   sourcePaths: ['frontend/src/hooks/useRideChatUnread.ts', 'frontend/src/lib/rideChatMessages.ts', 'frontend/src/lib/rideChatWindows.ts', 'frontend/src/components/passenger/PassengerWorkspace.tsx', 'frontend/src/components/shared/MessagingPanel.tsx'],
   tests: [link('frontend/src/components/passenger/PassengerWorkspace.test.tsx', 'joined ride chat unread badge > leaves no badge after the passenger reads the driver\'s reply in the open chat and closes it',
     'With the real chat panel open, a driver reply read there leaves no badge once the chat closes.'),
@@ -253,7 +253,5 @@ export const criticalSourceTestMap = [{
   link('frontend/src/hooks/useRideChatUnread.test.tsx', 'ride chat unread count > waits for auth, then listens to its own latest-10 window of the session',
     'The listener attaches only after the auth gate opens, to the session\'s latest 10 messages, oldest first.'),
   link('frontend/src/components/shared/MessagingPanel.test.tsx', 'ride chat user workflows > reads the session\'s latest 200 messages, a window apart from the passenger unread badge\'s latest 10',
-    'The chat panel keeps its own latest-200 query, separate from the unread badge.'),
-  link('backend/src/rulesIntegration.test.ts', 'Firebase security rules integration > delivers at most 10 documents in the first unread-badge snapshot of a long chat, while the panel window reads more',
-    'Actual Firestore emulator with the committed rules: a joined passenger\'s first badge snapshot of a 50-message chat holds the latest 10 documents; the panel window holds all 50.')],
+    'The chat panel keeps its own latest-200 query, separate from the unread badge.')],
 }];
