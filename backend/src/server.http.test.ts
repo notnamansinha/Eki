@@ -126,6 +126,30 @@ describe("HTTP edge as wired by server.ts", () => {
     expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
   });
 
+  // Issue #589: the four device-credential routes drop browser-only headers;
+  // every other route, admin device routes included, keeps them.
+  it("trims browser-only headers on device ingress errors but not on admin device routes", async () => {
+    const browserOnly = ["content-security-policy", "strict-transport-security", "x-frame-options", "access-control-allow-origin", "ratelimit-limit", "etag", "x-powered-by"];
+    const origin = { Origin: "https://eki.example", "Content-Type": "application/json" };
+    for (const [method, path] of [["POST", "/api/devices/d1/telemetry"], ["POST", "/api/devices/d1/diagnostics"],
+      ["POST", "/api/devices/d1/firmware/installation"], ["GET", "/api/devices/d1/firmware"]] as const) {
+      const response = await request(method, path, origin, method === "POST" ? "{}" : undefined);
+      expect(response.status, path).toBeGreaterThanOrEqual(400);
+      for (const name of browserOnly) expect(response.headers.has(name), `${path} ${name}`).toBe(false);
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+    for (const path of ["/api/devices", "/api/health"]) {
+      const response = await request("GET", path, { ...origin, Authorization: "Bearer admin" });
+      for (const name of ["content-security-policy", "strict-transport-security", "x-frame-options", "access-control-allow-origin"]) {
+        expect(response.headers.has(name), `${path} ${name}`).toBe(true);
+      }
+    }
+    const unauthenticated = await request("GET", "/api/devices", origin);
+    expect(unauthenticated.headers.has("content-security-policy")).toBe(true);
+    expect(unauthenticated.headers.has("access-control-allow-origin")).toBe(true);
+  });
+
   it("reflects only an exact configured origin", async () => {
     for (const candidate of ["https://eki.example/", "HTTPS://EKI.EXAMPLE", "https://eki.example.evil.test", "null"]) {
       const response = await request("GET", "/live", { Origin: candidate });

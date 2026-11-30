@@ -41,7 +41,7 @@ export function createTelemetryIngressLimiter(requestsPerWindow = 6_000, windowM
     windowMs,
     // Fleet ingress budget; authenticated per-device limits remain authoritative.
     limit: shardedLimit(requestsPerWindow, RATE_LIMIT_SHARD_FACTOR),
-    standardHeaders: true,
+    standardHeaders: false, // trackers discard ratelimit-* (issue #589); Retry-After is set below
     legacyHeaders: false,
     keyGenerator: ipKeyGenerator,
     handler: (_req, res, _next, options) => {
