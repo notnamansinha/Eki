@@ -286,10 +286,13 @@ describe("production security configuration", () => {
     expect(feedbackService).toContain("isSessionPassenger");
     const messagingPanel = workspaceFile("frontend/src/components/shared/MessagingPanel.tsx");
     const feedbackPage = workspaceFile("frontend/src/components/admin/FeedbackPanel.tsx");
-    // The chat panel and the passenger unread badge read the same bounded window.
-    expect(workspaceFile("frontend/src/lib/rideChatMessages.ts")).toContain("limitToLast(200)");
+    // The chat panel reads 200 messages; the passenger unread badge has its own 10-message query.
+    expect(workspaceFile("frontend/src/lib/rideChatWindows.ts")).toContain("RIDE_CHAT_PANEL_WINDOW = 200");
+    expect(workspaceFile("frontend/src/lib/rideChatWindows.ts")).toContain("RIDE_CHAT_UNREAD_WINDOW = 10");
     expect(messagingPanel).toContain("rideChatMessagesQuery(sessionId)");
-    expect(workspaceFile("frontend/src/hooks/useRideChatUnread.ts")).toContain("rideChatMessagesQuery(sessionId)");
+    const unreadHook = workspaceFile("frontend/src/hooks/useRideChatUnread.ts");
+    expect(unreadHook).toContain("rideChatUnreadQuery(sessionId)");
+    expect(unreadHook).not.toContain("rideChatMessagesQuery");
     expect(messagingPanel).toContain("requestId: pending.requestId");
     expect(messagingPanel).not.toContain("currentUserName");
     expect(feedbackPage).toContain("loadFeedback()");
