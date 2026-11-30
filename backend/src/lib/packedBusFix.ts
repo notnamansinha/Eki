@@ -166,13 +166,15 @@ export function unpackBusFix(f: unknown, base: PackedFixBase = {}): Fields | nul
   const top = decodeGroup(TOP, body.slice(0, TOP.length), {}, origin, base);
   if (!top) return null;
   const out: Fields = { ...top };
+  let offset = TOP.length;
   if (mask & 1) {
-    const raw = decodeGroup(RAW, body.slice(TOP.length, TOP.length + RAW.length), { ...top }, origin, base);
+    const raw = decodeGroup(RAW, body.slice(offset, offset + RAW.length), { ...top }, origin, base);
     if (!raw) return null;
     out.rawLocation = raw;
+    offset += RAW.length;
   }
   if (mask & 2) {
-    const matched = decodeGroup(MATCH, body.slice(TOP.length + RAW.length), { ...top }, origin, base);
+    const matched = decodeGroup(MATCH, body.slice(offset), { ...top }, origin, base);
     if (!matched) return null;
     out.matchedLocation = matched;
   }
