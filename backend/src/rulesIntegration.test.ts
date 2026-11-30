@@ -594,7 +594,10 @@ rulesDescribe("Firebase security rules integration", () => {
     const messages = collection(firestore, "ride_sessions", session, "messages");
     // The same windows the app's rideChatUnreadQuery and rideChatMessagesQuery use.
     const firstSnapshot = (count: number) => new Promise<string[]>((resolve, reject) => {
+      // The first server snapshot: the SDK may first answer from documents an
+      // earlier listener left in its memory cache, which is not what was read.
       const stop = onSnapshot(query(messages, orderBy("timestamp", "asc"), limitToLast(count)), snapshot => {
+        if (snapshot.metadata.fromCache) return;
         stop(); resolve(snapshot.docs.map(message => message.id));
       }, reject);
     });
