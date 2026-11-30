@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-021 | 2.1 | Current | 2026-11-07 |
+| EKI-OPS-021 | 2.2 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -19,7 +19,8 @@ The document covers the `useRTDBResume` hook, live-fleet listener retries in the
 | Event | Effect |
 |---|---|
 | Tab hidden for less than 30 s, connection healthy | Nothing. The fleet cache and subscriptions are kept. |
-| Tab hidden for 30 s or more (measured with `performance.now()`) | A manual reconnect is scheduled when the tab becomes visible. |
+| Page hidden for 30 s | The hook calls `goOffline` so the hidden page stops streaming. It applies to the passenger and admin pages and to joined riders. Returning to visible before 30 s cancels the timer. |
+| Tab hidden for 30 s or more (measured with `performance.now()`), or the hook went offline while hidden | A manual reconnect is scheduled when the tab becomes visible. The 5 s cooldown does not block it. If the hook unmounts while offline, it calls `goOnline`. |
 | `.info/connected` changes from `true` to `false`, or the browser fires `offline` | Data readiness closes and the live bus cache is invalidated once. A reconnect is scheduled; after `offline`, it is scheduled when the browser fires `online`. |
 | First `.info/connected` value is `false` | Treated as initial connection, not a failure. Nothing is forced, and other subscribers keep their cache. |
 | Browser fires `online` while the connection is healthy | Nothing. |
@@ -58,6 +59,7 @@ None of these values is configurable at run time.
 
 | Item | Value | Source |
 |---|---|---|
+| Hidden time before going offline | 30 s | `frontend/src/hooks/useRTDBResume.ts:16` |
 | Minimum hidden time for a forced reconnect | 30 s | `frontend/src/hooks/useRTDBResume.ts:14` |
 | Reconnect debounce | 500 ms plus the first retry delay | `frontend/src/hooks/useRTDBResume.ts:15`, `frontend/src/hooks/useRTDBResume.ts:73` |
 | Handshake cooldown | 5 s | `frontend/src/hooks/useRTDBResume.ts:16` |
