@@ -20,7 +20,7 @@ const expected = () => {
     deviceSentAt: AT + 150, backendReceivedAt: AT + 902, receivedAt: AT + 948,
     mapMatchSeq: 4020, mapMatchSampledAt: AT - 1000, mapMatchUpdatedAt: AT + 1203, matchConfidence: 0.912, distanceToActiveRoute: 3.211,
     rawLocation: { lat: rounded(source.lat, 6), lng: rounded(source.lng, 6), speed: 8.457, heading: 123.456, gpsHdop: 1.234, motionState: "moving", seq: 4021, sampledAt: AT },
-    matchedLocation: { lat: 10.123333, lng: 20.765556, segmentIndex: 12, segmentFraction: 0.456789, alongRouteDistanceM: 1234.568, distanceToRouteM: 3.211,
+    matchedLocation: { lat: 10.123333, lng: 20.765556, segmentIndex: 12, segmentFraction: 0.4568, alongRouteDistanceM: 1234.568, distanceToRouteM: 3.211,
       headingDifference: 7.5, matchConfidence: 0.912, seq: 4020, sampledAt: AT - 1000, routeVersion: 7 },
   };
 };
@@ -34,10 +34,10 @@ describe("packed bus fix leaf", () => {
     const f = packBusFix(record())!;
     expect(f.startsWith("2;")).toBe(true);
     expect(f.length).toBeLessThanOrEqual(PACKED_FIX_MAX_LENGTH);
-    expect(f.length).toBeLessThan(180);
+    expect(f.length).toBeLessThan(135);
   });
   it("matches the golden string the frontend decoder is tested against", () => {
-    expect(packBusFix(record())).toBe("2;3,10.123457,20.765432,8.457,123.456,1800000000123,4021,150,902,948,4020,-1000,1203,0.912,3.211,1.234,,,,,,,,10.123333,20.765556,12,0.456789,1234.568,3.211,7.5");
+    expect(packBusFix(record())).toBe("2;3,60zb5,cd2pk,8.457,123.456,mywpiwzf,4021,150,902,948,-1,-1000,1203,0.912,3.211,1.234,,,,,,,,-124,124,12,0.4568,1234.568,3.211,7.5");
   });
   it("leaves a value that repeats the fix or the match empty, and leaves out a trailing run of them", () => {
     const f = packBusFix(record())!;
@@ -60,6 +60,16 @@ describe("packed bus fix leaf", () => {
     const out = unpackBusFix(packBusFix(source)!, { motionState: "moving", routeVersion: 7 })!;
     expect(out.rawLocation).toMatchObject({ lat: 10.5, lng: 20.765432, speed: 1.5, seq: 4019, sampledAt: AT - 2000 });
     expect(out.matchedLocation).toMatchObject({ seq: 4019, sampledAt: AT - 2000, routeVersion: 8 });
+  });
+  it("round-trips negative coordinates, a match on the other side of the fix and a match sequence ahead of the fix", () => {
+    const source = record();
+    Object.assign(source, { lat: -10.000001, lng: -0.5, mapMatchSeq: 4022 });
+    source.matchedLocation = { ...source.matchedLocation, lat: -10.000501, lng: -0.499, seq: 4022 };
+    source.rawLocation = { ...source.rawLocation, lat: -10.000001, lng: -0.5 };
+    const out = unpackBusFix(packBusFix(source)!, { motionState: "moving", routeVersion: 7 })!;
+    expect(out).toMatchObject({ lat: -10.000001, lng: -0.5, mapMatchSeq: 4022 });
+    expect(out.matchedLocation).toMatchObject({ lat: -10.000501, lng: -0.499, seq: 4022 });
+    expect(out.rawLocation).toMatchObject({ lat: -10.000001, lng: -0.5 });
   });
   it("round-trips a record with no raw or matched location, and no match fields", () => {
     const bare: Record<string, unknown> = record();

@@ -429,7 +429,12 @@ integration("R14 actual SDK publisher fences, recovery and listener isolation", 
     const stored = await read(node);
     expect(stored.f).toMatch(/^2;/);
     expect(stored).not.toHaveProperty("lat");
-    const attach = await wireListener(route); await new Promise(done => setTimeout(done, 150)); const snapshot = attach.read(); attach.close();
+    // The issue's "first snapshot of one bus" counts the bus data a new listener receives, not the connection
+    // handshake and listen acknowledgement every listener receives. A listener on a route with no buses measures those.
+    const emptyRoute = await wireListener("publicRouteBuses/route:noBuses/buses"); await new Promise(done => setTimeout(done, 150));
+    const handshake = emptyRoute.read().bytes; emptyRoute.close();
+    const attach = await wireListener(route); await new Promise(done => setTimeout(done, 150));
+    const snapshot = { bytes: attach.read().bytes - handshake }; attach.close();
     const listener = await wireListener(route), fleet = await wireListener("publicRouteBuses");
     try {
       await new Promise(done => setTimeout(done, 100));
@@ -450,16 +455,14 @@ integration("R14 actual SDK publisher fences, recovery and listener isolation", 
       await new Promise(done => setTimeout(done, 600));
       const { bytes: delivered, messages } = listener.read(), after = metrics();
       const result = { fixes, publications: after.committed - before.committed, listenerMessages: messages, listenerBytesPerFix: delivered / fixes,
-        fleetListenerBytesPerFix: fleet.read().bytes / fixes, initialSnapshotBytes: snapshot.bytes, gateHeld: after.gateHeld - before.gateHeld, gateTimeouts: after.gateTimeouts - before.gateTimeouts };
+        fleetListenerBytesPerFix: fleet.read().bytes / fixes, initialSnapshotBytes: snapshot.bytes, handshakeBytes: handshake, gateHeld: after.gateHeld - before.gateHeld, gateTimeouts: after.gateTimeouts - before.gateTimeouts };
       process.stdout.write(`R14_PACKED_WIRE_MEASUREMENT ${JSON.stringify(result)}\n`);
       expect(result.publications).toBe(fixes);
       expect(result.listenerMessages).toBe(fixes);
       expect(result.listenerBytesPerFix).toBeLessThanOrEqual(260);
       expect(result.fleetListenerBytesPerFix).toBeLessThanOrEqual(275);
-      // The first snapshot of one bus is the protocol frames plus the whole bus: slow leaves and the packed f.
-      // Measured in CI at 1,093 B (the issue's 123-character string measured 950 B; this string is longer, 242 B per
-      // fix against 233 B), against 1,590 B for the full record. 1,150 B is that measurement plus about 5%.
-      expect(result.initialSnapshotBytes).toBeLessThanOrEqual(1150);
+      // Net of the handshake (see above): the bus's slow leaves plus the packed f. The issue's bound.
+      expect(result.initialSnapshotBytes).toBeLessThanOrEqual(1000);
     } finally { listener.close(); fleet.close(); }
   }, 120_000);
 });

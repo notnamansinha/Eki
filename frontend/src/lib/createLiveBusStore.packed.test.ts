@@ -21,13 +21,13 @@ const snapshot = (value: unknown, key: string | null = null): Snapshot => ({ key
 
 const NOW = 2_000_000, AT = 1_999_500;
 /** The backend's string for a synthetic fix at AT (offsets from the sample time, so only the first stamp differs from the backend golden). */
-const F = `2;3,10.123457,20.765432,8.457,123.456,${AT},4021,150,902,948,4020,-1000,1203,0.912,3.211,1.234,,,,,,,,10.123333,20.765556,12,0.456789,1234.568,3.211,7.5`;
+const F = `2;3,60zb5,cd2pk,8.457,123.456,${AT.toString(36)},4021,150,902,948,-1,-1000,1203,0.912,3.211,1.234,,,,,,,,-124,124,12,0.4568,1234.568,3.211,7.5`;
 const slow = { busId: "bus1", routeId: "A", status: "active", sessionId: "ride", tripState: "in_service", deviceState: "online", motionState: "moving", routeVersion: 7, routeState: "ON_ROUTE" };
 const full = {
   ...slow, lat: 10.123457, lng: 20.765432, speed: 8.457, heading: 123.456, timestamp: AT, seq: 4021, deviceSentAt: AT + 150, backendReceivedAt: AT + 902, receivedAt: AT + 948,
   mapMatchSeq: 4020, mapMatchSampledAt: AT - 1000, mapMatchUpdatedAt: AT + 1203, matchConfidence: 0.912, distanceToActiveRoute: 3.211,
   rawLocation: { lat: 10.123457, lng: 20.765432, speed: 8.457, heading: 123.456, gpsHdop: 1.234, motionState: "moving", seq: 4021, sampledAt: AT },
-  matchedLocation: { lat: 10.123333, lng: 20.765556, segmentIndex: 12, segmentFraction: 0.456789, alongRouteDistanceM: 1234.568, distanceToRouteM: 3.211,
+  matchedLocation: { lat: 10.123333, lng: 20.765556, segmentIndex: 12, segmentFraction: 0.4568, alongRouteDistanceM: 1234.568, distanceToRouteM: 3.211,
     headingDifference: 7.5, matchConfidence: 0.912, seq: 4020, sampledAt: AT - 1000, routeVersion: 7 },
 };
 
@@ -59,7 +59,7 @@ describe("live bus store decoding of the packed fix leaf", () => {
     fixture.values[0].next(snapshot({ "route:A": { buses: { "node:bus1_A": { ...slow, f: F } } } }));
     expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": full }, "listener");
     fixture.changes[0].next(snapshot({ buses: { "node:bus1_A": { ...slow, f: F.replace(",4021,", ",4022,") } } }, "route:A"));
-    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": { ...full, seq: 4022, rawLocation: { ...full.rawLocation, seq: 4022 } } }, "listener");
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": { ...full, seq: 4022, mapMatchSeq: 4021, rawLocation: { ...full.rawLocation, seq: 4022 }, matchedLocation: { ...full.matchedLocation, seq: 4021 } } }, "listener");
   });
   it("drops a bus whose f has an unknown version, in the snapshot and in a later change, and keeps the others", async () => {
     const { createLiveBusStore } = await import("./createLiveBusStore");

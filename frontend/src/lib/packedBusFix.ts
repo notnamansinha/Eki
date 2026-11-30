@@ -15,24 +15,24 @@
 export const PACKED_FIX_VERSION = 2;
 const MAX_LENGTH = 256;
 
-type Kind = "num" | "int" | "delta" | "text";
-type Slot = { key: string; kind: Kind; same?: string };
+type Kind = "geo36" | "geo" | "num" | "int" | "int36" | "delta" | "seqd" | "text";
+type Slot = { key: string; kind: Kind; same?: string; axis?: "lat" | "lng" };
 const TOP: readonly Slot[] = [
-  { key: "lat", kind: "num" }, { key: "lng", kind: "num" }, { key: "speed", kind: "num" }, { key: "heading", kind: "num" },
-  { key: "timestamp", kind: "int" }, { key: "seq", kind: "int" },
+  { key: "lat", kind: "geo36" }, { key: "lng", kind: "geo36" }, { key: "speed", kind: "num" }, { key: "heading", kind: "num" },
+  { key: "timestamp", kind: "int36" }, { key: "seq", kind: "int" },
   { key: "deviceSentAt", kind: "delta" }, { key: "backendReceivedAt", kind: "delta" }, { key: "receivedAt", kind: "delta" },
-  { key: "mapMatchSeq", kind: "int" }, { key: "mapMatchSampledAt", kind: "delta" }, { key: "mapMatchUpdatedAt", kind: "delta" },
+  { key: "mapMatchSeq", kind: "seqd" }, { key: "mapMatchSampledAt", kind: "delta" }, { key: "mapMatchUpdatedAt", kind: "delta" },
   { key: "matchConfidence", kind: "num" }, { key: "distanceToActiveRoute", kind: "num" },
 ];
 const RAW: readonly Slot[] = [
   { key: "gpsHdop", kind: "num" },
-  { key: "lat", kind: "num", same: "lat" }, { key: "lng", kind: "num", same: "lng" },
+  { key: "lat", kind: "geo", axis: "lat" }, { key: "lng", kind: "geo", axis: "lng" },
   { key: "speed", kind: "num", same: "speed" }, { key: "heading", kind: "num", same: "heading" },
   { key: "motionState", kind: "text", same: "@motionState" },
   { key: "seq", kind: "int", same: "seq" }, { key: "sampledAt", kind: "delta", same: "timestamp" },
 ];
 const MATCH: readonly Slot[] = [
-  { key: "lat", kind: "num" }, { key: "lng", kind: "num" }, { key: "segmentIndex", kind: "int" },
+  { key: "lat", kind: "geo", axis: "lat" }, { key: "lng", kind: "geo", axis: "lng" }, { key: "segmentIndex", kind: "int" },
   { key: "segmentFraction", kind: "num" }, { key: "alongRouteDistanceM", kind: "num" }, { key: "distanceToRouteM", kind: "num" },
   { key: "headingDifference", kind: "num" }, { key: "matchConfidence", kind: "num", same: "matchConfidence" },
   { key: "seq", kind: "int", same: "mapMatchSeq" }, { key: "sampledAt", kind: "delta", same: "mapMatchSampledAt" },
@@ -47,28 +47,50 @@ let dropped = 0;
 /** Buses dropped since page load because their `f` could not be read (unknown version, wrong value count, malformed value). */
 export function packedBusDropCount(): number { return dropped; }
 
-function decodeValue(kind: Kind, token: string, origin: number | undefined): Value {
-  if (token === "") return undefined;
-  if (kind === "text") return /^[A-Za-z_]{1,24}$/.test(token) ? token : null;
+/** What offsets are taken from: the sample time, the fix sequence and the fix position in micro-degrees. */
+type Origin = { time?: number; seq?: number; lat?: number; lng?: number };
+const repeats = (slot: Slot) => slot.same !== undefined || slot.kind === "geo";
+
+function parseBase36(token: string): number | null {
+  if (!/^-?[0-9a-z]+$/.test(token)) return null;
+  const value = parseInt(token, 36);
+  return Number.isSafeInteger(value) ? value : null;
+}
+function parseDecimal(token: string): number | null {
   if (!/^-?\d+(\.\d+)?$/.test(token)) return null;
   const value = Number(token);
-  if (!Number.isFinite(value)) return null;
-  if (kind === "num") return value;
-  if (!Number.isSafeInteger(value)) return null;
-  if (kind === "int") return value;
-  return origin === undefined ? null : origin + value;
+  return Number.isFinite(value) ? value : null;
+}
+function parseInteger(token: string): number | null {
+  const value = /^-?\d+$/.test(token) ? Number(token) : null;
+  return value !== null && Number.isSafeInteger(value) ? value : null;
 }
 
-function decodeGroup(slots: readonly Slot[], tokens: string[], top: Fields, origin: number | undefined, base: Fields): Fields | null {
+function decodeValue(slot: Slot, token: string, origin: Origin): Value {
+  if (token === "") return undefined;
+  switch (slot.kind) {
+    case "text": return /^[A-Za-z_]{1,24}$/.test(token) ? token : null;
+    case "num": return parseDecimal(token);
+    case "int": return parseInteger(token);
+    case "int36": return parseBase36(token);
+    case "geo36": { const n = parseBase36(token); return n === null ? null : n / 1e6; }
+    case "geo": { const n = parseInteger(token), ref = origin[slot.axis!]; return n === null || ref === undefined ? null : (ref + n) / 1e6; }
+    case "delta": { const n = parseInteger(token); return n === null || origin.time === undefined ? null : origin.time + n; }
+    case "seqd": { const n = parseInteger(token); return n === null || origin.seq === undefined ? null : origin.seq + n; }
+  }
+}
+
+function decodeGroup(slots: readonly Slot[], tokens: string[], top: Fields, origin: Origin, base: Fields): Fields | null {
   const out: Fields = {};
   for (const [index, slot] of slots.entries()) {
     const token = tokens[index] ?? "";
     let value: Value;
-    if (slot.same && token === "-") value = undefined;
-    else if (slot.same && token === "") {
-      value = (slot.same.startsWith("@") ? base[slot.same.slice(1)] : top[slot.same]) as Value;
+    if (repeats(slot) && token === "-") value = undefined;
+    else if (repeats(slot) && token === "") {
+      value = (slot.kind === "geo" ? top[slot.axis!]
+        : slot.same!.startsWith("@") ? base[slot.same!.slice(1)] : top[slot.same!]) as Value;
       if (value === undefined) return null;
-    } else value = decodeValue(slot.kind, token, origin);
+    } else value = decodeValue(slot, token, origin);
     if (value === null) return null;
     if (value !== undefined) out[slot.key] = value;
   }
@@ -84,8 +106,12 @@ export function unpackBusFix(f: unknown, base: Fields = {}): Fields | null {
   if (tokens.length > 1 + VALUE_COUNT || !/^[0-3]$/.test(tokens[0] ?? "")) return null;
   const mask = Number(tokens[0]);
   const body = tokens.slice(1);
-  const origin = decodeValue("int", body[4] ?? "", undefined);
-  if (origin === null || typeof origin === "string") return null;
+  // Offsets are taken from the fix's own time, sequence and position, which decode first.
+  const origin: Origin = {};
+  if ((body[4] ?? "") !== "") { const time = parseBase36(body[4]); if (time === null) return null; origin.time = time; }
+  if ((body[5] ?? "") !== "") { const seq = parseInteger(body[5]); if (seq === null) return null; origin.seq = seq; }
+  if ((body[0] ?? "") !== "") { const lat = parseBase36(body[0]); if (lat === null) return null; origin.lat = lat; }
+  if ((body[1] ?? "") !== "") { const lng = parseBase36(body[1]); if (lng === null) return null; origin.lng = lng; }
   const top = decodeGroup(TOP, body.slice(0, TOP.length), {}, origin, base);
   if (!top) return null;
   const out: Fields = { ...top };
