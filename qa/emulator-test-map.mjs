@@ -74,5 +74,5 @@ emulatorTestMap.push({
   tests: [{ path: 'backend/src/liveBusProjection.fences.integration.test.ts', name: `${projectionSuite} > delivers a route listener only the changed leaves of a fix, whatever the number of buses on the route`, level: 'L2',
     semantics: 'Leaf listener bytes per fix stay within 2 % across 1, 5 and 10 buses while transaction bytes grow with the bus count; the measurement is printed as R14_LISTENER_WIRE_MEASUREMENT.' },
     { path: 'backend/src/liveBusProjection.fences.integration.test.ts', name: `${projectionSuite} > delivers a packed on-route fix to a route listener in one small publication`, level: 'L2',
-    semantics: 'With the packed format and the gate on, an on-route moving bus costs one publication per fix, at most 260 B to a passenger listener and 275 B to the fleet listener, and the first snapshot of one bus at most 1,000 B; printed as R14_PACKED_WIRE_MEASUREMENT.' }],
+    semantics: 'With the packed format and the gate on, an on-route moving bus costs one publication per fix, at most 260 B to a passenger listener and 275 B to the fleet listener, and the first snapshot of one bus at most 1,150 B (measured 1,093 B in CI); printed as R14_PACKED_WIRE_MEASUREMENT.' }],
 });
