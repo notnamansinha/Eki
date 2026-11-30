@@ -11,6 +11,7 @@ vi.mock("./firebaseRtdbRetention", () => ({ firebaseRtdbRetentionStore: () => ({
   async read() { return null; }, async observe() { return Date.now(); },
   async removeIfUnchanged() { return false; }, async forget() {}, async cleanOrphans() {},
 }) }));
+vi.mock("./retentionSweepMarker", () => ({ retentionSweepIsDue: async () => true, recordRetentionSweepSuccess: async () => undefined }));
 vi.mock("../lib/firebaseAdmin", () => ({ db: {
   collection: (name: string) => {
     const filters: unknown[][] = [];

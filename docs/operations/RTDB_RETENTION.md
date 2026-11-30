@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-022 | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-022 | 1.2 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -16,7 +16,7 @@ The RTDB sweep runs at the end of the daily retention sweep, after the Firestore
 
 ### 3.1 Schedule
 
-When `RETENTION_SWEEPER_ENABLED` is `true`, the [worker leader](WORKER_LEADERSHIP.md) runs the retention sweep when it acquires leadership and every 24 h afterwards. In production (`NODE_ENV=production`) the backend refuses to start unless the variable is `true`; in development and tests the sweep is off by default. The sweep settles every Firestore category before the RTDB sweep starts, so one failing category neither skips RTDB cleanup nor stops the others. Failures are rethrown afterwards (several as an `AggregateError`) and logged.
+When `RETENTION_SWEEPER_ENABLED` is `true`, the [worker leader](WORKER_LEADERSHIP.md) tries the retention sweep when it acquires leadership and every 24 h afterwards. The sweep itself runs at most once per 24 h: it reads the durable marker `_retention_state/daily_sweep` (`completedAt`) and skips when it is younger than 24 h. The marker is written only after every Firestore category and the RTDB sweep succeeded, so a failed run or one that lost leadership does not move it and the next start retries. Setting `RTDB_RETENTION_DRY_RUN=true` makes the RTDB part a dry run (counts logged, nothing deleted in RTDB) and leaves the marker alone; Firestore categories still delete. Check the `[Retention] RTDB sweep complete` log line (`dryRun`, `candidates`, `deleted`) after a deploy. In production (`NODE_ENV=production`) the backend refuses to start unless the variable is `true`; in development and tests the sweep is off by default. The sweep settles every Firestore category before the RTDB sweep starts, so one failing category neither skips RTDB cleanup nor stops the others. Failures are rethrown afterwards (several as an `AggregateError`) and logged.
 
 ### 3.2 Age and the observation window
 
@@ -24,7 +24,7 @@ A record is eligible when its newest known activity is more than 180 days old. K
 
 A record without a usable time is not treated as old. The sweep records when it first saw the record's content and waits a full 180 days from then. Any change to the content restarts that window. A legacy record nested deeper than 32 levels, or with more than 100,000 nodes, is skipped as malformed.
 
-The first-seen times are kept in the server-only Firestore collection `_rtdb_retention_inventory`. Each document is keyed by the SHA-256 hash of the RTDB path and stores the path, a SHA-256 fingerprint of the content and `firstSeenAt`; it stores no copy of the content. Firestore transactions keep one window across replicas. Deletion is an RTDB transaction that removes the record only while its fingerprint is unchanged. A failure leaves the record and its inventory for the next sweep, and inventory for records that no longer exist is removed on later runs. The sweep reads RTDB in key pages of 25, outside telemetry requests.
+The first-seen times are kept in the server-only Firestore collection `_rtdb_retention_inventory`. Each document is keyed by the SHA-256 hash of the RTDB path and stores the path, a SHA-256 fingerprint of the content and `firstSeenAt`; it stores no copy of the content. Firestore transactions keep one window across replicas. Deletion is an RTDB transaction that removes the record only while its fingerprint is unchanged. A failure leaves the record and its inventory for the next sweep, and inventory for records that no longer exist is removed on later runs. An inventory document is written only when the content fingerprint is new or changed, and whether a recorded path still exists is taken from the sweep's own listing (a root the sweep did not list, such as `users` while the legacy trees are not retired, is checked by reading that one path). The sweep reads RTDB in key pages of 25, outside telemetry requests.
 
 ### 3.3 Geometry
 
@@ -47,7 +47,8 @@ The current clients keep profiles and messages in Firestore. RTDB `users` and `m
 | Time fields | `timestamp`, `createdAt`, `updatedAt`, `sentAt`, `endTime`, `completedAt` | `backend/src/services/rtdbRetention.ts:7` |
 | Nesting and size bound | 32 levels, 100,000 nodes | `backend/src/services/rtdbRetention.ts:44` |
 | RTDB page size | 25 keys | `backend/src/services/firebaseRtdbRetention.ts:8` |
-| Sweep interval | 24 h | `backend/src/services/retentionSweeper.ts:191` |
+| Sweep interval | At most one sweep per 24 h, gated by a durable marker | `backend/src/services/retentionSweepMarker.ts` |
+| `RTDB_RETENTION_DRY_RUN` | `false` by default; `true` dry-runs the RTDB sweep | `backend/src/services/retentionSweeper.ts` |
 | `RETENTION_SWEEPER_ENABLED` | Must be `true` (trimmed, case-insensitive) in production; off by default elsewhere | `backend/src/services/retentionSweeper.ts:80` |
 | `LEGACY_RTDB_RETIRED` | `false` by default; only the exact value `true` enables legacy deletion | `backend/src/rtdbRetentionCli.ts:12`, `backend/src/services/retentionSweeper.ts:169` |
 
@@ -91,7 +92,9 @@ Expected result: a summary with `"dryRun": false`. `changedDuringDeletion` count
 | Firebase adapter: fingerprint recheck on transaction retry, dry-run inventory reads without writes, window restart for changed content | `backend/src/services/firebaseRtdbRetention.test.ts` |
 | Command-line arguments | `backend/src/rtdbRetentionCli.test.ts` |
 | Category isolation and RTDB sweep ordering | `backend/src/services/retentionSweepExecution.test.ts` |
+| Daily gate, marker only after success, RTDB dry-run switch | `backend/src/services/retentionDailyGate.test.ts`, `retentionSweepMarker.test.ts` |
+| Write-only-on-change inventory and listing-based orphan cleanup | `backend/src/services/firebaseRtdbRetention.test.ts` |
 
-No test covers the Firebase adapter's key paging or orphan cleanup.
+No test covers the Firebase adapter's key paging.
 
 Dated evidence: a read-only inventory run on 2026-10-03 against the `us-central1` default instance found eight legacy records, none eligible and none undated, and no geometry records. It changed no data.

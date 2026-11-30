@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.0 | Current | 2026-11-25 |
+| EKI-GEN-005 | 2.1 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -81,6 +81,7 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `WORKER_INSTANCE_ID` | No | `worker` | Diagnostic label for the lease owner. The backend always appends a process UUID. Do not put credentials or personal data in it. | `services/workerCoordinator.ts` |
 | `RETENTION_SWEEPER_ENABLED` | In production | Disabled | Only `true` (trimmed, any case) enables the daily destructive retention sweep. In production any other value refuses startup. Keep it disabled locally. | `services/retentionSweeper.ts`, `server.ts` |
 | `LEGACY_RTDB_RETIRED` | No | `false` | Exactly `true` lets the retention sweep and `npm run retention:rtdb` remove the retired RTDB `users` and `messages` trees. See [RTDB retention](operations/RTDB_RETENTION.md) first. | `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |
+| `RTDB_RETENTION_DRY_RUN` | No | `false` | Boolean flag (Section 3.9). `true` makes the RTDB part of the retention sweep (superseded route geometry, and legacy trees when retired) report candidates and delete nothing; Firestore categories are unaffected. A dry-run sweep does not move the once-a-day marker. Unset keeps deletion on. | `services/retentionSweeper.ts`, `lib/booleanEnv.ts` |
 | `RIDE_SESSION_RETENTION_DAYS` | No | `180` | Age, from `endTime`, after which terminal ride sessions are deleted. | `services/retentionSweeper.ts` |
 | `FEEDBACK_RETENTION_DAYS` | No | `180` | Age after which feedback records are deleted. | `services/retentionSweeper.ts` |
 | `COMPLETED_TRIP_RETENTION_DAYS` | No | `180` | Age, from `completedAt`, after which completed-trip records are deleted. | `services/retentionSweeper.ts` |

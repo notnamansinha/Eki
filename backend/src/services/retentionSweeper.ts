@@ -4,6 +4,8 @@ import { db } from "../lib/firebaseAdmin";
 import { deleteTerminalRideHistory } from "./rideHistoryDeletion";
 import { firebaseRtdbRetentionStore } from "./firebaseRtdbRetention";
 import { runRtdbRetentionSweep } from "./rtdbRetention";
+import { readBooleanEnv } from "../lib/booleanEnv";
+import { recordRetentionSweepSuccess, retentionSweepIsDue } from "./retentionSweepMarker";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 200;
@@ -93,6 +95,14 @@ export function assertRetentionConfiguration(
 }
 
 export async function runRetentionSweep(now = Date.now()): Promise<void> {
+  // At most one sweep per 24 h across restarts and replicas. The marker moves
+  // only after a fully successful sweep, so a failed or superseded run retries.
+  if (!(await retentionSweepIsDue(now))) {
+    console.log("[Retention] Sweep skipped: the last successful sweep is less than 24 h old.");
+    return;
+  }
+  // Dry run covers the RTDB sweep only; it logs candidates and deletes nothing there.
+  const rtdbDryRun = readBooleanEnv("RTDB_RETENTION_DRY_RUN", false);
   const resumedRideDeletions = await resumeRideDeletions();
   const resumedManualHistoryDeletions = await resumeManualHistoryDeletions();
   const rideDays = readDays(process.env.RIDE_SESSION_RETENTION_DAYS, 180);
@@ -165,12 +175,14 @@ export async function runRetentionSweep(now = Date.now()): Promise<void> {
   });
   const rtdbSummary = await runRtdbRetentionSweep(firebaseRtdbRetentionStore(), {
     now,
-    dryRun: false,
+    dryRun: rtdbDryRun,
     legacyRetired: process.env.LEGACY_RTDB_RETIRED === "true",
   });
   console.log("[Retention] RTDB sweep complete", rtdbSummary);
   if (failures.length === 1) throw failures[0];
   if (failures.length) throw new AggregateError(failures, `${failures.length} Firestore retention categories failed.`);
+  // A dry run deleted nothing in RTDB, so it must not use up the day.
+  if (!rtdbDryRun) await recordRetentionSweepSuccess(now);
 }
 
 export function startRetentionSweeper(): () => void {
