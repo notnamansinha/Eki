@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-017 | 1.0 | Current | 2026-11-25 |
+| EKI-TST-017 | 1.1 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -33,10 +33,10 @@ A run requests one or more paths of each class. Documents come from the `page.ts
 
 | Class | Paths | Header rule in `firebase.json` today | Requirement independent of `firebase.json` |
 |---|---|---|---|
-| `document` | Every page route; today `/`, `/admin`, `/feedback`, `/install` and `/passenger` | `/{,admin,feedback,install,passenger}` | `no-store`: the HTML names the chunks of one build |
+| `document` | Every page route; today `/`, `/admin`, `/feedback`, `/install` and `/passenger` | `/{,admin,feedback,install,passenger}` | `no-cache`: the HTML names the chunks of one build, so the browser revalidates it on every use (a 304 costs about 0.5 KB) |
 | `next-static` | The first JavaScript, CSS and `.woff2` file that `/` references | `/_next/static/**` | `public`, `immutable`, `max-age` of at least one year |
 | `image` | One file per extension: those `/` references, then `frontend/public`. The class also covers `.gif` and `.avif`, which the rule omits, so such a file gets the Hosting default and is reported | `**/*.@(png\|jpg\|jpeg\|webp\|svg\|ico)` | `public` and a positive `max-age` |
-| `service-worker` | `/sw.js` | `/sw.js` | `no-store` and `Service-Worker-Allowed: /` |
+| `service-worker` | `/sw.js` | `/sw.js` | `no-cache` and `Service-Worker-Allowed: /` |
 | `manifest`, `robots`, `sitemap` | `/manifest.webmanifest`, `/robots.txt`, `/sitemap.xml` | None: the Hosting default of one hour [1] | None |
 | `rsc-payload` | `/index.txt`, the flight data that client navigation fetches | None: the Hosting default | None: the Next.js router performs a full page load when a payload names another build ID (`next/dist/client/components/router-reducer/fetch-server-response.js`) |
 | `internal-document` | `/404` and `/_not-found`, which the export also serves with status 200 | None: the Hosting default | `no-store`, reported as a finding |
@@ -50,7 +50,7 @@ A run requests one or more paths of each class. Documents come from the `page.ts
 3. A path with no `Cache-Control` rule gets the Hosting default `max-age=3600` [1].
 4. Routing follows the Hosting priority order: reserved `/__/` paths, redirects, exact static files (with `cleanUrls` and `trailingSlash`), rewrites, the custom 404 page [1].
 
-`export-coverage` (local only) applies these rules to every file of the export, not only to the sampled paths. It fails when a page or `sw.js` misses its requirement, so a new page added without a `no-store` rule fails; every other miss is a finding. [`scripts/qa-cache-matrix.test.mjs`](../scripts/qa-cache-matrix.test.mjs) runs the same check for the page routes and sample assets in `npm test`, without a build.
+`export-coverage` (local only) applies these rules to every file of the export, not only to the sampled paths. It fails when a page or `sw.js` misses its requirement, so a new page added without a `no-cache` rule fails; every other miss is a finding. [`scripts/qa-cache-matrix.test.mjs`](../scripts/qa-cache-matrix.test.mjs) runs the same check for the page routes and sample assets in `npm test`, without a build.
 
 ### 3.3 Checks
 
@@ -63,10 +63,10 @@ A run requests one or more paths of each class. Documents come from the `page.ts
 | `no-set-cookie` | Yes | Yes | No storable response (without `no-store` or `private`) sets a cookie |
 | `auth-invariance` | Yes | Yes | Section 3.4 |
 | `build-consistency` | Yes | Yes | Every document response carries the build ID of `/` |
-| `conditional` | No (`LIVE_ONLY`) | Yes | `If-None-Match` and `If-Modified-Since` return 304 wherever a storable response serves an `ETag` or `Last-Modified`. A 200 for a `no-store` response is a finding: a browser does not store that response, so it never revalidates it [3] |
+| `conditional` | No (`LIVE_ONLY`) | Yes | `If-None-Match` and `If-Modified-Since` return 304 wherever a storable response serves an `ETag` or `Last-Modified`. A 200 for a `no-store` response (such as the 404) is a finding; a 200 for a page or `sw.js`, which are `no-cache`, is a failure: a browser does not store that response, so it never revalidates it [3] |
 | `range` | No (`LIVE_ONLY`) | Yes | `Range: bytes=0-99` on a JavaScript chunk returns 206, 100 bytes and `Content-Range: bytes 0-99/<size>` |
 | `compression` | No (`LIVE_ONLY`) | Yes | `Accept-Encoding: br` and `gzip` each return that `Content-Encoding`, `Vary` names `Accept-Encoding`, and the decoded body equals the uncompressed one (for `/` and a chunk) |
-| `cdn-cache` | No (`LIVE_ONLY`) | Yes | No document, 404 or `sw.js` response shows `X-Cache: HIT` or a positive `Age`, on the first or the repeated request. Hits on repeated requests for cacheable classes are counted |
+| `cdn-cache` | No (`LIVE_ONLY`) | Yes | No 404 response, and no page or `sw.js` response that is `no-store`, shows `X-Cache: HIT` or a positive `Age`, on the first or the repeated request. Hits on repeated requests for cacheable classes are counted |
 | `alias` | No (`LIVE_ONLY`) | Yes | The `firebaseapp.com` alias returns the same status and `Cache-Control` as the primary host for `/`, `/sw.js`, a chunk and the 404, and the same body for each 200 |
 | `export-coverage` | Yes | No (`LOCAL_ONLY`) | Section 3.2 |
 

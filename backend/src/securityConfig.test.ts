@@ -1016,8 +1016,22 @@ describe("production security configuration", () => {
       "Dynamic routes need cache coverage checked against their generated paths",
     ).toEqual([]);
     expect(firebase.hosting.cleanUrls).toBe(true);
-    expect(cacheControl).toBe("no-cache, no-store, must-revalidate");
+    // no-cache (not no-store) lets a browser keep the page and revalidate it
+    // for a ~0.5 KB 304 on every use; the 404 page keeps no-store (see
+    // scripts/hosting-not-found.test.mjs).
+    expect(cacheControl).toBe("no-cache");
     expect([...covered].sort()).toEqual([...pages].sort());
+  });
+
+  it("serves sw.js with no-cache and the Service-Worker-Allowed header", () => {
+    const firebase = JSON.parse(workspaceFile("firebase.json"));
+    const rule = (firebase.hosting.headers as Array<{
+      source: string;
+      headers: Array<{ key: string; value: string }>;
+    }>).find((entry) => entry.source === "/sw.js");
+    const value = (key: string) => rule?.headers.find((header) => header.key === key)?.value;
+    expect(value("Cache-Control")).toBe("no-cache");
+    expect(value("Service-Worker-Allowed")).toBe("/");
   });
 
   it("redirects trailing-slash page URLs to the slashless exported pages", () => {

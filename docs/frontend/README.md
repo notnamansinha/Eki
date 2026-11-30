@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-002 | 5.0 | Current | 2026-11-25 |
+| EKI-PKG-002 | 5.1 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -219,7 +219,7 @@ After `next build`, `scripts/compile-hints.mjs` processes the chunks that the la
 
 `scripts/compile-hints.test.mjs` checks the step and that it runs before `scripts/generate-sw.mjs`.
 
-Firebase Hosting serves `frontend/out` with `cleanUrls: true`. The header rule for `/`, `/admin`, `/feedback`, `/install` and `/passenger` sends `Cache-Control: no-cache, no-store, must-revalidate`. It lists every top-level page folder in `src/app`, and `backend/src/securityConfig.test.ts` fails when a new page is not added to it. `/_next/static/**` is sent as immutable for one year, and images for 30 days with one day of stale-while-revalidate. `/sw.js` is never cached and carries `Service-Worker-Allowed: /`. A path with no file gets `404.html` (exported from `src/app/not-found.tsx`, with a link back to `/`) and HTTP 404. Hosting matches header rules for that page against `404.html`, so the `/404.html` rule sends it with the same `no-cache, no-store, must-revalidate`; without it Hosting adds its default one-hour `max-age=3600`, and a URL that becomes valid after a release could keep showing the 404 for an hour. `scripts/hosting-not-found.test.mjs` checks this. The release procedure is in [CI/CD and releases](../operations/CI_CD_AND_RELEASES.md).
+Firebase Hosting serves `frontend/out` with `cleanUrls: true`. The header rule for `/`, `/admin`, `/feedback`, `/install` and `/passenger` sends `Cache-Control: no-cache`, so a browser keeps a copy but asks Hosting before every use and gets a 304 of about 0.5 KB when nothing changed. It lists every top-level page folder in `src/app`, and `backend/src/securityConfig.test.ts` fails when a new page is not added to it. `/_next/static/**` is sent as immutable for one year, and images for 30 days with one day of stale-while-revalidate. `/sw.js` is sent with `no-cache` too and carries `Service-Worker-Allowed: /`. A path with no file gets `404.html` (exported from `src/app/not-found.tsx`, with a link back to `/`) and HTTP 404. Hosting matches header rules for that page against `404.html`, so the `/404.html` rule sends it with the same `no-cache, no-store, must-revalidate`; without it Hosting adds its default one-hour `max-age=3600`, and a URL that becomes valid after a release could keep showing the 404 for an hour. `scripts/hosting-not-found.test.mjs` checks this. The release procedure is in [CI/CD and releases](../operations/CI_CD_AND_RELEASES.md).
 
 Hosting also sets `trailingSlash: false`. The export writes each page as `<page>.html`, so without it `/install/`, `/passenger/`, `/admin/` and `/feedback/` returned 404. Hosting now answers a trailing-slash URL with a 301 to the slashless page and keeps the query string, so `/install/?a=b` goes to `/install?a=b`. It redirects only when that page exists: `/nope/` still returns 404, `/` is served as it is, and files such as `/sw.js` and `/_next/static/**` are not affected. `backend/src/securityConfig.test.ts` checks the setting.
 

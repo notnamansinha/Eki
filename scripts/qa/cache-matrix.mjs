@@ -143,9 +143,9 @@ const storable = value => {
  * problem fails the run; a `warn` problem is reported as a finding.
  */
 export const CLASS_POLICY = Object.freeze({
-  document: { severity: 'fail', needs: ['no-store'], why: 'the HTML names the chunks of one build' },
+  document: { severity: 'fail', needs: ['no-cache'], why: 'the HTML names the chunks of one build; the browser must revalidate it on every use' },
   'not-found': { severity: 'fail', needs: ['no-store'], status: 404, why: 'a cached 404 hides a page the next release adds' },
-  'service-worker': { severity: 'fail', needs: ['no-store'], headers: { 'service-worker-allowed': '/' },
+  'service-worker': { severity: 'fail', needs: ['no-cache'], headers: { 'service-worker-allowed': '/' },
     why: 'the browser must see a new worker after each release' },
   'next-static': { severity: 'fail', needs: ['public', 'immutable'], minMaxAge: 31_536_000,
     why: 'fingerprinted files never change under one URL' },
@@ -545,8 +545,10 @@ function liveChecks(rows, observations, find) {
   }
   checks.push(check('compression', compressionFailures, `${observations.filter(item => ['br', 'gzip'].includes(item.variant)).length} compressed responses`));
 
-  // A no-store response must never come from the CDN cache.
-  const noStore = rows.filter(row => ['document', 'not-found', 'service-worker'].includes(row.class));
+  // A no-store response must never come from the CDN cache. A no-cache page
+  // or sw.js may be held there, because every use is revalidated first.
+  const noStore = rows.filter(row => ['document', 'not-found', 'service-worker'].includes(row.class)
+    && cacheDirectives(find('primary', 'plain', row.path)?.headers['cache-control']).has('no-store'));
   const cdnFailures = noStore.flatMap(row => ['plain', 'repeat'].map(variant => find('primary', variant, row.path))
     .filter(hit).map(entry => `${entry.path} (${entry.variant}): X-Cache "${entry.headers['x-cache']}", Age ${entry.headers.age}`));
   const cacheable = rows.filter(row => ['next-static', 'image'].includes(row.class));
