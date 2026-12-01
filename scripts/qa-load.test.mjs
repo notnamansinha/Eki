@@ -297,8 +297,28 @@ test('a process check whose counters never grew is reported as blind, never as c
   assert.equal(tracker.blind, false, 'a live tracker makes telemetry.accepted grow');
   const reads = detectProcessChanges([1, 2].map(at => flatRead(at, R12, 'a'.repeat(40), { 'apiReads.routeCatalog.fills': at })));
   assert.equal(reads.blind, false, 'app reads make the read cache counters grow');
-  assert.equal(detectProcessChanges([flatRead(1)]).blind, true, 'one read cannot show growth');
+  assert.equal(detectProcessChanges([flatRead(1)]).blind, true, 'one read cannot show a reset');
   assert.equal(detectProcessChanges([]).blind, true);
+});
+
+test('a flat but non-zero counter still shows a restart, so the check is not blind', () => {
+  const tracked = (at, accepted) => flatRead(at, R12, 'a'.repeat(40), { 'telemetry.accepted': accepted });
+  const idle = detectProcessChanges([tracked(1, 500), tracked(2, 500), tracked(3, 500)]);
+  assert.deepEqual(idle.changes, []);
+  assert.equal(idle.blind, false, 'a reset to 0 would have shown as a decrease');
+  const restarted = detectProcessChanges([tracked(1, 500), tracked(2, 500), tracked(3, 0), tracked(4, 0)]);
+  assert.deepEqual(restarted.changes, [{ at: 3, decreased: ['telemetry.accepted'], probeRewound: false }]);
+  assert.equal(restarted.blind, false, 'a check that saw a restart was not blind');
+  const lateTraffic = detectProcessChanges([tracked(1, 0), tracked(2, 0), tracked(3, 40)]);
+  assert.equal(lateTraffic.blind, true, 'growth only at the last read left every earlier interval unwatched');
+  const report = { mode: 'staging', sourceCommit: 'c'.repeat(40), dirty: false, target: origin, dryRun: false, scope: 'Deployed run.', drills: [],
+    release: { expectedRevision: R12, before: { revision: R12, sourceSha: 'a'.repeat(40) }, after: { revision: R12, sourceSha: 'a'.repeat(40) } },
+    process: { started: 0, unexpectedExits: null, expectedChanges: 0, health: restarted } };
+  assert.equal(verdictFor({ ...report, profiles: [{ summary: { thresholdsPassed: true } }] }), 'PROCESS_CHANGED');
+  const markdown = renderMarkdown({ ...report, verdict: 'PROCESS_CHANGED', profiles: [] });
+  assert.match(markdown, /process changes seen through \/api\/health: 1 in 4 reads/);
+  assert.equal(markdown.includes('blind'), false);
+  assert.equal(renderMarkdown({ ...report, verdict: 'WITHIN_THRESHOLDS', profiles: [], process: { ...report.process, health: idle } }).includes('blind'), false);
 });
 
 test('every health read attempt is counted, including refusals and network errors', () => {
@@ -340,7 +360,7 @@ test('the report names the source commits seen, the health read refusals and a b
   assert.match(markdown, /process changes seen through \/api\/health: 0 in 2 reads/);
   assert.match(markdown, new RegExp(`source commits seen: ${'a'.repeat(40)}`));
   assert.match(markdown, /Health reads: 4 attempted, 2 answered; refused: 429: 1, network-error: 1\./);
-  assert.match(markdown, /blind: no process-local counter grew/);
+  assert.match(markdown, /blind: every process-local counter read 0 until the last health read/);
   assert.match(markdown, /Cloud Monitoring/);
   const live = renderMarkdown({ ...report, process: { ...report.process,
     health: detectProcessChanges([1, 2].map(at => flatRead(at, R12, 'a'.repeat(40), { 'telemetry.accepted': at }))) } });

@@ -476,23 +476,24 @@ export function summarizeHealthAttempts(outcomes) {
 
 /**
  * Reads where a counter or the probe time went backwards, and the revisions and
- * source commits seen. A restart shows only as a counter going backwards, so the
- * check is `blind` when no counter grew between any two reads: a restarted
- * process would have looked the same.
+ * source commits seen. A restart shows only as a counter going backwards, which
+ * needs a counter above 0 in the read before it. The check is `blind` when no
+ * pair of reads had one: every counter read 0 until the last read (a flat but
+ * non-zero counter still shows a reset to 0).
  */
 export function detectProcessChanges(reads, attempts = null) {
   const changes = [];
-  let grew = false;
+  let watched = false;
   for (let index = 1; index < reads.length; index++) {
     const previous = reads[index - 1];
     const current = reads[index];
     const decreased = Object.entries(current.counters).filter(([key, value]) => key in previous.counters && value < previous.counters[key]).map(([key]) => key);
-    grew ||= Object.entries(current.counters).some(([key, value]) => key in previous.counters && value > previous.counters[key]);
     const probeRewound = previous.checkedAtMs !== null && current.checkedAtMs !== null && current.checkedAtMs < previous.checkedAtMs;
     if (decreased.length || probeRewound) changes.push({ at: current.at, decreased, probeRewound });
+    watched ||= probeRewound || Object.entries(previous.counters).some(([key, value]) => value > 0 && key in current.counters);
   }
   return { reads: reads.length, changes, revisions: [...new Set(reads.map(read => read.revision))],
-    sourceShas: [...new Set(reads.map(read => read.sourceSha))], blind: !grew,
+    sourceShas: [...new Set(reads.map(read => read.sourceSha))], blind: !watched,
     ...(attempts ? { attempts: summarizeHealthAttempts(attempts) } : {}) };
 }
 
@@ -655,7 +656,7 @@ export function renderMarkdown(report) {
     }
     if (p.health?.blind) {
       // Locally the runner also sees its own backend exit; a deployed run has only Cloud Monitoring.
-      lines.push('', 'Process check blind: no process-local counter grew between two health reads, so a restart would not have shown.'
+      lines.push('', 'Process check blind: every process-local counter read 0 until the last health read, so a restart, which starts them at 0 again, would not have shown.'
         + (report.release ? ' Take restarts and the instance count for the run window from Cloud Monitoring.' : ''));
     }
   }
