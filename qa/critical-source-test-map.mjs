@@ -21,7 +21,7 @@ export const criticalSourceTestMap = [{
 }, {
   caseId: 'TRIP26',
   scope: 'Mocked destination fencing rejects revoked worker generations before writes and after dependency completion; queued durable restores keep their own caller fence; replica/crash acceptance remains separate.',
-  sourcePaths: ['backend/src/lib/workerFence.ts', 'backend/src/services/durableRideRecovery.ts', 'backend/src/services/liveBusProjection.ts', 'backend/src/services/liveBusProjectionWriter.ts', 'backend/src/lib/packedBusFix.ts', 'backend/src/services/inlinePublish.ts', 'backend/src/lib/inlinePublishState.ts'],
+  sourcePaths: ['backend/src/lib/workerFence.ts', 'backend/src/services/durableRideRecovery.ts', 'backend/src/services/liveBusProjection.ts', 'backend/src/services/liveBusProjectionWriter.ts', 'backend/src/lib/packedBusFix.ts', 'backend/src/services/inlinePublish.ts', 'backend/src/lib/inlinePublishState.ts', 'backend/src/services/deviceTelemetryService.ts', 'backend/src/services/telemetryRouteService.ts'],
   tests: [link('backend/src/lib/workerFence.test.ts', 'worker destination fencing > rechecks local authority after a dispatched dependency settles',
     'Revoking the captured fence during a transaction rejects its late result.'),
   link('backend/src/lib/workerFence.test.ts', 'worker destination fencing > prevents an old RTDB callback from dispatching another write on SDK retry',
@@ -71,7 +71,13 @@ export const criticalSourceTestMap = [{
   link('backend/src/services/inlinePublish.test.ts', 'inline publication of a committed fix > treats a lease that lapses mid-request like no fence',
     'A lease that lapses between the match and the publication writes nothing.'),
   link('backend/src/services/inlinePublish.test.ts', 'inline publication of a committed fix > with the flag off schedules the background matcher exactly as before and does nothing else',
-    'With the flag off the request path is unchanged.')],
+    'With the flag off the request path is unchanged.'),
+  link('backend/src/services/deviceTelemetryDeadline.test.ts', 'inline publication in the tracker request > replies 202 at the 400 ms cap when the publication is slow, and the accepted fix is not an error',
+    'The tracker request is answered at the cap with the fix accepted, however slow the publication.'),
+  link('backend/src/services/deviceTelemetryDeadline.test.ts', "inline publication in the tracker request > is today's behavior with the flag off: the background matcher, no inline attempt",
+    'With the flag off the request schedules the background matcher and attempts no inline publication.'),
+  link('backend/src/services/telemetryRouteCatalog.test.ts', 'awaitable route matching for the inline publication > settles only after the matcher has processed the fix',
+    'The awaitable match settles only once the shared matcher has processed the fix.')],
 }, {
   caseId: 'TRIP25',
   scope: 'Mocked Firestore transactions order a route edit against a manual ride start; deployed multi-replica acceptance remains separate.',

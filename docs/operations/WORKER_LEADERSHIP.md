@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-026 | 2.0 | Current | 2026-11-21 |
+| EKI-OPS-026 | 2.1 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -63,6 +63,25 @@ During a backend deploy, `deploy-backend-staging` gates a candidate revision on 
 
 While no instance runs, no leader work runs. When an instance takes the lease, the trip state engine rereads current state ([work admission](WORK_ADMISSION.md#32-lifecycle-recovery-after-overload)) and, with `RETENTION_SWEEPER_ENABLED=true`, the retention sweep runs at once. The staging minimum-instance schedule and wake-on-traffic behaviour are described in the [staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts). Before starting a local backend against shared staging, set `WORKER_ENABLED=false` in `backend/.env`. The example sets `true`, which allows the local process to acquire the shared lease and run stop progress, retention and other leader work against staging.
 
+### 3.5 Inline publication of a committed fix
+
+With `LIVE_PROJECTION_INLINE_PUBLISH=true` the tracker request uses the leader's authority once, for the publication of its own fix. The coordinator publishes the fence of its confirmed leadership (`currentWorkerFence()` in `backend/src/lib/workerFence.ts`); it is null unless this instance holds the lease and the local deadline has not passed, and it is withdrawn when leadership stops. After the raw commit the request does this, in order:
+
+1. No fence, or the projection is not running under that fence's generation: skip, and queue the route match in the background as with the flag off (`inlineSkippedNoLease`). Nothing is written without the fence.
+2. The request is already `LIVE_PROJECTION_INLINE_SKIP_AFTER_MS` old (default 900): skip (`inlineSkippedLate`).
+3. Otherwise wait, up to `LIVE_PROJECTION_INLINE_CAP_MS` (default 400), for the route match of the fix through the same per-node queue the background path uses, then for one publication through the projection's per-route queue under `fence.run`. The match and the publication are two writes: the match writes `activeBuses` as the Admin SDK, while the publication goes through the rules-bound writer, so they cannot share one RTDB write. Reroute calls, trip state and arrival stay in the background.
+4. Reply 202. A publication that is slow (`inlineTimeouts`), refused because a successor owns the route (`inlineDenied`) or failed (`inlineFailed`) does not change the reply: the match is queued and the listener publishes as it does with the flag off, so nothing is lost. A lease that lapses mid-request counts as `inlineSkippedNoLease`.
+
+Because the inline publication runs in the same per-route queue as the listener's, `revision` rises by one per publication and the listener's later pass finds no changed leaves. The 202 still means the ordered live-node transaction committed.
+
+Owner checklist before the flag stays on, and before the 3 s stopped heartbeat firmware ([#588](https://github.com/notnamansinha/Eki/issues/588)) goes out:
+
+1. Merge the packed-leaf change (#586) first; deploy the backend to staging from the Actions "Deploy" dispatch with the flag set to `true` in `deploy/cloud-run/staging.service.yaml`, never a console edit.
+2. Run one measured 1 Hz ride on staging (at least 1,000 samples) and one 3 s stopped-heartbeat bench run, with the method of the earlier delay measurement (a streaming listener on `publicRouteBuses/route:route_01/buses`).
+3. Pass criteria: fix-to-listener delay p95 at most 0.8 s, maximum at most 2.0 s, none over 3 s, share over 1 s at most 2%; stopped-fix delay p95 at most 3.0 s, maximum at most 3.5 s; tracker 202 latency p95 at most 400 ms and p99 at most 600 ms; billable seconds per accepted ping at most 0.25; `inlineTimeouts + inlineDenied` at most 1% of `inlineAttempts`; `inlineSkippedNoLease` only after a cold start or during a deploy; passenger listener events stay at one per fix.
+4. If the inline step costs more than 0.10 s per ping but the delay passes: fold the writes, or ask for the alternative to wait for every fix. If the 202 p99 is over 600 ms or the timeouts exceed 1%: set `LIVE_PROJECTION_INLINE_CAP_MS` to 250. If the over-1 s share is not below 2%: set the flag back to `false` and do not ship #588 unless the maintainer chooses the other design.
+5. Rollback: set `LIVE_PROJECTION_INLINE_PUBLISH` to `false` in the manifest and redeploy. No data, rules or firmware change is involved.
+
 ## 4. Configuration
 
 | Item | Value | Source |
@@ -74,6 +93,7 @@ While no instance runs, no leader work runs. When an instance takes the lease, t
 | Local deadline | `min(45 s - 2 x 2 s - elapsed, expiresAt - now - 2 s)` | `backend/src/services/workerCoordinator.ts:117` |
 | Fleet reconciliation interval | 10 min | `backend/src/services/workerCoordinator.ts:171` |
 | `WORKER_ENABLED` | Default `true`; `false`, `0`, `no` or `off` (trimmed, case-insensitive) keeps the process out of the election; an unrecognized value stops the backend at startup | `backend/src/services/workerCoordinator.ts:20`, `backend/src/lib/booleanEnv.ts:23` |
+| `LIVE_PROJECTION_INLINE_PUBLISH` | Default `false`; see [section 3.5](#35-inline-publication-of-a-committed-fix); an unrecognized value stops the backend at startup | `backend/src/services/inlinePublish.ts`, `backend/src/lib/booleanEnv.ts` |
 | `WORKER_INSTANCE_ID` | Default `worker`; diagnostic label only | `backend/src/services/workerCoordinator.ts:27` |
 
 ## 5. Failure modes and recovery
@@ -91,6 +111,7 @@ Every runtime clock must stay within 2 s of the reference clock. Monitor time sy
 | Behaviour | Tests |
 |---|---|
 | Cutoff, late replies, timely renewal, backward clock changes, clock allowance, unique ownership, preserved generations, a hung renewal | `backend/src/services/workerCoordinator.test.ts` |
+| The leader's fence for request code, the inline publication's cap, skips, fallbacks and counters | `backend/src/services/inlinePublish.test.ts`, `backend/src/services/liveBusProjection.test.ts`, `backend/src/services/deviceTelemetryDeadline.test.ts` |
 | Context propagation and RTDB callback retries | `backend/src/lib/workerFence.test.ts`, `backend/src/services/durableRideRecovery.workerFence.test.ts` |
 | Valid and superseded Firestore writes, expiry after a destination read, RTDB generation rejection, against the Firebase emulators | `backend/src/workerFence.integration.test.ts` |
 

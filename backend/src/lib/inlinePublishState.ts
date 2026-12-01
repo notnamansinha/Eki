@@ -45,7 +45,7 @@ export function getInlinePublishStatus() {
   };
 }
 export function resetInlinePublishStatus(): void {
-  for (const key of Object.keys(inlineCounters) as Array<keyof typeof counters>) inlineCounters[key] = 0;
+  for (const key of Object.keys(inlineCounters) as Array<keyof typeof inlineCounters>) inlineCounters[key] = 0;
   inlineLatencies.length = 0;
 }
 
