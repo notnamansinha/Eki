@@ -534,10 +534,10 @@ void test_publish_policy_handles_floor_changes_and_heartbeats() {
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 15, 100));
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 115));
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 100));
-  // A settled stop only heartbeats every 3 seconds.
-  TEST_ASSERT_FALSE(decide(true, true, 1000, false, "stopped", "stopped", 23.0, 10, 100));
-  TEST_ASSERT_FALSE(decide(true, true, 2999, false, "stopped", "stopped", 23.0, 10, 100));
-  TEST_ASSERT_TRUE(decide(true, true, 3000, false, "stopped", "stopped", 23.0, 10, 100));
+  // Stopped-state cadence is covered in the next test. It cannot use this
+  // helper: its raw speed of 10 km/h is at or above MOVING_SPEED_KMH, so with
+  // a stopped last-sent state the departure trigger fires by design
+  // (hand trace: departing = "stopped" == "stopped" && 10 >= 2.5 -> TRUE).
   // Moving keeps the 1 Hz cadence.
   TEST_ASSERT_FALSE(decide(true, true, 999, true, "moving", "moving", 23.0, 10, 100));
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 100));
@@ -573,8 +573,16 @@ void test_stopped_publish_policy_settles_at_one_hertz_and_departs_at_once() {
   TEST_ASSERT_FALSE(decide(1000, false, "stopped", "stopped", MOVING_SPEED_KMH - 0.1, STOPPED_SETTLE_MS));
   // The 1 second floor still applies to a departure.
   TEST_ASSERT_FALSE(decide(999, false, "stopped", "stopped", MOVING_SPEED_KMH, STOPPED_SETTLE_MS));
-  // The trigger is only for a stopped last-sent state.
-  TEST_ASSERT_FALSE(decide(1000, true, "moving", "moving", MOVING_SPEED_KMH, STOPPED_SETTLE_MS));
+  // Hand trace of the cases above (distance, heading and speed deltas are 0):
+  //   (999, ...)                      -> below the 1000 ms floor -> false
+  //   (1000, settling, speed 0)       -> heartbeat 1000 -> true
+  //   (1000, sinceStop 3000, speed 0) -> settling false, heartbeat 3000,
+  //                                      departing false (0 < 2.5) -> false
+  //   (3000, sinceStop 3000, speed 0) -> 3000 >= 3000 -> true
+  //   (1000, speed 2.5, last stopped) -> departing -> true
+  // A moving last-sent state is not tested for "no departure trigger" here:
+  // the moving heartbeat is 1000 ms, the same as the floor, so any publish
+  // that passes the floor would send by heartbeat regardless.
 }
 
 void test_location_transition_rejects_teleportation() {
