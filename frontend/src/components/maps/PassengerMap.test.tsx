@@ -155,9 +155,9 @@ describe("published passenger stop progress", () => {
     act(() => state.listener?.({ bus: { ...bus, delayMinutes: 30, seq: 2 } }));
     expect(changed.mock.lastCall?.[0].minutes).toEqual(responsive);
   });
-  it("withholds stop ETAs while automatic service is paused and restores them on resume", () => {
+  it.each([{ automaticServicePaused: true }, { automaticServiceState: "paused" }])("withholds stop ETAs while automatic service is paused (%j) and restores them on resume", paused => {
     const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
-    state.snapshot = { bus: { ...bus, automaticServicePaused: true } };
+    state.snapshot = { bus: { ...bus, ...paused } };
     const changed = vi.fn();
     render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
     expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ minutes: {}, unavailable: "Tracking paused" }));

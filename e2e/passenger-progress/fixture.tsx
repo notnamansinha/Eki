@@ -4,7 +4,7 @@ import PassengerMap from "@/components/maps/PassengerMap";
 import PassengerBoardingView from "@/components/passenger/PassengerBoardingView";
 import PassengerWorkspace from "@/components/passenger/PassengerWorkspace";
 import type { PassengerStopEstimates } from "@/lib/passengerStopEstimates";
-import { publish, publishArrival, publishArrivalAtNextStop, publishAtOrigin, publishDeparture, publishDetour, publishGnssLoss, publishUncertainFix, route } from "./state";
+import { publish, publishArrival, publishArrivalAtNextStop, publishAtOrigin, publishDeparture, publishDetour, publishGnssLoss, publishRideStart, publishUncertainFix, route } from "./state";
 import { STOP_ARRIVAL_GEOFENCE_M } from "../../backend/src/services/tripStateReducer";
 import "../../frontend/src/app/globals.css";
 // passenger/layout.tsx loads the passenger theme; it applies inside .passenger-layout.
@@ -21,6 +21,7 @@ function Fixture() {
   if (query.has("workspace")) return <div style={{ height: "100dvh", display: "flex", flexDirection: "column", background: "#09090b" }}>
     <style>{"[data-passenger-workspace] { height: 100% !important; }"}</style>
     <div data-harness-controls style={{ flex: "none", display: "flex", flexWrap: "wrap", gap: 4, color: "white" }}>
+      <button onClick={publishRideStart}>Start the ride</button>
       <button onClick={publishDeparture}>Replay credible departure</button>
       <button onClick={() => publishArrival(STOP_ARRIVAL_GEOFENCE_M + 0.1)}>Fix outside arrival corridor</button>
       <button onClick={() => publishArrival(STOP_ARRIVAL_GEOFENCE_M - 0.1)}>Fix inside arrival corridor</button>
