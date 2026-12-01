@@ -32,6 +32,8 @@ function liveBus(index: number, point = query.has("loop") ? { lat: 23.0005, lng:
     direction, directionState: "resolved", routeDirection: direction, routeVersion: 1, routeGeometryVersion: 1,
     currentStopIndex: index, routeSource: "configured", routeState: "ON_ROUTE", motionState: "moving", speed: 20, heading: query.has("loop") ? 0 : direction === "forward" ? 43 : 223,
     mapMatchSeq: 1, mapMatchSampledAt: now,
+    // `?delay=<minutes>`: an administrator's Live Ops delay, which passenger ETAs ignore.
+    ...(query.has("delay") ? { delayMinutes: Number(query.get("delay")) } : {}),
     rawLocation: { ...point, speed: 20, heading: 43, motionState: "moving", seq: 1, sampledAt: now },
     matchedLocation: { ...point, seq: 1, sampledAt: now, routeVersion: 1, matchConfidence: 0.99, distanceToRouteM: 0,
       segmentIndex: 1, segmentFraction: 0.5, alongRouteDistanceM } };

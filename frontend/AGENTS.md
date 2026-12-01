@@ -166,6 +166,14 @@ Until the direction is known the stops are in configured order, so either
 order is a trip. The chosen stops carry into the ride, and a trip the resolved
 direction runs backwards gets "This bus reaches X before Y" (FR-PAS-018).
 
+## Passenger ETAs (2026-11-30)
+
+Admin-set times appear only in the Routes tab: the published schedule's stop
+times. The live map's arrival estimates are responsive only. They come from
+the bus's position along its path and its speed (`src/lib/busEta.ts`), and the
+Live Ops delay is not added to them (the user's request). The delay stays on
+the admin dashboard.
+
 ## Demo ride (2026-11-25)
 
 Live routes lists a "Demo ride" under "Practice", after the live routes or

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.2 | Current | 2026-12-01 |
+| EKI-REQ-001 | 5.3 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -215,7 +215,7 @@ Each row has an ID, the requirement, its source, a verification method from Sect
 | FR-PAS-040 | The route timeline's collapsed peek shall name "At {stop}" or "Next · {stop}" from the published `atStopIndex` and the next stop, with a "Live" chip while the followed bus is live, and a polite status region shall announce "At {stop} · Next: {stop}", without opening the timeline. | `frontend/src/components/passenger/RouteTimelineSheet.tsx:53-64`, `frontend/src/components/passenger/PassengerBoardingView.tsx:571-578` | T | Implemented |
 | FR-PAS-041 | The route timeline shall mark each stop as passed, passed unobserved ("Passed · not confirmed"), at ("Bus is here"), next ("Next stop") or upcoming. | `frontend/src/components/passenger/RouteTimelineSheet.tsx:74-189`, `frontend/src/lib/stopProgress.ts:9-59` | T | Implemented |
 | FR-PAS-042 | The client shall accept a published "at" stop only when it is the stop before the current index, or the current index at the first or last stop. | `frontend/src/lib/stopProgress.ts:28-32` | T | Implemented |
-| FR-PAS-043 | The arrival estimate shall follow each bus's own path at the greater of its reported speed and 25 km/h, add 45 s for each intermediate stop and the ride's delay minutes, round up to whole minutes, refresh every 15 s and on each bus change, and use the earliest bus when several serve the route and none is selected. | `frontend/src/lib/busEta.ts:93-133`, `frontend/src/lib/etaConstants.ts:1`, `frontend/src/components/maps/PassengerMap.tsx:436-561` | T | Implemented |
+| FR-PAS-043 | The arrival estimate shall follow each bus's own path at the greater of its reported speed and 25 km/h, add 45 s for each intermediate stop without the administrator's Live Ops delay (admin-set stop times appear only in the Routes tab), round up to whole minutes, refresh every 15 s and on each bus change, and use the earliest bus when several serve the route and none is selected. | `frontend/src/lib/busEta.ts:93-133`, `frontend/src/lib/etaConstants.ts:1`, `frontend/src/components/maps/PassengerMap.tsx:436-561` | T | Implemented |
 | FR-PAS-044 | The client shall withhold arrival estimates and "Bus is here" unless health is live or delayed, and shall show the reason instead (for example "GPS signal lost", "Live tracking lost", "Tracking paused", "Direction pending"). | `frontend/src/components/maps/PassengerMap.tsx:465-470,578-580,588-596` | T | Implemented |
 | FR-PAS-045 | For a destination the passenger chose, and only while location is allowed (FR-PAS-033), the client shall show a walking estimate at 5 km/h straight-line distance ("At stop" or "{n} min walk"). | `frontend/src/components/maps/PassengerMap.tsx:61-63,349-374`, `frontend/src/components/passenger/RouteTimelineSheet.tsx:162-167` | T | Implemented |
 | FR-PAS-046 | The timeline sheet shall collapse to its 56 px header and, while collapsed, paint and take pointer input only on that header; it shall open to at most half the viewport height, close on Escape with focus returned to its toggle, and close on a tap on its backdrop. | `frontend/src/components/passenger/RouteTimelineSheet.tsx:42-57`, `frontend/src/components/passenger/ui/BottomSheet.tsx:22-97` | T | Implemented |

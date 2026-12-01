@@ -21,6 +21,20 @@ test("ETA follows the later itinerary visit at identical coordinates and heading
   await page.screenshot({ path: info.outputPath("repeated-road-eta.png"), fullPage: true });
 });
 
+test("live ETAs stay responsive and ignore the administrator's Live Ops delay", async ({ page }, info) => {
+  const minutesToDelta = async (url: string) => {
+    await page.goto(url);
+    await page.getByRole("combobox", { name: "Destination station" }).click();
+    const delta = page.getByRole("option", { name: "Delta", exact: true });
+    await expect(delta).toContainText(/min/);
+    return Number(/(\d+)\s*min/.exec(await delta.innerText())?.[1]);
+  };
+  const responsive = await minutesToDelta("/");
+  expect(responsive).toBeGreaterThan(0);
+  expect(await minutesToDelta("/?delay=30")).toBe(responsive);
+  await page.screenshot({ path: info.outputPath("eta-ignores-admin-delay.png"), fullPage: true });
+});
+
 for (const direction of ["forward", "reverse"]) {
   test(`workspace shows ETA and authoritative corridor stop passage after credible ${direction} departure`, async ({ page }, info) => {
     const errors: string[] = [];
