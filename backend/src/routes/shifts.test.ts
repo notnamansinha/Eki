@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => ({
   authorizationCurrent: true,
   authorizationError: false,
   coldLiveTransaction: false,
+  uncommittedLiveTransaction: false,
   routeStops: [
     { id: "stop_1", name: "Stop 1", lat: 23.0, lng: 72.5 },
     { id: "stop_2", name: "Stop 2", lat: 23.2, lng: 72.7 },
@@ -190,6 +191,7 @@ vi.mock("../lib/firebaseAdmin", () => {
             // locally; null sends a compare-and-set and re-runs on server data.
             if (callback(null) === undefined) return { committed: false, snapshot: { val: () => harness.liveNode } };
           }
+          if (harness.uncommittedLiveTransaction) return { committed: false, snapshot: { val: () => harness.liveNode } };
           const result = callback(harness.liveNode);
           if (result === undefined) {
             return {
@@ -235,7 +237,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  harness.assignmentReads = 0; harness.driverBus = "bus_1"; harness.authorizationCurrent = true; harness.authorizationError = false; harness.coldLiveTransaction = false;
+  harness.assignmentReads = 0; harness.driverBus = "bus_1"; harness.authorizationCurrent = true; harness.authorizationError = false; harness.coldLiveTransaction = false; harness.uncommittedLiveTransaction = false;
   harness.docSets = [];
   harness.batchSets = [];
   harness.rtdbUpdates = [];
@@ -464,6 +466,28 @@ describe("manual shift termination", () => {
     expect(response.status).toBe(200);
     expect(harness.liveNode).toMatchObject({ status: "offline", automaticServicePaused: true });
     expect(harness.liveNode).not.toHaveProperty("sessionId");
+  });
+
+  it("reports a live record that was not cleared instead of answering stopped", async () => {
+    harness.uncommittedLiveTransaction = true;
+    const response = await stopShift();
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({ error: "Ride ended, but the live record was not cleared; retry End ride early." });
+    expect(harness.session).toMatchObject({ status: "interrupted" });
+    expect(harness.liveNode.sessionId).toBe("session_live");
+    // The retry repairs the lingering node.
+    harness.uncommittedLiveTransaction = false;
+    const retry = await stopShift();
+    expect(retry.status).toBe(200);
+    await expect(retry.json()).resolves.toMatchObject({ stopped: true, alreadyInterrupted: true });
+    expect(harness.liveNode).not.toHaveProperty("sessionId");
+  });
+
+  it("does not report an error when a replacement session owns the live key", async () => {
+    harness.uncommittedLiveTransaction = true;
+    harness.liveNode.sessionId = "replacement_session";
+    const response = await stopShift();
+    expect(response.status).toBe(200);
   });
 
   it("keeps natural completion terminal and idempotent", async () => {
