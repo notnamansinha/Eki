@@ -29,7 +29,7 @@ import {
 import { serverNow } from "@/lib/serverClock";
 import { useRTDBResume } from "@/hooks/useRTDBResume";
 import { useRideChatUnread } from "@/hooks/useRideChatUnread";
-import { isPassengerBusSelectable } from "@/lib/passengerAvailability";
+import { isAutomaticServicePaused, isPassengerBusSelectable } from "@/lib/passengerAvailability";
 import { describeLiveBusHealth, liveBusHealth } from "@/lib/liveBusHealth";
 import {
   passengerNavClassName,
@@ -517,14 +517,14 @@ export default function PassengerWorkspace() {
       ? { title: "Live tracking paused", detail: `${PASSENGER_LIVE_ACCESS_DENIED_MESSAGE} The last known location is shown.` }
     : isResuming || liveDataError
       ? { title: "Live tracking paused", detail: "Live bus data is not available right now. The last known location is shown; live ETAs and boarding resume when it returns." }
-      : activeBusOnRoute?.automaticServicePaused === true
+      : isAutomaticServicePaused(activeBusOnRoute)
         ? { title: "Tracking paused", detail: "Service is paused for this bus. Its location is shown, but there is no live ride to board." }
         : activeBusHealth && activeBusHealth.state !== "live" && activeBusHealth.state !== "delayed"
           ? describeLiveBusHealth(activeBusHealth)
           : { title: "Live tracking paused", detail: "Location updates are unavailable. The last known location is shown; live ETAs and boarding resume when tracking returns." };
   // Chat is between passenger and driver; it needs the connection and a
   // reporting bus, not a GPS fix. A GNSS blip must not close or reset it.
-  const chatAvailable = isConnected && !isResuming && !liveDataError && activeBusOnRoute?.automaticServicePaused !== true &&
+  const chatAvailable = isConnected && !isResuming && !liveDataError && !isAutomaticServicePaused(activeBusOnRoute) &&
     !trackingSimulated &&
     (activeBusHealth?.state === "live" || activeBusHealth?.state === "delayed" || activeBusHealth?.state === "gnss_lost");
   const chatShown = (view: ViewState) => view === "tracking" && isMessagingOpen && chatAvailable && Boolean(activeSessionId) &&

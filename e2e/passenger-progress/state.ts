@@ -42,7 +42,8 @@ const pendingRide = () => ({ ...liveBus(0), direction: null, directionState: "pe
 /** Bus01 on route_02, 1 Dec 2026: the tracker reports with no ride, so no session and no direction. */
 function unstartedTracker() {
   const { sessionId: _session, driverId: _driver, tripState: _trip, ...tracker } = pendingRide();
-  return { ...tracker, status: "offline", motionState: "stopped", speed: 0 };
+  // `&paused`: automatic service paused by "End ride early", as the live feed carries it.
+  return { ...tracker, status: "offline", motionState: "stopped", speed: 0, ...(query.has("paused") ? { automaticServiceState: "paused" } : {}) };
 }
 let snapshot: Record<string, unknown> = { bus: query.has("unstarted") ? unstartedTracker()
   : query.has("pending") ? pendingRide()

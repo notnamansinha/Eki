@@ -152,6 +152,22 @@ describe("scoped passenger acceptance", () => {
     expect(screen.getByRole("button", { name: "Join new" })).toBeTruthy();
   });
 
+  // Bus01, 1 Dec 2026: its automatic service was paused by "End ride early", and the live
+  // feed carried that only as the state, so passengers read "service not started".
+  it("says tracking is paused for a bus whose automatic service is paused, with no stop choice or chat", async () => {
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    act(() => emit("A", { bus_A: { busId: "bus", routeId: "A", lat: 23, lng: 72, deviceState: "online", status: "offline",
+      timestamp: Date.now(), backendReceivedAt: Date.now(), motionState: "moving", directionState: "pending", automaticServiceState: "paused" } }));
+    await user.click(screen.getByRole("button", { name: "Track A" }));
+    expect(screen.getByText("Tracking paused", { selector: ".pp-status-title" })).toBeTruthy();
+    expect(screen.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toBeTruthy();
+    expect(screen.queryByText("Bus online · service not started")).toBeNull();
+    expect(screen.queryByText(/^Held for /)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Join / })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
+  });
+
   it("completes the joined old session from its authoritative marker across automatic turnaround", async () => {
     await mountJoined(); vi.useFakeTimers();
     await act(async () => {

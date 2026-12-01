@@ -1,4 +1,5 @@
 import { serverNow } from "./serverClock";
+import { isAutomaticServicePaused } from "./passengerAvailability";
 import {
   devicePresence,
   isActiveBusEntry,
@@ -58,6 +59,9 @@ export function normalizePassengerBusAvailability(
     motionState: candidate.motionState,
     signalState: candidate.signalState,
     rawLocation: candidate.rawLocation,
+    // A pause only withholds ride actions, so it is kept: the passenger is told
+    // tracking is paused rather than that service has not started.
+    ...(isAutomaticServicePaused(candidate) ? { automaticServiceState: "paused" as const } : {}),
   };
 }
 
