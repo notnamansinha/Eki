@@ -189,3 +189,29 @@ test("field ride 29 Oct 2026: A marked at A, B at B, GNSS loss and silence shown
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   expect(errors).toEqual([]);
 });
+
+// Bus01 on route_02, 1 Dec 2026: a tracker online before its ride showed the old
+// destination dropdown in the status card instead of the From → To bar.
+test("a tracker with no ride offers the From → To bar, holds boarding and keeps the trip into the ride", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/?workspace&unstarted");
+  await page.getByRole("button", { name: "Track Synthetic campus route", exact: true }).click();
+  await expect(page.getByText("Bus online · service not started")).toBeVisible();
+  await expect(page.getByText("Choose destination stop")).toHaveCount(0);
+  // Before the direction is known the trip may run either way.
+  await page.getByRole("combobox", { name: "Boarding stop" }).click();
+  await expect(page.getByRole("option", { name: "Delta", exact: true })).toContainText("Service not started");
+  await page.getByRole("option", { name: "Delta", exact: true }).click();
+  await page.getByRole("option", { name: "Beta", exact: true }).click();
+  const drawer = page.getByRole("group", { name: "Your trip" });
+  await expect(drawer).toContainText("Delta");
+  await expect(page.getByText("Boarding opens when this bus starts its ride.")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("no-ride-drawer.png") });
+  await page.getByRole("button", { name: "Start the ride", exact: true }).click();
+  await expect(page.getByText("Boarding opens once this bus's direction is known.")).toBeVisible();
+  await expect(drawer).toContainText("Delta");
+  await page.getByRole("button", { name: "Show trip" }).click();
+  await expect(page.getByRole("combobox", { name: "Destination station" })).toContainText("Beta");
+  expect(errors).toEqual([]);
+});

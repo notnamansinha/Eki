@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.1 | Current | 2026-11-30 |
+| EKI-REQ-001 | 5.2 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -186,7 +186,7 @@ Each row has an ID, the requirement, its source, a verification method from Sect
 | FR-PAS-015 | A bus shall be selectable only when its device is online, automatic service is not paused, GNSS is not lost and its last receipt is at most 30 s old. | `frontend/src/lib/passengerAvailability.ts:10-20` | T | Implemented |
 | FR-PAS-016 | When more than one bus is selectable on a route, or the shown bus is not selectable but another is, the tracking header shall offer a "Live bus" picker, hidden while the passenger's joined ride is on that route. | `frontend/src/components/passenger/PassengerWorkspace.tsx:794-813` | T | Implemented |
 | FR-PAS-017 | The passenger views shall never show an offline bus or a bus whose last update is older than the bus expiry (default 300 s, `NEXT_PUBLIC_BUS_EXPIRY_MS`). | `frontend/src/lib/passengerLiveBus.ts:59-66`, `frontend/src/lib/liveBusFreshness.ts:3-13` | T | Implemented |
-| FR-PAS-018 | When the ride direction is pending or service has not started, the tracking view shall say "Direction pending" or "Bus online · service not started" and offer only a destination picker. | `frontend/src/components/passenger/PassengerWorkspace.tsx:853-881` | T | Implemented |
+| FR-PAS-018 | When the ride direction is pending or service has not started, the tracking view shall say "Direction pending" or "Bus online · service not started" and offer the From → To bar, which takes the two stops in either order, says why boarding waits ("Boarding opens once this bus's direction is known." or "Boarding opens when this bus starts its ride.") and sends no location check or join. The stops chosen carry into the ride; when its direction makes the trip run backwards, the bar says so. | `frontend/src/components/passenger/PassengerWorkspace.tsx:566-575,1106-1160`, `frontend/src/components/passenger/PassengerBoardingView.tsx:237-242,293-297,409` | T | Implemented |
 | FR-PAS-019 | When the passenger opens a route with the keyboard, tracking shall move focus to its Back button, and Back shall return focus to that route's card, found again by route ID after a live-data gap, or to the "Live routes" heading when the route is gone. Leaving tracking for another section shall forget the route. | `frontend/src/components/passenger/PassengerWorkspace.tsx:489-528,602-607` | T | Implemented |
 
 #### 3.2.3 Live map and bus health

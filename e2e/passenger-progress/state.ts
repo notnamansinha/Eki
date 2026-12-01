@@ -36,8 +36,14 @@ function liveBus(index: number, point = query.has("loop") ? { lat: 23.0005, lng:
     matchedLocation: { ...point, seq: 1, sampledAt: now, routeVersion: 1, matchConfidence: 0.99, distanceToRouteM: 0,
       segmentIndex: 1, segmentFraction: 0.5, alongRouteDistanceM } };
 }
-let snapshot: Record<string, unknown> = { bus: query.has("pending")
-  ? { ...liveBus(0), direction: null, directionState: "pending", tripState: "pre_departure" }
+const pendingRide = () => ({ ...liveBus(0), direction: null, directionState: "pending", tripState: "pre_departure" });
+/** Bus01 on route_02, 1 Dec 2026: the tracker reports with no ride, so no session and no direction. */
+function unstartedTracker() {
+  const { sessionId: _session, driverId: _driver, tripState: _trip, ...tracker } = pendingRide();
+  return { ...tracker, status: "offline", motionState: "stopped", speed: 0 };
+}
+let snapshot: Record<string, unknown> = { bus: query.has("unstarted") ? unstartedTracker()
+  : query.has("pending") ? pendingRide()
   : liveBus(query.has("arrival") || query.has("loop") ? 1 : 2) };
 function emit(bus: ReturnType<typeof liveBus> | Record<string, unknown>) {
   snapshot = { bus }; revision++;
@@ -46,6 +52,8 @@ function emit(bus: ReturnType<typeof liveBus> | Record<string, unknown>) {
   storeListeners.forEach(listener => listener());
 }
 export function publish(index: number) { dynamicGeometry = new Map(); emit(liveBus(index)); }
+/** The ride starts on the waiting tracker; its direction is still pending. */
+export function publishRideStart() { emit(pendingRide()); }
 export function publishUncertainFix() {
   const bus = liveBus(2);
   emit({ ...bus, matchedLocation: { ...bus.matchedLocation, matchConfidence: 0.1 } });
@@ -114,8 +122,11 @@ export function useRoutes() { useSyncExternalStore(subscribe, () => revision); r
 export function useSettings() { return { settings: { announcementActive: false, serviceStartTime: "8:00 am" } }; }
 const markSnapshotReceived = () => {};
 export function useRTDBResume() { return { isConnected: true, isResuming: false, resumeGeneration: 0, connectionGeneration: 0, markSnapshotReceived }; }
-export function useLiveRouteCatalog() { useSyncExternalStore(subscribe, () => revision); return {
-  catalog: { [route.id]: { active: 1, available: 0 } }, projectionReady: true, catalogReady: true, error: null, retry() {} }; }
+export function useLiveRouteCatalog() {
+  useSyncExternalStore(subscribe, () => revision);
+  const riding = Boolean((snapshot.bus as { sessionId?: string }).sessionId);
+  return { catalog: { [route.id]: { active: riding ? 1 : 0, available: riding ? 0 : 1 } }, projectionReady: true, catalogReady: true, error: null, retry() {} };
+}
 // No ride is joined here, so no chat is watched.
 export function useRideChatUnread() { return 0; }
 // No route is published to passengers here; the app tour never starts in this fixture.
