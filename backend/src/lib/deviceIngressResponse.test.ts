@@ -20,7 +20,7 @@ async function boot() {
   const app = express();
   app.use(createDeviceIngressHeaderTrim([helmet()]));
   app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-  app.use((req, res, next) => isDeviceIngressRequest(req) ? next() : cors({ origin: true })(req, res, next));
+  app.use((req, res, next) => isDeviceIngressRequest(req) ? next() : cors({ origin: "https://x.example" })(req, res, next));
   app.post("/api/devices/:id/telemetry", createTelemetryIngressLimiter(1), (req, res) => {
     res.set("X-Eki-Server-Received-At", "1");
     res.status(req.query.fail ? 503 : 202).json(BODY);
