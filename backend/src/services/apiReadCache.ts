@@ -6,7 +6,8 @@ const statuses = new Map<string, () => unknown>();
 /** Bounded successful-result cache. Invalidated/timed-out fills never republish. */
 export function createApiReadCache<T>(name: string, ttlMs: number, entries = 16) {
   const cache = new LruCache<string, { value: T; expires: number }>(entries);
-  const flights = createBoundedSingleFlight<T>({ maxFills: 8, maxWaitersPerFill: 32, responseMs: 3000 });
+  const label = `${name} read`;
+  const flights = createBoundedSingleFlight<T>({ maxFills: 8, maxWaitersPerFill: 32, responseMs: 3000, label });
   const stats = { hits: 0, fills: 0, failures: 0, invalidations: 0 };
   const snapshot = () => ({ ...stats, cached: cache.size, ttlMs, ...flights.snapshot() });
   statuses.set(name, snapshot);
@@ -20,7 +21,7 @@ export function createApiReadCache<T>(name: string, ttlMs: number, entries = 16)
         stats.fills++;
         try {
           const value = await load();
-          if (!current()) throw new SingleFlightDeadlineError();
+          if (!current()) throw new SingleFlightDeadlineError(label);
           // Up to 16 retained entries of <=256 KiB; larger legacy payloads
           // can be served without retaining a fleet-sized cache value.
           if (ttlMs > 0 && Buffer.byteLength(JSON.stringify(value)) <= 256 * 1024) {
