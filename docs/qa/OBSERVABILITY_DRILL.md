@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-016 | 1.1 | Current | 2026-12-01 |
+| EKI-TST-016 | 1.1 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -109,7 +109,7 @@ The [evidence record](../testing/OBSERVABILITY_DRILL_LOCAL_2026_11_24.md) states
 
 | Finding | Proposed change |
 |---|---|
-| F1: error traces are not retained | Done in the backend ([`backend/src/errorTraceRetention.ts`](../../backend/src/errorTraceRetention.ts)). The sampler keeps its 10 % decision and trace flags, but spans it does not sample are still recorded. A span processor buffers each unsampled trace in memory and exports it only when its local root is a server span or a `background.failure` span and ends with status `ERROR` (a 5xx response or a background failure), with `eki.trace.retained=error` on the root; other traces are dropped. Outgoing HTTP or gRPC calls made outside a request are local roots too, and their instrumentations mark a 4xx answer or any non-OK gRPC code `ERROR`; they are not kept and do not use the per-minute cap. Caps: 128 buffered spans per trace, 2,048 in all, a 60 s limit for a root that never ends, and 60 retained traces a minute per instance. Span export grows by a factor of 1 + 9e for an error fraction e. Collector `tail_sampling` was not used: it needs every span exported at `parentbased_always_on` (about ten times today's span export), a contrib Collector image and a stateful Collector. Alerts still belong on metrics, which count every request |
+| F1: error traces are not retained | Done in the backend ([`backend/src/errorTraceRetention.ts`](../../backend/src/errorTraceRetention.ts)). The sampler keeps its 10 % decision and trace flags, but spans it does not sample are still recorded. A span processor buffers each unsampled trace in memory and exports it only when its local root is a server span or a `background.failure` span and ends with status `ERROR` (a 5xx response or a background failure), with `eki.trace.retained=error` on the root; other traces are dropped. Outside a sampled trace, a `background.failure` span starts a trace of its own with a link to the active span. One recorded by fire-and-forget work that a request started is therefore a local root too, and it is kept after that request has answered without a 5xx. Under a sampled request it stays a child in that request's trace. Outgoing HTTP or gRPC calls made outside a request are local roots too, and their instrumentations mark a 4xx answer or any non-OK gRPC code `ERROR`; they are not kept and do not use the per-minute cap. Caps: 128 buffered spans per trace, 2,048 in all, a 60 s limit for a root that never ends, and 60 retained traces a minute per instance. Span export grows by a factor of 1 + 9e for an error fraction e. Collector `tail_sampling` was not used: it needs every span exported at `parentbased_always_on` (about ten times today's span export), a contrib Collector image and a stateful Collector. Alerts still belong on metrics, which count every request |
 | F2: a handled 5xx carries no exception event | Record a bounded exception (type and code, not the message, which can hold document paths with UIDs) on the active span where handlers answer 5xx |
 | F3: the p95 latency panel is wrong | Remove the custom histogram and use the instrumentation's, or give it second-scale `explicitBucketBoundaries` and a distinct name; then point panel 3 at one of them |
 | F4: two dashboard panels did not match the exported names | Done: panel 6 reads the `_milliseconds` name and panel 7 selects `source!=""` (Section 3.6). Renaming the observable counter would remove the collision itself |
@@ -227,7 +227,7 @@ Reports carry tokens, secrets and canary values only as `[REDACTED]` or `[JWT]`;
 - The forced 5xx responses come from a provider outage. Firestore, RTDB or Auth outages take other paths; an Auth outage, for example, is answered 401 by `requireAuth`.
 - The hermetic dashboard check reads instrument declarations, not labels; the live drill and the collector replay check labels for the instruments they export.
 - Alert firing and delivery to on-call are not tested.
-- Error retention keeps only spans that end before, or within 2 s after, their local root, so fire-and-forget work that finishes later is missing from a retained trace. Its log records carry `trace_flags` `00`. Above 60 failed traces a minute per instance, the rest are sampled at the ratio only.
+- Error retention keeps only spans that end before, or within 2 s after, their local root, so fire-and-forget work that finishes later is missing from a retained trace. Its log records carry `trace_flags` `00`. A `background.failure` span that such work records under an unsampled request is kept as a separate trace, linked to the request span; the warning logged with it names the request's trace ID, not that separate trace. Above 60 failed traces a minute per instance, the rest are sampled at the ratio only.
 
 ## 8. References
 

@@ -8,6 +8,7 @@ import {
   propagation,
   trace,
   type Context,
+  type ContextManager,
 } from "@opentelemetry/api";
 import { ExportResultCode, W3CTraceContextPropagator, type ExportResult } from "@opentelemetry/core";
 import { UndiciInstrumentation } from "@opentelemetry/instrumentation-undici";
@@ -25,6 +26,7 @@ import {
   type SpanExporter,
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +38,19 @@ import {
   type ErrorTraceRetentionOptions,
 } from "./errorTraceRetention";
 import { recordBackgroundFailureSpan } from "./instrumentation";
+
+/** Carries the active context across awaits, as the SDK's AsyncLocalStorage manager does. */
+class AsyncLocalContextManager implements ContextManager {
+  private readonly storage = new AsyncLocalStorage<Context>();
+  active(): Context { return this.storage.getStore() ?? ROOT_CONTEXT; }
+  with<A extends unknown[], F extends (...args: A) => ReturnType<F>>(
+    activeContext: Context, fn: F, thisArg?: ThisParameterType<F>, ...args: A): ReturnType<F> {
+    return this.storage.run(activeContext, () => fn.call(thisArg, ...args));
+  }
+  bind<T>(_context: Context, target: T): T { return target; }
+  enable(): this { return this; }
+  disable(): this { this.storage.disable(); return this; }
+}
 
 /** Collects exports; InMemorySpanExporter clears its spans on forceFlush. */
 function collectingExporter() {
@@ -144,6 +159,48 @@ describe("error trace retention", () => {
     await processor.forceFlush();
     expect(exporter.spans.map(span => span.name)).toEqual(["background.failure"]);
     expect(exporter.spans[0].attributes).toMatchObject({ [RETAINED_ATTRIBUTE]: "error", "eki.failure.source": "worker" });
+  });
+
+  it("keeps a background.failure recorded under an unsampled request that already answered, as its own trace linked to it", async () => {
+    const { server, processor, exporter, provider } = setup();
+    trace.setGlobalTracerProvider(provider);
+    context.setGlobalContextManager(new AsyncLocalContextManager());
+    // Fire-and-forget work keeps the request's context, as scheduleDurableRideRestore does after a 202.
+    const request = server("POST /api/devices/telemetry");
+    let background: Promise<void> = Promise.resolve();
+    context.with(trace.setSpan(context.active(), request), () => {
+      background = Promise.reject(new Error("restore failed"))
+        .catch(error => recordBackgroundFailureSpan("devices.durableRideRestore", "Durable ride recovery", error));
+    });
+    request.end();
+    await background;
+    await processor.forceFlush();
+    expect(exporter.spans.map(span => span.name)).toEqual(["background.failure"]);
+    const [failure] = exporter.spans;
+    expect(failure.attributes[RETAINED_ATTRIBUTE]).toBe("error");
+    expect(failure.parentSpanContext).toBeUndefined();
+    expect(failure.spanContext().traceId).not.toBe(request.spanContext().traceId);
+    expect(failure.links.map(link => link.context.spanId)).toEqual([request.spanContext().spanId]);
+    expect(processor.stats()).toMatchObject({ retainedTraces: 1, droppedSpans: 0, bufferedSpans: 0, openTraces: 0 });
+  });
+
+  it("records a background.failure under a sampled request as a child in that request's trace", async () => {
+    const sampledParent = createAlwaysRecordSampler(new ParentBasedSampler({ root: new AlwaysOnSampler() }));
+    const { server, processor, exporter, provider, sampled } = setup({}, sampledParent);
+    trace.setGlobalTracerProvider(provider);
+    context.setGlobalContextManager(new AsyncLocalContextManager());
+    const request = server("POST /api/devices/telemetry");
+    context.with(trace.setSpan(context.active(), request), () => {
+      recordBackgroundFailureSpan("devices.durableRideRestore", "Durable ride recovery", new Error("restore failed"));
+    });
+    request.end();
+    await processor.forceFlush();
+    expect(exporter.spans).toEqual([]);
+    const [failure] = sampled.ended;
+    expect(failure.name).toBe("background.failure");
+    expect(failure.spanContext().traceId).toBe(request.spanContext().traceId);
+    expect(failure.parentSpanContext?.spanId).toBe(request.spanContext().spanId);
+    expect(failure.links).toEqual([]);
   });
 
   it("does not keep outgoing-call or internal roots that end ERROR, and they use none of the per-minute cap", async () => {
