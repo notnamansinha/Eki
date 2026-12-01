@@ -33,6 +33,19 @@ describe("admin feedback Firestore workflow", () => {
     render(<FeedbackPanel />); await screen.findByText("QA Passenger");
     expect(screen.getByRole("heading", { level: 1, name: "Feedback Console" })).toBeTruthy();
   });
+  it("names each entry by passenger, status and type and describes it by the rest of the card (review finding F5, #523)", async () => {
+    render(<FeedbackPanel />);
+    const entry = await screen.findByRole("button", { name: "QA Passenger new General feedback", expanded: false });
+    expect(screen.getByRole("button", { name: "QA Passenger new General feedback",
+      description: /^No rating .*Please improve the route card$/ })).toBe(entry);
+  });
+  it("describes a ride entry by its rating, time, vehicle and comment", async () => {
+    store.loadFeedback.mockResolvedValue([{ ...fixtures.entry, id: "qa-ride", type: "ride", rating: 4, busId: "qa-bus",
+      comment: "The bus reached Beta on time" }]);
+    render(<FeedbackPanel />);
+    expect(await screen.findByRole("button", { name: "QA Passenger new Ride feedback",
+      description: /^4\/5 .*Vehicle unavailable The bus reached Beta on time$/ })).toBeTruthy();
+  });
   it.each([false, true])("loads with no backend URL or tunnel (embedded=%s)", async embedded => {
     vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Tunnel offline"); }));
     render(<FeedbackPanel embedded={embedded} />); await screen.findByText("QA Passenger");

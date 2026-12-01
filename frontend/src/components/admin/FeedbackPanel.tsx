@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { auth } from "@/lib/firebaseAuth";
 import { getAuthVerificationGeneration } from "@/lib/authState";
 import { useBuses } from "@/hooks/useBuses";
@@ -53,10 +53,10 @@ function linkedDetail(
   };
 }
 
-function StarDisplay({ rating }: { rating: number | null }) {
-  if (!rating) return <span className="text-ui-quiet text-xs font-semibold">No rating</span>;
+function StarDisplay({ id, rating }: { id?: string; rating: number | null }) {
+  if (!rating) return <span id={id} className="text-ui-quiet text-xs font-semibold">No rating</span>;
   return (
-    <div className="flex items-center gap-1">
+    <div id={id} className="flex items-center gap-1">
       {[1, 2, 3, 4, 5].map((s) => (
         <Star
           key={s}
@@ -80,9 +80,9 @@ const STATUS_STYLE: Record<FeedbackEntry["status"], { pill: string; tile: string
   resolved: { pill: "bg-ui-success/15 text-ui-success", tile: "bg-ui-success/15", icon: "text-ui-success" },
 };
 
-function StatusBadge({ status }: { status: FeedbackEntry["status"] }) {
+function StatusBadge({ id, status }: { id?: string; status: FeedbackEntry["status"] }) {
   return (
-    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-wider ${STATUS_STYLE[status].pill}`}>
+    <span id={id} className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-wider ${STATUS_STYLE[status].pill}`}>
       {status}
     </span>
   );
@@ -113,6 +113,11 @@ function FeedbackCard({
     : "—";
   const style = STATUS_STYLE[entry.status];
   const TypeIcon = entry.type === "ride" ? BusIcon : MessageSquare;
+  // The whole row toggles, but its name is only who, status and type; the rest is its description.
+  const idBase = useId();
+  const partId = (part: string) => `${idBase}-${part}`;
+  const describedBy = ["rating", "time", ...(entry.type === "ride" ? ["vehicle"] : []), ...(entry.comment ? ["comment"] : [])]
+    .map(partId).join(" ");
 
   return (
     <article
@@ -126,6 +131,8 @@ function FeedbackCard({
         type="button"
         aria-expanded={expanded}
         aria-controls={`feedback-details-${entry.id}`}
+        aria-labelledby={["name", "status", "type"].map(partId).join(" ")}
+        aria-describedby={describedBy}
         className="flex w-full cursor-pointer select-none items-start gap-3 p-4 text-left transition-colors hover:bg-ui-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-accent"
         onClick={() => setExpanded((o) => !o)}
       >
@@ -135,18 +142,18 @@ function FeedbackCard({
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-sm font-semibold text-ui-ink">{identity.passengerName}</span>
-            <StatusBadge status={entry.status} />
+            <span id={partId("name")} className="truncate text-sm font-semibold text-ui-ink">{identity.passengerName}</span>
+            <StatusBadge id={partId("status")} status={entry.status} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ui-muted">
-            <StarDisplay rating={entry.rating} />
-            <span>{entry.type === "ride" ? "Ride feedback" : "General feedback"}</span>
-            <time dateTime={submittedAt?.toISOString()} className="tabular-nums">{formattedTime}</time>
+            <StarDisplay id={partId("rating")} rating={entry.rating} />
+            <span id={partId("type")}>{entry.type === "ride" ? "Ride feedback" : "General feedback"}</span>
+            <time id={partId("time")} dateTime={submittedAt?.toISOString()} className="tabular-nums">{formattedTime}</time>
             {entry.type === "ride" && (
-              <span>{identity.busName || "Vehicle unavailable"}{identity.driverName ? ` · ${identity.driverName}` : ""}</span>
+              <span id={partId("vehicle")}>{identity.busName || "Vehicle unavailable"}{identity.driverName ? ` · ${identity.driverName}` : ""}</span>
             )}
           </div>
-          {entry.comment && <p className="mt-2 line-clamp-2 text-sm text-ui-ink [overflow-wrap:anywhere]">{entry.comment}</p>}
+          {entry.comment && <p id={partId("comment")} className="mt-2 line-clamp-2 text-sm text-ui-ink [overflow-wrap:anywhere]">{entry.comment}</p>}
         </div>
 
         <span className="mt-1 shrink-0 text-ui-quiet" aria-hidden="true">
