@@ -7,7 +7,7 @@ import { createPagedLifecycleReplay } from "./pagedLifecycleReplay";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { drainDynamicPromises } from "./tripStateLifecycle";
 import { expandPublicBus, packPublicBus } from "../lib/packedBusFix";
-import { getInlinePublishStatus, registerInlinePublisher } from "./inlinePublish";
+import { getInlinePublishStatus, registerInlinePublisher } from "../lib/inlinePublishState";
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export { projectionLeafChanges, projectionRouteKey } from "./liveBusProjectionWriter";

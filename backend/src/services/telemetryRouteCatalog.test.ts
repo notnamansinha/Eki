@@ -11,7 +11,7 @@ vi.mock("../lib/firebaseAdmin", () => ({ db: { collection: () => ({ onSnapshot: 
     return { committed: next !== undefined, snapshot: { val: () => state.values.get(path) ?? null } };
   }, set: state.writes }) } }));
 vi.mock("../lib/googleMaps", () => ({ computeRouteGeometry: state.compute, LIVE_REROUTE_TIMEOUT_MS: 3500 }));
-import { scheduleTelemetryRouteProcessing, drainTelemetryRouteProcessing, invalidateTelemetryRoute, startTelemetryRouteWatcher } from "./telemetryRouteService";
+import { processTelemetryRouteNow, scheduleTelemetryRouteProcessing, drainTelemetryRouteProcessing, invalidateTelemetryRoute, startTelemetryRouteWatcher } from "./telemetryRouteService";
 const id = "catalog-route", stops = [{ id: "A", lat: 23, lng: 72 }, { id: "B", lat: 23.1, lng: 72.1 }];
 let stop: (() => void) | undefined;
 function publish(seq = 1, busId = "bus", at = { lat: 24, lng: 73 }) {
@@ -27,6 +27,28 @@ beforeEach(() => {
   state.reads = 0; state.gate = null; state.beforeTransaction = null; state.values.clear(); state.compute.mockReset(); state.writes.mockReset(); invalidateTelemetryRoute(id);
 });
 afterEach(async () => { stop?.(); stop = undefined; await drainTelemetryRouteProcessing(); vi.useRealTimers(); vi.restoreAllMocks(); });
+describe("awaitable route matching for the inline publication", () => {
+  const fixAt = (seq: number): TelemetryPayload => ({ lat: 24, lng: 73, speed: 0, heading: 0, motionState: "stopped", gpsHdop: 1, seq, timestamp: 1_000 + seq, deviceSentAt: 1_000 + seq });
+  const seed = (fix: TelemetryPayload) => state.values.set(`activeBuses/bus_${id}`, { busId: "bus", routeId: id, direction: null, directionState: "pending", ...fix });
+  it("settles only after the matcher has processed the fix", async () => {
+    let release!: () => void; state.gate = new Promise<void>(done => { release = done; });
+    const fix = fixAt(1); seed(fix); let settled = false;
+    const done = processTelemetryRouteNow({ busId: "bus", routeId: id }, fix).then(() => { settled = true; });
+    await vi.waitFor(() => expect(state.reads).toBeGreaterThan(0));
+    await Promise.resolve(); expect(settled).toBe(false);
+    release(); await done; expect(settled).toBe(true);
+  });
+  it("settles a fix that a newer one replaced in the coalescing queue once the newer one is matched, not before", async () => {
+    let release!: () => void; state.gate = new Promise<void>(done => { release = done; });
+    const first = fixAt(1), second = fixAt(2), third = fixAt(3); seed(first);
+    const settled: number[] = [];
+    const wait = (fix: TelemetryPayload) => processTelemetryRouteNow({ busId: "bus", routeId: id }, fix).then(() => { settled.push(fix.seq); });
+    const all = [wait(first)]; await vi.waitFor(() => expect(state.reads).toBeGreaterThan(0));
+    all.push(wait(second), wait(third));
+    release(); await Promise.all(all);
+    expect(settled).toEqual([1, 2, 3]);
+  });
+});
 describe("versioned live route catalog", () => {
   it("does not reread an unchanged document for sixty unresolved direction fixes", async () => {
     for (let index = 1; index <= 60; index++) { publish(index); await drainTelemetryRouteProcessing(); }

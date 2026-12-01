@@ -1,5 +1,6 @@
 import { currentWorkerFence, WorkerLeadershipExpired } from "../lib/workerFence";
 import { readBooleanEnv } from "../lib/booleanEnv";
+import { DEFAULT_INLINE_CAP_MS, DEFAULT_INLINE_SKIP_AFTER_MS, inlineCounters as counters, inlineLatencies as latencies, MAX_LATENCY_SAMPLES, getInlinePublisher, parseInlineMs } from "../lib/inlinePublishState";
 import { processTelemetryRouteNow, scheduleTelemetryRouteProcessing } from "./telemetryRouteService";
 import type { DeviceAssignment } from "./deviceTelemetryService";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -16,47 +17,6 @@ import type { TelemetryPayload } from "./telemetryPayload";
  * same 202. This module never throws into the request.
  */
 
-export const DEFAULT_INLINE_CAP_MS = 400;
-export const DEFAULT_INLINE_SKIP_AFTER_MS = 900;
-const MAX_INLINE_MS = 5_000;
-
-/** A non-negative integer of milliseconds; unset or invalid is `fallback`; values above 5000 stop at 5000. */
-export function parseInlineMs(value: string | undefined, fallback: number): number {
-  const text = value?.trim();
-  if (!text || !/^\d+$/.test(text)) return fallback;
-  return Math.min(Number(text), MAX_INLINE_MS);
-}
-
-/** Publishes one committed fix through the route's publication queue; true once it is the leader's published copy. */
-export type InlinePublisher = { generation: number; publish: (key: string, routeId: string) => Promise<boolean> };
-let publisher: InlinePublisher | null = null;
-/** The projection registers its publisher while it runs; the returned function removes it. */
-export function registerInlinePublisher(next: InlinePublisher): () => void {
-  publisher = next;
-  return () => { if (publisher === next) publisher = null; };
-}
-
-const counters = { inlineAttempts: 0, inlinePublished: 0, inlineTimeouts: 0, inlineDenied: 0, inlineFailed: 0, inlineSkippedNoLease: 0, inlineSkippedLate: 0 };
-const latencies: number[] = [];
-const MAX_LATENCY_SAMPLES = 256;
-const percentile = (sorted: number[], fraction: number) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * fraction))] : 0;
-
-/** Counters for the admin-only `GET /api/health`. */
-export function getInlinePublishStatus() {
-  const sorted = [...latencies].sort((a, b) => a - b);
-  return {
-    enabled: readBooleanEnv("LIVE_PROJECTION_INLINE_PUBLISH", false),
-    capMs: parseInlineMs(process.env.LIVE_PROJECTION_INLINE_CAP_MS, DEFAULT_INLINE_CAP_MS),
-    skipAfterMs: parseInlineMs(process.env.LIVE_PROJECTION_INLINE_SKIP_AFTER_MS, DEFAULT_INLINE_SKIP_AFTER_MS),
-    ...counters,
-    inlineLatencyMs: { p50: Math.round(percentile(sorted, 0.5)), p95: Math.round(percentile(sorted, 0.95)) },
-  };
-}
-export function resetInlinePublishStatus(): void {
-  for (const key of Object.keys(counters) as Array<keyof typeof counters>) counters[key] = 0;
-  latencies.length = 0;
-}
-
 /**
  * Called once per accepted fix. Returns null when the fix was handed to the
  * ordinary background matcher (flag off, not the confirmed leader, request
@@ -68,7 +28,7 @@ export function tryInlinePublish(assignment: DeviceAssignment, sample: Telemetry
   try { enabled = readBooleanEnv("LIVE_PROJECTION_INLINE_PUBLISH", false); } catch { /* An invalid value is off. */ }
   if (!enabled) { scheduleTelemetryRouteProcessing(assignment, sample); return null; }
   const fence = currentWorkerFence();
-  const active = publisher;
+  const active = getInlinePublisher();
   if (!fence || !active || active.generation !== fence.generation) {
     counters.inlineSkippedNoLease++;
     scheduleTelemetryRouteProcessing(assignment, sample);

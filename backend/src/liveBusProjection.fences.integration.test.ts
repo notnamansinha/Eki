@@ -15,6 +15,7 @@ vi.mock("./lib/firebaseAdmin", () => ({ rtdb: { ref: (path: string) => fixture.r
   } }) }) }));
 vi.mock("./lib/backgroundFailureTracker", () => ({ recordBackgroundFailure: fixture.failures }));
 import { getLiveBusProjectionStatus, publicLiveBus, startLiveBusProjection } from "./services/liveBusProjection";
+import { getInlinePublisher } from "./lib/inlinePublishState";
 
 const integration = process.env.FIREBASE_RULES_TEST === "1" ? describe : describe.skip;
 const roots = ["activeBuses", "publicRouteBuses", "liveRouteCatalog", "clientProjectionStatus"];
@@ -465,4 +466,27 @@ integration("R14 actual SDK publisher fences, recovery and listener isolation", 
       expect(result.initialSnapshotBytes).toBeLessThanOrEqual(1000);
     } finally { listener.close(); fleet.close(); }
   }, 120_000);
+
+  it("publishes an inline fix once under the claimed generation, with one revision step per fix and no write without the fence", async () => {
+    vi.stubEnv("LIVE_PROJECTION_WRITE_MODE", "leaf");
+    vi.stubEnv("LIVE_PROJECTION_PUBLIC_FORMAT", "packed");
+    const node = "publicRouteBuses/route:routeA/buses/node:busA_routeA", routeNode = "publicRouteBuses/route:routeA";
+    await realtime.ref("activeBuses/busA_routeA").set(live());
+    await start(4); await idle();
+    const inline = () => leader(4).run(() => getInlinePublisher()!.publish("busA_routeA", "routeA"));
+    for (let fix = 1; fix <= 3; fix++) {
+      const before = (await read(routeNode)).revision; fixture.leafWrites.length = 0;
+      await realtime.ref("activeBuses/busA_routeA").update({ seq: fix, lat: 23 + fix / 1000, timestamp: Date.now() });
+      expect(await inline()).toBe(true); await idle();
+      // The listener also saw the fix: whichever path wrote first, the fix is published once.
+      const writes = fixture.leafWrites.filter(write => Object.keys(write.values).some(key => key.startsWith("buses/")));
+      expect(writes.filter(write => write.denied)).toHaveLength(0);
+      expect(writes).toHaveLength(1); expect(writes[0].generation).toBe(4);
+      expect((await read(routeNode)).revision).toBe(before + 1);
+      expect((await read(node)).f).toMatch(new RegExp(`,${fix},`));
+    }
+    fixture.leafWrites.length = 0;
+    expect(await getInlinePublisher()!.publish("busA_routeA", "routeA")).toBe(false);
+    expect(fixture.leafWrites).toHaveLength(0);
+  }, 40_000);
 });
