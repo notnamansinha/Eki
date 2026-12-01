@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PassengerMap from "./PassengerMap";
 import { routeInRideDirection } from "@/lib/rideDirection";
 import { LIVE_DELAYED_MS, SIGNAL_LOST_MS } from "@/lib/liveBusFreshness";
+import { passengerLiveBusSelectionKey } from "@/lib/passengerLiveBus";
 import { route, fixtureBus } from "../../../../e2e/fixtures/state";
 const state = vi.hoisted(() => ({
   geometries: new Map(), snapshot: {} as Record<string, unknown>, listener: undefined as undefined | ((value: Record<string, unknown>) => void),
@@ -73,6 +74,26 @@ describe("passenger map live health", () => {
         timestamp: stale, backendReceivedAt: stale } };
       await act(async () => { render(<PassengerMap route={directed} targetStop={route.stops[1]} announcedHealthTitle="GPS signal lost" />); });
       expect(statusSays(/Live tracking lost/)).toBe(true);
+    });
+
+    // The header judges the selected bus on a 2 s tick; this map on the exact
+    // deadline. A silent bus turns "Live tracking lost" here first.
+    it.each([
+      { host: true, mapAnnounces: false },
+      { host: false, mapAnnounces: true },
+    ])("crossing into lost before the header's next tick (host announces the selected bus: $host)", async ({ host, mapAnnounces }) => {
+      vi.useFakeTimers();
+      const quiet = Date.now() - LIVE_DELAYED_MS - 1_000;
+      const bus = { ...fixtureBus("forward"), currentStopIndex: 1, timestamp: quiet, backendReceivedAt: quiet };
+      state.snapshot = { bus };
+      await act(async () => { render(<PassengerMap route={directed} targetStop={route.stops[1]}
+        selectedBusKey={passengerLiveBusSelectionKey(bus)} announcesSelectedBusHealth={host} />); });
+      // Delayed is the map's alone to announce: the header says nothing about it.
+      expect(statusSays(/Updates delayed/)).toBe(true);
+      // The header has not ticked yet, so it passes no title.
+      await act(async () => { await vi.advanceTimersByTimeAsync(SIGNAL_LOST_MS - LIVE_DELAYED_MS); });
+      expect(screen.getByText("Live tracking lost")).toBeTruthy();
+      expect(statusSays(/Live tracking lost/)).toBe(mapAnnounces);
     });
   });
 

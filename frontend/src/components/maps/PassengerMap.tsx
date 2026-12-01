@@ -61,6 +61,12 @@ export interface PassengerMapProps {
   liveUpdatesAvailable?: boolean;
   /** Title the tracking header already announces; a map notice with the same title then stays visual only. */
   announcedHealthTitle?: string;
+  /**
+   * The host announces the selected bus's GPS-lost, lost and offline states itself, on a slower clock than this
+   * map's exact deadlines. Until its `announcedHealthTitle` catches up, the map notice for those states stays
+   * visual only, so the map does not announce first and the header again.
+   */
+  announcesSelectedBusHealth?: boolean;
 }
 
 type IncomingBusData = PassengerMapBus;
@@ -217,6 +223,7 @@ function PassengerMapInner({
   onStopEstimatesChange,
   liveUpdatesAvailable = true,
   announcedHealthTitle,
+  announcesSelectedBusHealth = false,
 }: {
   targetStop: RouteStop;
   route: DirectedRouteData;
@@ -229,6 +236,7 @@ function PassengerMapInner({
   onStopEstimatesChange?: PassengerMapProps["onStopEstimatesChange"];
   liveUpdatesAvailable?: boolean;
   announcedHealthTitle?: string;
+  announcesSelectedBusHealth?: boolean;
 }) {
   const mapRootRef = useRef<HTMLDivElement>(null);
   const [controlsInset, setControlsInset] = useState(0);
@@ -588,7 +596,11 @@ function PassengerMapInner({
       !worst || HEALTH_SEVERITY[health.state] > HEALTH_SEVERITY[worst.state] ? health : worst, undefined);
   const healthNotice = worstHealth && worstHealth.state !== "live" ? describeLiveBusHealth(worstHealth) : undefined;
   // One announcement per state: when the header already says it, the map notice only repeats it visually.
-  const healthNoticeLive = healthNotice?.title !== announcedHealthTitle;
+  // With a selected bus this map holds only that bus, and the header, which judges it on a 2 s tick, is
+  // about to say the same lost state this exact clock has just reached.
+  const headerAboutToAnnounce = announcedHealthTitle === undefined && announcesSelectedBusHealth && Boolean(selectedBusKey) &&
+    (worstHealth?.state === "gnss_lost" || worstHealth?.state === "lost" || worstHealth?.state === "offline");
+  const healthNoticeLive = healthNotice?.title !== announcedHealthTitle && !headerAboutToAnnounce;
   // "Bus is here" claims a current position: never from a silent or GPS-lost bus.
   const activeBusProgress = progressBus ? stopProgress(route.stops.length,
     isTrackable(progressBus) ? progressBus : { ...progressBus, atStopIndex: undefined }) : undefined;
@@ -833,6 +845,7 @@ export default function PassengerMap(props: PassengerMapProps) {
         onStopEstimatesChange={props.onStopEstimatesChange}
         liveUpdatesAvailable={props.liveUpdatesAvailable}
         announcedHealthTitle={props.announcedHealthTitle}
+        announcesSelectedBusHealth={props.announcesSelectedBusHealth}
       />
     </div>
   );

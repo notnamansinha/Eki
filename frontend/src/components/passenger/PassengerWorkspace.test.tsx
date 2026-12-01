@@ -31,7 +31,7 @@ vi.mock("next/dynamic", () => ({ default: (loader: () => Promise<{ default: Comp
   const Loaded = lazy(loader);
   return function TestDynamic(props: Record<string, unknown>) { return <Suspense><Loaded {...props} /></Suspense>; };
 } }));
-vi.mock("@/components/maps/PassengerTrackingMap", () => ({ default: ({ targetStop, selectedDestinationStopId, route, selectedBusKey, onStopEstimatesChange, announcedHealthTitle }: PassengerMapProps) => <div data-testid="tracking-map" data-target={targetStop.id} data-selected={selectedDestinationStopId ?? ""} data-announced={announcedHealthTitle ?? ""}>QA map<button onClick={() => route && onStopEstimatesChange?.({ context: stopEstimateContext(route, selectedBusKey), minutes: { b: 3 } })}>Publish estimates</button></div> }));
+vi.mock("@/components/maps/PassengerTrackingMap", () => ({ default: ({ targetStop, selectedDestinationStopId, route, selectedBusKey, onStopEstimatesChange, announcedHealthTitle, announcesSelectedBusHealth }: PassengerMapProps) => <div data-testid="tracking-map" data-target={targetStop.id} data-selected={selectedDestinationStopId ?? ""} data-announced={announcedHealthTitle ?? ""} data-host-announces={String(Boolean(announcesSelectedBusHealth))}>QA map<button onClick={() => route && onStopEstimatesChange?.({ context: stopEstimateContext(route, selectedBusKey), minutes: { b: 3 } })}>Publish estimates</button></div> }));
 type QaBoardingProps = {
   sessionId?: string; stopEstimates?: PassengerStopEstimates; boardingBlockedReason?: string; initialBoardingStopId?: string;
   destinationStopId?: string; rideOrderKnown?: boolean; onJoined?: () => void;
@@ -98,6 +98,8 @@ describe("passenger workspace navigation", () => {
     expect(await screen.findByText("Boarding qa-session")).toBeTruthy();
     expect(screen.queryByText("GPS signal lost")).toBeNull();
     expect(screen.getByTestId("tracking-map").dataset.announced).toBe("");
+    // The header announces the selected bus's health, so the map does not get ahead of its 2 s tick.
+    expect(screen.getByTestId("tracking-map").dataset.hostAnnounces).toBe("true");
   });
   it("offers only the fresh bus when a selected bus on the same route becomes stale", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();

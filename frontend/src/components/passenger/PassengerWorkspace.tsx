@@ -1202,6 +1202,7 @@ export default function PassengerWorkspace() {
                     resumeGeneration={resumeGeneration}
                     liveUpdatesAvailable={isConnected && !isResuming && !liveDataError}
                     announcedHealthTitle={activeBusOnRoute && !busSelectable ? pausedNotice.title : undefined}
+                    announcesSelectedBusHealth={Boolean(activeBusOnRoute)}
                     preview={preview}
                     selectedBusKey={activeBusOnRoute ? passengerLiveBusSelectionKey(activeBusOnRoute) : undefined}
                   />

@@ -150,3 +150,31 @@ test("a GNSS-loss packet is announced at once in the header and map without over
   await expect(page.getByText("GPS signal lost", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toBeVisible();
 });
+
+test("a silent bus is announced as lost from the header only, though the map's clock gets there first", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await scenario(page, "forward");
+  await trackRoute(page);
+  await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toBeVisible();
+  // Record every DOM commit in which the map notice is a status region saying "Live tracking lost".
+  await page.evaluate(() => {
+    const probe = window as unknown as { mapLostAnnouncements: number };
+    probe.mapLostAnnouncements = 0;
+    new MutationObserver(() => {
+      if ([...document.querySelectorAll("[data-map-notices] [role=status]")].some(region => region.textContent?.includes("Live tracking lost"))) {
+        probe.mapLostAnnouncements++;
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  await page.clock.runFor(27_000);
+  // Delayed is the map's alone to announce.
+  await expect(page.locator("[data-map-notices]").getByRole("status").filter({ hasText: "Updates delayed" })).toHaveCount(1);
+  // The map crosses 30 s on the exact deadline, the header on its next 2 s tick: step through that gap.
+  for (let elapsed = 27_000; elapsed < 34_000; elapsed += 100) await page.clock.runFor(100);
+  const header = page.getByRole("button", { name: "Back to home", exact: true }).locator("..").locator("..");
+  await expect(header.getByText("Live tracking lost", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-map-notices]").getByText("Live tracking lost", { exact: true })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Live tracking lost" })).toHaveCount(1);
+  expect(await page.evaluate(() => (window as unknown as { mapLostAnnouncements: number }).mapLostAnnouncements)).toBe(0);
+});
