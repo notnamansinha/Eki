@@ -11544,7 +11544,7 @@
                   "publicProjection": {
                     "type": "object",
                     "additionalProperties": true,
-                    "description": "Public live-bus projection status: scheduler counters (scheduled, processed, coalesced, failed, rejected), publication counters (routeClaims, leafWriteAttempts, leafWrites, leafWriteDenials, leafWriteFallbacks, leafWriteDrifts, publicBytes), the packed-format gate counters (gateHeld, gateReleasedByMatch, gateReleasedByNewer, gateReleasedByChange, gateTimeouts), writeMode (leaf, transaction or transaction-fallback), publicFormat (full, dual or packed) and gateMs."
+                    "description": "Public live-bus projection status: scheduler counters (scheduled, processed, coalesced, failed, rejected), publication counters (routeClaims, leafWriteAttempts, leafWrites, leafWriteDenials, leafWriteFallbacks, leafWriteDrifts, publicBytes), the packed-format gate counters (gateHeld, gateReleasedByMatch, gateReleasedByNewer, gateReleasedByChange, gateTimeouts), writeMode (leaf, transaction or transaction-fallback), publicFormat (full, dual or packed) and gateMs, and inlinePublish (enabled, capMs, skipAfterMs and the counters inlineAttempts, inlinePublished, inlineTimeouts, inlineDenied, inlineFailed, inlineSkippedNoLease, inlineSkippedLate, with inlineLatencyMs p50 and p95) for LIVE_PROJECTION_INLINE_PUBLISH."
                   }
                 }
               },
