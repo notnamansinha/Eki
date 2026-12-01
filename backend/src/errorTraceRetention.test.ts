@@ -10,6 +10,7 @@ import {
   type Context,
 } from "@opentelemetry/api";
 import { ExportResultCode, W3CTraceContextPropagator, type ExportResult } from "@opentelemetry/core";
+import { UndiciInstrumentation } from "@opentelemetry/instrumentation-undici";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import {
   AlwaysOnSampler,
@@ -24,6 +25,8 @@ import {
   type SpanExporter,
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ErrorTraceRetentionProcessor,
@@ -74,7 +77,9 @@ function setup(options: Partial<ErrorTraceRetentionOptions> = {}, sampler: Sampl
   const tracer = provider.getTracer("retention-test");
   const child = (parent: ReturnType<typeof tracer.startSpan>, name = "child") =>
     tracer.startSpan(name, {}, trace.setSpan(ROOT_CONTEXT, parent));
-  return { tracer, child, processor, sampled, exporter, provider, tick: (ms: number) => { clock += ms; } };
+  /** An incoming-request root, the kind a 5xx makes ERROR. */
+  const server = (name: string) => tracer.startSpan(name, { kind: SpanKind.SERVER });
+  return { tracer, child, server, processor, sampled, exporter, provider, tick: (ms: number) => { clock += ms; } };
 }
 
 afterEach(() => {
@@ -141,6 +146,40 @@ describe("error trace retention", () => {
     expect(exporter.spans[0].attributes).toMatchObject({ [RETAINED_ATTRIBUTE]: "error", "eki.failure.source": "worker" });
   });
 
+  it("does not keep outgoing-call or internal roots that end ERROR, and they use none of the per-minute cap", async () => {
+    const { tracer, server, child, processor, exporter } = setup({ maxRetainedTracesPerMinute: 1 });
+    const ended: ReadableSpan[] = [];
+    const recorder = { onStart: () => {}, onEnd: (span: ReadableSpan) => { ended.push(span); },
+      forceFlush: async () => {}, shutdown: async () => {} } satisfies SpanProcessor;
+    // Real undici instrumentation: global fetch outside any request makes a CLIENT local root, ERROR on a 404.
+    const notFound = createServer((_request, response) => { response.statusCode = 404; response.end(); });
+    await new Promise<void>(resolve => notFound.listen(0, "127.0.0.1", resolve));
+    const undici = new UndiciInstrumentation();
+    undici.setTracerProvider(new TracerProvider({ sampler: ratioZero(), spanProcessors: [processor, recorder] }));
+    undici.enable();
+    try {
+      const { port } = notFound.address() as AddressInfo;
+      expect((await fetch(`http://127.0.0.1:${port}/missing`)).status).toBe(404);
+    } finally {
+      undici.disable();
+      await new Promise(resolve => notFound.close(resolve));
+    }
+    expect(ended.map(span => [span.kind, span.status.code, span.parentSpanContext])).toEqual([[SpanKind.CLIENT, SpanStatusCode.ERROR, undefined]]);
+    // A gRPC client root (any non-OK code is ERROR, e.g. NOT_FOUND or a closed Listen stream) and an INTERNAL root.
+    for (const [name, kind] of [["google.firestore.v1.Firestore/Listen", SpanKind.CLIENT], ["worker.tick", SpanKind.INTERNAL]] as const) {
+      const root = tracer.startSpan(name, { kind, attributes: kind === SpanKind.CLIENT ? { "rpc.grpc.status_code": 1 } : {} });
+      child(root).end();
+      root.setStatus({ code: SpanStatusCode.ERROR });
+      root.end();
+    }
+    const failed = server("GET /fail");
+    failed.setStatus({ code: SpanStatusCode.ERROR });
+    failed.end();
+    await processor.forceFlush();
+    expect(exporter.spans.map(span => span.name)).toEqual(["GET /fail"]);
+    expect(processor.stats()).toMatchObject({ retainedTraces: 1, rateLimitedTraces: 0, bufferedSpans: 0, openTraces: 0 });
+  });
+
   it("passes sampled spans to the batch processor unchanged without buffering them", async () => {
     const { tracer, child, processor, exporter, sampled } = setup({}, createAlwaysRecordSampler(new AlwaysOnSampler()));
     const root = tracer.startSpan("GET /fail", { kind: SpanKind.SERVER });
@@ -156,8 +195,8 @@ describe("error trace retention", () => {
   });
 
   it("caps the spans buffered per trace", async () => {
-    const { tracer, child, processor, exporter } = setup({ maxSpansPerTrace: 3 });
-    const root = tracer.startSpan("GET /fail");
+    const { server, child, processor, exporter } = setup({ maxSpansPerTrace: 3 });
+    const root = server("GET /fail");
     for (let index = 0; index < 5; index += 1) child(root, `child-${index}`).end();
     root.setStatus({ code: SpanStatusCode.ERROR });
     root.end();
@@ -167,9 +206,9 @@ describe("error trace retention", () => {
   });
 
   it("caps the total buffer across traces", async () => {
-    const { tracer, child, processor, exporter } = setup({ maxBufferedSpans: 4 });
-    const first = tracer.startSpan("first");
-    const second = tracer.startSpan("second");
+    const { server, child, processor, exporter } = setup({ maxBufferedSpans: 4 });
+    const first = server("first");
+    const second = server("second");
     for (let index = 0; index < 3; index += 1) child(first, `first-${index}`).end();
     for (let index = 0; index < 3; index += 1) child(second, `second-${index}`).end();
     expect(processor.stats()).toMatchObject({ bufferedSpans: 4, droppedSpans: 2 });
@@ -180,8 +219,8 @@ describe("error trace retention", () => {
   });
 
   it("evicts a trace whose root has not ended after the TTL", async () => {
-    const { tracer, child, processor, exporter, tick } = setup({ rootTtlMillis: 1_000 });
-    const root = tracer.startSpan("slow");
+    const { tracer, server, child, processor, exporter, tick } = setup({ rootTtlMillis: 1_000 });
+    const root = server("slow");
     child(root).end();
     expect(processor.stats()).toMatchObject({ bufferedSpans: 1, openTraces: 1 });
     tick(1_001);
@@ -194,8 +233,8 @@ describe("error trace retention", () => {
   });
 
   it("caps retained traces per minute", async () => {
-    const { tracer, processor, exporter, tick } = setup({ maxRetainedTracesPerMinute: 2 });
-    const fail = (name: string) => { const span = tracer.startSpan(name); span.setStatus({ code: SpanStatusCode.ERROR }); span.end(); };
+    const { server, processor, exporter, tick } = setup({ maxRetainedTracesPerMinute: 2 });
+    const fail = (name: string) => { const span = server(name); span.setStatus({ code: SpanStatusCode.ERROR }); span.end(); };
     fail("one"); fail("two"); fail("three");
     tick(60_000);
     fail("four");
@@ -206,8 +245,8 @@ describe("error trace retention", () => {
   });
 
   it("adds spans that end shortly after a retained root and drops late spans of other traces", async () => {
-    const { tracer, child, processor, exporter } = setup({ lateSpanGraceMillis: 20 });
-    const failed = tracer.startSpan("GET /fail");
+    const { tracer, server, child, processor, exporter } = setup({ lateSpanGraceMillis: 20 });
+    const failed = server("GET /fail");
     const failedHandler = child(failed, "request handler");
     const passed = tracer.startSpan("GET /ok");
     const passedHandler = child(passed, "request handler");
@@ -225,8 +264,8 @@ describe("error trace retention", () => {
 
   it("exports pending retained traces on forceFlush and shutdown", async () => {
     for (const drain of ["forceFlush", "shutdown"] as const) {
-      const { tracer, processor, exporter, sampled } = setup({ lateSpanGraceMillis: 60_000 });
-      const root = tracer.startSpan(`GET /fail (${drain})`);
+      const { server, processor, exporter, sampled } = setup({ lateSpanGraceMillis: 60_000 });
+      const root = server(`GET /fail (${drain})`);
       root.setStatus({ code: SpanStatusCode.ERROR });
       root.end();
       expect(exporter.spans).toEqual([]);

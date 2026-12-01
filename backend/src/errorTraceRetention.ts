@@ -1,4 +1,4 @@
-import { diag, SpanStatusCode, TraceFlags, type Context } from "@opentelemetry/api";
+import { diag, SpanKind, SpanStatusCode, TraceFlags, type Context } from "@opentelemetry/api";
 import {
   ExportResultCode,
   getNumberFromEnv,
@@ -137,13 +137,27 @@ const isSampled = (span: ReadableSpan): boolean =>
 const isLocalRoot = (span: ReadableSpan): boolean =>
   !span.parentSpanContext || span.parentSpanContext.isRemote === true;
 
+/** The span name recordBackgroundFailureSpan() in instrumentation.ts uses. */
+const BACKGROUND_FAILURE_SPAN = "background.failure";
+
+/**
+ * Roots whose ERROR status means a failure worth keeping: an incoming request
+ * (the HTTP server span is ERROR on a 5xx) or a recorded background failure.
+ * Outgoing calls made outside a request are local roots too, but their
+ * instrumentations mark a 4xx answer or any non-OK gRPC code (NOT_FOUND, a
+ * closed Listen stream) ERROR, so they are not kept and use none of the cap.
+ */
+const isRetainableRoot = (span: ReadableSpan): boolean =>
+  span.kind === SpanKind.SERVER || span.name === BACKGROUND_FAILURE_SPAN;
+
 /**
  * Head sampling decides before a request's status is known. With the sampler
  * wrapped by traceSamplerFromEnv, spans it did not sample are still recorded
  * (trace flags 00). This processor passes sampled spans to the batch processor
  * unchanged, buffers unsampled ones per trace, and exports a buffered trace only
- * when its local root ends with status ERROR (HTTP 5xx, background failures).
- * Everything else is dropped. Caps bound memory and export volume.
+ * when its local root is a server span or a background.failure span and ends
+ * with status ERROR (HTTP 5xx, background failures). Everything else is
+ * dropped. Caps bound memory and export volume.
  */
 export class ErrorTraceRetentionProcessor implements SpanProcessor {
   private readonly sampled: SpanProcessor;
@@ -192,7 +206,7 @@ export class ErrorTraceRetentionProcessor implements SpanProcessor {
 
   onEnding(span: Span): void {
     if (this.shuttingDown || isSampled(span) || !isLocalRoot(span)) return;
-    if (span.status.code !== SpanStatusCode.ERROR || !this.allowRetention()) return;
+    if (span.status.code !== SpanStatusCode.ERROR || !isRetainableRoot(span) || !this.allowRetention()) return;
     span.setAttribute(RETAINED_ATTRIBUTE, "error");
     this.retainedRoots.add(span);
   }

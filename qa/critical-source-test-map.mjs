@@ -112,6 +112,8 @@ export const criticalSourceTestMap = [{
     'A failed unsampled root and its children are exported in one call with eki.trace.retained=error and flags 00; nothing reaches the sampled path and the buffer is freed.'),
   link('backend/src/errorTraceRetention.test.ts', 'error trace retention > drops OK and UNSET unsampled root traces and frees their buffers',
     'Unsampled traces whose root did not fail are never exported and leave no buffered spans.'),
+  link('backend/src/errorTraceRetention.test.ts', 'error trace retention > does not keep outgoing-call or internal roots that end ERROR, and they use none of the per-minute cap',
+    'A real undici 404 and a gRPC-style CLIENT root ending ERROR outside a request, and an INTERNAL ERROR root, are not exported; a later 5xx server trace still gets the only slot.'),
   link('backend/src/errorTraceRetention.test.ts', 'error trace retention > caps the total buffer across traces',
     'Spans beyond the total buffer cap are dropped and counted; the buffer is empty after export.'),
   link('backend/src/errorTraceRetention.test.ts', 'error trace retention > caps retained traces per minute',
