@@ -25,18 +25,18 @@
       - option "Resolved"
     - text: Entries 3 of 3
     - article:
-      - button /QA Passenger new 4\/5 Ride feedback \d+ Nov \d+, \d+:\d+ am Synthetic bus · Synthetic operator The bus reached Beta on time and the live position matched\./:
+      - button "QA Passenger new Ride feedback":
         - text: ""
         - time: /\d+ Nov \d+, \d+:\d+ am/
         - text: ""
         - paragraph: The bus reached Beta on time and the live position matched.
     - article:
-      - button /Second Passenger reviewed No rating General feedback \d+ Nov \d+, \d+:\d+ pm Please add the library stop to the evening route\./:
+      - button "Second Passenger reviewed General feedback":
         - text: ""
         - time: /\d+ Nov \d+, \d+:\d+ pm/
         - paragraph: Please add the library stop to the evening route.
     - article:
-      - button /Third Passenger resolved 2\/5 Ride feedback \d+ Nov \d+, \d+:\d+ am Synthetic bus · Synthetic operator The arrival estimate jumped twice near the main gate\./:
+      - button "Third Passenger resolved Ride feedback":
         - text: ""
         - time: /\d+ Nov \d+, \d+:\d+ am/
         - text: ""

@@ -89,6 +89,8 @@ describe("passenger workspace navigation", () => {
     act(() => setScenario("gnss-lost"));
     expect(await screen.findByText("GPS signal lost")).toBeTruthy();
     expect(screen.queryByText("Live tracking paused")).toBeNull();
+    // The map announces GPS loss; the card repeats it without a second live region (#523 F4).
+    expect(screen.getByText("GPS signal lost").closest("[role=status]")).toBeNull();
     // The boarding card stays mounted (boarding waits inside it); chat needs no GPS fix.
     expect(screen.getByText("Boarding qa-session")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open live chat" })).toBeTruthy();
