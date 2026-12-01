@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.2 | Current | 2026-11-30 |
+| EKI-GEN-005 | 2.3 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -116,8 +116,8 @@ Instrumentation starts only when an OTLP endpoint is set and `OTEL_SDK_DISABLED`
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | No | Template `http/protobuf` | No effect on export: `telemetrySdk.ts` passes explicit OTLP/HTTP JSON exporters to the SDK. | SDK |
 | `OTEL_SERVICE_NAME` | No | `eki-backend` | Service name on all telemetry. | `telemetrySdk.ts` |
 | `OTEL_RESOURCE_ATTRIBUTES` | No | Unset | Comma-separated resource attributes such as `deployment.environment`. No personal data or secrets. | SDK |
-| `OTEL_TRACES_SAMPLER` | No | `parentbased_traceidratio` | Trace sampler. When unset, the backend sets this sampler with argument `0.1`. | `instrumentation.ts`, SDK |
-| `OTEL_TRACES_SAMPLER_ARG` | No | `0.1` when the sampler is unset | Sampler argument; `0.1` keeps 10 % of new root traces. | `instrumentation.ts`, SDK |
+| `OTEL_TRACES_SAMPLER` | No | `parentbased_traceidratio` | Trace sampler. When unset, the backend sets this sampler with argument `0.1`. The backend builds it from these two variables as the SDK would and, unless it is `always_off` or `parentbased_always_off`, still records the spans it does not sample (trace flags stay `00`). Such a trace is exported only when its local root ends with status `ERROR` (a 5xx response or a background failure), tagged `eki.trace.retained=error`, up to 60 traces a minute per instance. | `instrumentation.ts`, `errorTraceRetention.ts` |
+| `OTEL_TRACES_SAMPLER_ARG` | No | `0.1` when the sampler is unset | Sampler argument; `0.1` keeps 10 % of new root traces, and every failed one as described above. A blank or out-of-range value means `1`. | `instrumentation.ts`, `errorTraceRetention.ts` |
 | `OTEL_SDK_DISABLED` | No | `false` | `true` turns instrumentation off even when an endpoint is set. | `instrumentation.ts` |
 
 ### 3.8 Command-line tools
