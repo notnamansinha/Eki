@@ -122,7 +122,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.3 | Current | 2026-11-30 |
+| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.4 | Current | 2026-12-01 |
 
 ### 4.10 Operations (OPS)
 

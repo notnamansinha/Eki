@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.3 | Current | 2026-11-30 |
+| EKI-CST-001 | 3.4 | Current | 2026-12-01 |
 
 ## 1. Purpose and scope
 
@@ -32,6 +32,7 @@ Every quantity in Sections 3 and 4 is an estimate. Each one is derived from the 
 - Prices are in US dollars (USD) as listed by the vendor. Indian rupee (INR) amounts use the Reserve Bank of India reference rate of INR 95.3688 per USD, published by FBIL for 2026-10-29 at 13:00 and retrieved 2026-10-30 [25].
 - KB, MB and GB are decimal (1 GB = 10^9 bytes). The Firebase pricing pages do not define the unit.
 - A month is 30 days.
+- Tax note (not legal or tax advice). The cost plan's figures in the tracking issues are Rs per month including 18% GST on Google services (plus the SIM where stated). This model quotes cloud costs without a GST line. The 18% rate is an assumption added to pre-GST list prices and has not been checked against a real invoice. The payer of record on each Google bill, and whether that payer is eligible for GST input tax credit, are not yet known; the owner is asking finance, and the chartered accountant must confirm in writing before anything is claimed. If an input tax credit is ever confirmed, the cash paid to Google and the net cost will differ, by about 15.3% of the Google bill (0.18 / 1.18).
 
 ## 2. Pricing basis
 
