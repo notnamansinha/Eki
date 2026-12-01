@@ -571,9 +571,11 @@ function liveChecks(rows, observations, find) {
  * Why two reports cannot be compared; empty when they can. compareSnapshots
  * trusts its arguments: with the reports swapped, the new build ID is taken as
  * the old one, so a stale release reads INVALIDATED; a report without a build
- * ID matches no stale document; a BLOCKED report did not finish. A report from
- * a dirty checkout is not refused: compareSnapshots reports it as a finding,
- * so comparisons already on record still run.
+ * ID matches no stale document; a report without a sw.js hash lets an
+ * unchanged worker pass new-service-worker; a BLOCKED report did not finish.
+ * A FAIL report is compared when it names both. A report from a dirty checkout
+ * is not refused: compareSnapshots reports it as a finding, so comparisons
+ * already on record still run.
  */
 export function comparisonProblems(before, after) {
   const problems = [];
@@ -581,6 +583,7 @@ export function comparisonProblems(before, after) {
     if (report?.mode !== 'live') problems.push(`the ${name} report is not a live report`);
     else if (report.verdict === 'BLOCKED') problems.push(`the ${name} report is BLOCKED (${cleanValue(report.setupError ?? 'no setupError')}), so the run did not finish`);
     else if (!report.identity?.buildId) problems.push(`the ${name} report recorded no build ID for /`);
+    else if (!report.identity.swSha256) problems.push(`the ${name} report recorded no sw.js hash (/sw.js did not answer 200)`);
   }
   const from = Date.parse(before?.startedAt ?? ''), to = Date.parse(after?.startedAt ?? '');
   if (!Number.isFinite(from) || !Number.isFinite(to)) problems.push('each report needs its startedAt time');

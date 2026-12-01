@@ -107,7 +107,7 @@ The comparison needs a Hosting release that changes a frontend build input. A de
 3. Run `npm run qa:cache:live` again.
 4. Run `npm run qa:cache:compare -- artifacts/qa/cache-matrix-before.json artifacts/qa/cache-matrix-live-report.json`. Expected: verdict `INVALIDATED` in `artifacts/qa/cache-matrix-compare-report.md`.
 
-Before it compares, the comparison refuses with `BLOCKED` a pair it cannot judge, and `setupError` names each reason: a report that is not a live report, a `BLOCKED` report (the run did not finish), a report without a build ID for `/`, or an after report whose `startedAt` is not later than the before report's. Without that refusal, a swapped pair around a stale release reads `INVALIDATED`, because the new build ID is taken as the old one. A report from a dirty checkout is still compared, and `clean-checkout` reports it as a finding. A live report with the verdict `FAIL` is compared, because it still names the release it measured.
+Before it compares, the comparison refuses with `BLOCKED` a pair it cannot judge, and `setupError` names each reason: a report that is not a live report, a `BLOCKED` report (the run did not finish), a report without a build ID for `/`, a report without a `sw.js` hash (`/sw.js` did not answer 200, so `new-service-worker` would have nothing to compare), or an after report whose `startedAt` is not later than the before report's. Without that refusal, a swapped pair around a stale release reads `INVALIDATED`, because the new build ID is taken as the old one. A report from a dirty checkout is still compared, and `clean-checkout` reports it as a finding. A live report with the verdict `FAIL` is compared when it recorded both, because it still names the release it measured.
 
 | Comparison check | Passes when |
 |---|---|
@@ -156,7 +156,7 @@ The first runs are recorded in [Hosting cache matrix, 24 November](../docs/testi
 | `Could not find the Next.js package` during the build, in a Git worktree whose `node_modules` links to another checkout | Turbopack refuses files outside its root. Set `NEXT_PRIVATE_OUTPUT_TRACE_ROOT` to a folder that contains both checkouts for that build only |
 | Live run `BLOCKED` with `GET / answered <status>` | The site is unavailable or redirects; check it in a browser and retry later |
 | Live run `BLOCKED` with `A live run needs a clean checkout` | Commit or remove the changes until `git status --short` prints nothing, or run from a clean clone. No request was sent |
-| Comparison `BLOCKED` with `--compare refuses these reports` | Pass the earlier report first and the later one second; repeat a live run that was `BLOCKED` or recorded no build ID |
+| Comparison `BLOCKED` with `--compare refuses these reports` | Pass the earlier report first and the later one second; repeat a live run that was `BLOCKED` or recorded no build ID or `sw.js` hash |
 
 ## 7. Limits
 

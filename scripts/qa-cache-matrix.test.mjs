@@ -302,7 +302,7 @@ test('the comparator accepts a clean invalidation and names each stale signal', 
 const liveReport = (startedAt, fields, extra = {}) => ({ ...snapshot(fields), verdict: 'WARN', dirty: false, sourceCommit: '78ea81c0', startedAt, ...extra });
 const BEFORE_AT = '2026-11-23T19:35:34.000Z', AFTER_AT = '2026-11-24T10:00:00.000Z';
 
-test('a comparison refuses swapped, unfinished or build-ID-less reports before comparing them', () => {
+test('a comparison refuses swapped or unfinished reports and reports without a build ID or sw.js hash', () => {
   const before = liveReport(BEFORE_AT, { build: BUILD, stamp: RELEASE });
   const after = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER });
   assert.deepEqual(comparisonProblems(before, after), []);
@@ -328,6 +328,14 @@ test('a comparison refuses swapped, unfinished or build-ID-less reports before c
   assert.deepEqual(comparisonProblems(nobuild, allStale), ['the before report recorded no build ID for /']);
   assert.deepEqual(comparisonProblems(before, { ...after, identity: { ...after.identity, buildId: null } }), ['the after report recorded no build ID for /']);
   assert.deepEqual(comparisonProblems({ ...before, mode: 'local' }, after), ['the before report is not a live report']);
+  // evaluateMatrix records no sw.js hash when /sw.js does not answer 200; an unknown worker cannot be compared.
+  const noWorker = report => ({ ...report, verdict: 'FAIL', identity: { ...report.identity, swSha256: null } });
+  const oldWorker = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER, worker: BUILD });
+  assert.equal(compareSnapshots(before, oldWorker).verdict, 'STALE');
+  assert.equal(compareSnapshots(noWorker(before), oldWorker).verdict, 'INVALIDATED');
+  assert.deepEqual(comparisonProblems(noWorker(before), oldWorker), ['the before report recorded no sw.js hash (/sw.js did not answer 200)']);
+  assert.equal(compareSnapshots(before, noWorker(after)).verdict, 'INVALIDATED');
+  assert.deepEqual(comparisonProblems(before, noWorker(after)), ['the after report recorded no sw.js hash (/sw.js did not answer 200)']);
 });
 
 test('a dirty report or a Last-Modified that goes backwards is a finding, not a refusal', () => {
