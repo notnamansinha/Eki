@@ -215,3 +215,19 @@ test("a tracker with no ride offers the From → To bar, holds boarding and keep
   await expect(page.getByRole("combobox", { name: "Destination station" })).toContainText("Beta");
   expect(errors).toEqual([]);
 });
+
+// Moved from e2e/passenger-layout, whose fixture replaces the From → To bar with a placeholder.
+test("the stop picker stays above the map's notices", async ({ page }) => {
+  await page.goto("/?workspace&pending");
+  await page.getByRole("button", { name: "Track Synthetic campus route", exact: true }).click();
+  await page.getByRole("combobox", { name: "Destination station" }).click();
+  for (const name of ["Alpha", "Beta", "Gamma", "Delta"]) {
+    const option = page.getByRole("option", { name, exact: true });
+    await expect(option).toBeVisible();
+    expect(await option.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return top === element || element.contains(top);
+    }), name).toBe(true);
+  }
+});
