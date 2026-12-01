@@ -123,7 +123,8 @@ void test_motion_hysteresis_requires_consecutive_qualifying_readings() {
 void test_telemetry_timing_policy_is_explicit_and_safe() {
   TEST_ASSERT_EQUAL_UINT32(1000, TELEMETRY_EVALUATION_INTERVAL_MS);
   TEST_ASSERT_EQUAL_UINT32(1000, MOVING_HEARTBEAT_MS);
-  TEST_ASSERT_EQUAL_UINT32(1000, STOPPED_HEARTBEAT_MS);
+  TEST_ASSERT_EQUAL_UINT32(3000, STOPPED_HEARTBEAT_MS);
+  TEST_ASSERT_EQUAL_UINT32(3000, STOPPED_SETTLE_MS);
   TEST_ASSERT_EQUAL_UINT8(3, MOTION_CONFIRMATION_READINGS);
   TEST_ASSERT_EQUAL_UINT32(1500, HTTP_REQUEST_TIMEOUT_MS);
   TEST_ASSERT_EQUAL_UINT32(1000, HTTP_CONNECT_TIMEOUT_MS);
@@ -520,7 +521,8 @@ void test_publish_policy_handles_floor_changes_and_heartbeats() {
       speed,
       10.0,
       heading,
-      100.0
+      100.0,
+      STOPPED_SETTLE_MS
     );
   };
 
@@ -532,8 +534,47 @@ void test_publish_policy_handles_floor_changes_and_heartbeats() {
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 15, 100));
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 115));
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 100));
-  TEST_ASSERT_FALSE(decide(true, true, 999, false, "stopped", "stopped", 23.0, 10, 100));
-  TEST_ASSERT_TRUE(decide(true, true, 1000, false, "stopped", "stopped", 23.0, 10, 100));
+  // A settled stop only heartbeats every 3 seconds.
+  TEST_ASSERT_FALSE(decide(true, true, 1000, false, "stopped", "stopped", 23.0, 10, 100));
+  TEST_ASSERT_FALSE(decide(true, true, 2999, false, "stopped", "stopped", 23.0, 10, 100));
+  TEST_ASSERT_TRUE(decide(true, true, 3000, false, "stopped", "stopped", 23.0, 10, 100));
+  // Moving keeps the 1 Hz cadence.
+  TEST_ASSERT_FALSE(decide(true, true, 999, true, "moving", "moving", 23.0, 10, 100));
+  TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 100));
+}
+
+void test_stopped_publish_policy_settles_at_one_hertz_and_departs_at_once() {
+  const auto decide = [](
+    uint32_t age,
+    bool moving,
+    const char *state,
+    const char *previousState,
+    double speed,
+    uint32_t sinceStop
+  ) {
+    return shouldPublishFix(
+      true, true, age, moving, state, previousState,
+      23.0, 72.0, 23.0, 72.0,
+      speed, speed, 100.0, 100.0, sinceStop
+    );
+  };
+
+  // First 3 seconds of a stop stay at 1 Hz.
+  TEST_ASSERT_FALSE(decide(999, false, "stopped", "stopped", 0.0, 0));
+  TEST_ASSERT_TRUE(decide(1000, false, "stopped", "stopped", 0.0, 0));
+  TEST_ASSERT_TRUE(decide(1000, false, "stopped", "stopped", 0.0, STOPPED_SETTLE_MS - 1));
+  // After the settle window the 3 second heartbeat applies.
+  TEST_ASSERT_FALSE(decide(1000, false, "stopped", "stopped", 0.0, STOPPED_SETTLE_MS));
+  TEST_ASSERT_FALSE(decide(2999, false, "stopped", "stopped", 0.0, STOPPED_SETTLE_MS));
+  TEST_ASSERT_TRUE(decide(3000, false, "stopped", "stopped", 0.0, STOPPED_SETTLE_MS));
+  // Raw speed at the moving threshold sends at once while the confirmed
+  // state is still stopped and the last sent state was stopped.
+  TEST_ASSERT_TRUE(decide(1000, false, "stopped", "stopped", MOVING_SPEED_KMH, STOPPED_SETTLE_MS));
+  TEST_ASSERT_FALSE(decide(1000, false, "stopped", "stopped", MOVING_SPEED_KMH - 0.1, STOPPED_SETTLE_MS));
+  // The 1 second floor still applies to a departure.
+  TEST_ASSERT_FALSE(decide(999, false, "stopped", "stopped", MOVING_SPEED_KMH, STOPPED_SETTLE_MS));
+  // The trigger is only for a stopped last-sent state.
+  TEST_ASSERT_FALSE(decide(1000, true, "moving", "moving", MOVING_SPEED_KMH, STOPPED_SETTLE_MS));
 }
 
 void test_location_transition_rejects_teleportation() {
@@ -902,6 +943,7 @@ int main(int, char **) {
   RUN_TEST(test_wifi_retry_and_led_code_are_deterministic);
   RUN_TEST(test_stale_connected_status_still_retries_after_ap_loss);
   RUN_TEST(test_publish_policy_handles_floor_changes_and_heartbeats);
+  RUN_TEST(test_stopped_publish_policy_settles_at_one_hertz_and_departs_at_once);
   RUN_TEST(test_location_transition_rejects_teleportation);
   RUN_TEST(test_adaptive_gnss_error_budget_is_bounded);
   RUN_TEST(test_location_transition_allows_travel_through_one_to_five_minute_gap);

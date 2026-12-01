@@ -300,6 +300,9 @@ double lastCapturedHeading = 0;
 bool hasCapturedLocation = false;
 MotionState lastCapturedMotionState = MotionState::Uncertain;
 eki::telemetry::MotionTracker motionTracker;
+// millis() when the confirmed state last became "stopped"; drives the 1 Hz
+// settle window at the start of each stop.
+uint32_t stopStartedAt = 0;
 eki::telemetry::ReacquisitionCandidate reacquisitionCandidate;
 uint32_t lastCaptureAt = 0;
 uint32_t lastEvaluationAt = 0;
@@ -1816,7 +1819,9 @@ TelemetryFix buildFixFromRmc() {
     ? fmod(max(gps.course.deg(), 0.0), 360.0)
     : 0.0;
   fix.gpsHdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.0;
+  const bool wasMoving = motionTracker.moving;
   fix.motionState = motionStateFromTracker(motionTracker.update(rawSpeed));
+  if (wasMoving && !motionTracker.moving) stopStartedAt = millis();
   fix.timestamp = epochMilliseconds();
   // GNSS quality and wall-clock readiness are separate signals.
   // evaluateTelemetry() waits for NTP before enqueueing, without misreporting
@@ -1967,7 +1972,8 @@ bool shouldCapture(const TelemetryFix &fix) {
     fix.speed,
     lastCapturedSpeed,
     fix.heading,
-    lastCapturedHeading
+    lastCapturedHeading,
+    elapsed(stopStartedAt)
   );
 }
 
