@@ -157,6 +157,14 @@ it, since a passenger on board is still within the 150 m check. Each stage is
 one attempt; a failed check offers Try again rather than retrying by itself
 (FR-PAS-052).
 
+## Passenger ETAs (2026-11-30)
+
+Admin-set times appear only in the Routes tab: the published schedule's stop
+times. The live map's arrival estimates are responsive only. They come from
+the bus's position along its path and its speed (`src/lib/busEta.ts`), and the
+Live Ops delay is not added to them (the user's request). The delay stays on
+the admin dashboard.
+
 ## Demo ride (2026-11-25)
 
 Live routes lists a "Demo ride" under "Practice", after the live routes or
