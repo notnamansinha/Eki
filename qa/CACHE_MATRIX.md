@@ -94,7 +94,7 @@ Run from the repository root.
 
 ### 4.2 Live run
 
-1. Run `npm run qa:cache:live`. Expected: in about 25 s, `live cache matrix: WARN` and `artifacts/qa/cache-matrix-live-report.md`, exit code 0. The findings of 23 November were the replaced HSTS value, `/404` and `/_not-found`, and the 200 answer to conditional requests for `/`. The `/404` and `/_not-found` findings remain until a Hosting release serves the `/@(404|_not-found)` rule.
+1. From a checkout of the revision Hosting serves, run `npm run qa:cache:live`. Expected: in about 25 s, `live cache matrix: WARN` and `artifacts/qa/cache-matrix-live-report.md`, exit code 0. The findings of 23 November were the replaced HSTS value, `/404` and `/_not-found`, and the 200 answer to conditional requests for `/`; the `/404` and `/_not-found` findings end once a Hosting release serves the `/@(404|_not-found)` rule. A `Cache-Control` that differs from the checkout's `firebase.json` is a failure, not a finding, so a checkout ahead of the live release can fail. On 1 December, before that rule was deployed, a checkout that had it reported `/404` and `/_not-found` as `FAIL` (Hosting still served `max-age=3600`) and exited 1.
 2. Name the revision it measured. Read `Last-Modified of /` in the report, list the Deploy runs with `gh run list --workflow deploy.yml --repo notnamansinha/Eki --status success`, and read the Hosting step time of the candidate run with `gh run view <run-id> --repo notnamansinha/Eki --json jobs`. Expected: the `Deploy to staging (hosting + rules)` step of one run completed at that second; its head commit is the live revision.
 3. Attach both report files to the tracking issue.
 
