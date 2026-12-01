@@ -7,7 +7,7 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   IMAGE_EXTENSIONS, LIVE_BOUNDS, LIVE_ORIGINS, LOCAL_BOUNDS, USER_AGENT,
-  buildPlan, compareSnapshots, createLimiter, decodeBody, evaluateMatrix, hostingConfig, observe,
+  assertCleanLiveCheckout, buildPlan, compareSnapshots, comparisonProblems, createLimiter, decodeBody, evaluateMatrix, hostingConfig, observe,
   parseCacheMatrixArgs, requestHeaders, routesFromPageFiles, skippedObservation,
 } from './cache-matrix.mjs';
 import { createHostingReplay, listExport } from './hosting-replay.mjs';
@@ -120,6 +120,7 @@ async function runLocal() {
 }
 
 async function runLive() {
+  assertCleanLiveCheckout(report);
   const alias = LIVE_ORIGINS.find(origin => origin !== options.origin);
   report.target = { primary: options.origin, alias };
   report.bounds = LIVE_BOUNDS;
@@ -128,8 +129,10 @@ async function runLive() {
 
 function runCompare() {
   const [before, after] = options.compare.map(file => JSON.parse(readFileSync(resolve(file), 'utf8')));
-  for (const snapshot of [before, after]) if (snapshot.mode !== 'live') throw new Error('--compare needs two live reports');
-  report.target = { before: { startedAt: before.startedAt, sourceCommit: before.sourceCommit }, after: { startedAt: after.startedAt, sourceCommit: after.sourceCommit } };
+  report.target = Object.fromEntries([['before', before], ['after', after]]
+    .map(([name, snapshot]) => [name, { startedAt: snapshot?.startedAt ?? null, sourceCommit: snapshot?.sourceCommit ?? null }]));
+  const problems = comparisonProblems(before, after);
+  if (problems.length) throw new Error(`--compare refuses these reports: ${problems.join('; ')}`);
   const result = compareSnapshots(before, after);
   Object.assign(report, { identity: { before: result.before, after: result.after }, checks: result.checks, verdict: result.verdict });
 }
