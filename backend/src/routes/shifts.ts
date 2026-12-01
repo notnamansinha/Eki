@@ -4,7 +4,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { requireAuth } from "../middleware/requireAuth";
 import { requireAdmin } from "../middleware/requireAdmin";
 import { db, rtdb } from "../lib/firebaseAdmin";
-import { withoutLiveRouteContext } from "../lib/liveRouteContext";
+import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
 import { newerJourneyLocation } from "../services/journeyLocation";
 import { singleRouteParam } from "../lib/requestParams";
 import { hasCurrentAdminAuthority } from "../middleware/adminAuthority";
@@ -19,47 +19,6 @@ import {
 const router = Router();
 export const rideSessionsRouter = Router();
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
-
-function retireRideLifecycle(
-  value: Record<string, unknown>,
-): Record<string, unknown> {
-  const retired = withoutLiveRouteContext(value);
-  for (const field of [
-    "sessionId",
-    "driverId",
-    "direction",
-    "directionState",
-    "directionEndpointVersion",
-    "directionFirestoreSynced",
-    "originStopId",
-    "destinationStopId",
-    "tripState",
-    "currentStopIndex",
-    "hasDepartedOrigin",
-    "gnssGap",
-    "delayMinutes",
-    "delayUpdatedAt",
-    "automaticTurnaround",
-    "previousSessionId",
-    "completedAt",
-    "turnaroundEligibleAt",
-    "turnaroundSampledAt",
-    "turnaroundClaimId",
-    "turnaroundClaimedAt",
-    "passengers",
-    "stopsReached",
-  ]) {
-    delete retired[field];
-  }
-  return {
-    ...retired,
-    status: "offline",
-    automaticServicePaused: true,
-    serviceSetupPending: false,
-    automaticServiceState: "paused",
-    lifecycleUpdatedAt: { ".sv": "timestamp" },
-  };
-}
 
 type AuthenticatedRequest = Request & {
   user?: {
@@ -391,7 +350,7 @@ router.post("/stop", requireAuth, async (req: AuthenticatedRequest, res: Respons
     const nodeRef = rtdb.ref(
       `activeBuses/${activeRideId(assignment.busId, assignment.routeId)}`,
     );
-    await nodeRef.transaction((currentValue) => {
+    const retirement = await nodeRef.transaction((currentValue) => {
       // A cold SDK cache supplies null first; returning null sends the
       // compare-and-set and retries on server data instead of aborting with
       // the ride still published as active.
@@ -401,6 +360,14 @@ router.post("/stop", requireAuth, async (req: AuthenticatedRequest, res: Respons
       if (current.sessionId !== sessionId) return;
       return retireRideLifecycle(current);
     });
+    // A transaction that did not commit is fine when another session now owns
+    // the key. When this session still owns it, the ride is saved but still
+    // published as live: say so instead of answering stopped.
+    if (!retirement.committed && retirement.snapshot.val()?.sessionId === sessionId) {
+      console.error("[Shifts] Live record not cleared after stop:", { sessionId });
+      res.status(500).json({ error: "Ride ended, but the live record was not cleared; retry End ride early." });
+      return;
+    }
     res.json({
       stopped: true,
       interrupted: true,

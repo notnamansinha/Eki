@@ -1,3 +1,4 @@
+import { lockCheckRecentlyFailed, rememberFailedLockCheck, clearFailedLockChecks } from "../lib/lockCheckNegativeCache";
 import { assertWorkerLeadership, bindWorkerCallback, bindWorkerContext, workerTransaction, workerRtdbTransaction } from "../lib/workerFence";
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { createStaleBusSweeper } from "./staleBusSweeper";
@@ -343,6 +344,7 @@ async function maybeArmAutomaticTurnaround(
       return true;
     });
     if (!durableCreated) return false;
+    clearFailedLockChecks(busId);
 
     const activated = await workerRtdbTransaction(nodeRef, (current) => {
       const live = current as Record<string, unknown> | null;
@@ -461,6 +463,8 @@ function persistFleetState(
   void fleetWrites.enqueue(busId, fingerprint, async () => {
     const lockRef = db.collection("_active_bus_locks").doc(busId);
     const locationRef = db.collection("bus_locations").doc(busId);
+    // A failed lock check is remembered for 30 s instead of repeated per fix.
+    if (lockCheckRecentlyFailed(busId, sessionId)) { fleetWrites.retry(busId, fingerprint); return; }
     try {
       const persisted = await workerTransaction(db, async (transaction) => {
         const lock = await transaction.get(lockRef);
@@ -480,7 +484,7 @@ function persistFleetState(
       });
       // The lock check failed, so this state was not persisted. Allow a later
       // identical event to retry instead of suppressing it as a no-change.
-      if (!persisted) fleetWrites.retry(busId, fingerprint);
+      if (!persisted) { fleetWrites.retry(busId, fingerprint); rememberFailedLockCheck(busId, sessionId); }
     } catch (error) {
       // Do not discard a newer fingerprint when an earlier queued write fails.
       fleetWrites.retry(busId, fingerprint);
@@ -708,6 +712,7 @@ function persistActiveRideLifecycle(
     const activeRideRef = db.collection("active_rides").doc(documentId);
     const lockRef = db.collection("_active_bus_locks").doc(busId);
     const sessionRef = db.collection("ride_sessions").doc(sessionId);
+    if (lockCheckRecentlyFailed(busId, sessionId)) { activeRideWrites.retry(documentId, fingerprint); return undefined; }
     try {
       const persisted = await workerTransaction(db, async (transaction) => {
         const [activeRide, lock, session] = await Promise.all([
@@ -772,7 +777,7 @@ function persistActiveRideLifecycle(
       });
       // The lock check failed, so this state was not persisted. Allow a later
       // identical event to retry instead of suppressing it as a no-change.
-      if (!persisted) activeRideWrites.retry(documentId, fingerprint);
+      if (!persisted) { activeRideWrites.retry(documentId, fingerprint); rememberFailedLockCheck(busId, sessionId); }
       else if (
         persisted.tripState !== tripState || persisted.currentStopIndex !== currentStopIndex ||
         persisted.hasDepartedOrigin !== hasDepartedOrigin

@@ -8,7 +8,9 @@ import {
   latestLiveBusActivity,
   matchingSession,
   reconciliationDecision,
+  timestampMillis,
 } from "./abandonedRideReconciliationLogic";
+import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
 
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { reconciliationPage, forEachBounded, settleTogether } from "../lib/reconciliationPages";
@@ -219,6 +221,80 @@ async function runReconciliationPage(options: AbandonedRideReconciliationOptions
   return summary;
 }
 
+/** A live node is retired this long after its session ended, so the End ride request itself is never raced. */
+export const STALE_LIVE_NODE_GRACE_MS = 10 * 60 * 1000;
+/** Upper bound on session reads per hourly pass; the rest wait for the next pass. */
+export const STALE_LIVE_NODE_MAX_CHECKS = 200;
+const ENDED_SESSION_STATUSES = ["interrupted", "completed", "failed"];
+
+export interface StaleLiveNodeSummary {
+  dryRun: boolean;
+  now: number;
+  graceMs: number;
+  nodesRead: number;
+  sessionsChecked: number;
+  deferred: number;
+  liveNodeKeysRetired: string[];
+}
+
+function endedAtMs(session: Record<string, unknown>): number | null {
+  const times = [session.endTime, session.completedAt, session.reconciledAt, session.failedAt, session.updatedAt]
+    .map(timestampMillis).filter((value): value is number => value !== null);
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+/**
+ * One pass over activeBuses (a single RTDB read, at most
+ * STALE_LIVE_NODE_MAX_CHECKS session reads). Retires a node that still
+ * publishes a ride whose session is interrupted, completed, failed or missing,
+ * once the session has been over for the grace period. A pending, armed or
+ * active session is never touched. Safe to repeat: a retired node carries no
+ * sessionId and is skipped, and the write only applies to the same session.
+ */
+export async function runStaleLiveNodeRetirement(
+  options: Pick<AbandonedRideReconciliationOptions, "now" | "dryRun" | "firestore" | "realtimeDatabase"> & { graceMs?: number; maxChecks?: number } = {},
+): Promise<StaleLiveNodeSummary> {
+  assertWorkerLeadership();
+  const now = options.now ?? Date.now();
+  const graceMs = options.graceMs ?? STALE_LIVE_NODE_GRACE_MS;
+  const maxChecks = options.maxChecks ?? STALE_LIVE_NODE_MAX_CHECKS;
+  const dryRun = options.dryRun ?? false;
+  const firestore = options.firestore ?? db;
+  const realtimeDatabase = options.realtimeDatabase ?? rtdb;
+  const summary: StaleLiveNodeSummary = {
+    dryRun, now, graceMs, nodesRead: 0, sessionsChecked: 0, deferred: 0, liveNodeKeysRetired: [],
+  };
+  const raw = (await realtimeDatabase.ref("activeBuses").once("value")).val();
+  const nodes = raw && typeof raw === "object" && !Array.isArray(raw) ? Object.entries(raw as Record<string, unknown>) : [];
+  summary.nodesRead = nodes.length;
+  const candidates = nodes.filter((entry): entry is [string, Record<string, unknown>] => {
+    const node = entry[1] as Record<string, unknown> | null;
+    return SAFE_ID.test(entry[0]) && !!node && typeof node === "object" &&
+      node.status === "active" && node.tripState !== "completed" &&
+      typeof node.sessionId === "string" && SAFE_ID.test(node.sessionId);
+  });
+  const checked = candidates.slice(0, maxChecks);
+  summary.deferred = candidates.length - checked.length;
+  await forEachBounded(checked, 4, async ([key, node]) => {
+    assertWorkerLeadership();
+    const sessionId = node.sessionId as string;
+    const session = await firestore.collection("ride_sessions").doc(sessionId).get();
+    summary.sessionsChecked++;
+    const data = session.exists ? session.data() ?? {} : null;
+    if (data && !ENDED_SESSION_STATUSES.includes(data.status as string)) return;
+    // An ended session is timed from its own end; a missing one from the node's last activity.
+    const since = (data ? endedAtMs(data) : null) ?? latestLiveBusActivity(node);
+    if (since === null || now - since < graceMs) return;
+    if (dryRun) { summary.liveNodeKeysRetired.push(key); return; }
+    const result = await workerRtdbTransaction(realtimeDatabase.ref(`activeBuses/${key}`), current =>
+      current === null ? null
+        : typeof current === "object" && current.sessionId === sessionId ? retireRideLifecycle(current) : undefined);
+    if (result.committed && result.snapshot.val()?.sessionId === undefined) summary.liveNodeKeysRetired.push(key);
+  });
+  summary.liveNodeKeysRetired.sort();
+  return summary;
+}
+
 export function startAbandonedRideReconciler(): () => void {
   let stopped = false; let inFlight = false;
   const cursorRef = db.collection("_reconciliation_cursors").doc("abandoned-sessions");
@@ -241,6 +317,11 @@ export function startAbandonedRideReconciler(): () => void {
           console.log("[RideReconciliation] Page complete", summary);
           cursor = summary.nextCursor ?? undefined;
         } while (!stopped && cursor);
+        if (!stopped) {
+          assertWorkerLeadership();
+          const live = await runStaleLiveNodeRetirement();
+          console.log("[RideReconciliation] Stale live nodes", live);
+        }
       });
     } catch (error) { console.error("[RideReconciliation] Sweep failed; cursor retained:", error); }
     finally { inFlight = false; }
