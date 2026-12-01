@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-006 | 2.3 | Current | 2026-11-07 |
+| EKI-GEN-006 | 2.4 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -14,7 +14,7 @@ Terms are sorted alphabetically, ignoring case and backticks.
 
 | Term | Definition |
 |---|---|
-| Abandoned ride | A `pending`, `armed` or `active` ride session with no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h). The worker ends it as `interrupted`. |
+| Abandoned ride | A `pending`, `armed` or `active` ride session with no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h). The worker ends it as `interrupted`. The same hourly pass retires a live `activeBuses` node whose session is `interrupted`, `completed`, `failed` or missing, 10 minutes after the session ended. |
 | `active` | Ride-session status while the trip state is `in_service`. The live record uses `status: active` for both `pre_departure` and `in_service`. |
 | Active bus lock | The Firestore document `_active_bus_locks/<busId>`. A ride session holds it while it runs, so one physical bus cannot run two sessions at once. |
 | Active ride | The Firestore document `active_rides/<busId>_<routeId>`: the durable checkpoint of a running ride (session, direction, trip state, stop index, delay). The backend restores live progress from it after a restart and deletes it when the ride ends. |

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 2.2 | Current | 2026-11-08 |
+| EKI-API-003 | 2.3 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -68,6 +68,8 @@ The events in Figure 1:
 | Lost race | Two starts for the same bus; the loser created its session but could not claim the live record | `failed`, `failureReason: "shift_conflict"`; its active bus lock is released |
 
 A session's direction never changes once resolved, and a session restored after a backend or device outage keeps its stored direction.
+
+The same hourly pass also reads `activeBuses` once and retires every live record that still carries a `sessionId` whose session is `interrupted`, `completed`, `failed` or missing, once that session has been over for 10 minutes (the grace keeps the pass from racing the End ride early request itself). A `pending`, `armed` or `active` session is never touched, a retired record is skipped on the next pass, and one pass reads at most 200 sessions; the rest wait for the next hour. The trip state engine remembers a failed bus-lock check for 30 s per bus and session instead of repeating it on every fix, and forgets it when a lock is created. `POST /api/shifts/stop` answers 500 "Ride ended, but the live record was not cleared; retry End ride early." when the session is saved as interrupted but its live record still carries the session; the retry clears it.
 
 The abandoned-ride reconciler takes the latest timestamp on the session, its `active_rides` record and its live record as the ride's last activity. When the trip state engine starts or takes over leadership, it reads every live record again. For an offline receiver whose last fix differs from the server clock by more than 60 s in either direction, the engine skips the progress checkpoint, so the replay does not count as activity and a silent ride still reaches the inactivity timeout ([`tripStateEngine.ts`](../../backend/src/services/tripStateEngine.ts)).
 
