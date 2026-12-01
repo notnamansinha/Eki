@@ -522,7 +522,6 @@ function PassengerMapInner({
           busPoint,
           heading: bus.heading,
           speedKmh: bus.speed,
-          delayMinutes: bus.delayMinutes ?? 0,
           path: busPath,
           remainingStops,
           now,
