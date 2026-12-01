@@ -86,9 +86,16 @@ describe("passenger workspace navigation", () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
     await screen.findByText("Boarding qa-session");
+    // The header's live region is already mounted, empty, while the bus is live: a screen reader
+    // reliably speaks a change inside an existing region, not one inserted with its text (#523).
+    const status = document.querySelector<HTMLElement>("[data-tracking-status]");
+    expect(status?.getAttribute("aria-live")).toBe("polite");
+    expect(status?.textContent).toBe("");
     act(() => setScenario("gnss-lost"));
     expect(await screen.findByText("GPS signal lost")).toBeTruthy();
     expect(screen.queryByText("Live tracking paused")).toBeNull();
+    expect(document.querySelector("[data-tracking-status]")).toBe(status);
+    expect(status?.textContent).toContain("GPS signal lost");
     // The header announces it, so the map repeats it visually only (review finding F4, #523).
     expect(screen.getByTestId("tracking-map").dataset.announced).toBe("GPS signal lost");
     // The boarding card stays mounted (boarding waits inside it); chat needs no GPS fix.
@@ -97,6 +104,8 @@ describe("passenger workspace navigation", () => {
     act(() => setScenario("forward"));
     expect(await screen.findByText("Boarding qa-session")).toBeTruthy();
     expect(screen.queryByText("GPS signal lost")).toBeNull();
+    expect(document.querySelector("[data-tracking-status]")).toBe(status);
+    expect(status?.textContent).toBe("");
     expect(screen.getByTestId("tracking-map").dataset.announced).toBe("");
     // The header announces the selected bus's health, so the map does not get ahead of its 2 s tick.
     expect(screen.getByTestId("tracking-map").dataset.hostAnnounces).toBe("true");

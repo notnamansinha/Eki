@@ -6,6 +6,21 @@ async function scenario(page: import("@playwright/test").Page, value: string) {
   await page.getByLabel("QA scenario").selectOption(value);
   await page.getByText("QA controls (synthetic)", { exact: true }).click();
 }
+// Every element a screen reader treats as a live region.
+const LIVE_REGIONS = '[role="status"], [role="alert"], [role="log"], [aria-live]:not([aria-live="off"])';
+// Remember the header's live region, so a later check can tell whether it was there before the change.
+async function rememberTrackingStatus(page: import("@playwright/test").Page) {
+  const status = page.locator("[data-tracking-status]");
+  // No retry: the region has to be there, empty, at this moment, before the change.
+  expect(await status.count()).toBe(1);
+  expect(await status.textContent()).toBe("");
+  await status.evaluate(region => { (window as unknown as { trackingStatus: Element }).trackingStatus = region; });
+}
+// The text of the remembered region if it is still mounted, so a newly inserted region does not count.
+const rememberedTrackingStatusText = (page: import("@playwright/test").Page) => page.evaluate(() => {
+  const region = (window as unknown as { trackingStatus?: Element }).trackingStatus;
+  return region?.isConnected ? region.textContent : null;
+});
 async function fullMap(page: import("@playwright/test").Page) {
   const frame = (await page.locator("[data-passenger-tracking]").boundingBox())!;
   const map = (await page.locator("[data-passenger-map]").boundingBox())!;
@@ -131,14 +146,17 @@ test("a GNSS-loss packet is announced at once in the header and map without over
   await trackRoute(page);
   // The boarding card is stubbed here; live chat shows the bus is selectable.
   await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toBeVisible();
+  await rememberTrackingStatus(page);
   await scenario(page, "gnss-lost");
   const header = page.getByRole("button", { name: "Back to home", exact: true }).locator("..").locator("..");
   await expect(header.getByText("GPS signal lost", { exact: true })).toBeVisible();
   const notice = page.locator("[data-map-notices]").getByText("GPS signal lost", { exact: true });
   await expect(notice).toBeVisible();
   // Both stay visible, but only the header is a live region: a screen reader hears it once.
-  await expect(page.getByRole("status").filter({ hasText: "GPS signal lost" })).toHaveCount(1);
-  await expect(page.locator("[data-map-notices]").getByRole("status").filter({ hasText: "GPS signal lost" })).toHaveCount(0);
+  await expect(page.locator(LIVE_REGIONS).filter({ hasText: "GPS signal lost" })).toHaveCount(1);
+  await expect(page.locator("[data-map-notices]").locator(LIVE_REGIONS).filter({ hasText: "GPS signal lost" })).toHaveCount(0);
+  // ...and that region was mounted before the loss, so the change happens inside it.
+  expect(await rememberedTrackingStatusText(page)).toContain("GPS signal lost");
   // Chat needs the connection, not a GPS fix: it stays available through the loss.
   await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toBeVisible();
   const headerBox = (await header.boundingBox())!;
@@ -168,13 +186,16 @@ test("a silent bus is announced as lost from the header only, though the map's c
     }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
   });
   await page.clock.runFor(27_000);
-  // Delayed is the map's alone to announce.
+  // Delayed is the map's alone to announce; the header card is not shown, but its live region is mounted and empty.
   await expect(page.locator("[data-map-notices]").getByRole("status").filter({ hasText: "Updates delayed" })).toHaveCount(1);
+  await rememberTrackingStatus(page);
   // The map crosses 30 s on the exact deadline, the header on its next 2 s tick: step through that gap.
   for (let elapsed = 27_000; elapsed < 34_000; elapsed += 100) await page.clock.runFor(100);
   const header = page.getByRole("button", { name: "Back to home", exact: true }).locator("..").locator("..");
   await expect(header.getByText("Live tracking lost", { exact: true })).toBeVisible();
   await expect(page.locator("[data-map-notices]").getByText("Live tracking lost", { exact: true })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Live tracking lost" })).toHaveCount(1);
+  await expect(page.locator(LIVE_REGIONS).filter({ hasText: "Live tracking lost" })).toHaveCount(1);
   expect(await page.evaluate(() => (window as unknown as { mapLostAnnouncements: number }).mapLostAnnouncements)).toBe(0);
+  // The one announcer is the region that already existed, not one inserted already filled.
+  expect(await rememberedTrackingStatusText(page)).toContain("Live tracking lost");
 });

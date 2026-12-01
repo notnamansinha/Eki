@@ -1076,8 +1076,10 @@ export default function PassengerWorkspace() {
                     <ArrowLeft className="w-5 h-5" aria-hidden="true" />
                   </button>
                   {activeBusOnRoute ? (
-                    headerCardShown && (
-                    <div className="pp-float-card relative z-10 flex-1 min-w-0 flex flex-col gap-2 p-3 pointer-events-auto">
+                    // While a bus is tracked this element and its status region stay mounted, so a lost
+                    // signal changes the text of a live region that already exists (an inserted, already
+                    // filled region is skipped by some screen readers). With nothing to say it has no box.
+                    <div className={headerCardShown ? "pp-float-card relative z-10 flex-1 min-w-0 flex flex-col gap-2 p-3 pointer-events-auto" : "contents"}>
                       {showBusSelector && (
                         <InAppSelect
                           name="live-bus"
@@ -1095,14 +1097,17 @@ export default function PassengerWorkspace() {
                           }))}
                         />
                       )}
-                      {!busSelectable && (
-                        <div role="status" aria-live="polite">
-                          <p className="pp-status-title" data-tone={"tone" in pausedNotice && pausedNotice.tone === "danger" ? "danger" : "warning"}>{pausedNotice.title}</p>
-                          <p className="pp-status-detail">
-                            {pausedNotice.detail}
-                          </p>
-                        </div>
-                      )}
+                      {/* aria-live, not role="status": an empty status role would join every tracking state's accessibility tree. */}
+                      <div data-tracking-status aria-live="polite" aria-atomic="true" className={busSelectable ? "sr-only" : undefined}>
+                        {!busSelectable && (
+                          <>
+                            <p className="pp-status-title" data-tone={"tone" in pausedNotice && pausedNotice.tone === "danger" ? "danger" : "warning"}>{pausedNotice.title}</p>
+                            <p className="pp-status-detail">
+                              {pausedNotice.detail}
+                            </p>
+                          </>
+                        )}
+                      </div>
                       {/* Status only: the stops are chosen in the From → To bar in the thumb zone. */}
                       {!boardingAvailable && busSelectable && (
                         <div>
@@ -1117,7 +1122,6 @@ export default function PassengerWorkspace() {
                         </div>
                       )}
                     </div>
-                    )
                   ) : (
                     <div className="pp-float-card min-w-0 flex-1 flex flex-col justify-center gap-1 p-3 pointer-events-auto">
                       <p className="pp-status-title">
