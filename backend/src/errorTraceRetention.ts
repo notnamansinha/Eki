@@ -130,6 +130,9 @@ interface RetainedTrace {
   timer?: NodeJS.Timeout;
 }
 
+/** Spans per export call; the batch processor's default too. */
+const MAX_EXPORT_BATCH = 512;
+
 const isSampled = (span: ReadableSpan): boolean =>
   (span.spanContext().traceFlags & TraceFlags.SAMPLED) !== 0;
 
@@ -171,7 +174,9 @@ export class ErrorTraceRetentionProcessor implements SpanProcessor {
   private readonly open = new Map<string, OpenTrace>();
   private readonly retained = new Map<string, RetainedTrace>();
   private readonly retainedRoots = new WeakSet<ReadableSpan>();
-  private readonly pendingExports = new Set<Promise<void>>();
+  /** Retained spans waiting for export; still counted in `buffered`. */
+  private readonly ready: ReadableSpan[] = [];
+  private draining: Promise<void> | null = null;
   private buffered = 0;
   private windowStart = -Infinity;
   private retainedInWindow = 0;
@@ -229,7 +234,7 @@ export class ErrorTraceRetentionProcessor implements SpanProcessor {
 
   async forceFlush(): Promise<void> {
     for (const traceId of [...this.retained.keys()]) this.exportRetained(traceId);
-    await Promise.allSettled([...this.pendingExports]);
+    await this.drained();
     await this.sampled.forceFlush();
     await this.exporter.forceFlush?.();
   }
@@ -238,7 +243,7 @@ export class ErrorTraceRetentionProcessor implements SpanProcessor {
     this.shuttingDown ??= (async () => {
       for (const traceId of [...this.retained.keys()]) this.exportRetained(traceId);
       this.open.clear();
-      await Promise.allSettled([...this.pendingExports]);
+      await this.drained();
       await this.sampled.shutdown();
       await this.exporter.shutdown();
     })();
@@ -279,21 +284,48 @@ export class ErrorTraceRetentionProcessor implements SpanProcessor {
     if (!pending) return;
     if (pending.timer) clearTimeout(pending.timer);
     this.retained.delete(traceId);
-    this.buffered -= pending.spans.length;
-    const spans = pending.spans;
-    const exported = (async () => {
-      await Promise.all(spans.map(span =>
-        span.resource.asyncAttributesPending ? span.resource.waitForAsyncAttributes?.() : undefined));
-      const result = await internal._export(this.exporter, spans);
-      if (result.code !== ExportResultCode.SUCCESS) {
-        throw result.error ?? new Error(`retained trace export failed (status ${result.code})`);
-      }
-    })();
-    this.pendingExports.add(exported);
-    exported.then(
-      () => { this.pendingExports.delete(exported); },
-      error => { globalErrorHandler(error); this.pendingExports.delete(exported); },
-    );
+    this.ready.push(...pending.spans);
+    this.drain();
+  }
+
+  /**
+   * Sends ready spans with one export in flight at a time. The OTLP exporter
+   * refuses a send once 30 are in flight, so one export per trace would lose
+   * traces in a burst (an outage, or shutdown with traces in their grace period).
+   */
+  private drain(): Promise<void> {
+    if (!this.draining) {
+      this.draining = (async () => {
+        while (this.ready.length > 0) {
+          const batch = this.ready.splice(0, MAX_EXPORT_BATCH);
+          try {
+            await this.exportBatch(batch);
+          } catch (error) {
+            globalErrorHandler(error instanceof Error ? error : String(error));
+          } finally {
+            this.buffered -= batch.length;
+          }
+        }
+      })();
+      void this.draining.then(() => {
+        this.draining = null;
+        if (this.ready.length > 0) void this.drain();
+      });
+    }
+    return this.draining;
+  }
+
+  private async drained(): Promise<void> {
+    while (this.draining || this.ready.length > 0) await this.drain();
+  }
+
+  private async exportBatch(spans: ReadableSpan[]): Promise<void> {
+    await Promise.all(spans.map(span =>
+      span.resource.asyncAttributesPending ? span.resource.waitForAsyncAttributes?.() : undefined));
+    const result = await internal._export(this.exporter, spans);
+    if (result.code !== ExportResultCode.SUCCESS) {
+      throw result.error ?? new Error(`retained trace export failed (status ${result.code})`);
+    }
   }
 
   /** Per-instance fixed one-minute window, so an outage cannot multiply export volume. */

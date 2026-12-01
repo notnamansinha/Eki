@@ -276,6 +276,37 @@ describe("error trace retention", () => {
     }
   });
 
+  it("exports a burst of retained traces one call at a time so the exporter's concurrency limit refuses none", async () => {
+    for (const [drain, grace] of [["timers", 0], ["shutdown", 60_000]] as const) {
+      // Like OTLPExporterBase: answers asynchronously and refuses a send while too many are in flight (30 there, 1 here).
+      const delivered: ReadableSpan[] = [];
+      let inFlight = 0, refused = 0, calls = 0;
+      const exporter = {
+        export: vi.fn((batch: ReadableSpan[], done: (result: ExportResult) => void) => {
+          calls += 1;
+          if (inFlight >= 1) { refused += 1; done({ code: ExportResultCode.FAILED, error: new Error("Concurrent export limit reached") }); return; }
+          inFlight += 1;
+          setTimeout(() => { inFlight -= 1; delivered.push(...batch); done({ code: ExportResultCode.SUCCESS }); }, 5);
+        }),
+        forceFlush: vi.fn(async () => {}),
+        shutdown: vi.fn(async () => {}),
+      } satisfies SpanExporter;
+      const { server, child, processor } = setup({ retainedExporter: exporter, lateSpanGraceMillis: grace });
+      for (let index = 0; index < 40; index += 1) {
+        const root = server(`GET /fail ${index}`);
+        child(root).end();
+        root.setStatus({ code: SpanStatusCode.ERROR });
+        root.end();
+      }
+      if (drain === "timers") await processor.forceFlush(); else await processor.shutdown();
+      expect(refused, drain).toBe(0);
+      expect(delivered.filter(span => span.attributes[RETAINED_ATTRIBUTE] === "error"), drain).toHaveLength(40);
+      expect(delivered, drain).toHaveLength(80);
+      expect(calls, drain).toBeLessThanOrEqual(2);
+      expect(processor.stats(), drain).toMatchObject({ retainedTraces: 40, bufferedSpans: 0 });
+    }
+  });
+
   it("keeps the outgoing traceparent flags 00 for an unsampled request", () => {
     const { tracer } = setup();
     const span = tracer.startSpan("GET /fail", { kind: SpanKind.SERVER });

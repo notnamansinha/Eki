@@ -118,6 +118,8 @@ export const criticalSourceTestMap = [{
     'Spans beyond the total buffer cap are dropped and counted; the buffer is empty after export.'),
   link('backend/src/errorTraceRetention.test.ts', 'error trace retention > caps retained traces per minute',
     'A third failed trace in one minute is not retained; the window resets after 60 s.'),
+  link('backend/src/errorTraceRetention.test.ts', "error trace retention > exports a burst of retained traces one call at a time so the exporter's concurrency limit refuses none",
+    'Forty failed traces, released by their timers or by shutdown, reach an exporter that refuses concurrent sends in at most two calls, with none refused and the buffer empty.'),
   link('backend/src/errorTraceRetention.test.ts', 'trace sampler from the environment > makes the same decision as the sdk-node sampler for every OTEL_TRACES_SAMPLER value',
     'For every sampler name, blank, out-of-range and unknown values, the hand-built sampler decides like sdk-node; the wrapper only turns NOT_RECORD into RECORD, never for the off samplers.')],
 }, {
