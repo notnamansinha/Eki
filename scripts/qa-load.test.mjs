@@ -7,7 +7,7 @@ import {
   DRILLS, DRILL_NAMES, K6_IMAGE, PROFILE_ORDER, TOXIPROXY_IMAGE, analyzeDrill, assertDeployedRun, campaignSeconds,
   canonicalCount, canonicalId, canonicalStatus, detectProcessChanges, healthCounters, k6DockerArgs, k6Settings,
   leaseContinuity, parseK6Summary, parseLeaseDocument, parseResourceLog, probeOutcome, redactLog, renderMarkdown,
-  resourceGrowth, timerStalls, topology, verdictFor,
+  resourceGrowth, summarizeHealthAttempts, timerStalls, topology, verdictFor,
 } from './qa/load-plan.mjs';
 import {
   LIMITS, PROFILE_NAMES, classify, durationSeconds, optionsFor, parsePaths, peakVus, plannedSeconds, readSettings, scenarioFor,
@@ -281,6 +281,71 @@ test('process-local counters that go backwards reveal a restart or a second inst
   assert(result.changes[0].decreased.includes('apiReads.routeCatalog.fills'));
   assert.equal(result.changes[1].probeRewound, true);
   assert.deepEqual(result.revisions, ['eki-backend-staging-00012-x7q', 'eki-backend-staging-00013-abc']);
+  assert.deepEqual(result.sourceShas, ['a'.repeat(40)]);
+});
+
+const R12 = 'eki-backend-staging-00012-x7q';
+const R13 = 'eki-backend-staging-00013-abc';
+const flatRead = (at, revision = R12, sourceSha = 'a'.repeat(40), counters = { 'apiReads.routeCatalog.fills': 0, 'telemetry.accepted': 0 }) =>
+  ({ at, counters, checkedAtMs: at * 1000, revision, sourceSha });
+
+test('a process check whose counters never grew is reported as blind, never as clean', () => {
+  const flat = detectProcessChanges([flatRead(1), flatRead(2), flatRead(3)]);
+  assert.deepEqual(flat.changes, []);
+  assert.equal(flat.blind, true, 'flat counters cannot show a restart');
+  const tracker = detectProcessChanges([1, 2, 3].map(at => flatRead(at, R12, 'a'.repeat(40), { 'telemetry.accepted': at * 60 })));
+  assert.equal(tracker.blind, false, 'a live tracker makes telemetry.accepted grow');
+  const reads = detectProcessChanges([1, 2].map(at => flatRead(at, R12, 'a'.repeat(40), { 'apiReads.routeCatalog.fills': at })));
+  assert.equal(reads.blind, false, 'app reads make the read cache counters grow');
+  assert.equal(detectProcessChanges([flatRead(1)]).blind, true, 'one read cannot show growth');
+  assert.equal(detectProcessChanges([]).blind, true);
+});
+
+test('every health read attempt is counted, including refusals and network errors', () => {
+  assert.deepEqual(summarizeHealthAttempts(['answered', '429', 'answered', 'network-error', '429', '401']),
+    { attempted: 6, answered: 2, refusedByStatus: { 401: 1, 429: 2, 'network-error': 1 } });
+  assert.deepEqual(summarizeHealthAttempts([]), { attempted: 0, answered: 0, refusedByStatus: {} });
+  assert.deepEqual(summarizeHealthAttempts(['answered', 'not a status', '700']), { attempted: 3, answered: 1, refusedByStatus: { other: 2 } });
+  const health = detectProcessChanges([flatRead(1)], ['429', 'answered']);
+  assert.deepEqual(health.attempts, { attempted: 2, answered: 1, refusedByStatus: { 429: 1 } });
+  assert.equal(detectProcessChanges([flatRead(1)]).attempts, undefined, 'no attempt list, no summary');
+});
+
+test('a deployed run that another revision or source commit answered mid-run is REVISION_CHANGED', () => {
+  const release = { before: { revision: R12, sourceSha: 'a'.repeat(40) }, after: { revision: R12, sourceSha: 'a'.repeat(40) } };
+  const deployedReport = health => ({ profiles: [{ summary: { thresholdsPassed: true } }], drills: [], release,
+    process: { started: 0, unexpectedExits: null, expectedChanges: 0, health } });
+  assert.equal(verdictFor(deployedReport(detectProcessChanges([flatRead(1), flatRead(2), flatRead(3)]))), 'WITHIN_THRESHOLDS');
+  assert.equal(verdictFor(deployedReport(detectProcessChanges([flatRead(1), flatRead(2, R13), flatRead(3)]))), 'REVISION_CHANGED',
+    'a traffic split or a deploy and rollback between the before and after reads');
+  assert.equal(verdictFor(deployedReport(detectProcessChanges([flatRead(1), flatRead(2, R12, 'b'.repeat(40)), flatRead(3)]))), 'REVISION_CHANGED',
+    'the same revision name with another source commit');
+  assert.equal(verdictFor(deployedReport(detectProcessChanges([flatRead(1, R13), flatRead(2, R13)]))), 'REVISION_CHANGED',
+    'one revision mid-run, but not the one read before the run');
+  assert.equal(verdictFor(deployedReport(detectProcessChanges([flatRead(1), flatRead(2, null, null), flatRead(3)]))), 'WITHIN_THRESHOLDS',
+    'a read without release identity is not another revision');
+  assert.equal(verdictFor(deployedReport({ reads: 2, changes: [] })), 'WITHIN_THRESHOLDS', 'a health summary without revisions');
+  assert.equal(verdictFor({ ...deployedReport(detectProcessChanges([flatRead(1), flatRead(2, R13)])), release: undefined }), 'WITHIN_THRESHOLDS',
+    'only a deployed run, which reads the release before and after, compares revisions');
+});
+
+test('the report names the source commits seen, the health read refusals and a blind process check', () => {
+  const report = {
+    mode: 'staging', sourceCommit: 'c'.repeat(40), dirty: false, verdict: 'WITHIN_THRESHOLDS', target: origin, dryRun: false, scope: 'Deployed run.',
+    profiles: [], drills: [], release: { expectedRevision: R12, before: { revision: R12, sourceSha: 'a'.repeat(40) }, after: { revision: R12, sourceSha: 'a'.repeat(40) } },
+    process: { started: 0, unexpectedExits: null, expectedChanges: 0,
+      health: detectProcessChanges([flatRead(1), flatRead(2)], ['answered', '429', 'answered', 'network-error']) },
+  };
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /process changes seen through \/api\/health: 0 in 2 reads/);
+  assert.match(markdown, new RegExp(`source commits seen: ${'a'.repeat(40)}`));
+  assert.match(markdown, /Health reads: 4 attempted, 2 answered; refused: 429: 1, network-error: 1\./);
+  assert.match(markdown, /blind: no process-local counter grew/);
+  assert.match(markdown, /Cloud Monitoring/);
+  const live = renderMarkdown({ ...report, process: { ...report.process,
+    health: detectProcessChanges([1, 2].map(at => flatRead(at, R12, 'a'.repeat(40), { 'telemetry.accepted': at }))) } });
+  assert.equal(live.includes('blind'), false);
+  assert.equal(live.includes('Health reads:'), false, 'no attempt counts when none were recorded');
 });
 
 test('resource growth is measured over the soak window only', () => {
