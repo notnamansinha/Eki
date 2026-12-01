@@ -49,6 +49,33 @@ describe("passenger map live health", () => {
     expect(screen.queryByText(/GPS signal lost|Live tracking lost|Updates delayed/)).toBeNull();
   });
 
+  describe("announces a health notice once (review finding F4, #523)", () => {
+    const gnssLost = { ...fixtureBus("forward"), currentStopIndex: 1, motionState: "uncertain", signalState: "gnss_lost" };
+    const statusSays = (text: RegExp) => screen.queryAllByRole("status").some(el => text.test(el.textContent ?? ""));
+
+    it("keeps the map notice visible but not live when the tracking header already announces the same title", async () => {
+      state.snapshot = { bus: gnssLost };
+      await act(async () => { render(<PassengerMap route={directed} targetStop={route.stops[1]} announcedHealthTitle="GPS signal lost" />); });
+      expect(screen.getByText("GPS signal lost")).toBeTruthy();
+      expect(screen.getByText(/Last known location .* not live/)).toBeTruthy();
+      expect(statusSays(/GPS signal lost/)).toBe(false);
+    });
+
+    it("stays the only announcer when nothing else announces the health", async () => {
+      state.snapshot = { bus: gnssLost };
+      await act(async () => { render(<PassengerMap route={directed} targetStop={route.stops[1]} />); });
+      expect(statusSays(/GPS signal lost/)).toBe(true);
+    });
+
+    it("still announces a worse bus that the header does not describe", async () => {
+      const stale = Date.now() - SIGNAL_LOST_MS - 1_000;
+      state.snapshot = { bus: gnssLost, second: { ...fixtureBus("forward", "qa-session-2", "qa-bus-2"), currentStopIndex: 1,
+        timestamp: stale, backendReceivedAt: stale } };
+      await act(async () => { render(<PassengerMap route={directed} targetStop={route.stops[1]} announcedHealthTitle="GPS signal lost" />); });
+      expect(statusSays(/Live tracking lost/)).toBe(true);
+    });
+  });
+
   it("does not spam onStopEstimatesChange or re-render in a loop during a long silence", async () => {
     vi.useFakeTimers();
     state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 1 } };

@@ -136,6 +136,9 @@ test("a GNSS-loss packet is announced at once in the header and map without over
   await expect(header.getByText("GPS signal lost", { exact: true })).toBeVisible();
   const notice = page.locator("[data-map-notices]").getByText("GPS signal lost", { exact: true });
   await expect(notice).toBeVisible();
+  // Both stay visible, but only the header is a live region: a screen reader hears it once.
+  await expect(page.getByRole("status").filter({ hasText: "GPS signal lost" })).toHaveCount(1);
+  await expect(page.locator("[data-map-notices]").getByRole("status").filter({ hasText: "GPS signal lost" })).toHaveCount(0);
   // Chat needs the connection, not a GPS fix: it stays available through the loss.
   await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toBeVisible();
   const headerBox = (await header.boundingBox())!;

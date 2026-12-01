@@ -59,6 +59,8 @@ export interface PassengerMapProps {
   offerLocation?: boolean;
   onStopEstimatesChange?: (estimates: PassengerStopEstimates) => void;
   liveUpdatesAvailable?: boolean;
+  /** Title the tracking header already announces; a map notice with the same title then stays visual only. */
+  announcedHealthTitle?: string;
 }
 
 type IncomingBusData = PassengerMapBus;
@@ -214,6 +216,7 @@ function PassengerMapInner({
   offerLocation = true,
   onStopEstimatesChange,
   liveUpdatesAvailable = true,
+  announcedHealthTitle,
 }: {
   targetStop: RouteStop;
   route: DirectedRouteData;
@@ -225,6 +228,7 @@ function PassengerMapInner({
   offerLocation?: boolean;
   onStopEstimatesChange?: PassengerMapProps["onStopEstimatesChange"];
   liveUpdatesAvailable?: boolean;
+  announcedHealthTitle?: string;
 }) {
   const mapRootRef = useRef<HTMLDivElement>(null);
   const [controlsInset, setControlsInset] = useState(0);
@@ -583,6 +587,8 @@ function PassengerMapInner({
     .reduce<LiveBusHealth | undefined>((worst, health) =>
       !worst || HEALTH_SEVERITY[health.state] > HEALTH_SEVERITY[worst.state] ? health : worst, undefined);
   const healthNotice = worstHealth && worstHealth.state !== "live" ? describeLiveBusHealth(worstHealth) : undefined;
+  // One announcement per state: when the header already says it, the map notice only repeats it visually.
+  const healthNoticeLive = healthNotice?.title !== announcedHealthTitle;
   // "Bus is here" claims a current position: never from a silent or GPS-lost bus.
   const activeBusProgress = progressBus ? stopProgress(route.stops.length,
     isTrackable(progressBus) ? progressBus : { ...progressBus, atStopIndex: undefined }) : undefined;
@@ -633,7 +639,7 @@ function PassengerMapInner({
       )}
       {/* Telemetry silence does not identify which component failed. */}
       {!liveReadFailed && liveUpdatesAvailable && healthNotice && (
-        <div role="status" aria-live="polite">
+        <div role={healthNoticeLive ? "status" : undefined} aria-live={healthNoticeLive ? "polite" : undefined}>
           <div className="pp-notice" data-tone={healthNotice.tone === "danger" ? "danger" : "warning"}>
             <WifiOff className="w-4 h-4" aria-hidden="true" />
             <span>
@@ -826,6 +832,7 @@ export default function PassengerMap(props: PassengerMapProps) {
         offerLocation={props.offerLocation}
         onStopEstimatesChange={props.onStopEstimatesChange}
         liveUpdatesAvailable={props.liveUpdatesAvailable}
+        announcedHealthTitle={props.announcedHealthTitle}
       />
     </div>
   );

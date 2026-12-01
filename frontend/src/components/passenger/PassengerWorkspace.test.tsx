@@ -31,7 +31,7 @@ vi.mock("next/dynamic", () => ({ default: (loader: () => Promise<{ default: Comp
   const Loaded = lazy(loader);
   return function TestDynamic(props: Record<string, unknown>) { return <Suspense><Loaded {...props} /></Suspense>; };
 } }));
-vi.mock("@/components/maps/PassengerTrackingMap", () => ({ default: ({ targetStop, selectedDestinationStopId, route, selectedBusKey, onStopEstimatesChange }: PassengerMapProps) => <div data-testid="tracking-map" data-target={targetStop.id} data-selected={selectedDestinationStopId ?? ""}>QA map<button onClick={() => route && onStopEstimatesChange?.({ context: stopEstimateContext(route, selectedBusKey), minutes: { b: 3 } })}>Publish estimates</button></div> }));
+vi.mock("@/components/maps/PassengerTrackingMap", () => ({ default: ({ targetStop, selectedDestinationStopId, route, selectedBusKey, onStopEstimatesChange, announcedHealthTitle }: PassengerMapProps) => <div data-testid="tracking-map" data-target={targetStop.id} data-selected={selectedDestinationStopId ?? ""} data-announced={announcedHealthTitle ?? ""}>QA map<button onClick={() => route && onStopEstimatesChange?.({ context: stopEstimateContext(route, selectedBusKey), minutes: { b: 3 } })}>Publish estimates</button></div> }));
 type QaBoardingProps = {
   sessionId?: string; stopEstimates?: PassengerStopEstimates; boardingBlockedReason?: string; initialBoardingStopId?: string;
   destinationStopId?: string; rideOrderKnown?: boolean; onJoined?: () => void;
@@ -89,12 +89,15 @@ describe("passenger workspace navigation", () => {
     act(() => setScenario("gnss-lost"));
     expect(await screen.findByText("GPS signal lost")).toBeTruthy();
     expect(screen.queryByText("Live tracking paused")).toBeNull();
+    // The header announces it, so the map repeats it visually only (review finding F4, #523).
+    expect(screen.getByTestId("tracking-map").dataset.announced).toBe("GPS signal lost");
     // The boarding card stays mounted (boarding waits inside it); chat needs no GPS fix.
     expect(screen.getByText("Boarding qa-session")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open live chat" })).toBeTruthy();
     act(() => setScenario("forward"));
     expect(await screen.findByText("Boarding qa-session")).toBeTruthy();
     expect(screen.queryByText("GPS signal lost")).toBeNull();
+    expect(screen.getByTestId("tracking-map").dataset.announced).toBe("");
   });
   it("offers only the fresh bus when a selected bus on the same route becomes stale", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
