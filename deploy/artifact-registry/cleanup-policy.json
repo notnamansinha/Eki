@@ -1,0 +1,12 @@
+[
+  {
+    "name": "keep-5-newest",
+    "action": { "type": "Keep" },
+    "mostRecentVersions": { "keepCount": 5 }
+  },
+  {
+    "name": "delete-older-than-7-days",
+    "action": { "type": "Delete" },
+    "condition": { "tagState": "any", "olderThan": "604800s" }
+  }
+]

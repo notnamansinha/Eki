@@ -50,6 +50,7 @@ service-account.json
 !database.rules.json
 !firestore.indexes.json
 !docs/testing/MOVING_GNSS_CAPTURE_2026_10_21.json
+!deploy/artifact-registry/cleanup-policy.json
 
 # Misc
 .DS_Store

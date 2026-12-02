@@ -145,8 +145,12 @@ function fleetLifecycleState(data: Record<string, unknown>) {
 function lifecycleFingerprint(
   state: ReturnType<typeof fleetLifecycleState>,
 ): string {
+  // Moving <-> stopped flips are not fingerprinted (issue #596, D9): only losing
+  // or regaining the signal ("uncertain") forces a write. The current value is
+  // still saved whenever another field changes.
   return JSON.stringify({
     ...state,
+    motionState: state.motionState === "uncertain",
   });
 }
 
