@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-004 | 1.2 | Current | 2026-11-11 |
+| EKI-TST-004 | 1.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -49,7 +49,7 @@ Every test runs once in each project: mobile (390 x 844) and desktop (1280 x 800
 | Account | Profile photo and its accessible fallback when the image is denied; profile sign-out cancellation and confirmation; accepted account deletion preserves ride feedback and messages; a failed deletion shows its error and allows a retry |
 | Admin | Settings persist and a passenger cannot open the panel; all six panels mount by pointer and roving keyboard; vehicle create, edit, cancel and delete; operator create, edit and delete with real Auth claim changes |
 | Routes and providers | Route creation recovers from provider quota and a lost acknowledgement, then reuses stored geometry and deletes safely; Places quota and the real abort deadline show recoverable errors; route identity stays immutable; stop rename Escape discards the draft |
-| Live service | Authenticated device telemetry admits a qualified receiver without a manual start request; stop arrival appears in the passenger timeline only inside the 15 m arrival corridor; an off-route fix publishes a versioned detour without skipping a stop; telemetry completes the joined ride and arms a separate return ride; bounded delay, interruption and a distinct restart; the live service card offers no boarding code and the page sends no boarding-code request |
+| Live service | Authenticated device telemetry admits a qualified receiver without a manual start request; stop arrival appears in the passenger timeline only inside the 40 m arrival corridor; an off-route fix publishes a versioned detour without skipping a stop; telemetry completes the joined ride and arms a separate return ride; bounded delay, interruption and a distinct restart; the live service card offers no boarding code and the page sends no boarding-code request |
 
 The fixture sets `AUTOMATIC_TURNAROUND_DWELL_MS=0` so that the return ride arms without waiting. Device fixes use accelerated timestamps that satisfy the travel envelope. They exercise lifecycle rules, not driving latency or a wall-clock soak.
 

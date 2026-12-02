@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-007 | 1.0 | Current | 2026-10-30 |
+| EKI-TST-007 | 1.1 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -34,7 +34,7 @@ Keep exact captures private and publish redacted summaries only. Exclude bearer 
 | Run | Observation and independent oracle | Evidence required |
 |---|---|---|
 | Normal forward and reverse | Reference trajectory, ordered and closely spaced stops, origin departure, endpoint completion and a separate empty return ride | Correlated receiver, device, backend, projection and browser samples; durable original and return ride records |
-| Stop arrival corridor | Arrival inside the 15 m corridor, the offside gate on a divided road, and stops credited as passed without confirmation | Reference positions of the bus and each stop pin, with the published stop index and passed state at each stop |
+| Stop arrival corridor | Arrival inside the 40 m corridor, terminal completion within 120 m of the final stop or after driving through it, the offside gate on a divided road, and stops credited as passed without confirmation | Reference positions of the bus and each stop pin, with the published stop index and passed state at each stop |
 | Endpoint direction and turnaround | Pending and resolved direction, zero and approved non-zero dwell, U-turn and wrong-turn behaviour | Source constants and configuration, plus timestamped direction, stop and dwell observations |
 | Plausible drift and ambiguity | Gradual bias, adjacent or parallel roads and multipath inside single-step jump limits | Independent along-track and cross-track errors; raw, accepted and matched traces; no false boarding, progress, completion or direction change |
 | Acquisition and quality recovery | Correct cold, warm and hot setup; first valid fix distinguished from first usable fix | Receiver-state witness, quality fields, fix age, reference uncertainty and measured recovery time |

@@ -54,8 +54,8 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.8 | Current | 2026-11-30 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 2.3 | Current | 2026-11-08 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 2.10 | Current | 2026-12-02 |
-| EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 3.1 | Current | 2026-12-02 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 2.11 | Current | 2026-12-02 |
+| EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 3.2 | Current | 2026-12-02 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
 
@@ -63,16 +63,16 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.15 | Current | 2026-12-02 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.16 | Current | 2026-12-02 |
 
 ### 4.3 Architecture and design (ARC)
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.8 | Current | 2026-12-02 |
+| EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.9 | Current | 2026-12-02 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.2 | Current | 2026-12-02 |
 | EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.11 | Current | 2026-12-02 |
-| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.8 | Current | 2026-12-02 |
+| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.9 | Current | 2026-12-02 |
 
 ### 4.4 Architecture decision records (ADR)
 
@@ -132,12 +132,12 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-002 | [DNS and Domains](operations/DNS_AND_DOMAINS.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-003 | [ngrok Tunnel for the Backend](operations/NGROK_TUNNEL.md) | 1.4 | Current | 2026-12-02 |
 | EKI-OPS-004 | [Local Web, Phone and Device Testing](operations/LOCAL_TESTING.md) | 1.3 | Current | 2026-11-07 |
-| EKI-OPS-005 | [Live Demo Runbook](operations/LIVE_DEMO_RUNBOOK.md) | 1.6 | Current | 2026-12-02 |
+| EKI-OPS-005 | [Live Demo Runbook](operations/LIVE_DEMO_RUNBOOK.md) | 1.7 | Current | 2026-12-02 |
 | EKI-OPS-006 | [University Deployment Checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) | 1.8 | Current | 2026-12-02 |
 | EKI-OPS-007 | [Firestore Index Deployment](operations/FIRESTORE_INDEX_DEPLOYMENT.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-008 | [Field Capture](operations/FIELD_CAPTURE.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 1.3 | Current | 2026-12-02 |
-| EKI-OPS-010 | [Architecture Risk Register](operations/ARCHITECTURE_RISK_REGISTER.md) | 4.0 | Current | 2026-11-07 |
+| EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 1.4 | Current | 2026-12-02 |
+| EKI-OPS-010 | [Architecture Risk Register](operations/ARCHITECTURE_RISK_REGISTER.md) | 5.1 | Current | 2026-12-02 |
 | EKI-OPS-011 | [Production Readiness Audit](operations/PRODUCTION_READINESS_AUDIT.md) | 1.1 | Historical | 2026-11-30 |
 | EKI-OPS-012 | [API Read Caching and Compatibility Retirement](operations/API_READS_AND_RETIREMENT.md) | 1.3 | Current | 2026-11-07 |
 | EKI-OPS-013 | [Browser Telemetry Trace](operations/BROWSER_TELEMETRY_TRACE.md) | 1.1 | Current | 2026-11-07 |
@@ -194,10 +194,10 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-TST-001 | [Eki Testing and Evidence Index](testing/README.md) | 1.3 | Current | 2026-11-25 |
 | EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.5 | Current | 2026-12-02 |
 | EKI-TST-003 | [Eki QA Programme](../qa/README.md) | 1.1 | Current | 2026-11-07 |
-| EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.1 | Current | 2026-11-07 |
+| EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.3 | Current | 2026-12-02 |
 | EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-006 | [Current-Source Execution Ledger](../qa/EXECUTION_EVIDENCE.md) | 1.1 | Current | 2026-11-07 |
-| EKI-TST-007 | [Witnessed Field Acceptance Package](../qa/FIELD_ACCEPTANCE.md) | 1.0 | Current | 2026-10-30 |
+| EKI-TST-007 | [Witnessed Field Acceptance Package](../qa/FIELD_ACCEPTANCE.md) | 1.1 | Current | 2026-12-02 |
 | EKI-TST-008 | [Deterministic GNSS Properties](../qa/GNSS_PROPERTIES.md) | 1.0 | Current | 2026-10-30 |
 | EKI-TST-009 | [Disposable HTTP Authorization Sweep](../qa/HTTP_AUTHORIZATION.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-010 | [Reviewed HTTP policy sub-oracles](../qa/HTTP_UNIT_EVIDENCE.md) | 1.0 | Historical | 2026-10-12 |

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-006 | 3.1 | Current | 2026-12-02 |
+| EKI-GEN-006 | 3.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -25,7 +25,7 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | App Check | A Firebase attestation service. Eki does not use it; the Deploy workflow turns its enforcement off for Firestore and RTDB. |
 | Application Default Credentials (ADC) | Google credentials found in the runtime environment. The backend uses them for Firebase Admin when `FIREBASE_SERVICE_ACCOUNT` is unset. |
 | `armed` | Ride-session status while the direction is known and the trip state is `pre_departure`. Passengers can board an `armed` or `active` session. |
-| Arrival corridor | The area within 15 m of a stop. A stop counts as reached, in route order, when a reliable fix, or the segment between two consecutive reliable fixes, enters it. |
+| Arrival corridor | The area within 40 m of a stop. A stop counts as reached, in route order, when a reliable fix, or the segment between two consecutive reliable fixes, enters it. |
 | `atStopIndex` | The index of the stop the bus is at now. The backend publishes it while a fresh fix is inside that stop's arrival corridor, and passengers see "At" that stop. |
 | AU Red | The Ahmedabad University brand red `#801214`, held in the `--accent` token of `frontend/src/app/brand-theme.css`. The passenger and admin panels use it for actions and links, and the passenger map draws the route line in it. On the dark Live Ops panel the button fill is `#b3262a` and accent text uses the tint `#f3a4a5` (`--accent-text`). |
 | `authorizationVersion` | A random identifier in a user's claims, mirrored in Firestore and RTDB under `_userAuthorization/<uid>`. Every role or assignment change issues a new value, so a token carrying an older value loses privileged access wherever the version is compared: `requireAdmin`, `hasCurrentAdminAuthority` and the database rules. Driver checks on HTTP routes do not compare it; see [browser API security](security/BROWSER_API_SECURITY.md#22-principals). |
@@ -38,7 +38,7 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | Bus | A record in the Firestore `buses` collection with its assigned routes. The user interface calls it a vehicle. |
 | Carriageway | One side of a divided road. Traffic keeps left, so the backend does not credit a stop that lies more than 6 m to the right of a moving bus: that stop is on the opposite carriageway. |
 | Claims | Custom fields in a Firebase Auth ID token that only the backend sets: `role`, `admin`, `driverId`, `assignedBusId` and `authorizationVersion`. Security rules and backend middleware trust these, never the Firestore profile. |
-| `completed` | The trip state and ride-session status after the bus reaches the final stop and stopped fixes there span `TERMINAL_ARRIVAL_CONFIRMATION_MS` (default 2 s). |
+| `completed` | The trip state and ride-session status after the bus reaches the final stop and stopped fixes there span `TERMINAL_ARRIVAL_CONFIRMATION_MS` (default 10 s). |
 | CSP | Content Security Policy: the `Content-Security-Policy` header in `firebase.json` that limits where the web app may load scripts from and connect to. The build regenerates its script hashes (`scripts/update-csp.mjs`). |
 | Deadline | The time budget for one telemetry request: 8 s for the response and 5 s per stage (`backend/src/lib/executionDeadline.ts`). Work not yet dispatched when it expires is dropped and the device receives 503; see [telemetry deadlines](operations/TELEMETRY_DEADLINES.md). |
 | Device | An ESP32 tracker with a NEO-M8N GNSS receiver, identified by its `DEVICE_ID`. |
@@ -106,7 +106,7 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | Terminal arrival confirmation | The rule that a ride completes only after reliable stopped fixes at the final stop span `TERMINAL_ARRIVAL_CONFIRMATION_MS`. |
 | Transit artwork | The painted portrait and landscape backgrounds behind the landing page and the passenger workspace. `frontend/src/components/shared/TransitArtwork.tsx` offers six WebP files in `frontend/public/images/`, three widths for each orientation, and the browser picks one by orientation and pixel density. `scripts/optimize-transit-artwork.mjs` derives them from the PNG sources in `docs/design/transit-artwork/`; see [transit artwork delivery](context-docs/TRANSIT_ARTWORK.md). |
 | Trip state | The lifecycle field `tripState` on a live record: `pre_departure`, `in_service` or `completed`. |
-| Turnaround | The start of the return trip after a completed ride. After `AUTOMATIC_TURNAROUND_DWELL_MS`, a fresh stopped fix within 75 m of the terminal arms a session in the opposite direction, marked `automaticTurnaround: true`. |
+| Turnaround | The start of the return trip after a completed ride. After `AUTOMATIC_TURNAROUND_DWELL_MS`, a fresh stopped fix within 120 m of the terminal arms a session in the opposite direction, marked `automaticTurnaround: true`. |
 | Wake-on-traffic | The way the staging backend runs while it has no minimum instance: the first request after an idle period, normally the first telemetry from a tracker, starts an instance, and that instance runs the workers until it idles and closes. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts). |
 | Worker | The background work that runs in the one backend process holding the lease: the trip state engine, the passenger projection, stale-bus sweeping, abandoned-ride cleanup, fleet authorization reconciliation, retention and privacy deletion. |
 | Worker window | Retired. It was the 06:00 to 22:00 IST period in which two Cloud Scheduler jobs kept one staging instance up. The jobs are retired and the service minimum is pinned to 0; the service runs wake-on-traffic, request-billed. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts) and [issue #573](https://github.com/notnamansinha/Eki/issues/573). |

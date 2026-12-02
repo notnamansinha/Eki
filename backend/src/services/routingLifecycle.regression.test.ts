@@ -40,7 +40,7 @@ describe("terminal service evidence", () => {
     const result = reduceTripState({ ...arrival, terminalArrival: candidate,
       ...(mode === "stale" ? { now: 70_001 } : {}),
       ...(mode === "future" ? { now: -1 } : {}),
-      ...(mode === "outside" ? { lng: 72.0006 } : {}),
+      ...(mode === "outside" ? { lng: 72.0015 } : {}),
       ...(mode === "uncertain" ? { motionState: "uncertain" as const } : {}),
       ...(mode === "missing-stop" ? { currentStopIndex: 1 } : {}),
       ...(mode === "outage" ? { timestamp: 70_001 } : {}),

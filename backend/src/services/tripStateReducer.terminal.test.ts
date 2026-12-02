@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reduceTripState, visitedStopIndex, type TripStateResult } from "./tripStateReducer";
+import { DEFAULT_TERMINAL_ARRIVAL_CONFIRMATION_MS, TERMINAL_ARRIVAL_CONFIRMATION_MS, TERMINAL_COMPLETION_RADIUS_M, reduceTripState, visitedStopIndex, type TripStateResult } from "./tripStateReducer";
 
 const at = (north: number, east = 0) => ({
   lat: 23 + north / 6_371_000 * 180 / Math.PI,
@@ -65,5 +65,87 @@ describe("terminal completion", () => {
     // Last two stops 20 m apart (alighting point S then bay T). Bus at S, ride expects S next.
     const stops = [at(0), at(300), at(580), at(600)];
     expect(visitedStopIndex({ ...at(582), motionState: "stopped", gpsHdop: 1, stops, tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true })).toBeNull();
+  });
+});
+
+describe("terminal completion radius and pass-through (issue #661)", () => {
+  type Fix = { n: number; motion: "moving" | "stopped"; speed: number };
+  const stops = [at(0), at(300), at(600)];
+  const run = (fixes: Fix[], stopList = stops, startIndex = stopList.length - 1) => {
+    let ride: Ride = { tripState: "in_service", currentStopIndex: startIndex, hasDepartedOrigin: true };
+    let prev: { lat: number; lng: number; timestamp: number; motionState: "moving" | "stopped"; gpsHdop: number } | undefined;
+    const states: Ride[] = [];
+    fixes.forEach((f, i) => {
+      const p = at(f.n);
+      const t = 1_000_000 + i * 1000;
+      ride = reduceTripState({ ...p, previousPosition: prev, motionState: f.motion, gpsHdop: 1, speed: f.speed, timestamp: t, now: t,
+        stops: stopList, currentTripState: ride.tripState as "in_service", currentStopIndex: ride.currentStopIndex, hasDepartedOrigin: true,
+        terminalArrival: ride.terminalArrival, gnssGapSince: ride.gnssGapSince });
+      states.push(ride);
+      prev = { ...p, timestamp: t, motionState: f.motion, gpsHdop: 1 };
+    });
+    return states;
+  };
+  const moving = (...ns: number[]): Fix[] => ns.map(n => ({ n, motion: "moving", speed: 20 }));
+  const approach = (to: number) => { const out: Fix[] = []; for (let n = 400; n < to; n += 8) out.push({ n, motion: "moving", speed: 25 }); return out; };
+  const stopped = (n: number, count: number): Fix[] => Array.from({ length: count }, () => ({ n, motion: "stopped", speed: 0 }));
+
+  it("uses 120 m and 10 s as named constants", () => {
+    expect(TERMINAL_COMPLETION_RADIUS_M).toBe(120);
+    expect(DEFAULT_TERMINAL_ARRIVAL_CONFIRMATION_MS).toBe(10_000);
+  });
+
+  it("completes after the confirmation time stopped 102 m short of the pin, not before", () => {
+    const lead = approach(498);
+    const states = run([...lead, ...stopped(498, TERMINAL_ARRIVAL_CONFIRMATION_MS / 1000 + 4)]);
+    expect(states.findIndex(s => s.tripState === "completed") - lead.length).toBe(TERMINAL_ARRIVAL_CONFIRMATION_MS / 1000);
+  });
+
+  it("does not complete when stopped beyond 120 m without having passed the pin", () => {
+    const states = run([...approach(470), ...stopped(470, 40)]);
+    expect(states.at(-1)!.tripState).toBe("in_service");
+  });
+
+  it("completes when the bus drove through the pin and stopped 300 m beyond it", () => {
+    const lead = [...approach(580), ...moving(590, 600, 610, 700, 800, 900)];
+    const states = run([...lead, ...stopped(900, TERMINAL_ARRIVAL_CONFIRMATION_MS / 1000 + 4)]);
+    expect(states[lead.length].tripState).toBe("in_service");
+    expect(states[lead.length].terminalArrival?.passedAt).toBeDefined();
+    expect(states.at(-1)!.tripState).toBe("completed");
+  });
+
+  it("keeps the pass evidence through moving fixes until the bus stops", () => {
+    const states = run([...approach(580), ...moving(590, 600, 610, 700)]);
+    expect(states.at(-1)!.terminalArrival?.passedAt).toBeDefined();
+    expect(states.at(-1)!.tripState).toBe("in_service");
+  });
+
+  it("does not complete while dwelling at a stop 40 m before the terminal", () => {
+    const close = [at(0), at(300), at(560), at(600)];
+    const states = run([...approach(560), ...stopped(560, 30)], close);
+    expect(states.at(-1)!.currentStopIndex).toBe(3);
+    expect(states.at(-1)!.tripState).toBe("in_service");
+  });
+
+  it("does not take rolling up to a stop 40 m before the terminal as passing the terminal", () => {
+    // The last moving fix ends exactly 40 m short of the terminal pin, inside its corridor.
+    const close = [at(0), at(300), at(560), at(600)];
+    const states = run([...approach(552), ...moving(556, 560), ...stopped(560, 30)], close);
+    expect(states.every(s => s.terminalArrival?.passedAt === undefined)).toBe(true);
+    expect(states.at(-1)!.tripState).toBe("in_service");
+  });
+
+  it("completes a field-like terminus: last stop pinned off the road, bus drives through the terminal pin and parks beyond (#657 with #661)", () => {
+    // Y (index 2) is pinned 85 m off the road, so it is never reached; Z is the terminal.
+    const field = [at(0), at(300), at(600, -85), at(900)];
+    // Parked 102 m short of Z while Y is still expected: no completion yet.
+    const stoppedShort = run([...moving(700, 708, 716, 724, 790), ...stopped(798, 30)], field, 2);
+    expect(stoppedShort.at(-1)).toMatchObject({ tripState: "in_service", currentStopIndex: 2 });
+    const lead = moving(800, 808, 816, 880, 888, 896, 904, 912, 1000, 1100);
+    const states = run([...lead, ...stopped(1100, TERMINAL_ARRIVAL_CONFIRMATION_MS / 1000 + 4)], field, 2);
+    const pass = states.find(s => s.currentStopIndex === 3)!;
+    expect(pass).toMatchObject({ tripState: "in_service", unobservedStopIndices: [2] });
+    expect(pass.terminalArrival?.passedAt).toBeDefined();
+    expect(states.at(-1)!.tripState).toBe("completed");
   });
 });
