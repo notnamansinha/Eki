@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-029 | 1.6 | Current | 2026-11-11 |
+| EKI-OPS-029 | 1.7 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
