@@ -34,6 +34,7 @@ import { WorkCapacityError, WorkQueueExpired } from "../lib/boundedKeyedExecutor
 import { LruCache } from "../lib/lruCache";
 import { settleTogether } from "../lib/reconciliationPages";
 import { invalidateRouteGeometryRead } from "./routeGeometryReads";
+import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { routeGeometrySignature } from "../lib/routeGeometrySignature";
 import { readBooleanEnv } from "../lib/booleanEnv";
 import {
@@ -184,7 +185,9 @@ function catalogEntry(data: Record<string, unknown> | undefined, cacheGeneration
 /** Read-only route data. Legacy repair belongs to explicit authorized admin work. */
 async function loadStoredRoute(routeId: string): Promise<StoredRoute | null> {
   const cached = routeCache.get(routeId);
-  if (cached && cached.expiresAt > performance.now()) return cached.value;
+  // While a route listener is current it keeps every entry up to date, so the
+  // 5-min freshness read runs only without one (issue #596).
+  if (cached && (catalogWatcherCurrent() || cached.expiresAt > performance.now())) return cached.value;
   const pending = routeLoads.get(routeId);
   if (pending) return pending;
   const generation = routeGeneration(routeId);
@@ -219,66 +222,54 @@ export function telemetryRouteSnapshotIsCurrent(
   return (routeCacheGenerations.get(routeId) ?? 0) === cacheGeneration;
 }
 
+// Subscriptions whose route listener has delivered a snapshot and has not
+// failed or stopped since. While one is current, entries do not expire: every
+// edit reaches the cache through the listener (issue #596).
+const currentCatalogWatchers = new Set<object>();
+function catalogWatcherCurrent(): boolean { return currentCatalogWatchers.size > 0; }
+
 /**
  * Watch route documents on every API replica so edits invalidate local matcher
- * caches even when another replica accepted the admin request.
+ * caches even when another replica accepted the admin request. The Firestore
+ * listener is shared with the trip-state engine (`routeCatalogWatcher.ts`),
+ * which also owns the reconnect backoff.
  */
 export function startTelemetryRouteWatcher(): () => void {
-  const initialDelayMs = 1_000;
-  const maximumDelayMs = 30_000;
+  const token = {};
   let stopped = false;
-  let unsubscribe: (() => void) | null = null;
-  let reconnectTimer: NodeJS.Timeout | null = null;
-  let reconnectDelayMs = initialDelayMs;
-  let watcherGeneration = 0;
   const invalidateCatalog = () => {
     invalidateRouteGeometryRead();
     for (const id of new Set([...routeCache].map(([key]) => key).concat([...routeLoads.keys()]))) invalidateTelemetryRoute(id);
   };
 
-  const attach = () => {
-    if (stopped) return;
-    const generation = ++watcherGeneration;
-    let initial = true;
-    unsubscribe = db.collection("routes").onSnapshot(
-      (snapshot) => {
-        if (stopped || generation !== watcherGeneration) return;
-        reconnectDelayMs = initialDelayMs;
-        if (initial) {
-          const present = new Set(snapshot.docs.map(doc => doc.id));
-          for (const [id] of routeCache) if (!present.has(id)) invalidateTelemetryRoute(id);
-          initial = false;
-        }
-        for (const change of snapshot.docChanges()) {
-          const id = change.doc.id;
-          invalidateTelemetryRoute(id);
-          routeCache.set(id, catalogEntry(change.type === "removed" ? undefined : change.doc.data(), routeGeneration(id)));
-        }
-      },
-      () => {
-        if (stopped || generation !== watcherGeneration) return;
-        watcherGeneration++; invalidateCatalog();
-        unsubscribe = null;
-        console.warn("[Routes] Catalog watcher failed; freshness reads are required.");
-        if (stopped || reconnectTimer) return;
-        const retryInMs = reconnectDelayMs;
-        reconnectDelayMs = Math.min(reconnectDelayMs * 2, maximumDelayMs);
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          attach();
-        }, retryInMs);
-        reconnectTimer.unref();
-      },
-    );
-  };
-  attach();
+  const unsubscribe = subscribeRouteCatalog({
+    snapshot: (snapshot, initial) => {
+      if (stopped) return;
+      if (initial) {
+        const present = new Set(snapshot.docs.map(doc => doc.id));
+        for (const [id] of routeCache) if (!present.has(id)) invalidateTelemetryRoute(id);
+      }
+      for (const change of snapshot.docChanges()) {
+        const id = change.doc.id;
+        invalidateTelemetryRoute(id);
+        routeCache.set(id, catalogEntry(change.type === "removed" ? undefined : change.doc.data(), routeGeneration(id)));
+      }
+      currentCatalogWatchers.add(token);
+    },
+    error: () => {
+      if (stopped) return;
+      currentCatalogWatchers.delete(token);
+      invalidateCatalog();
+      console.warn("[Routes] Catalog watcher failed; freshness reads are required.");
+    },
+  });
 
   return () => {
-    stopped = true; watcherGeneration++; invalidateCatalog();
-    unsubscribe?.();
-    unsubscribe = null;
-    if (reconnectTimer) clearTimeout(reconnectTimer);
-    reconnectTimer = null;
+    if (stopped) return;
+    stopped = true;
+    currentCatalogWatchers.delete(token);
+    invalidateCatalog();
+    unsubscribe();
   };
 }
 
