@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 1.10 | Current | 2026-12-02 |
+| EKI-ARC-004 | 1.11 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -70,7 +70,7 @@ A `timestamp` ahead of the server clock is clamped to the server time; the raw v
 
 ### 3.2 Ordering and deduplication
 
-All ordering happens inside one RTDB transaction on the live node (`backend/src/services/deviceTelemetryService.ts:764`). `telemetrySampleIsNewer` (`deviceTelemetryService.ts:246`) decides whether a fix replaces the stored one:
+All ordering happens inside one RTDB transaction on the live node (`backend/src/services/deviceTelemetryService.ts:795`). `telemetrySampleIsNewer` (`deviceTelemetryService.ts:246`) decides whether a fix replaces the stored one:
 
 1. A node without a valid stored `timestamp` accepts the fix.
 2. A fix whose `seq` and raw capture time are both lower than the stored fix is a late delivery and is rejected. Requiring both lets a reboot (sequence restarts) or a clock correction (time goes back) through.
@@ -82,7 +82,7 @@ A rejected fix aborts the transaction and the endpoint answers `200` with `dupli
 
 The filter compares the fix with `plausibilityAnchor`, the last physically accepted fix, not with the newest stored fix (`deviceTelemetryService.ts:667`).
 
-The horizontal error budget for one fix is (`backend/src/lib/telemetryMotion.ts:26`):
+The horizontal error budget for one fix is (`backend/src/lib/telemetryMotion.ts:37`):
 
 ```text
 quality   = 15 + 7 * HDOP            (50 when HDOP is missing or invalid)
@@ -96,21 +96,27 @@ error     = clamp(quality + multipath + gap, 15, 50) metres
 | Error budget bounds | 15 to 50 m | `telemetryMotion.ts:8` |
 | Stationary speed | 2.5 km/h | `telemetryMotion.ts:10` |
 | Maximum HDOP for a usable fix | 4 | `telemetryMotion.ts:11` |
-| Travel envelope | distance <= max(error budgets of both fixes) + max(speed of both fixes) * min(gap, 60 s) | `telemetryMotion.ts:72` |
-| Gap after which any fix re-anchors | more than 5 min | `telemetryMotion.ts:13`, `telemetryMotion.ts:64` |
-| Reacquisition after a 60 s to 5 min gap | three coherent fixes, HDOP <= 4, each 0.5 to 5 s after the previous, all inside the full-gap travel envelope | `telemetryMotion.ts:113` |
+| Travel envelope | distance <= max(error budgets of both fixes) + max(speed of both fixes) * min(gap, 60 s) | `telemetryMotion.ts:83` |
+| Gap after which any fix re-anchors | more than 5 min; the new anchor is provisional | `telemetryMotion.ts:13`, `telemetryMotion.ts:75` |
+| Reacquisition after a 60 s to 5 min gap | three coherent fixes, HDOP <= 4, each 0.5 to 5 s after the previous, all inside the full-gap travel envelope | `telemetryMotion.ts:132` |
+| Re-anchoring from a provisional anchor | the same three coherent fixes at any gap up to 5 min, each within 50 m + 200 km/h * gap of the anchor | `telemetryMotion.ts:17-20`, `telemetryMotion.ts:132`, `deviceTelemetryService.ts:687-693` |
+| Confirmation of a provisional anchor | an ordinary plausible fix more than 60 s after the anchor was accepted unchecked | `telemetryMotion.ts:24`, `deviceTelemetryService.ts:725-731` |
 
-An implausible fix is not dropped. The node keeps the previous accepted coordinates with `speed: 0` and `motionState: uncertain`, and stores the raw fix in `rawLocation` (`deviceTelemetryService.ts:691`). Reacquisition progress is kept in `plausibilityReacquisition` until the third fix is accepted.
+The first fix of a new node, and the first fix after more than 5 min, become the anchor unchecked. The anchor stores the time of that acceptance as `provisionalSince`. Such a fix may be a cold-start outlier, and so may the next few fixes, which are often off by a similar amount. While the anchor is provisional, three coherent fixes reachable from it at 200 km/h replace it without waiting for a 60 s gap, as the firmware's re-anchoring does (`hardware/include/telemetry_policy.h`). Ordinary plausible fixes carry `provisionalSince` forward with the anchor; the first one more than 60 s after it confirms the anchor and drops the field. Inside that minute a short multipath cluster can capture the anchor, as it can in the firmware. A confirmed anchor keeps the reported-speed rules, so such a cluster is then held. A node created by a GNSS-loss packet also starts with a provisional anchor, because its stale coordinates are the least trustworthy anchor possible.
 
-When GNSS is lost, the firmware sends one packet at the last position with HDOP 99 and `motionState: uncertain` (`hardware/src/main.cpp:2015`). The backend accepts it so that browsers learn of the loss, but it never becomes the anchor (`deviceTelemetryService.ts:709`). Otherwise the first good fixes after GNSS returns would be held as jumps from a stationary, untrusted point.
+When a provisional anchor is replaced, the ingest transaction also removes `routeMatchAnchor`, `matchedLocation` and `routeMatchHistory` (`deviceTelemetryService.ts:745-750`). They were built on the replaced anchor, so map matching of the next fix starts without a prior, as it does after more than 5 min. Otherwise the outlier's along-route distance would pin the match for up to a minute and a moving bus would look off route.
+
+An implausible fix is not dropped. The node keeps the previous accepted coordinates with `speed: 0` and `motionState: uncertain`, and stores the raw fix in `rawLocation` (`deviceTelemetryService.ts:699`). Reacquisition progress is kept in `plausibilityReacquisition` until the third fix is accepted.
+
+When GNSS is lost, the firmware sends one packet at the last position with HDOP 99 and `motionState: uncertain` (`hardware/src/main.cpp:2015`). The backend accepts it so that browsers learn of the loss, but it never replaces an existing anchor (`deviceTelemetryService.ts:717`). Otherwise the first good fixes after GNSS returns would be held as jumps from a stationary, untrusted point.
 
 ### 3.4 Derived fields
 
 | Field | Rule | Source |
 |---|---|---|
-| `signalState` | `gnss_lost` when the accepted fix is `uncertain`, else `connected`. The stale sweep sets `lost`. | `deviceTelemetryService.ts:755`, `backend/src/services/staleBusSweeper.ts:58` |
-| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or ride retirement | `deviceTelemetryService.ts:754` |
-| `backendReceivedAt` | Request receipt time on the server, used by browsers for freshness | `deviceTelemetryService.ts:759` |
+| `signalState` | `gnss_lost` when the accepted fix is `uncertain`, else `connected`. The stale sweep sets `lost`. | `deviceTelemetryService.ts:786`, `backend/src/services/staleBusSweeper.ts:58` |
+| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or ride retirement | `deviceTelemetryService.ts:785` |
+| `backendReceivedAt` | Request receipt time on the server, used by browsers for freshness | `deviceTelemetryService.ts:790` |
 
 ## 4. Map matching
 
@@ -314,7 +320,7 @@ Figure 3. Durable ride status. `pending` and `armed` have `tripState: pre_depart
 
 ### 6.3 Automatic start
 
-A committed fix on a node that has no session and is not paused, or that has `serviceSetupPending`, first restores any durable ride and otherwise schedules `scheduleAutomaticServiceAdmission` (`backend/src/services/deviceTelemetryService.ts:845`, `backend/src/services/automaticServiceAdmission.ts:125`).
+A committed fix on a node that has no session and is not paused, or that has `serviceSetupPending`, first restores any durable ride and otherwise schedules `scheduleAutomaticServiceAdmission` (`backend/src/services/deviceTelemetryService.ts:876`, `backend/src/services/automaticServiceAdmission.ts:125`).
 
 | Gate | Rule | Source |
 |---|---|---|

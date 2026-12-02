@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { adaptiveGnssErrorMeters } from "../lib/telemetryMotion";
+import { nextTelemetryValue } from "./deviceTelemetryService";
+import { evaluateRouteAdherence, matchRoutePosition, plausibleProgressBound } from "./routeMatching";
+import type { TelemetryPayload } from "./telemetryPayload";
 import {
   directionProjectionNeedsSync,
   invalidateTelemetryRoute,
   isReliableMovingSample,
   previousMatch,
+  previousMatchSpeedKmh,
   nextMatchedTelemetryValue,
   remainingRerouteStops,
   rerouteContextIsCurrent,
   routeMatchingElapsedMs,
+  routeMatchPrior,
   telemetryRouteSnapshotIsCurrent,
   telemetryIsCurrent,
   telemetryRouteContextIsCurrent,
@@ -252,5 +258,72 @@ describe("previous route-match continuity window", () => {
 
   it("does not reuse a future match after device clock regression", () => {
     expect(previousMatch({ ...match, sampledAt: 200_000 }, 5, 100_000)).toBeNull();
+  });
+});
+
+describe("route matching after a provisional anchor is replaced (field replay, 2 Dec 2026)", () => {
+  // A cold-start outlier 150 m along a straight route becomes the first anchor and
+  // the route-match anchor. The bus leaves the depot at 20 km/h; ingestion
+  // re-anchors on its third coherent fix. Matching must then follow the bus
+  // instead of staying pinned at the outlier's projection and asking for a reroute.
+  const T0 = 1_000_000 + 14 * 3_600_000;
+  const north = (metres: number) => 23 + metres / 6_371_000 * 180 / Math.PI;
+  const path = Array.from({ length: 41 }, (_, index) => ({ lat: north(index * 50), lng: 72 }));
+  const fixAt = (seconds: number, metres: number, overrides: Partial<TelemetryPayload> = {}): TelemetryPayload => ({
+    lat: north(metres), lng: 72, speed: 20, heading: 0, gpsHdop: 0.8, motionState: "moving",
+    timestamp: T0 + seconds * 1_000, deviceSentAt: T0 + seconds * 1_000, seq: 2 + seconds, ...overrides });
+
+  // The matching step of processTelemetryRoute for one committed fix.
+  function matchCommitted(live: Record<string, unknown>, sample: TelemetryPayload) {
+    const { progressAnchor, prior } = routeMatchPrior(live, sample, 1, false);
+    const point = { lat: Number(live.lat), lng: Number(live.lng) };
+    const speed = Number(live.speed);
+    const motionState = live.motionState as TelemetryPayload["motionState"];
+    const elapsedMs = routeMatchingElapsedMs(live.routeMatchHistory, sample.timestamp);
+    const priorSampledAt = Number((progressAnchor as { sampledAt?: number } | undefined)?.sampledAt);
+    const progressElapsedMs = prior && Number.isFinite(priorSampledAt) ? sample.timestamp - priorSampledAt : elapsedMs;
+    const uncertainty = adaptiveGnssErrorMeters(sample.gpsHdop, speed, speed, elapsedMs);
+    const speedKmh = Math.max(speed, previousMatchSpeedKmh(progressAnchor));
+    const match = matchRoutePosition(point, path, speed >= 3 && motionState === "moving" ? 0 : undefined, prior,
+      uncertainty,
+      progressElapsedMs > 0 && progressElapsedMs <= 60_000
+        ? (speedKmh + 15) / 3.6 * progressElapsedMs / 1000 + 2 * uncertainty : undefined,
+      prior ? plausibleProgressBound(progressElapsedMs, speedKmh, uncertainty) : undefined);
+    const adherence = evaluateRouteAdherence(undefined, 0, match,
+      isReliableMovingSample({ ...sample, ...point, speed, motionState }));
+    const located = match && !match.isAmbiguous && match.matchConfidence >= 0.45
+      ? { lat: match.point.lat, lng: match.point.lng, segmentIndex: match.segmentIndex,
+          alongRouteDistanceM: Math.round(match.alongRouteDistanceM), matchConfidence: match.matchConfidence,
+          sampledAt: sample.timestamp, routeVersion: 1, speed,
+          ...(motionState === "uncertain" ? { uncertain: true } : {}) }
+      : null;
+    const history = Array.isArray(live.routeMatchHistory) ? live.routeMatchHistory : [];
+    return { match, adherence, live: { ...live,
+      routeMatchHistory: [...history.slice(-3), { ...point, seq: sample.seq, sampledAt: sample.timestamp }],
+      routeMatchAnchor: located && motionState !== "uncertain" ? located : live.routeMatchAnchor ?? null,
+      matchedLocation: located } };
+  }
+
+  it("follows the bus from the re-anchoring fix and requests no reroute", () => {
+    const outlier = fixAt(0, 150, { speed: 0, motionState: "stopped", gpsHdop: 2 });
+    let live: Record<string, unknown> = { ...nextTelemetryValue(null, { busId: "bus", routeId: "route" }, outlier, T0)!,
+      routeVersion: 1 };
+    live = matchCommitted(live, outlier).live;
+    expect(live.routeMatchAnchor).toMatchObject({ alongRouteDistanceM: 150 });
+    for (let seconds = 3; seconds <= 12; seconds++) {
+      const truth = (seconds - 3) * 20 / 3.6;
+      const sample = fixAt(seconds, truth);
+      live = nextTelemetryValue(live, { busId: "bus", routeId: "route" }, sample, sample.timestamp)!;
+      const step = matchCommitted(live, sample);
+      live = step.live;
+      if (seconds < 5) {
+        expect(live).toMatchObject({ signalState: "gnss_lost" });
+        continue;
+      }
+      expect(live).toMatchObject({ lat: north(truth), signalState: "connected" });
+      expect(step.match!.alongRouteDistanceM).toBeCloseTo(truth, -1);
+      expect(step.adherence.shouldReroute).toBe(false);
+      expect(step.adherence.routeState).toBe("ON_ROUTE");
+    }
   });
 });

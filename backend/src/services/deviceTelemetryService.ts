@@ -18,7 +18,7 @@ import { createBoundedSingleFlight, SingleFlightCapacityError, SingleFlightDeadl
 import { BoundedKeyedExecutor, WorkCapacityError } from "../lib/boundedKeyedExecutor";
 import { ExecutionDeadline, TelemetryExecutionFailure, currentExecutionDeadline } from "../lib/executionDeadline";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
-import { evaluateOutageReacquisition, isPlausibleTelemetryTransition } from "../lib/telemetryMotion";
+import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONAL_ANCHOR_CONFIRM_MS, TELEMETRY_REACQUIRE_AFTER_MS } from "../lib/telemetryMotion";
 import { restoreDurableRide } from "./durableRideRecovery";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
@@ -769,8 +769,16 @@ export function nextTelemetryValue(
         }
       : null;
   const ordinaryTransition = isPlausibleTelemetryTransition(previous, sample);
+  // An anchor accepted unchecked carries the time of that acceptance until
+  // ordinary fixes have followed it for PROVISIONAL_ANCHOR_CONFIRM_MS.
+  const provisionalSince = typeof anchor?.provisionalSince === "number" &&
+    Number.isSafeInteger(anchor.provisionalSince) && anchor.provisionalSince <= sample.timestamp
+    ? anchor.provisionalSince
+    : null;
+  const anchorIsProvisional = previous !== null && provisionalSince !== null;
   const reacquisition = ordinaryTransition ? { accepted: false } : evaluateOutageReacquisition(
     previous, sample, current?.rawLocation, current?.plausibilityReacquisition,
+    { provisional: anchorIsProvisional },
   );
   const transitionIsPlausible = ordinaryTransition || reacquisition.accepted;
   const acceptedSample = transitionIsPlausible || !previous
@@ -794,6 +802,22 @@ export function nextTelemetryValue(
   const plausibilityAnchor = (transitionIsPlausible || !previous) && (sample.motionState !== "uncertain" || !previous)
     ? sample
     : previous;
+  // A fix accepted unchecked (a new node, including one created by a GNSS-loss
+  // packet, or more than 5 min of silence) may be a cold-start outlier, and so
+  // may the next few fixes. The anchor stays provisional, so three coherent
+  // fixes can replace it as in the firmware, until ordinary fixes have followed
+  // it for PROVISIONAL_ANCHOR_CONFIRM_MS.
+  const acceptedUnchecked = plausibilityAnchor === sample &&
+    (!previous || sample.timestamp - previous.timestamp > TELEMETRY_REACQUIRE_AFTER_MS);
+  const confirmed = ordinaryTransition && plausibilityAnchor === sample && provisionalSince !== null &&
+    sample.timestamp - provisionalSince > PROVISIONAL_ANCHOR_CONFIRM_MS;
+  const nextProvisionalSince = acceptedUnchecked
+    ? sample.timestamp
+    : anchorIsProvisional && !confirmed ? provisionalSince : null;
+  // Map matching continuity was built on the replaced anchor, which may be the
+  // outlier. Drop it, as a gap of more than 5 min does, so the next match starts
+  // from the true position instead of being pinned to the outlier's projection.
+  const reanchoredProvisional = reacquisition.accepted && anchorIsProvisional;
 
   // Retire only verified obsolete fields. Preserve lifecycle, current matching
   // state, and unknown fields so a rolling deployment cannot erase new state.
@@ -803,6 +827,12 @@ export function nextTelemetryValue(
   delete currentState.plausibilityReacquisition;
   delete currentState.retiredAssignmentRevision;
   delete currentState.deviceTimestamp; // Present only while the accepted sample was clamped.
+  if (reanchoredProvisional) {
+    // Matching of this fix writes fresh ones; until then nothing points at the outlier.
+    delete currentState.routeMatchAnchor;
+    delete currentState.routeMatchHistory;
+    delete currentState.matchedLocation;
+  }
 
   return {
     // Device presence is not a ride. Lifecycle fields are introduced only by
@@ -831,6 +861,7 @@ export function nextTelemetryValue(
       speed: plausibilityAnchor.speed,
       gpsHdop: plausibilityAnchor.gpsHdop,
       timestamp: plausibilityAnchor.timestamp,
+      ...(nextProvisionalSince !== null ? { provisionalSince: nextProvisionalSince } : {}),
     },
     busId: assignment.busId,
     routeId: assignment.routeId,

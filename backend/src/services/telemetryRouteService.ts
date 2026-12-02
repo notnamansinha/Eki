@@ -1138,15 +1138,15 @@ async function processTelemetryRoute(
   const missingDynamicGeometry = !contextChanged && live.routeSource === "dynamic-reroute" && geometry.source === "configured";
   const matchingContextChanged = contextChanged || missingDynamicGeometry;
   if (missingDynamicGeometry) routeVersion++;
-  const anchor = live?.plausibilityAnchor as Record<string, unknown> | undefined;
-  const anchorTimestamp = Number(anchor?.timestamp);
-  const requiresReacquisition = Number.isFinite(anchorTimestamp) &&
-    sample.timestamp - anchorTimestamp > TELEMETRY_REACQUIRE_AFTER_MS;
-  // The anchor is the last trustworthy match; a GNSS-loss packet never replaces it.
-  const progressAnchor = live?.routeMatchAnchor ?? trustworthyMatch(live?.matchedLocation);
-  const prior = matchingContextChanged || requiresReacquisition
-    ? null
-    : previousMatch(progressAnchor, routeVersion, sample.timestamp);
+  // The last trustworthy match bounds progress; a GNSS-loss packet never
+  // replaces it. Matching starts afresh after a route context change or more
+  // than 5 min since the plausibility anchor. Ingestion drops routeMatchAnchor
+  // and matchedLocation when it replaces a provisional anchor, which may have
+  // been a cold-start outlier, so the prior never pins a match to that outlier.
+  // See routeMatchPrior at the end of this file.
+  const { progressAnchor, prior } = routeMatchPrior(
+    live, sample, routeVersion, matchingContextChanged,
+  );
   const acceptedPoint = {
     lat: Number(live?.lat),
     lng: Number(live?.lng),
@@ -1405,4 +1405,28 @@ const rerouteScheduler = createLatestPendingScheduler<string, {
 export async function drainTelemetryRouteProcessing(): Promise<void> {
   await routeProcessingScheduler.drain();
   await rerouteScheduler.drain();
+}
+
+/**
+ * The previous match that bounds this fix's progress, or null when matching
+ * must start afresh: a changed route context, or more than 5 min since the
+ * plausibility anchor. Ingestion drops routeMatchAnchor and matchedLocation
+ * when it replaces a provisional anchor, which may have been an outlier.
+ */
+export function routeMatchPrior(
+  live: Record<string, unknown> | null,
+  sample: TelemetryPayload,
+  routeVersion: number,
+  matchingContextChanged: boolean,
+): { progressAnchor: unknown; prior: PreviousRouteMatch | null } {
+  const anchor = live?.plausibilityAnchor as Record<string, unknown> | undefined;
+  const anchorTimestamp = Number(anchor?.timestamp);
+  const requiresReacquisition = Number.isFinite(anchorTimestamp) &&
+    sample.timestamp - anchorTimestamp > TELEMETRY_REACQUIRE_AFTER_MS;
+  // The anchor is the last trustworthy match; a GNSS-loss packet never replaces it.
+  const progressAnchor = live?.routeMatchAnchor ?? trustworthyMatch(live?.matchedLocation);
+  const prior = matchingContextChanged || requiresReacquisition
+    ? null
+    : previousMatch(progressAnchor, routeVersion, sample.timestamp);
+  return { progressAnchor, prior };
 }

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 2.0 | Current | 2026-12-03 |
+| EKI-HW-001 | 2.1 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -210,11 +210,13 @@ Each RMC sentence with a valid checksum and status `A` produces a candidate fix 
 | Coordinates | Latitude -90 to 90, longitude -180 to 180 |
 | Speed | Finite and from 0 to 200 km/h |
 
-A valid fix is captured only if it is plausible against the last captured fix. The firmware mirrors the backend rule in `backend/src/lib/telemetryMotion.ts`:
+A valid fix is captured only if it is plausible against the last captured fix. The firmware uses these rules, with the constants of `backend/src/lib/telemetryMotion.ts` (`backend/src/lib/telemetryParity.test.ts` keeps them equal):
 
 - Travel envelope: the distance must not exceed an error budget plus travel at the faster of the two reported speeds (capped at 200 km/h) over the whole gap. The gap is the difference between the two samples' `timestamp` values, the same gap the backend uses. The firmware computes the error budget with each fix's HDOP and uses the larger value. Each budget is 15 m plus 7 m per HDOP unit (50 m when HDOP is unknown), plus 10 m when both speeds are at most 2.5 km/h, plus 1 m per 2 s of gap beyond 10 s (at most 10 m), bounded to 15 to 50 m.
 - Reacquisition: after 5 min without a capture, any valid fix is accepted.
 - Re-anchoring: three consecutive rejected fixes re-anchor the reference (about 3 s). Each must have HDOP from 0 to 4, follow the previous one by 0.5 to 5 s, be plausible against it, and be reachable from the old reference at 200 km/h. A single outlier, or one sentence evaluated twice, never re-anchors.
+
+The backend re-anchors the same way only while its anchor is provisional: the first fix of a node, or the first after more than 5 min, until an ordinary plausible fix more than 60 s later confirms it. A confirmed backend anchor is re-anchored by three coherent fixes only after a gap of more than 60 s, within the reported speeds ([tracking algorithms](../design/TRACKING_ALGORITHMS.md)). So after the first minute a short multipath cluster that re-anchors the firmware is still held by the backend. A cold-start outlier, including one made of several correlated fixes, is replaced on both sides within seconds when the true fixes start inside that minute. If the outlier persists for longer, the backend holds the true fixes until the 5 min rule.
 
 A rejected fix produces no sample and the serial line `[GNSS] Ignoring implausible position jump (<distance>m from last fix).`
 

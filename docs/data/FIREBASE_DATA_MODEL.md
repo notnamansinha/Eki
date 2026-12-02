@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 5.0 | Current | 2026-12-02 |
+| EKI-DAT-001 | 5.1 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -103,7 +103,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `backendReceivedAt` | epoch ms | Server receipt time; browsers measure freshness from it |
 | `receivedAt` | RTDB server time | Commit time |
 | `rawLocation` | object | `{lat, lng, speed, heading, gpsHdop, motionState, seq, sampledAt}` of the fix as received |
-| `plausibilityAnchor` | object | `{lat, lng, speed, gpsHdop, timestamp}` of the last physically accepted fix |
+| `plausibilityAnchor` | object | `{lat, lng, speed, gpsHdop, timestamp, provisionalSince?}` of the last physically accepted fix. `provisionalSince` is the sample time at which an anchor was accepted unchecked (a new node, or after more than 5 min). It is kept until an ordinary plausible fix more than 60 s later confirms the anchor |
 | `plausibilityReacquisition` | object, optional | `{count, startedAt}` while a reacquisition is being corroborated |
 | `deviceState` | `online`, `offline` | `offline` after the stale sweep or ride retirement |
 | `signalState` | `connected`, `gnss_lost`, `lost` | Only the stale sweep sets `lost` |
@@ -240,7 +240,7 @@ Retention: the leader prunes routes deleted in Firestore, 5 minutes after it sta
 | `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent`. Role sync writes it for every profile, passengers included | Kept; deleted with a passenger account (`privacyDeletionWorker.ts:72`) |
 | `driverRouteAssignments/{driverId}` | `{ {busId}: { {routeId}: true } }` | Written and removed by fleet management and role sync (`backend/src/routes/fleet.ts:125`, `backend/src/syncRoleClaims.ts:82`); read only by fleet reconciliation | Removed on unassignment |
 | `_deviceRateLimits/{deviceId}` | `{startedAt, count}`, a fixed one-minute window | Distributed device rate limiter (`deviceTelemetryService.ts:547`) | Overwritten each window |
-| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:307`, `deviceTelemetryService.ts:919`) | Kept |
+| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:307`, `deviceTelemetryService.ts:950`) | Kept |
 | `_health` | None | Read on every 30 s health probe to open the connection (`backend/src/lib/healthState.ts:7`) | Not applicable |
 | `users`, `messages` | Legacy trees | No writer or reader | Deleted by the retention sweep after 180 days without activity when `LEGACY_RTDB_RETIRED=true` (`rtdbRetention.ts:142`) |
 
