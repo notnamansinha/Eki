@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-028 | 1.4 | Proposed | 2026-11-07 |
+| EKI-OPS-028 | 1.5 | Proposed | 2026-12-02 |
 
 Assessment date: 2026-10-21, Asia/Kolkata. Source baseline: `testing` at `a523731`, including the existing uncommitted RTDB readiness change in `backend/src/server.ts`.
 
@@ -118,7 +118,7 @@ Hosting `pinTag` can couple static releases with a backend revision. It does not
 
 Its Firestore lease lasts 45 seconds and renews every 15 seconds; generation and local monotonic fencing protect takeover. See [worker leadership](WORKER_LEADERSHIP.md). Preserve `_worker_leases/trip-state-worker` and its generation; never delete it to force a cutover. A hung or late renewal may require natural expiry, skew allowance, and the next acquisition attempt, so failover is not instantaneous.
 
-Use instance-based billing plus a nonzero minimum for this process. Minimum instances alone does not provide continuous request-independent CPU. Instances can still restart, so recovery/fencing remains necessary. [Cloud Run CPU and billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings)
+Superseded by [issue #573](https://github.com/notnamansinha/Eki/issues/573): staging now uses request-based billing and scale to zero. Original recommendation: use instance-based billing plus a nonzero minimum for this process. Minimum instances alone does not provide continuous request-independent CPU. Instances can still restart, so recovery/fencing remains necessary. [Cloud Run CPU and billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings)
 
 `WORKER_ENABLED=false` disables the coordinator, not the HTTP server, route watcher, or all asynchronous HTTP operations. It is a smoke-test control, not a guarantee that a service accepting mutation requests is read-only.
 
@@ -281,7 +281,7 @@ Checked against `main` at `216abeff` on 2026-11-07. Each gate names the section 
 | Public invocation with application authentication (Section 4) | Met | The job grants `allUsers` the role `roles/run.invoker` on every run, and the live service holds that binding ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts)); Firebase and device authentication remain the gate. |
 | Platform probes and promotion gate (Section 5, Health) | Met | Startup and liveness probes call `/live`; promotion waits for `/health`. |
 | Bounded replicas and rate-limit shards (Section 4) | Met | `maxScale` 1 with `RATE_LIMIT_SHARD_FACTOR=1`, `containerConcurrency` 80, 1 CPU and `512Mi`. The job refuses to deploy while the service exists in a second region. |
-| Instance-based CPU and at least one minimum instance (Section 4) | Partly met | The manifest sets `run.googleapis.com/cpu-throttling: "false"` and a revision `minScale` of 0. Only the Cloud Scheduler jobs hold a service-level minimum instance, from 06:00 to 22:00 IST. Both jobs are paused, so the service has no minimum instance and runs the workers only while an instance is up ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts)). |
+| Instance-based CPU and at least one minimum instance (Section 4) | Partly met | The manifest sets `run.googleapis.com/cpu-throttling: "true"` (request billing, [issue #573](https://github.com/notnamansinha/Eki/issues/573)) and pins both the revision and the service `minScale` to 0. The Cloud Scheduler jobs are retired, so the service has no minimum instance and runs the workers only while an instance is up ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts)). |
 | Shutdown margin below the 10-second grace period (Section 5, Shutdown) | Open | The forced-exit backstop at `backend/src/server.ts:330` fires after 10 seconds. |
 | Public origin (Section 3) | Decided | Clients call the Cloud Run origin directly; `firebase.json` has no rewrites ([issue #372](https://github.com/notnamansinha/Eki/issues/372)). |
 | Retention review and backups before the sweeper runs (Section 4, Phase A steps 3 and 4) | Partly met | The first sweep ran during the handoff rehearsal and deleted nothing; staging keeps backups in `gs://bustrack-be165-eki-backups` and a daily managed Firestore backup ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#5-retention-before-enabling-the-sweeper)). Privacy approval of the retention values is open ([deployment checklist](UNIVERSITY_DEPLOYMENT_CHECKLIST.md#6-data-protection-and-safety)). |

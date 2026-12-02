@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-006 | 2.3 | Current | 2026-11-07 |
+| EKI-GEN-006 | 2.4 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -100,7 +100,7 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | `skipped_gnss_gap` | Stop evidence for a stop passed during a GNSS gap, credited when the bus is later observed at a following stop. |
 | Spark plan | The Firebase no-cost plan. When a product exceeds its Spark quota, Firebase turns that product off until the quota resets or the project moves to the Blaze plan. |
 | Staging | The Firebase project `bustrack-be165`, which receives the frontend and rules after every green push to `main`. Its backend is the Cloud Run service `eki-backend-staging`, deployed only by manual dispatch, and its RTDB instance is `bustrack-be165-asia-rtdb` in `asia-southeast1`. The Deploy workflow names a production project, `eki-production`, deployed only by manual dispatch, but that project and its GitHub environment are not yet provisioned; see [CI, deployment and releases](operations/CI_CD_AND_RELEASES.md). |
-| Staging service manifest | `deploy/cloud-run/staging.service.yaml`, the Knative service definition of `eki-backend-staging`: scaling, probes and the non-secret environment. The `deploy-backend-staging` job fills its placeholders (image digest, runtime service account, traffic and the live service-level minimum instances) with `envsubst` and applies it with `gcloud run services replace`. Secrets come from Secret Manager. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md). |
+| Staging service manifest | `deploy/cloud-run/staging.service.yaml`, the Knative service definition of `eki-backend-staging`: scaling, probes and the non-secret environment. The `deploy-backend-staging` job fills its placeholders (image digest, runtime service account, traffic and source commit) with `envsubst` and applies it with `gcloud run services replace`. Secrets come from Secret Manager. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md). |
 | Stop evidence | How a passed stop was established, as recorded in ride history: `gnss_progress` (observed arrival), `passed_unobserved`, `skipped_gnss_gap` or `recovered_checkpoint`. |
 | Telemetry | The HTTPS requests a device sends to `POST /api/devices/<deviceId>/telemetry`, each carrying one fix. |
 | Terminal arrival confirmation | The rule that a ride completes only after reliable stopped fixes at the final stop span `TERMINAL_ARRIVAL_CONFIRMATION_MS`. |
@@ -109,5 +109,5 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | Turnaround | The start of the return trip after a completed ride. After `AUTOMATIC_TURNAROUND_DWELL_MS`, a fresh stopped fix within 75 m of the terminal arms a session in the opposite direction, marked `automaticTurnaround: true`. |
 | Wake-on-traffic | The way the staging backend runs while it has no minimum instance: the first request after an idle period, normally the first telemetry from a tracker, starts an instance, and that instance runs the workers until it idles and closes. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts). |
 | Worker | The background work that runs in the one backend process holding the lease: the trip state engine, the passenger projection, stale-bus sweeping, abandoned-ride cleanup, fleet authorization reconciliation, retention and privacy deletion. |
-| Worker window | The 06:00 to 22:00 IST period in which the staging service keeps one instance, so the workers run without traffic. Two Cloud Scheduler jobs set its service-level minimum instances: `eki-workers-up` to 1 and `eki-workers-down` to 0 at 22:00 IST. Outside the window, and while the jobs are paused, the service runs wake-on-traffic; see [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts). |
+| Worker window | Retired. It was the 06:00 to 22:00 IST period in which two Cloud Scheduler jobs kept one staging instance up. The jobs are retired and the service minimum is pinned to 0; the service runs wake-on-traffic, request-billed. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts) and [issue #573](https://github.com/notnamansinha/Eki/issues/573). |
 | Workspace | One of the two browser areas: `/passenger` for every signed-in user and `/admin` for administrators. |
