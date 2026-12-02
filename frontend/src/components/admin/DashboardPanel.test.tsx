@@ -185,6 +185,20 @@ describe("admin service creation", () => {
     const drawer = within(screen.getByRole("dialog", { name: "Live details for qa-bus" }));
     expect(drawer.getByText("Next stop").parentElement?.textContent).toBe("Next stop—");
   });
+  it("keeps Live details destructive actions at full height in a separated group", async () => {
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    const user = userEvent.setup(); render(<DashboardPanel />);
+    await user.click(screen.getByRole("button", { name: "Open live details for qa-bus" }));
+    const drawer = within(screen.getByRole("dialog", { name: "Live details for qa-bus" }));
+    const group = drawer.getByTestId("live-details-destructive-actions");
+    for (const name of ["Clear Messages", "End ride early"]) {
+      const button = drawer.getByRole("button", { name });
+      expect(group.contains(button)).toBe(true);
+      expect(button.classList.contains("h-11")).toBe(true);
+      expect(button.classList.contains("shrink-0")).toBe(true);
+    }
+    expect(group.classList.contains("flex-col")).toBe(true);
+  });
   it("draws no route line on the Live Ops map for in-service, rerouted or long-offline rides", () => {
     state.routes = [{ ...route, polyline: "_ekkC_omvLg^_Xg^od@", forwardPolyline: "_ekkC_omvLg^_Xg^od@", reversePolyline: "_ekkC_omvLf^~Wf^nd@" }];
     state.entries = [
