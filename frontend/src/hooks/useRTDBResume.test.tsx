@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useRTDBResume } from "./useRTDBResume";
+import { FIRST_LOAD_GRACE_MS, useRTDBResume } from "./useRTDBResume";
 
 const sdk = vi.hoisted(() => ({
   connected: null as null | ((snapshot: { val: () => boolean }) => void),
@@ -33,6 +33,32 @@ function ready() {
   connection(true); act(() => hook.result.current.markSnapshotReceived());
   return hook;
 }
+
+describe("RTDB first load (#680)", () => {
+  it("reports loading, not an outage, until the first snapshot on a healthy connection", async () => {
+    const hook = renderHook(() => useRTDBResume());
+    expect(hook.result.current.isLoading).toBe(true);
+    connection(false); expect(hook.result.current.isLoading).toBe(true);
+    connection(true); await advance(FIRST_LOAD_GRACE_MS - 1);
+    expect(hook.result.current.isLoading).toBe(true); expect(hook.result.current.isResuming).toBe(true);
+    act(() => hook.result.current.markSnapshotReceived());
+    expect(hook.result.current.isLoading).toBe(false); expect(hook.result.current.isResuming).toBe(false);
+    await advance(FIRST_LOAD_GRACE_MS);
+    connection(false);
+    expect(hook.result.current.isLoading).toBe(false); expect(hook.result.current.isResuming).toBe(true);
+  });
+  it("stops calling a first connection that never arrives loading after the grace period", async () => {
+    const hook = renderHook(() => useRTDBResume()); connection(false);
+    await advance(FIRST_LOAD_GRACE_MS - 1); expect(hook.result.current.isLoading).toBe(true);
+    await advance(1);
+    expect(hook.result.current.isLoading).toBe(false); expect(hook.result.current.isResuming).toBe(true);
+  });
+  it("treats a page opened offline as an outage at once", () => {
+    online = false;
+    const hook = renderHook(() => useRTDBResume());
+    expect(hook.result.current.isLoading).toBe(false); expect(hook.result.current.isResuming).toBe(true);
+  });
+});
 
 describe("RTDB resume gate", () => {
   it("preserves a healthy fleet and connection across a short tab switch", async () => {

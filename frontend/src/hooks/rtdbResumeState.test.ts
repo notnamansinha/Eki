@@ -9,7 +9,27 @@ describe("RTDB resume lifecycle", () => {
     expect(initialRTDBResumeLifecycle).toMatchObject({
       connected: false,
       awaitingSnapshot: true,
+      outage: false,
     });
+  });
+
+  it("treats the initial not-connected state as loading, and only a real disconnect as an outage", () => {
+    const initialFalse = reduceRTDBResumeLifecycle(initialRTDBResumeLifecycle, { type: "connection", connected: false });
+    expect(initialFalse.outage).toBe(false);
+    const up = reduceRTDBResumeLifecycle(initialFalse, { type: "connection", connected: true });
+    const dropped = reduceRTDBResumeLifecycle(up, { type: "connection", connected: false, outage: true });
+    expect(dropped.outage).toBe(true);
+    const back = reduceRTDBResumeLifecycle(dropped, { type: "connection", connected: true });
+    expect(back.outage).toBe(true);
+    expect(reduceRTDBResumeLifecycle(back, { type: "snapshot-received" }).outage).toBe(false);
+    expect(reduceRTDBResumeLifecycle(up, { type: "reconnect-requested" }).outage).toBe(true);
+  });
+
+  it("counts a first load that outlives its grace period as an outage, but not a loaded one", () => {
+    const waiting = reduceRTDBResumeLifecycle(initialRTDBResumeLifecycle, { type: "connection", connected: true });
+    expect(reduceRTDBResumeLifecycle(waiting, { type: "first-load-timed-out" }).outage).toBe(true);
+    const loaded = reduceRTDBResumeLifecycle(waiting, { type: "snapshot-received" });
+    expect(reduceRTDBResumeLifecycle(loaded, { type: "first-load-timed-out" })).toBe(loaded);
   });
 
   it("starts one reconnect generation and suppresses duplicates", () => {
