@@ -117,6 +117,36 @@ describe("passenger workspace navigation", () => {
     try { render(<PassengerWorkspace />);expect(screen.getByText("Connecting to live bus data…")).toBeTruthy(); }
     finally {resume.mockRestore();}
   });
+  it("shows a loading state, not no-bus or connection-error copy, before the first connection (#678)", () => {
+    const resume = vi.spyOn(fixtures, "useRTDBResume").mockReturnValue({ isConnected: false, isResuming: true,
+      resumeGeneration: 0, connectionGeneration: 0, markSnapshotReceived: () => {} });
+    try {
+      render(<PassengerWorkspace />);
+      expect(screen.getByText("Loading live routes…")).toBeTruthy();
+      expect(screen.queryByText("No buses running")).toBeNull();
+      expect(screen.queryByText("Unable to reach live data. Check your connection.")).toBeNull();
+      expect(screen.queryByText(/Service starts at/)).toBeNull();
+      expect(screen.queryByText("0 routes")).toBeNull();
+    } finally { resume.mockRestore(); }
+  });
+  it("shows a loading state while settings are still loading, then the configured no-bus copy (#678)", () => {
+    setScenario("empty");
+    const settings = vi.spyOn(fixtures, "useSettings").mockReturnValue({ loading: true, saveSettings: async () => {},
+      settings: { noBusesMessage: "No buses running", noBusesSubMessage: "Service starts at {time}",
+        serviceStartTime: "8:00 am", announcementActive: false, announcementText: "" } });
+    try {
+      const view = render(<PassengerWorkspace />);
+      expect(screen.getByText("Loading live routes…")).toBeTruthy();
+      expect(screen.queryByText("No buses running")).toBeNull();
+      settings.mockReturnValue({ loading: false, saveSettings: async () => {},
+        settings: { noBusesMessage: "Quiet day", noBusesSubMessage: "Back at {time}",
+          serviceStartTime: "6:00 PM", announcementActive: false, announcementText: "" } });
+      view.rerender(<PassengerWorkspace />);
+      expect(screen.getByText("Quiet day")).toBeTruthy();
+      expect(screen.getByText("Back at 6:00 PM")).toBeTruthy();
+      expect(screen.queryByText("Loading live routes…")).toBeNull();
+    } finally { settings.mockRestore(); }
+  });
   it("does not blame the connection while connected but waiting on the live projection", () => {
     setScenario("projection-unready");
     const resume = vi.spyOn(fixtures, "useRTDBResume").mockReturnValue({ isConnected: true, isResuming: true,

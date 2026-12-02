@@ -115,7 +115,7 @@ export default function PassengerWorkspace() {
     markSnapshotReceived,
   } = useRTDBResume();
   const { user } = useAuth();
-  const { settings } = useSettings();
+  const { settings, loading: settingsLoading } = useSettings();
   const [currentView, setCurrentView] = useState<ViewState>("home");
   // Profile mounts on first visit and then stays mounted (inert while hidden),
   // so leaving it neither blanks the fading view nor discards its local state.
@@ -326,6 +326,12 @@ export default function PassengerWorkspace() {
   // theirs. Only denials on routes still subscribed count.
   const detailAccessDenied = [...detailDeniedRoutes].some(routeId => routeId === effectiveRouteId || routeId === joinedRouteId);
   const liveAccessDenied = Boolean((catalogError && catalogAccessDenied) || (detailDataError && detailAccessDenied));
+  // Until the first connection, catalog snapshot, routes and settings arrive,
+  // the empty/error copy would be a false claim (#678): show a loading state.
+  // A reported error or a reconnect after a first connection is not "loading".
+  const homeLoading = homeRoutes.length === 0 && !routesError && !liveDataError && !liveAccessDenied &&
+    (Boolean(settingsLoading) || Boolean(routesLoading) ||
+      (isConnected ? !(projectionReady && catalogReady) : connectionGeneration === 0));
 
   // Listen to Firebase Realtime Database for active buses using the existing
   // Firebase session established by the root auth provider.
@@ -997,9 +1003,11 @@ export default function PassengerWorkspace() {
                 <h1 ref={liveRoutesHeading} tabIndex={-1} className="pp-title">
                   Live routes
                 </h1>
-                <span className="passenger-home-count">
-                  {homeRoutes.length} {homeRoutes.length === 1 ? "route" : "routes"}
-                </span>
+                {!homeLoading && (
+                  <span className="passenger-home-count">
+                    {homeRoutes.length} {homeRoutes.length === 1 ? "route" : "routes"}
+                  </span>
+                )}
               </div>
               <p className="pp-subtitle">
                 Select a route to view the live bus location.
@@ -1020,6 +1028,10 @@ export default function PassengerWorkspace() {
                     {announcement}
                     <RouteCarousel routes={showDemoRide ? [...homeRoutes, demoRoute] : homeRoutes} {...routeCarouselProps} />
                   </>
+                ) : homeLoading ? (
+                  <div className="pp-empty" role="status" aria-live="polite" data-testid="passenger-home-loading">
+                    <p className="pp-empty-title">Loading live routes…</p>
+                  </div>
                 ) : (
                   <>
                     <div className="pp-empty">
