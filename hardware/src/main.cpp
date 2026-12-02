@@ -1819,9 +1819,7 @@ TelemetryFix buildFixFromRmc() {
     ? fmod(max(gps.course.deg(), 0.0), 360.0)
     : 0.0;
   fix.gpsHdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.0;
-  const bool wasMoving = motionTracker.moving;
   fix.motionState = motionStateFromTracker(motionTracker.update(rawSpeed));
-  if (wasMoving && !motionTracker.moving) stopStartedAt = millis();
   fix.timestamp = epochMilliseconds();
   // GNSS quality and wall-clock readiness are separate signals.
   // evaluateTelemetry() waits for NTP before enqueueing, without misreporting
@@ -1983,6 +1981,14 @@ void rememberCapturedFix(const TelemetryFix &fix) {
   lastCapturedSpeed = fix.speed;
   lastCapturedHdop = fix.gpsHdop;
   lastCapturedHeading = fix.heading;
+  // The stopped-bus settle window starts when the first stopped fix is captured,
+  // not when the confirming reading is parsed (up to 1 s earlier), so the three
+  // 1 Hz fixes that confirm arrival at the last stop are never cut short.
+  // Also covers a stopped first fix after boot.
+  if (fix.motionState == MotionState::Stopped &&
+      (!hasCapturedLocation || lastCapturedMotionState != MotionState::Stopped)) {
+    stopStartedAt = lastEvaluationAt;
+  }
   lastCapturedMotionState = fix.motionState;
   // The heartbeat is evaluated against the start of this same cycle. Using
   // its completion time can make the next 1000ms tick look only 999ms old,
