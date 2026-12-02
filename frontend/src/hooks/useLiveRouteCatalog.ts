@@ -36,7 +36,8 @@ export function useLiveRouteCatalog(recoveryKey = "") {
         disposals.push(onValue(ref(rtdb, "clientProjectionStatus/public"), snapshot => {
           if (!current(expected)) return;
           const value = snapshot.val();
-          projectionReady = value?.schemaVersion === 1 && value?.ready === true;
+          // Version 2 publishes buses with their fast fields packed into `f`; the live-bus store decodes both.
+          projectionReady = (value?.schemaVersion === 1 || value?.schemaVersion === 2) && value?.ready === true;
           markerDenied = false;
           markerError = projectionReady ? null : "Live bus data is unavailable. The projection worker must finish backfill with a compatible schema. Retry after it is ready.";
           if (projectionReady && catalogReady && !catalogError) attempt = 0;

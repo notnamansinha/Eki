@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 3.4 | Current | 2026-11-11 |
+| EKI-API-001 | 3.8 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -208,6 +208,15 @@ Each operation lists its caller, request, success response and the statuses spec
 - Success: 200 `{"status":"ok"}` when the cached Firestore and RTDB probes are ready.
 - Errors: 503 `{"status":"degraded"}` otherwise. Probe timing is in the [package guide](README.md#6-health-and-liveness).
 
+#### 3.1.2a Worker tick
+
+`POST /internal/worker-tick`
+
+- Caller: Cloud Scheduler with a Google-signed OIDC token (`Authorization: Bearer <token>`) whose audience is `WORKER_TICK_AUDIENCE` and whose email is `WORKER_TICK_SERVICE_ACCOUNT`.
+- Success: 204 after the background workers are started and the process holds the worker lease, or 45 s have passed.
+- Errors: 401 `{"error":"Invalid worker tick credentials."}` for any missing, invalid or unconfigured credential, before any database call.
+- Errors: 503 `{"error":"Background workers are not running."}` with `Retry-After: 60` when the workers did not start (a starter failed, or shutdown began), so Cloud Scheduler records a failure and retries.
+
 #### 3.1.3 Detailed health
 
 `GET /api/health`
@@ -217,7 +226,7 @@ Each operation lists its caller, request, success response and the statuses spec
 
 ### 3.2 Device ingestion
 
-These operations use the device credential, bypass the browser limiters and are limited per client IP and per device (Section 4.2). The device's bus and route always come from its registry entry in `devices/{deviceId}`, never from the request.
+These operations use the device credential, bypass the browser limiters and are limited per client IP and per device (Section 4.2). Repeated failed credential checks from one client IP or against one device ID are refused with 429 and `Retry-After: 10`, never 401, so the tracker waits and retries instead of latching a credential fault. The device's bus and route always come from its registry entry in `devices/{deviceId}`, never from the request.
 
 #### 3.2.1 Submit a telemetry sample
 
@@ -238,7 +247,7 @@ These operations use the device credential, bypass the browser limiters and are 
 | `deviceSentAt` | Integer epoch ms, not before `timestamp` and at most 10 s after server time | Time of this HTTP attempt |
 
 - Success: 202 `{"accepted":true,"duplicate":false}` after the live record transaction in RTDB commits. 200 `{"accepted":true,"duplicate":true}` when the sample is not newer than the stored one. Both carry `X-Eki-Server-Received-At` and `X-Eki-Server-Responded-At` in epoch ms. A `timestamp` ahead of server time is stored as server time. Route matching and ride progress run after the response and do not change it.
-- Errors: 400 invalid ID or payload, including a missing body or non-JSON `Content-Type`; 401 missing, malformed or wrong credential, or a disabled or unknown device; 403 device without a usable assignment; 413 body over 512 bytes; 429 `{"error","retryAfterMs"}` with `Retry-After`; 503 `{"error","retryAfterMs":1000,"commitState"}` with `Retry-After: 1`. With `commitState: "unknown"` the sample may be stored; resending it returns 200 if so.
+- Errors: 400 invalid ID or payload, including a missing body or non-JSON `Content-Type`; 401 missing, malformed or wrong credential, or a disabled or unknown device; 403 device without a usable assignment; 413 body over 512 bytes; 429 `{"error","retryAfterMs"}` with `Retry-After`, from the ingress or per-device limit or from the failed credential budget; 503 `{"error","retryAfterMs":1000,"commitState"}` with `Retry-After: 1`. With `commitState: "unknown"` the sample may be stored; resending it returns 200 if so.
 - Deadlines and ordering: [telemetry deadlines](../docs/operations/TELEMETRY_DEADLINES.md). Firmware behaviour: [hardware telemetry](../docs/hardware/HARDWARE_TELEMETRY.md).
 
 #### 3.2.2 Submit diagnostics
@@ -248,7 +257,7 @@ These operations use the device credential, bypass the browser limiters and are 
 - Caller: device.
 - Request: a closed object of at most 1 KiB with `firmwareVersion`, `uptimeMs`, `freeHeapBytes`, `rssiDbm`, `queueDepth`, `queueHighWater`, `queueOverflowDrops`, `queueStaleDrops`, `acceptedFixes`, `rejectedFixes`, `nmeaChecksumFailures`, `uartBufferOverflows`, `uartFifoOverflows`, `resetTotal`, `fault` (`none` or `credential-rejected`), `flashEncryption`, `secureBoot` and `timestamp`. The fields `gnssFixAvailable`, `gnssNoFixMs` and `lastTelemetryResponseCode` are optional but must be sent together.
 - Success: 202 `{"accepted":true}`. The report replaces `_device_diagnostics/{deviceId}`, with the registry `busId` and `routeId` and a server `receivedAt`.
-- Errors: 400 invalid ID or payload; 401; 403 device without a usable assignment; 503.
+- Errors: 400 invalid ID or payload; 401; 403 device without a usable assignment; 429 failed credential budget or ingress limit, with `Retry-After`; 503.
 
 #### 3.2.3 Check for a firmware release
 
@@ -257,7 +266,7 @@ These operations use the device credential, bypass the browser limiters and are 
 - Caller: device.
 - Request: `sequence`, 1 to 10 decimal digits.
 - Success: 200 `{"version","sequence","url","sha256","size"}` when the configured release has a higher sequence and the device's bus has no active ride and no active bus lock. 204 with no body when releases are disabled, the device is current or a ride is in progress. The backend never serves the image; the device downloads it from `url` without its credential.
-- Errors: 400 invalid ID or `sequence`; 401; 403; 503 release configuration incomplete or lookup failed.
+- Errors: 400 invalid ID or `sequence`; 401; 403; 429 failed credential budget or ingress limit, with `Retry-After`; 503 release configuration incomplete or lookup failed.
 
 #### 3.2.4 Reserve or release the bus for flashing
 
@@ -266,7 +275,7 @@ These operations use the device credential, bypass the browser limiters and are 
 - Caller: device.
 - Request: exactly `{"action":"acquire"}` or `{"action":"release"}`.
 - Success: 200 `{"acknowledged":true}`. `acquire` creates the active bus lock `_active_bus_locks/{busId}` as a firmware reservation, which prevents any ride from starting on the bus. `release` deletes only this device's firmware lock and succeeds when there is none. The lock does not expire; if a board is lost during flashing, an administrator must remove it after confirming that flashing stopped.
-- Errors: 400; 401; 403; 409 `{"error":"Bus is busy."}` when a ride or another lock owns the bus, or the registry entry is disabled or reassigned; 503.
+- Errors: 400; 401; 403; 429 failed credential budget or ingress limit, with `Retry-After`; 409 `{"error":"Bus is busy."}` when a ride or another lock owns the bus, or the registry entry is disabled or reassigned; 503.
 
 ### 3.3 Device administration
 
@@ -344,7 +353,7 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 `GET /api/sessions/:sessionId/status`
 
 - Caller: an administrator (current administrator authority, Section 2.3); the operator whose `driverId` and `assignedBusId` claims match the session; or a passenger with a profile and an entry in the manifest.
-- Success: 200 `{"sessionId","busId","routeId","status"}`. For a passenger it adds `boarding` with the passenger's own `boardingStopId` and `alightingStopId`. The web app calls this to recover a joined ride after its live record disappears.
+- Success: 200 `{"sessionId","busId","routeId","status"}`. For a passenger it adds `boarding` with the passenger's own `boardingStopId` and `alightingStopId`. The web app calls this to recover a joined ride after its live record disappears. It checks at once, then at gaps of 15, 30, 60, 120 and 240 s and every 300 s (each with up to 20 % jitter, or the longer `Retry-After` of a 429 or 503), only while the tab is visible and online. It stops after 30 minutes of absence until the passenger returns or taps Check now, and stops for good on 403 or 404.
 - Errors: 400 invalid ID; 403 for both an unknown session and a session the caller cannot see, with the same body; 503 (without `Retry-After`) when the stored session or the administrator authorization records cannot be read.
 
 #### 3.5.4 Report a delay
@@ -688,16 +697,17 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 | Route computation | Account | 10 per minute | Requests other than `GET` and `HEAD` under `/api/routes` and `/api/v2/route-geometry-previews`, and the v2 route save |
 | Route planning | Account | 30 per minute | Section 3.7.6 |
 | Places | Account | 20 per minute | Section 3.7.8 |
-| Telemetry ingress | Client IP | 15 per 10 s for each of `HTTPS_INGRESS_DEVICES_PER_IP` devices (default 100) | Section 3.2.1 |
+| Telemetry ingress | Client IP | 15 per 10 s for each of `HTTPS_INGRESS_DEVICES_PER_IP` devices (default 100; staging sets 3, `ceil(1.5 x` the senders that share one public IP`)`) | Section 3.2.1 |
 | Diagnostics ingress | Client IP | 2 per 10 s per configured device | Section 3.2.2 |
 | Firmware ingress | Client IP | 2 per 10 s per configured device, shared by both firmware operations | Sections 3.2.3 and 3.2.4 |
+| Failed device credential checks | Client IP and device ID, unverified credentials only | `DEVICE_CREDENTIAL_FAILURES_PER_IP` (default 20) per IP and `DEVICE_CREDENTIAL_FAILURES_PER_DEVICE` (default 10) per device ID per `DEVICE_CREDENTIAL_FAILURE_WINDOW_MS` (default 15 min); the device ID budget applies only while that device has a verified pair in memory. Further checks get 429 `{"error","retryAfterMs":10000}` with `Retry-After: 10` before any Firestore read or scrypt run. A deviceId and secret pair that already verified is never refused | Sections 3.2.1 to 3.2.4 |
 | Per-device telemetry | Device, after authentication | `HTTPS_DEVICE_RATE_PER_MINUTE` (default 90) per minute | Section 3.2.1 |
 | Chat | Account and session | One message per 3 s, 10 per minute, 60 per hour | Section 3.6.3 |
 | Feedback | Account | One submission per 24 h | Section 3.10.2 |
 
 The client IP is the socket address unless `TRUST_PROXY` names a trusted proxy. Account limiters use the verified UID. Process-local budgets are divided by `RATE_LIMIT_SHARD_FACTOR`, which must equal the number of backend replicas; startup fails when it exceeds a budget. By default the per-device budget is shared across replicas through RTDB. A global cap needs an edge load balancer or firewall. Variables are described in the [configuration reference](../docs/CONFIGURATION.md).
 
-Limiter responses carry `RateLimit-Policy`, `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` headers, and `Retry-After` on 429. Device, chat and feedback 429 bodies also carry `retryAfterMs`.
+Limiter responses, except those of the four device-credential routes, carry `RateLimit-Policy`, `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` headers, and `Retry-After` on 429. Device, chat and feedback 429 bodies also carry `retryAfterMs`.
 
 ### 4.3 Deadlines
 

@@ -31,5 +31,7 @@ describe("readBooleanEnv", () => {
     expect(() => assertBooleanEnvConfiguration({ WORKER_ENABLED: "FALSE", LIVE_DEPARTURE_ROUTES_ENABLED: "off" })).not.toThrow();
     expect(() => assertBooleanEnvConfiguration({ LIVE_DEPARTURE_ROUTES_ENABLED: "disabled" })).toThrow(/LIVE_DEPARTURE_ROUTES_ENABLED/);
     expect(() => assertBooleanEnvConfiguration({ WORKER_ENABLED: "flase" })).toThrow(/WORKER_ENABLED/);
+    expect(() => assertBooleanEnvConfiguration({ RTDB_RETENTION_DRY_RUN: "TRUE" })).not.toThrow();
+    expect(() => assertBooleanEnvConfiguration({ RTDB_RETENTION_DRY_RUN: "ture" })).toThrow(/RTDB_RETENTION_DRY_RUN/);
   });
 });
