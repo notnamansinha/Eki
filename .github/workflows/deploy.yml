@@ -60,7 +60,6 @@ on:
         type: choice
         options:
           - asia-south2
-          - us-central1
           - asia-southeast1
 
 permissions:
@@ -129,7 +128,7 @@ jobs:
           # Keep this list equal to the cloud_run_region options above.
           services=""
           known=""
-          for region in asia-south2 us-central1 asia-southeast1; do
+          for region in asia-south2 asia-southeast1; do
             if [ "$region" = "$REGION" ]; then
               known=1
             fi
@@ -427,7 +426,7 @@ jobs:
         run: >-
           node scripts/release-evidence.mjs
           --project bustrack-be165 --service eki-backend-staging
-          --regions asia-south2,us-central1,asia-southeast1
+          --regions asia-south2,asia-southeast1
           --hosting-sha "$HOSTING_SHA" --hosting-outcome "$HOSTING_OUTCOME"
           --auth-outcome "$GCP_AUTH_OUTCOME"
           --json "$RUNNER_TEMP/release-evidence.json"
