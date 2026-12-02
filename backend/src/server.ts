@@ -39,7 +39,8 @@ import { backgroundFailures } from "./lib/backgroundFailureTracker";
 import { createHealthState, probeRtdbConnection } from "./lib/healthState";
 import { readReleaseIdentity } from "./lib/releaseIdentity";
 import { createHttpMetricsMiddleware, registerOperationalMetrics } from "./lib/metrics";
-import { createBrowserAdmission, createBrowserIngressLimiter } from "./lib/browserAdmission";
+import { createDeviceIngressHeaderTrim } from "./lib/deviceIngressResponse";
+import { createBrowserAdmission, createBrowserIngressLimiter, isDeviceIngressRequest } from "./lib/browserAdmission";
 import { verifiedUserKeyGenerator } from "./lib/rateLimitIdentity";
 import { readRateLimitShardFactor, shardedLimit } from "./lib/rateLimitShard";
 import { readTrustProxySetting } from "./lib/trustProxy";
@@ -119,7 +120,7 @@ httpServer.maxRequestsPerSocket = 100;
 // Helmet sets safe HTTP headers (X-Content-Type-Options, X-Frame-Options, etc.)
 // SEC-08 fix: enable a minimal CSP for this pure JSON API server.
 // (Frontend CSP for Google Maps/Firebase is handled via firebase.json headers.)
-app.use(helmet({
+app.use(createDeviceIngressHeaderTrim([helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'none'"],
@@ -128,7 +129,7 @@ app.use(helmet({
     },
   },
   crossOriginEmbedderPolicy: false,
-}));
+})]));
 
 // Default for every API response, including authentication failures, rate-limit
 // rejections, parse errors and CORS preflights that no route handler reaches. Hosting and other
@@ -146,7 +147,9 @@ const CORS_ORIGINS = [...new Set([
   ...configuredCorsOrigins,
   ...(process.env.NODE_ENV === "production" ? [] : ["http://localhost:3000"]),
 ])];
-app.use(cors({ origin: CORS_ORIGINS, credentials: false, exposedHeaders: ["Location", "Retry-After", "X-Reconciliation-Complete", "X-Next-Cursor"] }));
+const corsMiddleware = cors({ origin: CORS_ORIGINS, credentials: false, exposedHeaders: ["Location", "Retry-After", "X-Reconciliation-Complete", "X-Next-Cursor"] });
+// The four device-credential routes get no CORS headers (issue #589).
+app.use((req, res, next) => isDeviceIngressRequest(req) ? next() : corsMiddleware(req, res, next));
 app.use(createBrowserIngressLimiter(RATE_LIMIT_SHARD_FACTOR));
 app.use((req, res, next) => {
   if (req.method === "TRACE" || req.method === "CONNECT") {
