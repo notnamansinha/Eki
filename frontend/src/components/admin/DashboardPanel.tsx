@@ -131,6 +131,21 @@ function MapCenter({ center }: { center: { lat: number; lng: number } | null }) 
   return null;
 }
 
+/* Operator-facing wording for internal route-matching values. */
+const ROUTE_STATE_LABELS: Record<NonNullable<ActiveBusEntry["routeState"]>, string> = {
+  ON_ROUTE: "On route",
+  POSSIBLE_OFF_ROUTE: "Checking route",
+  OFF_ROUTE: "Off route",
+  REROUTING: "Rerouting…",
+  ON_NEW_ROUTE: "On new route",
+};
+function routeStateLabel(state: ActiveBusEntry["routeState"]): string {
+  return state ? ROUTE_STATE_LABELS[state] ?? "Pending" : "Pending";
+}
+function routeContextLabel(source: ActiveBusEntry["routeSource"]): string {
+  return source === "dynamic-reroute" ? "Rerouted path" : "Published route";
+}
+
 /* Live ride details */
 function LiveDetailsDrawer({
   entry,
@@ -164,6 +179,7 @@ function LiveDetailsDrawer({
     messageTimerRef.current = setTimeout(() => setMsg(""), 2000);
   };
 
+  const [showTechnical, setShowTechnical] = useState(false);
   const [showWipeConfirm, setShowWipeConfirm] = useState(false);
   const [isWiping, setIsWiping] = useState(false);
   const dialogRef = useDialogFocus<HTMLDivElement>(true, () => {
@@ -235,7 +251,7 @@ function LiveDetailsDrawer({
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
               <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">Route matching</p>
               <p className="mt-1 text-sm font-semibold text-ui-ink">
-                {directionPending ? "Direction pending" : entry.routeState ?? "Pending"}
+                {directionPending ? "Direction pending" : routeStateLabel(entry.routeState)}
               </p>
             </div>
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
@@ -249,10 +265,13 @@ function LiveDetailsDrawer({
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
               <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">Route context</p>
               <p className="mt-1 text-sm font-semibold text-ui-ink">
-                {directionPending
-                  ? "Direction pending"
-                  : `v${entry.routeVersion ?? "—"} · ${entry.routeSource ?? "configured"}`}
+                {directionPending ? "Direction pending" : routeContextLabel(entry.routeSource)}
               </p>
+              {showTechnical && !directionPending && (
+                <p className="mt-1 font-mono text-xs text-ui-muted">
+                  {`v${entry.routeVersion ?? "—"} · ${entry.routeSource ?? "configured"} · ${entry.routeState ?? "—"}`}
+                </p>
+              )}
             </div>
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
               <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">Distance to route</p>
@@ -263,6 +282,11 @@ function LiveDetailsDrawer({
               </p>
             </div>
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-ui-muted">
+            <input type="checkbox" checked={showTechnical} onChange={event => setShowTechnical(event.target.checked)} />
+            Show technical details
+          </label>
 
           <div className="rounded-xl border border-ui-line bg-ui-paper p-3 text-xs text-ui-muted">
             <p className="font-bold uppercase tracking-widest text-ui-quiet">Location diagnostics</p>

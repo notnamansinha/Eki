@@ -185,6 +185,17 @@ describe("admin service creation", () => {
     const drawer = within(screen.getByRole("dialog", { name: "Live details for qa-bus" }));
     expect(drawer.getByText("Next stop").parentElement?.textContent).toBe("Next stop—");
   });
+  it("shows readable route matching in Live details and keeps raw values behind the technical toggle", async () => {
+    state.entries = [{ ...fixtureBus("forward"), routeState: "POSSIBLE_OFF_ROUTE", matchConfidence: 0.5, routeVersion: 1796131289493, routeSource: "dynamic-reroute" } as ActiveBusEntry];
+    const user = userEvent.setup(); render(<DashboardPanel />);
+    await user.click(screen.getByRole("button", { name: "Open live details for qa-bus" }));
+    const drawer = within(screen.getByRole("dialog", { name: "Live details for qa-bus" }));
+    expect(drawer.getByText("Route matching").nextElementSibling?.textContent).toBe("Checking route");
+    expect(drawer.getByText("Route context").nextElementSibling?.textContent).toBe("Rerouted path");
+    expect(screen.queryByText(/POSSIBLE_OFF_ROUTE|1796131289493|dynamic-reroute/)).toBeNull();
+    await user.click(drawer.getByRole("checkbox", { name: "Show technical details" }));
+    expect(screen.getByText("v1796131289493 · dynamic-reroute · POSSIBLE_OFF_ROUTE")).toBeTruthy();
+  });
   it("draws no route line on the Live Ops map for in-service, rerouted or long-offline rides", () => {
     state.routes = [{ ...route, polyline: "_ekkC_omvLg^_Xg^od@", forwardPolyline: "_ekkC_omvLg^_Xg^od@", reversePolyline: "_ekkC_omvLf^~Wf^nd@" }];
     state.entries = [
