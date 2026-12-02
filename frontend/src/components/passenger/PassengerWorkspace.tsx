@@ -16,6 +16,7 @@ import { useLiveRouteCatalog } from "@/hooks/useLiveRouteCatalog";
 import { getJoinedRideStatus } from "@/lib/joinedRideStatus";
 import { clearJoinedRidePointer, readJoinedRidePointer, saveJoinedRidePointer } from "@/lib/joinedRidePointer";
 import { getAuthVerificationGeneration } from "@/lib/authState";
+import { browserStatusPollerEnv, FatalStatusError, JoinedRideStatusPoller } from "@/lib/joinedRideStatusPoller";
 import { PASSENGER_BUS_START_TIME } from "@/config/passenger";
 import { useSettings } from "@/hooks/useSettings";
 import { formatNoBusesSubMessage } from "@/lib/serviceMessages";
@@ -105,6 +106,8 @@ const readServerTouchLayout = () => false;
 const HOME_SHEET_RISE_MS = 450;
 /** Below this much hidden panel, lowering the sheet would hide nothing useful. */
 const HOME_SHEET_MIN_HIDDEN_PX = 56;
+
+const STATUS_RECOVERY_ERROR = "Your joined ride status could not be recovered. Retry to check its authoritative status.";
 
 export default function PassengerWorkspace() {
   const {
@@ -259,9 +262,13 @@ export default function PassengerWorkspace() {
   const [rideRecoveryError, setRideRecoveryError] = useState<string | null>(null);
   const [rideRecoveryNotice, setRideRecoveryNotice] = useState<string | null>(null);
   const [rideStatusRetry, setRideStatusRetry] = useState(0);
+  const [rideStatusNoticeState, setRideStatusNotice] = useState<"paused" | "trouble" | null>(null);
+  const statusPollerRef = useRef<{ sessionId: string; retry: number; poller: JoinedRideStatusPoller } | null>(null);
   const [restoredBoarding, setRestoredBoarding] = useState<{
     uid: string; sessionId: string; boardingStopId: string; alightingStopId: string | null;
   } | null>(null);
+  // The quiet status notice belongs to a tracked ride: it never outlives the ride.
+  const rideStatusNotice = trackedSessionId ? rideStatusNoticeState : null;
   const liveDataError = catalogError || detailDataError || rideRecoveryError;
   const trackedRideRef = useRef<TrackedRide | null>(null);
   const pendingCompletionSessionIdRef = useRef<string | null>(null);
@@ -436,37 +443,66 @@ export default function PassengerWorkspace() {
 
   const joinedProjectionPresent = activeBuses.some(bus => bus.sessionId === trackedSessionId);
   useEffect(() => {
+    // A poller for a ride that is no longer tracked (left, ended, replaced) is discarded with its in-flight check.
+    if (statusPollerRef.current && statusPollerRef.current.sessionId !== trackedSessionId) {
+      statusPollerRef.current.poller.dispose(); statusPollerRef.current = null;
+    }
     const ride = trackedRideRef.current;
     if (!user || !projectionReady || !catalogReady || !ride?.hasJoined || !trackedSessionId || joinedProjectionPresent || latestTripStatesRef.current.get(trackedSessionId) === "completed") return;
     // The demo ride and the tour's ride have no server session to recover.
     if (isSimulatedRouteId(ride.routeId)) return;
-    const controller = new AbortController();
     const authGeneration = getAuthVerificationGeneration();
-    const current = () => !controller.signal.aborted && authGeneration === getAuthVerificationGeneration();
-    let timer: ReturnType<typeof setTimeout> | undefined, running = false, failed = false;
-    const visibleOnline = () => document.visibilityState === "visible" && navigator.onLine;
-    const check = async () => {
-      if (!current() || running || failed || !visibleOnline()) return;
-      if (timer) clearTimeout(timer); timer = undefined; running = true;
-      let nonterminal = false;
-      try {
-        const status = await getJoinedRideStatus(trackedSessionId, controller.signal);
-        if (!current() || trackedRideRef.current?.sessionId !== trackedSessionId) return;
-        if (status.sessionId !== trackedSessionId || status.busId !== ride.busId || status.routeId !== ride.routeId) throw Error("Recovered ride identity did not match the joined session.");
+    // One poller per joined session and Retry token; effect re-runs reuse it so the backoff survives.
+    let held = statusPollerRef.current;
+    if (!held || held.sessionId !== trackedSessionId || held.retry !== rideStatusRetry) {
+      held?.poller.dispose();
+      // Check now and Retry are a person's tap, so they check at once; a new ride keeps the 0-5 s spread.
+      const tapped = held?.sessionId === trackedSessionId;
+      held = { sessionId: trackedSessionId, retry: rideStatusRetry, poller: new JoinedRideStatusPoller(browserStatusPollerEnv, tapped ? 0 : undefined) };
+      queueMicrotask(() => setRideStatusNotice(null)); // a new poller starts with no notice (deferred: no synchronous setState in an effect)
+      statusPollerRef.current = held;
+    }
+    const poller = held.poller;
+    const sameRide = () => authGeneration === getAuthVerificationGeneration() && trackedRideRef.current?.sessionId === trackedSessionId;
+    const current = sameRide;
+    poller.start({
+      run: async signal => {
+        if (!sameRide()) return "done";
+        const status = await getJoinedRideStatus(trackedSessionId, signal);
+        // Detached: a readiness gate closed while the check was in flight; the poller drops the answer.
+        if (!poller.attached) return "nonterminal";
+        if (signal.aborted || !sameRide()) return "done";
+        if (status.sessionId !== trackedSessionId || status.busId !== ride.busId || status.routeId !== ride.routeId) throw new FatalStatusError("Recovered ride identity did not match the joined session.");
         setRideRecoveryError(null);
-        if (status.status === "completed") { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); }
-        else if (status.status === "interrupted" || status.status === "failed") {
+        if (status.status === "completed") { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); setRideStatusNotice(null); return "done"; }
+        if (status.status === "interrupted" || status.status === "failed") {
           setRideRecoveryNotice(status.status === "interrupted" ? "Your joined ride was interrupted." : "Your joined ride ended without completion.");
-          trackedRideRef.current = null; setTrackedSessionId(""); setJoinedRouteId("");
-        } else nonterminal = true;
-      } catch { if (current()) { failed = true; setRideRecoveryError("Your joined ride status could not be recovered. Retry to check its authoritative status."); } }
-      finally { running = false; if (nonterminal && current() && visibleOnline()) timer = setTimeout(() => { timer = undefined; void check(); }, 15_000); }
-    };
-    const resume = () => { if (visibleOnline()) void check(); else if (timer) { clearTimeout(timer); timer = undefined; } };
-    document.addEventListener("visibilitychange", resume); window.addEventListener("online", resume); window.addEventListener("offline", resume);
-    void check();
-    return () => { controller.abort(); if (timer) clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); window.removeEventListener("offline", resume); };
+          trackedRideRef.current = null; setTrackedSessionId(""); setJoinedRouteId(""); setRideStatusNotice(null);
+          if (user) clearJoinedRidePointer(user.uid); // the ride is over, so the next cold open has nothing to restore
+          return "done";
+        }
+        return "nonterminal";
+      },
+      onFatal: () => { if (current()) { setRideStatusNotice(null); setRideRecoveryError(STATUS_RECOVERY_ERROR); } },
+      onPaused: paused => setRideStatusNotice(paused ? "paused" : prev => prev === "paused" ? null : prev),
+      onTrouble: trouble => setRideStatusNotice(trouble ? "trouble" : prev => prev === "trouble" ? null : prev),
+    });
+    const onVisibility = () => poller.resume("return"), onOnline = () => poller.resume("online"), onOffline = () => poller.resume("return");
+    document.addEventListener("visibilitychange", onVisibility); window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline);
+    // stop() keeps an in-flight check: a resume or reconnect re-run re-attaches to it instead of firing another.
+    return () => { poller.stop(); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
   }, [projectionReady, catalogReady, trackedSessionId, joinedProjectionPresent, user, connectionGeneration, resumeGeneration, rideStatusRetry]);
+
+  // The bus is back in the live data: forget the backoff so the next outage starts at 15 s again.
+  useEffect(() => {
+    if (!joinedProjectionPresent) return;
+    statusPollerRef.current?.poller.dispose(); statusPollerRef.current = null;
+    // A fatal status error locked the screen only while the bus was missing; its return clears it (#592 D4-B).
+    queueMicrotask(() => { setRideStatusNotice(null); setRideRecoveryError(prev => prev === STATUS_RECOVERY_ERROR ? null : prev); }); // deferred: no synchronous setState in an effect
+  }, [joinedProjectionPresent]);
+
+  // Unmount discards the poller and aborts its in-flight check.
+  useEffect(() => () => { statusPollerRef.current?.poller.dispose(); statusPollerRef.current = null; }, []);
 
   // Presence expires without another RTDB event after power/network loss.
   useEffect(() => {
@@ -689,6 +725,11 @@ export default function PassengerWorkspace() {
 
     return () => clearTimeout(feedbackTimer);
   }, [completedRide]);
+
+  // A completed ride needs no restore on the next cold open, so drop the pointer now (issue #592 D6).
+  useEffect(() => {
+    if (completedRide && user && readJoinedRidePointer(user.uid) === completedRide.sessionId) clearJoinedRidePointer(user.uid);
+  }, [completedRide, user]);
 
   const handleOpenMessaging = () => {
     setIsMessagingOpen(true);
@@ -935,7 +976,7 @@ export default function PassengerWorkspace() {
     <>
     {/* While the tour runs, only the part it spotlights can be used (see AppTour). */}
     <div data-passenger-workspace data-passenger-section={visibleView} data-tour-open={tour !== null || undefined} className="pp-workspace relative flex flex-col overflow-hidden" style={{ height: "100dvh" }}>
-      {(!isConnected || rideRecoveryNotice || routesError || liveDataError) && <div className="pp-alerts relative z-50 shrink-0 space-y-2 px-4 pb-2 pt-safe">
+      {(!isConnected || rideRecoveryNotice || rideStatusNotice || routesError || liveDataError) && <div className="pp-alerts relative z-50 shrink-0 space-y-2 px-4 pb-2 pt-safe">
       {!isConnected && (
         <div className="pp-banner" data-tone="warning" role="status" aria-live="polite">
           <WifiOff className="size-4" aria-hidden="true" />
@@ -946,6 +987,14 @@ export default function PassengerWorkspace() {
         <div className="pp-banner" data-tone="warning" role="status">
           <Info className="size-4" aria-hidden="true" />
           <span>{rideRecoveryNotice}</span>
+        </div>
+      )}
+      {rideStatusNotice && !liveDataError && (
+        <div className="pp-banner" data-tone="warning" role="status">
+          <Info className="size-4" aria-hidden="true" />
+          {rideStatusNotice === "paused" ? (
+            <span>Status checks paused. <button type="button" className="underline" onClick={() => { setRideStatusNotice(null); setRideStatusRetry(value => value + 1); }}>Check now</button></span>
+          ) : <span>Having trouble checking your ride status. Still trying.</span>}
         </div>
       )}
       {(routesError || liveDataError) && (
