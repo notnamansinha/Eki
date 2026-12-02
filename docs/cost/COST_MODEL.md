@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.14 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.15 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -146,7 +146,7 @@ The Realtime Database bills stored data and downloaded data, not write operation
 |---|---|---|---|
 | Backend, one connection per process | `activeBuses` child events | `backend/src/services/tripStateEngine.ts:796,1349-1351`, `backend/src/services/liveBusProjection.ts:112,284` | Every write to any bus node, about four per fix |
 | Backend | `activeBuses/{busId}_{routeId}`, one read per public publication | `backend/src/services/liveBusProjection.ts:176` | One full bus node |
-| Passenger | `publicRouteBuses/route:{routeId}/buses` for the selected route (the first live route when none is selected) and any joined ride's route | `frontend/src/lib/liveBusStore.ts:17`, `frontend/src/components/passenger/PassengerWorkspace.tsx:276-277,289-292` | Route snapshot, then the changed fields of each publication on that route |
+| Passenger | `publicRouteBuses/route:{routeId}/buses` only while the tracking view is open, plus any joined ride's route | `frontend/src/lib/liveBusStore.ts:17`, `frontend/src/components/passenger/PassengerWorkspace.tsx:330,345,366` | Route snapshot, then the changed fields of each publication on that route |
 | Passenger | `liveRouteCatalog/values` and `clientProjectionStatus/public` | `frontend/src/hooks/useLiveRouteCatalog.ts:34,42` | The whole catalog on each change |
 | Passenger | `activeRouteGeometry/{busId}_{routeId}/{version}`, one read | `frontend/src/lib/activeRouteGeometry.ts:73` | One encoded polyline per new route version |
 | Admin | `publicRouteBuses` (all routes) | `frontend/src/components/admin/DashboardPanel.tsx:613`, `frontend/src/components/admin/FleetManagementPanel.tsx:77` | The changed fields of each publication |
@@ -465,7 +465,7 @@ The credential cache TTL, the telemetry route cache TTL and the lease renewal in
 
 Current behaviour:
 
-- A passenger listens only to the selected route (the first live route when none is selected) and a joined ride's route (`frontend/src/components/passenger/PassengerWorkspace.tsx:276-277,289-292`), not to the fleet.
+- A passenger listens only to the selected route while tracking and a joined ride's route (`frontend/src/components/passenger/PassengerWorkspace.tsx:330,345,366`), not to the fleet.
 - The public projection publishes only listed fields (`backend/src/services/liveBusProjection.ts:15-23,36-43`), about 1.35 KB for a record with every field, and each publication sends only the fields that changed (Section 3.3).
 - The admin fleet view listens to every route, so its download grows with `B`.
 
