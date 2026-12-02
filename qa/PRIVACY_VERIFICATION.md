@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-018 | 1.0 | Current | 2026-11-25 |
+| EKI-TST-018 | 1.1 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -66,7 +66,7 @@ Stores outside the code:
 | PRIV-02 | Low | `_userAuthorization/{uid}`, in Firestore and RTDB, survives the deletion of an account that was once an operator or administrator. It is keyed by the UID and holds the role and version. The [deletion procedure](../docs/operations/PRIVACY_DELETION.md) does not list it as retained |
 | PRIV-03 | Low | The privacy scan cursor can hold the UID of a pending request until the next scan, also after that account is deleted |
 | PRIV-04 | Unknown | The legacy RTDB `users` and `messages` trees are outside the deletion. Staging sets `LEGACY_RTDB_RETIRED=false` ([`staging.service.yaml`](../deploy/cloud-run/staging.service.yaml)). Whether a deployed project still holds passenger data there is unverified |
-| PRIV-05 | Medium | There is no completion-time commitment: the deletion procedure states that there is no guaranteed completion time. The worker scans every 60 s while an instance holds the lease, and staging scales to zero |
+| PRIV-05 | Medium | There is no completion-time commitment: the deletion procedure states that there is no guaranteed completion time. The worker scans every 15 min while an instance holds the lease, and at once when a request is created, and staging scales to zero |
 | PRIV-06 | Medium | There is no export or data-access path. No endpoint, screen or procedure gives a passenger a copy or summary of their data |
 | PRIV-07 | High | No privacy notice is published. `UNIVERSITY_LINKS` in [`frontend/src/config/university.ts`](../frontend/src/config/university.ts) leaves the privacy notice and terms URLs empty, so both links are hidden, and no page states purposes, retention, a grievance contact, a lawful basis or sub-processors |
 | PRIV-08 | Low | Many error handlers log the raw error object, for example the profile bootstrap handler in [`users.ts`](../backend/src/routes/users.ts) and `sendBoardingError` in [`sessions.ts`](../backend/src/routes/sessions.ts). A Firestore error can quote a document path such as `users/{uid}` |
@@ -79,7 +79,7 @@ Run every command from the repository root.
 
 ### 4.1 Deletion, local
 
-1. Run `npm run qa:privacy:deletion`. It builds the backend, starts the emulators through `firebase-tools@15.14.0 emulators:exec` with a 12 min deadline and reruns [`scripts/qa/run-privacy-deletion.mjs`](../scripts/qa/run-privacy-deletion.mjs) inside them. Expected: about 4 min, most of it the wait for the worker's 60 s scan, and `artifacts/qa/privacy-deletion-local-report.md` with `verdict: MATCHES_INVENTORY`.
+1. Run `npm run qa:privacy:deletion`. It builds the backend, starts the emulators through `firebase-tools@15.14.0 emulators:exec` with a 12 min deadline and reruns [`scripts/qa/run-privacy-deletion.mjs`](../scripts/qa/run-privacy-deletion.mjs) inside them. Expected: about 4 min, most of it the wait for the worker's scan (triggered at once by the request), and `artifacts/qa/privacy-deletion-local-report.md` with `verdict: MATCHES_INVENTORY`.
 
 Inside the emulators the runner:
 

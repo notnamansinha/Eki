@@ -297,17 +297,27 @@ describe("fleet operation resources", () => {
     expect(response.status).toBe(200);
     expect(state.docs.get("buses/bus_1")).toEqual({ id: "bus_1", name: "New bus", assignedRoutes: [] });
   });
-  it("asks the worker for one fleet reconciliation after a successful admin change only", async () => {
-    const { setFleetReconcileKick } = await import("../services/fleetMutationLock");
+  it("asks the worker for one fleet reconciliation, after a quiet period, following a successful admin change only", async () => {
+    const { FLEET_RECONCILE_KICK_DEBOUNCE_MS, setFleetReconcileKick } = await import("../services/fleetMutationLock");
     const kick = vi.fn(); setFleetReconcileKick(kick);
+    // Capture the debounce timer instead of waiting it out; other timers run for real.
+    const realSetTimeout = global.setTimeout;
+    const debounced: Array<() => void> = [];
+    const spy = vi.spyOn(global, "setTimeout").mockImplementation(((callback: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === FLEET_RECONCILE_KICK_DEBOUNCE_MS) { debounced.push(callback); return { unref() {} } as unknown as NodeJS.Timeout; }
+      return realSetTimeout(callback, ms, ...rest);
+    }) as unknown as typeof setTimeout);
     try {
       state.docs.delete("drivers/driver_1"); state.docs.delete("buses/bus_1");
       const put = (body: unknown) => contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       expect((await put({ name: "New bus", assignedRoutes: [] })).status).toBe(200);
+      expect(kick).not.toHaveBeenCalled();
+      expect(debounced).toHaveLength(1);
+      debounced[0]();
       expect(kick).toHaveBeenCalledTimes(1);
       expect((await put({ name: 7 })).status).toBe(400);
-      expect(kick).toHaveBeenCalledTimes(1);
-    } finally { setFleetReconcileKick(null); }
+      expect(debounced).toHaveLength(1);
+    } finally { spy.mockRestore(); setFleetReconcileKick(null); }
   });
   it("rejects Firestore-reserved __…__ bus, driver and route IDs with 400 before any write", async () => {
     state.docs.set("routes/__main__", { name: "Unreachable" });

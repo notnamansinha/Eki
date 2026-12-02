@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-015 | 1.2 | Current | 2026-11-24 |
+| EKI-OPS-015 | 1.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -24,7 +24,7 @@ Passenger accounts only. Operator and administrator accounts are offboarded by u
 
 ### 3.2 Processing
 
-The [worker](WORKER_LEADERSHIP.md) scans for due requests when it acquires the lease and every 60 s afterwards. There is no waiting period and no routine approval. There is also no guaranteed completion time: a backlog, contention or dependency failures delay processing, and requests stay queued while no worker runs, for example while a backend that scales to zero has no instance ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts)).
+The [worker](WORKER_LEADERSHIP.md) scans for due requests when it acquires the lease, every 15 min afterwards, and at once when a request is created (issue #596). There is no waiting period and no routine approval. There is also no guaranteed completion time: a backlog, contention or dependency failures delay processing, and requests stay queued while no worker runs, for example while a backend that scales to zero has no instance ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts)).
 
 - Each scan reads one page of 20 `pending` requests in document-ID order from the cursor in `_reconciliation_cursors/privacy-deletions`. A completed pass resets the cursor. Requests that are not yet due are skipped without blocking later IDs.
 - One deletion runs at a time per process, with at most 20 waiting (one per UID) and a 2 s limit on undispatched queue age. If the queue is full, the scan keeps its cursor; the work remains durable for a later scan.
@@ -36,7 +36,7 @@ The [worker](WORKER_LEADERSHIP.md) scans for due requests when it acquires the l
 
 | Outcome | Next state | Error code |
 |---|---|---|
-| Fleet lock held by another operation | `pending`, retried after 60 s, no failure counted | `FLEET_BUSY` |
+| Fleet lock held by another operation | `pending`, retried at the next scan (up to 15 min later; the stored 60 s delay no longer sets the retry time), no failure counted | `FLEET_BUSY` |
 | Account ineligible or its identity changed | `failed` immediately | `ACCOUNT_INELIGIBLE` |
 | 30 s budget exceeded | `pending` with backoff, or `failed` on the fifth consecutive failure | `DEPENDENCY_DEADLINE` |
 | Any other dependency failure | `pending` with backoff, or `failed` on the fifth consecutive failure | `DEPENDENCY_FAILURE` |
@@ -62,11 +62,11 @@ None of these values is configurable at run time.
 | Admission and admin control single flight | 8 fills, 16 waiters per fill, 3 s caller deadline | `backend/src/services/privacyDeletionRequests.ts:9` |
 | Consecutive failures before `failed` | 5 | `backend/src/services/privacyDeletionRequests.ts:7` |
 | Admin list page | 20 records | `backend/src/services/privacyDeletionRequests.ts:68` |
-| Scan interval and page | 60 s, 20 requests | `backend/src/services/privacyDeletionWorker.ts:126`, `backend/src/services/privacyDeletionWorker.ts:95` |
+| Scan interval and page | 15 min and on request creation, 20 requests | `backend/src/services/privacyDeletionWorker.ts:126`, `backend/src/services/privacyDeletionWorker.ts:95` |
 | Execution queue | 1 active, 20 waiting, 2 s queue age | `backend/src/services/privacyDeletionWorker.ts:10` |
 | Execution budget | 30 s | `backend/src/services/privacyDeletionWorker.ts:20` |
 | Rate-limit deletion page | 200 documents | `backend/src/services/privacyDeletionWorker.ts:9` |
-| Backoff | 1 min doubling, up to 20 % jitter, 1 h cap; 60 s when the lock is busy | `backend/src/services/privacyDeletionWorker.ts:80` |
+| Backoff | 1 min doubling, up to 20 % jitter, 1 h cap; 60 s when the lock is busy, which in practice waits for the next 15 min scan | `backend/src/services/privacyDeletionWorker.ts:80` |
 
 ## 5. Monitoring and recovery
 

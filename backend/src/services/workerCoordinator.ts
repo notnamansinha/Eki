@@ -9,7 +9,7 @@ import { setFleetReconcileKick } from "./fleetMutationLock";
 import { startPrivacyDeletionWorker } from "./privacyDeletionWorker";
 import { startAbandonedRideReconciler } from "./abandonedRideReconciler";
 import { recordWorkerRun, setWorkerLeadership } from "../lib/metrics";
-import { WorkerFence, workerTransaction, WORKER_CLOCK_SKEW_MS, WORKER_LEASE_ID } from "../lib/workerFence";
+import { WorkerFence, bindWorkerCallback, workerTransaction, WORKER_CLOCK_SKEW_MS, WORKER_LEASE_ID } from "../lib/workerFence";
 import { readBooleanEnv } from "../lib/booleanEnv";
 
 const LEASE_ID = WORKER_LEASE_ID;
@@ -187,7 +187,8 @@ export function startWorkerCoordinator(): () => Promise<void> {
           runFleet();
           fleetReconcileTimer = setInterval(runFleet, FLEET_RECONCILE_INTERVAL_MS);
           fleetReconcileTimer.unref();
-          setFleetReconcileKick(runFleet);
+          // Called from HTTP handlers without a fence: bind it so the run stays inside this lease.
+          setFleetReconcileKick(bindWorkerCallback(runFleet));
         });
         console.log(`[Worker] Leadership acquired by ${ownerId}.`);
       } else fence!.extend(deadline);

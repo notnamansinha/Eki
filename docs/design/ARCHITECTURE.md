@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-001 | 2.5 | Current | 2026-11-11 |
+| EKI-ARC-001 | 2.6 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -271,7 +271,7 @@ The repository defines no end-to-end service level. The [test strategy](../testi
 | Device timing | 1 s evaluation and heartbeat; 1 s connect, 1.5 s request and 10 s TLS handshake timeouts; retries from 1 to 30 s with jitter | `hardware/include/telemetry_policy.h` | Implemented; see [telemetry deadlines](../operations/TELEMETRY_DEADLINES.md) |
 | Ingestion bounds | 512 B telemetry body; 8 s response budget; 5 s per dependency | `backend/src/server.ts`, `backend/src/lib/executionDeadline.ts` | Implemented |
 | Worker failover | Lease of 45 s renewed every 15 s; graceful shutdown within 10 s | `backend/src/services/workerCoordinator.ts`, `backend/src/server.ts` | Implemented; see [worker leadership](../operations/WORKER_LEADERSHIP.md) |
-| Readiness | Firestore and RTDB probes every 30 s, 5 s timeout, results expire after 65 s | `backend/src/server.ts`, `backend/src/lib/healthState.ts` | Implemented |
+| Readiness | RTDB probe every 30 s and Firestore probe every 60 s (from the last lease renewal on the leader), 5 s timeout, results expire after 75 s | `backend/src/server.ts`, `backend/src/lib/healthState.ts` | Implemented |
 | Region move | Singapore median and p95 at least 30% better than Iowa before cutover | [RTDB region decision](RTDB_REGION_LATENCY_DECISION.md) | Staging moved on 2026-11-02 without the gate; transport legs are measured in [Cloud Run latency, 2 November](../testing/CLOUD_RUN_LATENCY_2026_11_02.md) |
 | Retention | Terminal ride sessions, completed trips and feedback 180 days; operation records 90 days | `backend/src/services/retentionSweeper.ts` | Implemented; see [storage architecture](../data/STORAGE_ARCHITECTURE.md) |
 | Cost | No Google Maps call per fix; at most one Dynamic Maps load per page load that shows a map; Firestore written on lifecycle and presence changes, not per fix; ETA computed in the browser | [Cost model](../cost/COST_MODEL.md), [EKI-ADR-004](GOOGLE_MAP_REUSE_DECISION.md) | Implemented; the billing effect of map reuse is not yet confirmed in the Cloud Console |

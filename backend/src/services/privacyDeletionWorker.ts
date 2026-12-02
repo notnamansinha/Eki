@@ -1,6 +1,6 @@
 import { FieldPath, FieldValue, type Query, type Transaction, type WriteBatch } from "firebase-admin/firestore";
 import { auth, db } from "../lib/firebaseAdmin";
-import { assertWorkerLeadership, workerTransaction } from "../lib/workerFence";
+import { assertWorkerLeadership, bindWorkerCallback, workerTransaction } from "../lib/workerFence";
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { withFleetLock, FleetReconciliationBusy } from "./fleetMutationLock";
 import { OPERATION_EXECUTOR_ID } from "./httpOperations";
@@ -129,6 +129,9 @@ export function startPrivacyDeletionWorker(): () => void {
   const run = () => { void runPrivacyDeletionQueue(() => stopped).catch(() => console.warn("[Privacy] Queue scan stopped; the durable cursor is retained.")); };
   run(); const timer = setInterval(run, PRIVACY_SCAN_INTERVAL_MS); timer.unref();
   // A new deletion request scans at once instead of waiting for the next tick.
-  setPrivacyScanKick(run);
+  // The kick is called from HTTP handlers, which have no worker fence, so bind
+  // it to the fence of the coordinator that started this worker: a kick after
+  // revocation does nothing, and the run's writes stay lease-checked.
+  setPrivacyScanKick(bindWorkerCallback(run));
   return () => { stopped = true; clearInterval(timer); setPrivacyScanKick(null); };
 }

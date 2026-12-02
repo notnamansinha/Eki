@@ -30,6 +30,8 @@ interface Props {
   value: string;
   boardingStop?: RouteStop;
   boardingIndex: number;
+  /** False while the ride's direction is unknown: the stops are in configured order, not ride order. */
+  rideOrderKnown?: boolean;
   showPassed: boolean;
   onShowPassed: () => void;
   onChoose: (stopId: string) => void;
@@ -54,13 +56,14 @@ function EtaLabel({ id, detail }: { id?: string; detail: string }) {
  * active option (aria-activedescendant).
  */
 export default function StopPickerSheet({
-  field, listId, optionId, stops, activeIndex, showActive = false, value, boardingStop, boardingIndex, showPassed, onShowPassed, onChoose, onClose,
+  field, listId, optionId, stops, activeIndex, showActive = false, value, boardingStop, boardingIndex, rideOrderKnown = true, showPassed, onShowPassed, onChoose, onClose,
 }: Props) {
   const passed = stops.filter(entry => entry.visit === "passed" || entry.visit === "unobserved");
   const collapsed = !showPassed && passed.length > 0;
   const visible = collapsed ? stops.filter(entry => !passed.includes(entry)) : stops;
   const title = field === "boarding" ? "Where are you boarding?" : "Where are you going?";
-  const subtitle = field === "destination" && boardingStop ? `Stops after ${boardingStop.name}` : "Upcoming stops · live ETAs";
+  const subtitle = !rideOrderKnown ? "Stops in route order"
+    : field === "destination" && boardingStop ? `Stops after ${boardingStop.name}` : "Upcoming stops · live ETAs";
   const label = field === "boarding" ? "Boarding stop" : "Destination station";
   const lastIndex = stops.length > 0 ? stops[stops.length - 1].index : -1;
 

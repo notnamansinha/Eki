@@ -25,7 +25,7 @@ vi.mock("../lib/workerFence", async importOriginal => {
   } };
 });
 import { startWorkerCoordinator, lastLeaseRenewalAt } from "./workerCoordinator";
-import { requestFleetReconcile } from "./fleetMutationLock";
+import { FLEET_RECONCILE_KICK_DEBOUNCE_MS, requestFleetReconcile } from "./fleetMutationLock";
 
 describe("worker leadership expiry", () => {
   beforeEach(() => {
@@ -148,14 +148,16 @@ describe("worker leadership expiry", () => {
     expect(lastLeaseRenewalAt()).toBeNull();
     await stop();
   });
-  it("reconciles the fleet hourly, and once more after each admin fleet change", async () => {
+  it("reconciles the fleet hourly, and once more after each quiet period following an admin fleet change", async () => {
     const stop = startWorkerCoordinator(); await vi.advanceTimersByTimeAsync(0);
     expect(mocks.fleet).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(59 * 60 * 1000);
     expect(mocks.fleet).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(60 * 1000);
     expect(mocks.fleet).toHaveBeenCalledTimes(2);
-    requestFleetReconcile(); await vi.advanceTimersByTimeAsync(0);
+    requestFleetReconcile(); await vi.advanceTimersByTimeAsync(FLEET_RECONCILE_KICK_DEBOUNCE_MS - 1);
+    expect(mocks.fleet).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
     expect(mocks.fleet).toHaveBeenCalledTimes(3);
     await stop();
     requestFleetReconcile(); await vi.advanceTimersByTimeAsync(0);
@@ -165,7 +167,7 @@ describe("worker leadership expiry", () => {
     let settle!: (value: unknown) => void;
     mocks.fleet.mockImplementationOnce(() => new Promise(done => { settle = done; }));
     const stop = startWorkerCoordinator(); await vi.advanceTimersByTimeAsync(0);
-    requestFleetReconcile(); await vi.advanceTimersByTimeAsync(0);
+    requestFleetReconcile(); await vi.advanceTimersByTimeAsync(FLEET_RECONCILE_KICK_DEBOUNCE_MS);
     expect(mocks.fleet).toHaveBeenCalledTimes(1);
     settle({ checked: 0, repaired: 0, failed: 0, records: [], nextCursor: null, timeBudgetExceeded: false });
     await vi.advanceTimersByTimeAsync(0);

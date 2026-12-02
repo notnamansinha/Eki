@@ -66,7 +66,7 @@ Run each script from the repository root as `npm run <script> --workspace=backen
 4. listens on `PORT` (default `4000`) on `0.0.0.0` and logs `[Operations] Executor identity: <uuid>`, the identity that durable operation records carry;
 5. starts the route catalog watcher and the worker coordinator.
 
-The worker coordinator competes for the `_worker_leases` lease (45 s lease, renewed every 15 s). The leader runs the trip state engine, the live bus projection, the retention sweeper, the privacy deletion worker, the abandoned-ride reconciler and fleet reconciliation every 10 minutes. `WORKER_ENABLED=false` keeps a process out of the election. Lease fencing and expiry rules are in [worker leadership](../docs/operations/WORKER_LEADERSHIP.md).
+The worker coordinator competes for the `_worker_leases` lease (45 s lease, renewed every 15 s). The leader runs the trip state engine, the live bus projection, the retention sweeper, the privacy deletion worker, the abandoned-ride reconciler and fleet reconciliation every hour, and again 30 s after the last administrator fleet change. `WORKER_ENABLED=false` keeps a process out of the election. Lease fencing and expiry rules are in [worker leadership](../docs/operations/WORKER_LEADERSHIP.md).
 
 HTTP server limits: request receipt timeout 15 s, header timeout 70 s, keep-alive 65 s, at most 100 requests per socket.
 

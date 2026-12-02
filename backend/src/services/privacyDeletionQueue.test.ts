@@ -33,6 +33,7 @@ vi.mock("../lib/firebaseAdmin", () => {
 });
 import { recoverPrivacyDeletion, requestPrivacyDeletion, privacyExecutions } from "./privacyDeletionRequests";
 import { recoverFleetLock } from "./httpOperations";
+import { WorkerFence } from "../lib/workerFence";
 import { runPrivacyDeletionQueue, drainPrivacyDeletions, privacyQueueStatus, startPrivacyDeletionWorker } from "./privacyDeletionWorker";
 let tick: () => void;
 let tickMs = 0;
@@ -56,6 +57,16 @@ describe("privacy queue recovery", () => {
     stop(); stop = undefined;
     state.docs.clear(); state.deleted = [];
     await requestPrivacyDeletion("after_stop"); await drainPrivacyDeletions(false);
+    expect(state.deleted).toEqual([]);
+  });
+  it("keeps a kicked scan inside the worker fence, so a kick after revocation does nothing", async () => {
+    state.docs.clear();
+    const fence = new WorkerFence("owner", 3, performance.now() + 40_000);
+    // The worker is started under the fence; the kick comes from an HTTP handler without one.
+    stop = fence.run(() => startPrivacyDeletionWorker());
+    fence.revoke();
+    await requestPrivacyDeletion("after_revocation");
+    await drainPrivacyDeletions(false);
     expect(state.deleted).toEqual([]);
   });
   it("writes the scan checkpoint only when the cursor changes", async () => {
