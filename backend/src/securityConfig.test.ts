@@ -658,7 +658,7 @@ describe("production security configuration", () => {
     const telemetryQueue = workspaceFile("hardware/include/telemetry_queue.h");
     const tripStateEngine = workspaceFile("backend/src/services/tripStateEngine.ts");
 
-    expect(telemetryPolicy).toContain("STOPPED_HEARTBEAT_MS = 1000");
+    expect(telemetryPolicy).toContain("STOPPED_HEARTBEAT_MS = 3000");
     expect(telemetryPolicy).toContain("motionStateChanged");
     expect(tripStateEngine).toContain("const STALE_BUS_MS = readIntervalMs");
     expect(telemetryPolicy).toContain("TELEMETRY_FRESHNESS_MARGIN_MS = 55000");

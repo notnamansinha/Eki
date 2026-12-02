@@ -49,10 +49,14 @@ constexpr uint32_t TELEMETRY_EVALUATION_INTERVAL_MS = 1000;
 constexpr uint32_t MIN_PUBLISH_INTERVAL_MS = 1000;
 constexpr uint32_t MOVING_HEARTBEAT_MS = 1000;
 // Endpoint arrival and automatic turnaround require fresh stopped telemetry.
-// Keep this comfortably below the backend's 60-second freshness window so a
-// stationary, connected bus cannot become stale at the exact moment its
-// direction needs to change.
-constexpr uint32_t STOPPED_HEARTBEAT_MS = 1000;
+// A confirmed-stopped bus sends an unchanged fix every 3 seconds, far inside
+// the backend's 60-second freshness window, so a stationary, connected bus
+// cannot become stale at the exact moment its direction needs to change.
+// Moving stays at 1 Hz. Fixed in firmware on purpose (no server-set value).
+constexpr uint32_t STOPPED_HEARTBEAT_MS = 3000;
+// The first seconds of every stop keep the 1 Hz cadence so terminal arrival
+// (two stopped fixes at least 2 seconds apart) is confirmed as fast as before.
+constexpr uint32_t STOPPED_SETTLE_MS = 3000;
 constexpr uint8_t MOTION_CONFIRMATION_READINGS = 3;
 constexpr uint32_t HTTP_REQUEST_TIMEOUT_MS = 1500;
 constexpr uint32_t HTTP_CONNECT_TIMEOUT_MS = 1000;
@@ -494,7 +498,8 @@ inline bool shouldPublishFix(
   double speed,
   double lastSpeed,
   double heading,
-  double lastHeading
+  double lastHeading,
+  uint32_t msSinceStopStarted
 ) {
   if (!valid) return false;
   if (!hasPublishedLocation) return true;
@@ -508,10 +513,18 @@ inline bool shouldPublishFix(
     haversineMeters(lastLat, lastLng, lat, lng) >= DISTANCE_THRESHOLD_M ||
     headingDelta(heading, lastHeading) >= HEADING_THRESHOLD_DEG ||
     std::fabs(speed - lastSpeed) >= SPEED_THRESHOLD_KMH;
-  const uint32_t heartbeat = moving
+  // The motion tracker needs 3 readings to confirm a departure, so a raw
+  // reading at or above the moving threshold, after a stopped fix was sent,
+  // goes out at once instead of waiting for the slower stopped heartbeat.
+  const bool departing =
+    lastMotionState != nullptr &&
+    std::strcmp(lastMotionState, "stopped") == 0 &&
+    speed >= MOVING_SPEED_KMH;
+  const bool settling = !moving && msSinceStopStarted < STOPPED_SETTLE_MS;
+  const uint32_t heartbeat = (moving || settling)
     ? MOVING_HEARTBEAT_MS
     : STOPPED_HEARTBEAT_MS;
-  return materiallyChanged || elapsedSincePublish >= heartbeat;
+  return materiallyChanged || departing || elapsedSincePublish >= heartbeat;
 }
 
 } // namespace telemetry
