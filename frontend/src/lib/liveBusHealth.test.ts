@@ -36,8 +36,23 @@ describe("live bus health (field ride, 29 Oct 2026)", () => {
     expect(describeLiveBusHealth(liveBusHealth(bus(-10_001), now)).detail).not.toContain("just now");
   });
 
-  it("keeps a valid stationary bus live: stationary fixes still arrive at 1 Hz", () => {
+  it("keeps a valid stationary bus live: a stopped bus reporting every 3 s never becomes delayed (#588)", () => {
     expect(liveBusHealth(bus(900, { motionState: "stopped", signalState: "connected" }), now).state).toBe("live");
+    // Firmware stopped cadence: three 1 s settle fixes, then one fix every 3 s.
+    // Ten minutes of receipts with up to 1 s of uplink jitter, checked every 250 ms.
+    const start = now - 600_000;
+    const receipts = [start, start + 1_000, start + 2_000];
+    for (let sent = start + 5_000, k = 0; sent <= now; sent += 3_000, k += 1) receipts.push(sent + (k % 5) * 250);
+    let lastReceipt = receipts[0];
+    let next = 1;
+    for (let viewerNow = start; viewerNow <= now; viewerNow += 250) {
+      while (next < receipts.length && receipts[next] <= viewerNow) lastReceipt = receipts[next++];
+      const stopped = { deviceState: "online", motionState: "stopped", signalState: "connected",
+        timestamp: lastReceipt - 200, backendReceivedAt: lastReceipt };
+      expect(liveBusHealth(stopped, viewerNow).state).toBe("live");
+    }
+    // Even two missed stopped heartbeats in a row (9 s plus 1 s of slack) stay live.
+    expect(liveBusHealth(bus(10_000, { motionState: "stopped" }), now).state).toBe("live");
   });
 
   it("schedules the next re-evaluation at the exact threshold crossing, so no snapshot is needed to degrade", () => {

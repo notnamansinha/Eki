@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 4.7 | Current | 2026-12-02 |
+| EKI-DAT-001 | 5.0 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -182,7 +182,7 @@ Reroute polylines, written once per version so that the live node never carries 
 | Writer | Backend reroute and departure-route activation (`telemetryRouteService.ts:778`) |
 | Readers | Backend matcher; passenger map when `routeSource` is `dynamic-reroute` (`frontend/src/hooks/useDynamicRouteGeometries.ts`, `frontend/src/lib/activeRouteGeometry.ts:73`). The admin Live Ops map draws no route lines and does not read this path |
 | Client rule | Read, signed in (`database.rules.json:13`) |
-| Retention | The leader's retention sweep deletes a version that is not the node's current `routeVersion` when it is older than 180 days and has been seen unreferenced for at least 24 h (`backend/src/services/rtdbRetention.ts:3`, `rtdbRetention.ts:108`). See [RTDB retention](../operations/RTDB_RETENTION.md). |
+| Retention | The leader's retention sweep always keeps the node's current `routeVersion` and deletes any other version once a sweep has seen it unreferenced for `GEOMETRY_UNREFERENCED_RETENTION_HOURS` (default 24 h), whatever its `createdAt` (`backend/src/services/rtdbRetention.ts:3-33`, `rtdbRetention.ts:121-127`, `rtdbRetention.ts:152`). A superseded version is normally gone 24 to 48 h after it stops being current; with lazy worker start, add the time to the next worker start. See [RTDB retention](../operations/RTDB_RETENTION.md). |
 
 Configured geometry is never stored here; it comes from `routes/{routeId}`.
 
@@ -213,7 +213,7 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 |---|---|
 | Readers | Passenger map (one route's `buses`), and admin Live Ops and fleet management (whole root) (`frontend/src/lib/liveBusStore.ts:17`, `frontend/src/lib/createLiveBusStore.ts:182`) |
 | Client rule | `buses` read, signed in; root read, current admin (`database.rules.json:17`). No client write. The backend's projection writer (`auth.uid` `eki:live-projection-writer`, set by an Admin SDK auth override) may update a route node under the generation and revision conditions above; every bus it writes keeps string `busId` and `routeId` values that match its keys, `route:{routeId}` and `node:{busId}_{routeId}`; a route node may hold only `buses`, `revision` and `_workerGeneration` (numbers for the two counters), and any other child is refused; removing a bus or one of its other fields is allowed (`database.rules.json:20-30`) |
-| Retention | Follows `activeBuses`: an entry is removed when its source node is removed |
+| Retention | Follows `activeBuses`: an entry is removed when its source node is removed. The node of a route deleted in Firestore is removed with its catalog entries (Section 3.4) |
 
 
 **Packed fix leaf `f`.** With `LIVE_PROJECTION_PUBLIC_FORMAT=dual` or `packed` (default `full`), a bus also carries `f`, one string holding the fast-changing fields of the latest fix: `lat`, `lng`, `speed`, `heading`, `timestamp`, `seq`, the stamps `deviceSentAt`, `backendReceivedAt` and `receivedAt` (as offsets from `timestamp`), `mapMatchSeq`, `mapMatchSampledAt`, `mapMatchUpdatedAt`, `matchConfidence`, `distanceToActiveRoute`, `rawLocation` and `matchedLocation`. It starts with the format version (`2;`), keeps coordinates at 6 decimals and is at most 256 characters; `database.rules.json` rejects a longer or non-string `f`. In `packed` the fields it holds are not written as leaves: the bus keeps `busId` and `routeId` (which the rules check) and the slow fields (status, trip state, stop index, route context, `atStopIndex`, `unobservedStopIndices`, `lastCompleted*`) as ordinary leaves written only when they change. A fix that cannot be packed exactly is published in the full shape. The browser's shared live-bus store decodes `f` back into the full record for passengers and admin Live Ops (`frontend/src/lib/packedBusFix.ts`); the format is defined in `backend/src/lib/packedBusFix.ts`. With `LIVE_PROJECTION_GATE_MS` above 0 the leader holds a raw-telemetry publication for the route match of the same fix when the app would hold the marker anyway, so a fix publishes once; see [configuration](../CONFIGURATION.md).
@@ -226,6 +226,8 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 | `_workerGeneration` | integer | Publisher generation |
 
 Writer: leader. Reader: the passenger route list (`frontend/src/hooks/useLiveRouteCatalog.ts:42`). Client rule: `values` read, signed in (`database.rules.json:24`).
+
+Retention: the leader prunes routes deleted in Firestore, 5 minutes after it starts and then hourly (`backend/src/services/routeCatalogPrune.ts`). A `route:{routeId}` key in `values`, `revisions` or `generations` whose `routes/{routeId}` document no longer exists, with no `activeBuses` node naming the route and no bus in `publicRouteBuses/route:{routeId}/buses`, loses its three entries and its `publicRouteBuses` node. Both writes are fenced worker transactions, and each route is pruned in the same queue as its publications. A run costs one catalog read and one Firestore read per catalog route; a deleted route adds one indexed `activeBuses` query and two transactions.
 
 ### 3.5 `clientProjectionStatus/public`
 
@@ -240,7 +242,7 @@ Writer: leader. Reader: the passenger route list (`frontend/src/hooks/useLiveRou
 | `_deviceRateLimits/{deviceId}` | `{startedAt, count}`, a fixed one-minute window | Distributed device rate limiter (`deviceTelemetryService.ts:547`) | Overwritten each window |
 | `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:307`, `deviceTelemetryService.ts:919`) | Kept |
 | `_health` | None | Read on every 30 s health probe to open the connection (`backend/src/lib/healthState.ts:7`) | Not applicable |
-| `users`, `messages` | Legacy trees | No writer or reader | Deleted by the retention sweep after 180 days without activity when `LEGACY_RTDB_RETIRED=true` (`rtdbRetention.ts:98`) |
+| `users`, `messages` | Legacy trees | No writer or reader | Deleted by the retention sweep after 180 days without activity when `LEGACY_RTDB_RETIRED=true` (`rtdbRetention.ts:142`) |
 
 Clients cannot read or write any of these paths, by explicit rule or through the root rule (`database.rules.json:33`).
 

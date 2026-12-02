@@ -466,6 +466,63 @@ describe("stops missed during a GNSS gap", () => {
     const result = reduceTripState(fix(900, 90_000, { now: 200_000, previousPosition: { ...north(250), timestamp: 30_000 } }));
     expect(result).toEqual({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
   });
+
+  describe("firmware stopped heartbeat: 1 Hz for the first 3 s of a stop, then every 3 s (#588)", () => {
+    type Sample = readonly [meters: number, timestamp: number, motion: "moving" | "stopped"];
+    /** Carries reducer state forward like the trip engine does. */
+    const drive = (samples: readonly Sample[], start: TripStateResult) => {
+      let state = start;
+      let previous: Parameters<typeof reduceTripState>[0]["previousPosition"];
+      return samples.map(([meters, timestamp, motionState]) => {
+        state = reduceTripState(fix(meters, timestamp, { motionState, speed: motionState === "stopped" ? 0 : 36,
+          currentTripState: state.tripState, currentStopIndex: state.currentStopIndex,
+          hasDepartedOrigin: state.hasDepartedOrigin, terminalArrival: state.terminalArrival,
+          gnssGapSince: state.gnssGapSince, previousPosition: previous }));
+        previous = { ...north(meters), timestamp, motionState, gpsHdop: 1 };
+        return state;
+      });
+    };
+    /** Stopped fixes at t0, t0+1 s, t0+2 s, then every 3 s from t0+5 s while the stop lasts. */
+    const stoppedAt = (meters: number, t0: number, dwellMs: number): Sample[] => [
+      [meters, t0, "stopped"], [meters, t0 + 1_000, "stopped"], [meters, t0 + 2_000, "stopped"],
+      ...Array.from({ length: Math.floor((dwellMs - 5_000) / 3_000) + 1 }, (_, i) =>
+        [meters, t0 + 5_000 + i * 3_000, "stopped"] as const),
+    ];
+    const movingTo = (from: number, to: number, t0: number): Sample[] =>
+      Array.from({ length: Math.round((to - from) / 10) }, (_, i) => [from + (i + 1) * 10, t0 + (i + 1) * 1_000, "moving"] as const);
+
+    it("dwells at a stop without opening a GNSS gap, then completes the terminal arrival on the 1 Hz settle fixes", () => {
+      // Arrive at C, dwell 60 s at the stopped cadence, drive on, park at the terminal.
+      const atC = stoppedAt(900, 100_000, 60_000);
+      const leaveC = atC[atC.length - 1][1];
+      const toTerminal = movingTo(900, 1200, leaveC);
+      const atTerminal = stoppedAt(1200, toTerminal[toTerminal.length - 1][1] + 1_000, 20_000);
+      const results = drive([...movingTo(800, 890, 90_000), ...atC, ...toTerminal, ...atTerminal],
+        { tripState: "in_service", currentStopIndex: 3, hasDepartedOrigin: true });
+      for (const result of results) {
+        expect(result.gnssGapSince).toBeUndefined();
+        expect(result.skippedStopIndices).toBeUndefined();
+        expect(result.unobservedStopIndices).toBeUndefined();
+      }
+      const terminal = results.slice(-atTerminal.length);
+      const t0 = atTerminal[0][1];
+      expect(terminal[0]).toMatchObject({ tripState: "in_service", currentStopIndex: 4,
+        terminalArrival: { startedAt: t0, lastSampledAt: t0 } });
+      expect(terminal[1]).toMatchObject({ tripState: "in_service", terminalArrival: { startedAt: t0, lastSampledAt: t0 + 1_000 } });
+      // t0 + 2 s: the third 1 Hz settle fix confirms the arrival, as before #588.
+      expect(terminal[2]).toEqual({ tripState: "completed", currentStopIndex: 4, hasDepartedOrigin: true });
+      // The 3 s heartbeats that follow keep the ride completed.
+      for (const result of terminal.slice(3)) expect(result.tripState).toBe("completed");
+    });
+
+    it("still confirms the terminal arrival on the first 3 s heartbeat when the later settle fixes are lost", () => {
+      const [first, , , heartbeat] = stoppedAt(1200, 200_000, 5_000);
+      const [arrived, confirmed] = drive([first, heartbeat],
+        { tripState: "in_service", currentStopIndex: 4, hasDepartedOrigin: true });
+      expect(arrived).toMatchObject({ tripState: "in_service", terminalArrival: { startedAt: 200_000, lastSampledAt: 200_000 } });
+      expect(confirmed).toEqual({ tripState: "completed", currentStopIndex: 4, hasDepartedOrigin: true });
+    });
+  });
 });
 
 describe("GNSS gap on routes that revisit a stop location", () => {

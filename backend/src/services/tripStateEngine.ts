@@ -16,6 +16,7 @@ import {
 } from "../lib/automaticRideDirection";
 import { withoutLiveRouteContext } from "../lib/liveRouteContext";
 import { SerializedChangeWriter } from "./serializedChangeWriter";
+import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { lifecycleIntakeFingerprint } from "./lifecycleIntake";
 import { reduceTripState, visitedStopIndex, type TerminalArrivalEvidence } from "./tripStateReducer";
@@ -116,8 +117,6 @@ const AUTOMATIC_TURNAROUND_DWELL_MS = readIntervalMs(
 );
 const TURNAROUND_CLAIM_STALE_MS = 60_000;
 const MISSING_ROUTE_TTL_MS = 60_000;
-const ROUTE_RECONNECT_INITIAL_MS = 1_000;
-const ROUTE_RECONNECT_MAX_MS = 30_000;
 const ENGINE_SHUTDOWN_TIMEOUT_MS = 8_000;
 const ENGINE_COMPLETION_FLUSH_MS = 2_000;
 
@@ -863,45 +862,27 @@ export function startTripStateEngine(): () => Promise<void> {
   replayTimer.unref();
   // Cold start must also discover missed removals in durable fleet state.
   replay.request();
-  let routeCacheUnsubscribe: (() => void) | null = null;
-  let routeReconnectTimer: NodeJS.Timeout | null = null;
-  let routeReconnectDelayMs = ROUTE_RECONNECT_INITIAL_MS;
-
-  /** Attaches the route watcher and schedules bounded-backoff recovery on failure. */
-  const attachRouteCacheWatcher = () => {
-    if (stopping) return;
-    routeCacheUnsubscribe = db.collection("routes").onSnapshot(
-      (snapshot) => {
-        routeReconnectDelayMs = ROUTE_RECONNECT_INITIAL_MS;
-        snapshot.docChanges().forEach((change) => {
-          const routeId = change.doc.id;
-          if (change.type === "removed") {
-            missingRouteUntil.set(routeId, Date.now() + MISSING_ROUTE_TTL_MS);
-            cacheRoute(routeId, undefined);
-            return;
-          }
-          missingRouteUntil.delete(routeId);
-          cacheRoute(routeId, change.doc.data());
-        });
-      },
-      (error) => {
-        routeCacheUnsubscribe = null;
-        console.error("[TripState] Route cache watcher failed:", error);
-        if (stopping || routeReconnectTimer) return;
-        const retryInMs = routeReconnectDelayMs;
-        routeReconnectDelayMs = Math.min(
-          routeReconnectDelayMs * 2,
-          ROUTE_RECONNECT_MAX_MS,
-        );
-        routeReconnectTimer = setTimeout(() => {
-          routeReconnectTimer = null;
-          attachRouteCacheWatcher();
-        }, retryInMs);
-        routeReconnectTimer.unref();
-      },
-    );
-  };
-  attachRouteCacheWatcher();
+  // The stop cache rides on the process's shared `routes` listener (issue
+  // #596); routeCatalogWatcher.ts owns the 1 s to 30 s reconnect backoff.
+  let routeCacheUnsubscribe: (() => void) | null = subscribeRouteCatalog({
+    snapshot: (snapshot) => {
+      if (stopping) return;
+      snapshot.docChanges().forEach((change) => {
+        const routeId = change.doc.id;
+        if (change.type === "removed") {
+          missingRouteUntil.set(routeId, Date.now() + MISSING_ROUTE_TTL_MS);
+          cacheRoute(routeId, undefined);
+          return;
+        }
+        missingRouteUntil.delete(routeId);
+        cacheRoute(routeId, change.doc.data());
+      });
+    },
+    error: (error) => {
+      if (stopping) return;
+      console.error("[TripState] Route cache watcher failed:", error);
+    },
+  });
 
   /** Applies one ordered RTDB telemetry snapshot to lifecycle state. */
   const processLiveSnapshot = async (
@@ -1387,10 +1368,6 @@ export function startTripStateEngine(): () => Promise<void> {
 
       routeCacheUnsubscribe?.();
       routeCacheUnsubscribe = null;
-      if (routeReconnectTimer) {
-        clearTimeout(routeReconnectTimer);
-        routeReconnectTimer = null;
-      }
       busesRef.off("child_added", liveSnapshotHandler);
       busesRef.off("child_changed", liveSnapshotHandler);
       busesRef.off("child_removed", childRemovedHandler);

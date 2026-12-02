@@ -122,7 +122,8 @@ const MAX_OFFSIDE_ARRIVAL_M = 6;
 const MIN_OFFSIDE_TRAVEL_M = 2;
 const MIN_HEADING_SPEED_KMH = 5;
 const MAX_TELEMETRY_SEGMENT_M = 250;
-// Hardware publishes at 1 Hz. Ten missing heartbeats, an untrusted fix or a
+// Hardware publishes at 1 Hz while moving and every 3 s once stopped. Ten missing
+// 1 Hz fixes (or a few missed stopped heartbeats), an untrusted fix or a
 // segment too long to check can hide a passed stop: that opens a GNSS gap.
 export const GNSS_GAP_MS = 10_000;
 // No bus covers the route faster than this (90 km/h). A shorter gap cannot
