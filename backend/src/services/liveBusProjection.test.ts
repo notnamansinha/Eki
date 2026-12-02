@@ -48,7 +48,7 @@ vi.mock("../lib/firebaseAdmin", () => {
   });
   return { rtdb: { ref: (path: string) => reference(path) }, liveProjectionWriterRtdb: () => ({ ref: (path: string) => reference(path) }) };
 });
-import { getLiveBusProjectionStatus, projectionLeafChanges, publicLiveBus, routeAvailability, startLiveBusProjection } from "./liveBusProjection";
+import { gateWouldHold, getLiveBusProjectionStatus, parseGateMs, parsePublicFormat, projectionLeafChanges, publicLiveBus, routeAvailability, startLiveBusProjection } from "./liveBusProjection";
 import { lifecycleIntakeFingerprint } from "./lifecycleIntake";
 let stop: (() => Promise<void>) | undefined;
 const live = (sessionId = "s1") => ({ busId: "bus1", routeId: "route1", sessionId, deviceState: "online", status: "active", tripState: "in_service", timestamp: Date.now(), lat: 23, lng: 72 });
@@ -329,5 +329,162 @@ describe("public live projection", () => {
     release(); await settle();
     expect(fixture.data.publicRouteBuses).toBeUndefined();
     expect(fixture.reads).toEqual([{ path: "activeBuses", limit: 25 }]);
+  });
+});
+
+const counter = (name: string) => (getLiveBusProjectionStatus() as unknown as Record<string, number>)[name];
+const match = (seq: number, at: number, extra: Record<string, unknown> = {}) => ({ lat: 23.001, lng: 72.001, segmentIndex: 2, segmentFraction: 0.5, alongRouteDistanceM: 120, distanceToRouteM: 3, matchConfidence: 0.9, seq, sampledAt: at, routeVersion: 7, ...extra });
+/** A moving on-route bus whose newest fix has `seq`; the match is for `matchedSeq`. */
+const onRoute = (seq: number, matchedSeq = seq - 1, extra: Record<string, unknown> = {}) => {
+  const at = 1_800_000_000_000 + seq * 1000;
+  return { ...live(), timestamp: at, seq, receivedAt: at + 50, backendReceivedAt: at + 40, routeState: "ON_ROUTE", direction: "forward", routeDirection: "forward", routeVersion: 7,
+    motionState: "moving", mapMatchSeq: matchedSeq, mapMatchSampledAt: 1_800_000_000_000 + matchedSeq * 1000, matchedLocation: match(matchedSeq, 1_800_000_000_000 + matchedSeq * 1000), ...extra };
+};
+const publications = () => fixture.updates.filter(update => Object.keys(update.values).some(key => key.startsWith("buses/")));
+describe("packed public format and the one-publication gate", () => {
+  it("publishes today's record when LIVE_PROJECTION_PUBLIC_FORMAT is unset", async () => {
+    start(); await publish(onRoute(5, 5));
+    expect(route().buses[node]).toMatchObject({ lat: 23, lng: 72, seq: 5 });
+    expect(route().buses[node]).not.toHaveProperty("f");
+    expect(fixture.data.clientProjectionStatus.public.schemaVersion).toBe(1);
+  });
+  it("publishes slow leaves plus one packed leaf f when the format is packed, and schemaVersion 2", async () => {
+    vi.stubEnv("LIVE_PROJECTION_PUBLIC_FORMAT", "packed");
+    start(); await publish(onRoute(5, 5)); await vi.advanceTimersByTimeAsync(1000);
+    const bus = route().buses[node];
+    expect(bus.f).toMatch(/^2;/);
+    expect(bus).toMatchObject({ busId: "bus1", routeId: "route1", status: "active", tripState: "in_service", routeVersion: 7, motionState: "moving" });
+    for (const gone of ["lat", "lng", "timestamp", "seq", "rawLocation", "matchedLocation", "mapMatchSeq", "backendReceivedAt"]) expect(bus).not.toHaveProperty(gone);
+    expect(fixture.data.clientProjectionStatus.public.schemaVersion).toBe(2);
+    expect(routeAvailability({ [node]: bus }, 1_800_000_005_000)).toMatchObject({ active: 1 });
+  });
+  it("publishes both the full record and f when the format is dual, with schemaVersion 1", async () => {
+    vi.stubEnv("LIVE_PROJECTION_PUBLIC_FORMAT", "dual");
+    start(); await publish(onRoute(5, 5)); await vi.advanceTimersByTimeAsync(1000);
+    expect(route().buses[node]).toMatchObject({ lat: 23, seq: 5, f: expect.stringMatching(/^2;/) });
+    expect(fixture.data.clientProjectionStatus.public.schemaVersion).toBe(1);
+  });
+  it("falls back to the full record for a bus whose fix cannot be packed", async () => {
+    vi.stubEnv("LIVE_PROJECTION_PUBLIC_FORMAT", "packed");
+    start(); await publish(onRoute(5, 5, { motionState: "moving", rawLocation: { lat: 23, lng: 72, motionState: "has space" } }));
+    expect(route().buses[node]).toMatchObject({ lat: 23 });
+    expect(route().buses[node]).not.toHaveProperty("f");
+  });
+  it("parses the two flags: unknown format is full, unset gate is 400 ms, zero turns it off, large values stop at 2000", () => {
+    expect([undefined, "", "PACKED", " dual ", "nonsense"].map(parsePublicFormat)).toEqual(["full", "full", "packed", "dual", "full"]);
+    expect([undefined, "", "0", "250", "-5", "abc", "99999"].map(parseGateMs)).toEqual([400, 400, 0, 250, 400, 400, 2000]);
+  });
+  it("holds a raw publication only while the app would hold the marker", () => {
+    expect(gateWouldHold(onRoute(5))).toBe(true);
+    expect(gateWouldHold(onRoute(5, 5))).toBe(false);
+    expect(gateWouldHold(onRoute(5, 4, { routeState: "POSSIBLE_OFF_ROUTE" }))).toBe(true);
+    // The last match may be for the previous fix or the one before; after that the app shows the raw position.
+    expect(gateWouldHold(onRoute(5, 3))).toBe(true);
+    expect(gateWouldHold(onRoute(5, 2))).toBe(false);
+    for (const [name, change] of Object.entries({ offRoute: { routeState: "OFF_ROUTE" }, rerouting: { routeState: "REROUTING" }, noRouteState: { routeState: undefined },
+      directionPending: { direction: "pending" }, directionDiffers: { routeDirection: "reverse" }, offline: { deviceState: "offline" }, uncertain: { motionState: "uncertain" },
+      completed: { tripState: "completed" }, paused: { status: "paused" }, otherRouteVersion: { routeVersion: 8 }, noMatch: { matchedLocation: undefined },
+      lowConfidence: { matchedLocation: match(4, 1_800_000_004_000, { matchConfidence: 0.3 }) }, staleMatch: { matchedLocation: match(1, 1_799_999_940_000), mapMatchSeq: 1 } })) {
+      expect([name, gateWouldHold({ ...onRoute(5), ...change })]).toEqual([name, false]);
+    }
+  });
+  it("holds a stopped-heartbeat fix whose last match is 3 s old, but not a stale or reconnected one", () => {
+    // A 3 s stopped heartbeat: the previous fix and its match are 3 s (plus jitter) before this one.
+    const stopped = (seq: number, matchedSeq: number, matchAgeMs: number) => {
+      const at = 1_800_000_000_000 + 60_000, matchedAt = at - matchAgeMs;
+      return { ...onRoute(seq, matchedSeq), motionState: "stopped", timestamp: at, receivedAt: at + 50, backendReceivedAt: at + 40,
+        mapMatchSampledAt: matchedAt, matchedLocation: match(matchedSeq, matchedAt) };
+    };
+    for (const ageMs of [2_600, 3_000, 3_400, 3_900]) expect([ageMs, gateWouldHold(stopped(5, 4, ageMs))]).toEqual([ageMs, true]);
+    // One stopped fix lost on the way: the app is waiting for the first fix after its last match.
+    expect(gateWouldHold(stopped(5, 3, 6_200))).toBe(true);
+    // Stale: three fixes without a match, the app already shows the raw position.
+    expect(gateWouldHold(stopped(5, 2, 9_300))).toBe(false);
+    // Reconnected after the app's signal-lost time: the app shows the raw position at once.
+    expect(gateWouldHold(stopped(5, 4, 30_001))).toBe(false);
+    expect(gateWouldHold(stopped(5, 4, 30_000))).toBe(true);
+  });
+  it("publishes once per fix: the raw fix is held and the match releases it", async () => {
+    start(); await publish(onRoute(4, 4));
+    const before = publications().length;
+    fixture.data.activeBuses.bus1_route1 = onRoute(5); emit("child_changed", onRoute(5)); await settle();
+    expect(publications()).toHaveLength(before);
+    expect(counter("gateHeld")).toBe(1);
+    await vi.advanceTimersByTimeAsync(150);
+    fixture.data.activeBuses.bus1_route1 = onRoute(5, 5); emit("child_changed", onRoute(5, 5)); await settle();
+    expect(publications()).toHaveLength(before + 1);
+    expect(route().buses[node]).toMatchObject({ seq: 5, mapMatchSeq: 5 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(publications()).toHaveLength(before + 1);
+    expect(counter("gateReleasedByMatch")).toBe(1);
+    expect(counter("gateTimeouts")).toBe(0);
+  });
+  it("releases the held fix at the cap when no match arrives", async () => {
+    start(); await publish(onRoute(4, 4));
+    const before = publications().length;
+    fixture.data.activeBuses.bus1_route1 = onRoute(5); emit("child_changed", onRoute(5)); await settle();
+    await vi.advanceTimersByTimeAsync(399); expect(publications()).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(2); expect(publications()).toHaveLength(before + 1);
+    expect(route().buses[node]).toMatchObject({ seq: 5, mapMatchSeq: 4 });
+    expect(counter("gateTimeouts")).toBe(1);
+  });
+  it("honors LIVE_PROJECTION_GATE_MS and publishes at once when it is 0", async () => {
+    vi.stubEnv("LIVE_PROJECTION_GATE_MS", "0");
+    start(); await publish(onRoute(4, 4));
+    const before = publications().length;
+    await publish(onRoute(5));
+    expect(publications()).toHaveLength(before + 1);
+    expect(counter("gateHeld")).toBe(0);
+  });
+  it("releases a held fix at once when a newer fix arrives, without holding the newer one", async () => {
+    start(); await publish(onRoute(4, 4));
+    const before = publications().length;
+    await publish(onRoute(5));
+    await vi.advanceTimersByTimeAsync(100);
+    await publish(onRoute(6));
+    expect(publications()).toHaveLength(before + 1);
+    expect(route().buses[node]).toMatchObject({ seq: 6 });
+    expect(counter("gateReleasedByNewer")).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(publications()).toHaveLength(before + 1);
+  });
+  it("releases a held fix at once on a lifecycle change", async () => {
+    start(); await publish(onRoute(4, 4));
+    const before = publications().length;
+    await publish(onRoute(5));
+    await publish(onRoute(5, 4, { tripState: "completed" }));
+    expect(publications()).toHaveLength(before + 1);
+    expect(route().buses[node]).toMatchObject({ tripState: "completed" });
+    expect(counter("gateReleasedByChange")).toBe(1);
+  });
+  it("never holds an off-route fix", async () => {
+    start(); await publish(onRoute(4, 4));
+    const before = publications().length;
+    await publish(onRoute(5, 4, { routeState: "OFF_ROUTE" }));
+    expect(publications()).toHaveLength(before + 1);
+    expect(counter("gateHeld")).toBe(0);
+  });
+  it("ignores a change outside the public record while a fix is held", async () => {
+    start(); await publish(onRoute(4, 4));
+    const before = publications().length;
+    await publish(onRoute(5));
+    await publish({ ...onRoute(5), privateRetryState: 3 });
+    expect(publications()).toHaveLength(before);
+    expect(counter("gateReleasedByChange")).toBe(0);
+    await vi.advanceTimersByTimeAsync(401);
+    expect(publications()).toHaveLength(before + 1);
+  });
+  it("drops a held fix when its bus is removed or retired, and clears timers on stop", async () => {
+    start(); await publish(onRoute(4, 4));
+    await publish(onRoute(5));
+    fixture.listeners.get("child_removed")?.({ key: "bus1_route1", val: () => onRoute(5) });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(counter("gateTimeouts")).toBe(0);
+    await publish(onRoute(6, 5));
+    await stop!(); stop = undefined;
+    const before = publications().length;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(publications()).toHaveLength(before);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

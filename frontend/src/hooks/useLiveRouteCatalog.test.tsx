@@ -89,6 +89,15 @@ describe("route catalog freshness and access", () => {
     expect(result.current.catalog.legacy.active).toBe(0);
     expect(result.current.catalog.bad).toBeUndefined();
   });
+  it("accepts projection schemaVersion 1 and 2 and rejects any other version", async () => {
+    const { result } = renderHook(() => useLiveRouteCatalog()); await act(flush);
+    for (const [schemaVersion, accepted] of [[1, true], [2, true], [3, false], [0, false], [undefined, false]] as const) {
+      act(() => { emit(markerPath, { schemaVersion, ready: true }); });
+      expect([schemaVersion, result.current.projectionReady]).toEqual([schemaVersion, accepted]);
+    }
+    act(() => { emit(markerPath, { schemaVersion: 2, ready: false }); });
+    expect(result.current.projectionReady).toBe(false);
+  });
 });
 
 it("does not drop a bus that reports every second just because its 30 s lease bucket is about to roll over", async () => {

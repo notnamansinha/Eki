@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.11 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.12 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -152,6 +152,8 @@ The Realtime Database bills stored data and downloaded data, not write operation
 | Admin | `publicRouteBuses` (all routes) | `frontend/src/components/admin/DashboardPanel.tsx:613`, `frontend/src/components/admin/FleetManagementPanel.tsx:77` | The changed fields of each publication |
 
 The worker leader publishes each change to one bus as a multi-path update of only the changed fields under `publicRouteBuses/route:{routeId}/buses/node:{busId}_{routeId}` (`backend/src/services/liveBusProjectionWriter.ts:171-220`), two publications per fix (telemetry, then route match). A listener therefore receives the changed fields of one bus, whatever the number of buses on the route. Until 2026-11-21 each publication was a transaction on the whole route node, which resent every bus on the route to every listener and downloaded the node to the backend again; [EKI-EVD-068](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md) measures both. The worker rewrites the whole `liveRouteCatalog` node when a route's availability changes (`backend/src/services/liveBusProjection.ts:149-154`). Each bus's availability receipt moves in 30 s steps and the catalog stores one receipt per bus, so receipt changes add at most two catalog changes per minute per bus (`backend/src/services/liveBusProjection.ts:92-97`).
+
+The public record can be packed and published once per fix (`LIVE_PROJECTION_PUBLIC_FORMAT`, `LIVE_PROJECTION_GATE_MS`, [issue #586](https://github.com/notnamansinha/Eki/issues/586)). The format defaults to today's behaviour (`full`), but `LIVE_PROJECTION_GATE_MS` defaults to 400 in the code and the manifest, so the next backend deploy changes the publications per fix even at `full`: a fix that the app would hold anyway is published once, with its route match, instead of twice. The constants below therefore describe the state before the gate; only `LIVE_PROJECTION_GATE_MS=0` turns the gate off, and an invalid value (for example `off` or `-1`) is `400`. The issue's emulator figures for the packed format (1,273 B per fix to a passenger listener before) were first measured on an earlier, longer string in CI (242 B per fix to a passenger listener, 256 B to the fleet listener, one publication and one message per fix); the shortened string (107 characters in the same fixture, 35 fewer) has not been re-measured. The owner's on-route measurement replaces them.
 
 The backend constant comes from the loopback emulator run in the [R14 live projection evidence](../testing/R14_LIVE_PROJECTION.md) and counts application JSON bytes only. The listener constants come from the protocol-level emulator measurement in [EKI-EVD-068](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md), which counts the JSON the database sends for a bus record carrying every public field. Neither includes TLS overhead, so treat them as lower bounds on billed bytes.
 
