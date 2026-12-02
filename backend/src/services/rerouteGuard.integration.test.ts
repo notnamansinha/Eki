@@ -203,7 +203,7 @@ describe("reroute success rate guard", () => {
   });
 
   it("restores unguarded behaviour when every setting is 0", async () => {
-    vi.stubEnv("REROUTE_MIN_INTERVAL_S", "0"); vi.stubEnv("REROUTE_MAX_PER_LEG", "0"); vi.stubEnv("REROUTE_TERMINUS_RADIUS_M", "0");
+    vi.stubEnv("REROUTE_MIN_INTERVAL_S", "0"); vi.stubEnv("REROUTE_MAX_PER_LEG", "0"); vi.stubEnv("REROUTE_MAX_PER_RIDE", "0"); vi.stubEnv("REROUTE_TERMINUS_RADIUS_M", "0");
     state.compute.mockImplementation(fromBus);
     await storm(300);
     expect(state.compute.mock.calls.length).toBeGreaterThan(10);

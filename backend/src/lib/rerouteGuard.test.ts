@@ -69,7 +69,7 @@ describe("reroute guard decision", () => {
   });
 
   it("holds nothing when every setting is 0", () => {
-    const off = readRerouteGuardConfig({ REROUTE_MIN_INTERVAL_S: "0", REROUTE_MAX_PER_LEG: "0", REROUTE_TERMINUS_RADIUS_M: "0" });
+    const off = readRerouteGuardConfig({ REROUTE_MIN_INTERVAL_S: "0", REROUTE_MAX_PER_LEG: "0", REROUTE_MAX_PER_RIDE: "0", REROUTE_TERMINUS_RADIUS_M: "0" });
     expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 999, leg, legCount: 999, notBefore: 9e12 }, "s1", leg, 1, off))
       .toMatchObject({ held: null });
     expect(guardAfterSuccessfulReroute(undefined, "s1", leg, 1, off).notBefore).toBe(0);
