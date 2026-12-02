@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.6 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.7 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -305,7 +305,7 @@ The three maps share one map ID and one set of options, so the passenger map, Li
 | OpenTelemetry export | Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`backend/.env.example`). The staging manifest sets `OTEL_SDK_DISABLED=true` (`deploy/cloud-run/staging.service.yaml:83-84`). A hosted collector is not priced here. |
 | Firmware release hosting | Optional HTTPS URL in `FIRMWARE_RELEASE_URL` (`backend/.env.example`). Not priced here. |
 | GitHub Actions | USD 0: public repository, and every job in `.github/workflows/` runs on `ubuntu-latest`. CI builds use a placeholder Maps key (`.github/workflows/ci.yml:174`), so CI makes no billable Maps calls. |
-| Artifact Registry | Each `deploy-backend-staging` run pushes one backend image to the repository `eki` in the service region (`.github/workflows/deploy.yml:149-154`). Image storage is not priced here. |
+| Artifact Registry | Each `deploy-backend-staging` run pushes one backend image to the repository `eki` in the service region (`.github/workflows/deploy.yml:156-164`). Image storage is 0.5 GiB free, then USD 0.10 per GiB-month (INR 9.54) before GST. The cleanup policy keeps the 5 newest images and any image younger than 7 days, so storage costs about INR 0 while the repository holds 5 images (5 x 0.0994 GiB = 0.497 GiB) and more only after several pushes within 7 days ([issue #578](https://github.com/notnamansinha/Eki/issues/578)). |
 | Docker Hub backup image | After each green push to `main`, `.github/workflows/publish-backend-image.yml` publishes the backend image to Docker Hub for a backup Docker host ([VPS guide](../../deploy/vps/README.md)). It skips itself until the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets exist. Docker Hub plans and the host are not priced here. |
 | Backups, secrets and schedules | Staging keeps backups in the private bucket `gs://bustrack-be165-eki-backups` (`asia-south2`), which deletes objects after 30 days, and a daily managed Firestore backup with 7-day retention ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#5-retention-before-enabling-the-sweeper)). Cloud Run reads the Maps server key from Secret Manager (`deploy/cloud-run/staging.service.yaml:87-92`). The Cloud Scheduler jobs of Section 3.7 are retired ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D3). None of these is priced here. |
 
