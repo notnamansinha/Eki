@@ -53,10 +53,10 @@ function linkedDetail(
   };
 }
 
-function StarDisplay({ rating }: { rating: number | null }) {
-  if (!rating) return <span className="text-ui-quiet text-xs font-semibold">No rating</span>;
+function StarDisplay({ rating, id }: { rating: number | null; id?: string }) {
+  if (!rating) return <span id={id} className="text-ui-quiet text-xs font-semibold">No rating</span>;
   return (
-    <div className="flex items-center gap-1">
+    <div id={id} className="flex items-center gap-1">
       {[1, 2, 3, 4, 5].map((s) => (
         <Star
           key={s}
@@ -128,6 +128,8 @@ function FeedbackCard({
         aria-controls={`feedback-details-${entry.id}`}
         // Name the row by who, status, kind and time, not the whole card (#523 F5). The time keeps unnamed general entries distinct.
         aria-labelledby={`feedback-who-${entry.id} feedback-status-${entry.id} feedback-kind-${entry.id} feedback-time-${entry.id}`}
+        // The rating, vehicle and comment the name leaves out stay available as the row's description.
+        aria-describedby={[`feedback-rating-${entry.id}`, ...(entry.type === "ride" ? [`feedback-vehicle-${entry.id}`] : []), ...(entry.comment ? [`feedback-comment-${entry.id}`] : [])].join(" ")}
         className="flex w-full cursor-pointer select-none items-start gap-3 p-4 text-left transition-colors hover:bg-ui-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-accent"
         onClick={() => setExpanded((o) => !o)}
       >
@@ -141,14 +143,14 @@ function FeedbackCard({
             <StatusBadge status={entry.status} id={`feedback-status-${entry.id}`} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ui-muted">
-            <StarDisplay rating={entry.rating} />
+            <StarDisplay rating={entry.rating} id={`feedback-rating-${entry.id}`} />
             <span id={`feedback-kind-${entry.id}`}>{entry.type === "ride" ? "Ride feedback" : "General feedback"}</span>
             <time id={`feedback-time-${entry.id}`} dateTime={submittedAt?.toISOString()} className="tabular-nums">{formattedTime}</time>
             {entry.type === "ride" && (
-              <span>{identity.busName || "Vehicle unavailable"}{identity.driverName ? ` · ${identity.driverName}` : ""}</span>
+              <span id={`feedback-vehicle-${entry.id}`}>{identity.busName || "Vehicle unavailable"}{identity.driverName ? ` · ${identity.driverName}` : ""}</span>
             )}
           </div>
-          {entry.comment && <p className="mt-2 line-clamp-2 text-sm text-ui-ink [overflow-wrap:anywhere]">{entry.comment}</p>}
+          {entry.comment && <p id={`feedback-comment-${entry.id}`} className="mt-2 line-clamp-2 text-sm text-ui-ink [overflow-wrap:anywhere]">{entry.comment}</p>}
         </div>
 
         <span className="mt-1 shrink-0 text-ui-quiet" aria-hidden="true">
