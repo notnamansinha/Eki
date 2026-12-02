@@ -96,6 +96,10 @@ spec:
               value: "https://eki-backend-staging-449313371438.asia-south2.run.app/internal/worker-tick"
             - name: WORKER_TICK_SERVICE_ACCOUNT
               value: "eki-worker-tick@bustrack-be165.iam.gserviceaccount.com"
+            - name: LIVE_PROJECTION_PUBLIC_FORMAT
+              value: full
+            - name: LIVE_PROJECTION_GATE_MS
+              value: "400"
             # One backend copy (maxScale 1), so the per-device count lives in
             # process memory instead of costing RTDB transactions (#576 D12).
             # Distributed mode must come back before the revision maxScale goes above 1 or a
