@@ -69,7 +69,7 @@ describe("field ride: stops are marked at the stop, not one stop later", () => {
   });
 
   it("does not mark a stop from a parallel road or the far carriageway", () => {
-    const steps = drive(stops, range(0, 350, 8), 30);
+    const steps = drive(stops, range(0, 350, 8), 55);
     expect(steps.at(-1)!.ride.currentStopIndex).toBe(1);
   });
 
@@ -82,8 +82,8 @@ describe("field ride: stops are marked at the stop, not one stop later", () => {
 
 describe("field ride: a missed stop no longer strands the ride", () => {
   const stops = [at(0), at(300), at(600), at(900), at(1200)];
-  // The road bends away from B: the bus passes 40 m east of it, then rejoins.
-  const lane = (north: number) => north > 250 && north < 350 ? 40 : 3;
+  // The road bends away from B: the bus passes 60 m east of it, then rejoins.
+  const lane = (north: number) => north > 250 && north < 350 ? 60 : 3;
   function bentDrive(norths: number[]) {
     const steps: Step[] = [];
     let ride: Ride = { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true };

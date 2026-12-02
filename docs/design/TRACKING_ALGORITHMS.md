@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 1.8 | Current | 2026-12-02 |
+| EKI-ARC-004 | 1.9 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -354,7 +354,7 @@ After completion (Section 7.7) the engine arms the opposite direction when `auto
 |---|---|---|
 | Dwell after completion | `AUTOMATIC_TURNAROUND_DWELL_MS`, default 30 s | `tripStateEngine.ts:111` |
 | Fix | Taken after the dwell, at most 60 s old, `stopped`, HDOP 0 to 4 | `automaticRideDirection.ts:108` |
-| Position | Within 75 m of the completed destination | `automaticRideDirection.ts:14` |
+| Position | Within 120 m of the completed destination (never below `TERMINAL_COMPLETION_RADIUS_M`) | `automaticRideDirection.ts:14` |
 | Cross-replica claim | `turnaroundClaimId` on the node; a claim older than 60 s is ignored | `tripStateEngine.ts:116` |
 | Durable checks | No bus lock, completed predecessor with `terminalArrivalConfirmedAt`, unconsumed `terminalJourney` for the same endpoints, driver and bus still assigned | `tripStateEngine.ts:267` |
 
@@ -384,13 +384,13 @@ The trip-state engine handles live-node events one at a time per node (`tripStat
 
 ### 7.2 Arrival corridor and offside gate
 
-A stop is reached when the fix lies within 15 m of the stop, or when the straight segment from the previous reliable fix (at most 250 m long and at most 10 s earlier) passes within 15 m of it (`tripStateReducer.ts:225`, `tripStateReducer.ts:345`). The 15 m corridor covers a stop pin placed a few metres off the lane plus receiver error, and stays inside the median of a divided road.
+A stop is reached when the fix lies within 40 m of the stop, or when the straight segment from the previous reliable fix (at most 250 m long and at most 10 s earlier) passes within 40 m of it (`tripStateReducer.ts:225`, `tripStateReducer.ts:345`). The 40 m corridor covers a stop pin placed in a bay or lane beside the road plus receiver error (issue #656: the bus stopped or passed 26 to 45 m from correct pins); the offside gate and the route-direction evidence still reject the far carriageway. Two stops closer than 80 m (`SHARED_STOP_LOCATION_M`) count as one shared location, and a fix between them credits only the one it is at least as close to.
 
 A moving bus does not reach a stop that lies more than 6 m to its offside (`tripStateReducer.ts:431`). Traffic keeps left in India, so the near kerb is on the left (`tripStateReducer.ts:104`). The direction of travel comes from the last two fixes when they are at least 2 m apart, else from the receiver heading when speed is at least 5 km/h; with neither, the gate does not apply (`tripStateReducer.ts:188`).
 
 | Constant | Value | Source |
 |---|---|---|
-| `STOP_ARRIVAL_GEOFENCE_M` | 15 m | `tripStateReducer.ts:75` |
+| `STOP_ARRIVAL_GEOFENCE_M` | 40 m | `tripStateReducer.ts:75` |
 | `MAX_TELEMETRY_SEGMENT_M` | 250 m | `tripStateReducer.ts:111` |
 | `MAX_OFFSIDE_ARRIVAL_M` | 6 m | `tripStateReducer.ts:108` |
 | `MIN_OFFSIDE_TRAVEL_M` | 2 m | `tripStateReducer.ts:109` |
@@ -407,13 +407,13 @@ Only the next expected stop can advance the ride (`tripStateReducer.ts:547`). Th
 - the next stop is reached (Section 7.2);
 - the bus is at least as close to the next stop as to the stop just reached, so a dwell at one stop cannot credit a close neighbour;
 - crossings along the segment occur in travel order;
-- a U-turn pair is told apart. Two consecutive stops 2.5 to 30 m apart on a route that reverses between them (opposite kerbs) count for the later stop only after a moving pass of at least 3 m along its own leg, within 70 degrees, or, for a terminal, a fix within 8 m (`tripStateReducer.ts:535`).
+- a U-turn pair is told apart. Two consecutive stops 2.5 to 80 m apart on a route that reverses between them (opposite kerbs) count for the later stop only after a moving pass of at least 3 m along its own leg, within 70 degrees, or, for a terminal, a fix within 8 m (`tripStateReducer.ts:535`).
 
 ### 7.5 Passed but not observed
 
 With continuous telemetry a bus can still miss a corridor (a detour, or a pin off the travelled road). When no GNSS gap is open and the next stop is not reached, the reducer checks every later stop in order (no fixed window, so any number of consecutive missed stops can be recovered). The first one that is reached **and** travelled through in the route's direction credits every stop before it as `passed_unobserved` (`tripStateReducer.ts:517`).
 
-"Travelled through" means: the previous fix is reliable and `moving`, this fix is `moving`, the bus moved at least 4 m, and the movement lies within 70 degrees of the leg arriving at or leaving that stop (`tripStateReducer.ts:440`, `tripStateReducer.ts:166`). A target within 30 m of a stop already passed, or of a stop it would skip (an out-and-back copy), is never credited this way: a bus on the return copy that never passed the outbound copy at the same place may be driving the road the wrong way. A `passed_unobserved` stop is never an arrival.
+"Travelled through" means: the previous fix is reliable and `moving`, this fix is `moving`, the bus moved at least 4 m, and the movement lies within 70 degrees of the leg arriving at or leaving that stop (`tripStateReducer.ts:440`, `tripStateReducer.ts:166`). A target within 80 m (twice the arrival corridor) of a stop already passed, or of a stop it would skip (an out-and-back copy), is never credited this way: a bus on the return copy that never passed the outbound copy at the same place may be driving the road the wrong way. A `passed_unobserved` stop is never an arrival.
 
 ### 7.6 GNSS gaps
 
@@ -421,16 +421,16 @@ A gap opens at the time of the previous fix when this fix or the previous fix is
 
 While a gap is open and the next stop is not reached, the reducer looks at later stops in order and credits the stops before the first one that is (`tripStateReducer.ts:496`):
 
-1. **Feasible**: route distance to it, minus 15 m, is coverable at 25 m/s (90 km/h) within the gap (`tripStateReducer.ts:447`). The search stops at the first infeasible stop.
+1. **Feasible**: route distance to it, minus 40 m, is coverable at 25 m/s (90 km/h) within the gap (`tripStateReducer.ts:447`). The search stops at the first infeasible stop.
 2. **Strongly observed**: reached and either travelled through or within 8 m (`tripStateReducer.ts:444`).
-3. **Not a revisit too soon**: a stop sharing a passed stop's location (within 30 m) needs a gap at least as long as max(10 s, route distance from the last passed stop / 25 m/s) (`tripStateReducer.ts:473`).
-4. **Shared locations resolved**: if a later copy of the stop lies within 30 m (out-and-back), the copy is chosen by gap length, by a fix within 8 m of exactly one pin, or by the direction of travel; a terminal copy defaults to the later one. If none decides, nothing is credited and the gap stays open (`tripStateReducer.ts:449`).
+3. **Not a revisit too soon**: a stop sharing a passed stop's location (within 80 m) needs a gap at least as long as max(10 s, route distance from the last passed stop / 25 m/s) (`tripStateReducer.ts:473`).
+4. **Shared locations resolved**: if a later copy of the stop lies within 80 m (out-and-back), the copy is chosen by gap length, by a fix within 8 m of exactly one pin, or by the direction of travel; a terminal copy defaults to the later one. If none decides, nothing is credited and the gap stays open (`tripStateReducer.ts:449`).
 
 Credited stops are recorded as `skipped_gnss_gap`. Observing any stop closes the gap. While a fix still sits at a passed location that a later stop shares, the gap start is moved to the current fix (at most every half revisit time), so a long dwell cannot age into a revisit (`tripStateReducer.ts:479`). The cost is linear in the number of stops (`tripStateReducer.ts:420`).
 
 ### 7.7 Terminal arrival and completion
 
-The terminal stop requires `hasDepartedOrigin`, a `stopped` fix with HDOP 0 to 4, speed at most 2.5 km/h and a position within 15 m (`tripStateReducer.ts:562`). The first such fix starts `terminalArrival: {startedAt, lastSampledAt}`. A later qualifying fix no more than 60 s after the previous one extends it, and completion is confirmed when the evidence spans `TERMINAL_ARRIVAL_CONFIRMATION_MS`, default 2 s, minimum 1 s (`tripStateReducer.ts:121`).
+The terminal stop requires `hasDepartedOrigin`, a `stopped` fix with HDOP 0 to 4, speed at most 2.5 km/h and a position within `TERMINAL_COMPLETION_RADIUS_M` (120 m) of the pin and at least as close to it as to the previous stop, or anywhere once the bus has passed within 40 m of the pin moving in the route's direction (the pass is stored as `passedAt`). The first such stopped fix starts `terminalArrival: {startedAt, lastSampledAt}`. A later qualifying fix no more than 60 s after the previous one extends it, and completion is confirmed when the evidence spans `TERMINAL_ARRIVAL_CONFIRMATION_MS`, default 10 s, minimum 1 s (`tripStateReducer.ts`).
 
 On completion one Firestore transaction (`tripStateEngine.ts:1082`):
 
@@ -448,9 +448,9 @@ The node then gets `tripState: completed`, `completedAt`, `turnaroundEligibleAt`
 | Ride position | `atStopIndex` |
 |---|---|
 | `completed` | Terminal index |
-| Index 0, not departed, within 15 m of the origin | 0 |
-| Index is the terminal, departed, within 15 m of it | Terminal index (completion being confirmed) |
-| Otherwise, within 15 m of the stop just reached and that stop was not credited unobserved | Index minus 1 |
+| Index 0, not departed, within 40 m of the origin | 0 |
+| Index is the terminal, departed, within 40 m of it | Terminal index (completion being confirmed) |
+| Otherwise, within 40 m of the stop just reached and that stop was not credited unobserved | Index minus 1 |
 | Any other case | `null` |
 
 The node stores `atStop: {sessionId, index}`; the public projection exposes `atStopIndex` only when `sessionId` matches (`backend/src/services/liveBusProjection.ts:57`).
@@ -587,7 +587,7 @@ When the stale sweep marks a ride's node offline, or a ride's node is removed, t
 
 | Decision | Reason |
 |---|---|
-| 15 m arrival corridor | Stop pins sit a few metres off the lane and receiver error is several metres. In the field ride of 2026-10-29 a 2.5 m corridor was never entered ([evidence](../testing/PASSENGER_FIELD_RIDE_REPAIRS_2026_10_29.md)). Ordered consumption and the offside gate prevent early or far-kerb credit. |
+| 40 m arrival corridor | Stop pins sit in bays or lanes beside the road and receiver error is several metres (a 15 m corridor missed stops 26 to 45 m away on the 2026-12-01 ride). In the field ride of 2026-10-29 a 2.5 m corridor was never entered ([evidence](../testing/PASSENGER_FIELD_RIDE_REPAIRS_2026_10_29.md)). Ordered consumption and the offside gate prevent early or far-kerb credit. |
 | Unobserved credits never count as arrivals | A passenger or report must be able to tell an observed arrival from an inference. |
 | Speed-plausibility penalty limited to shortcut candidates and fresh anchors | A global penalty pulled a braking bus backward after a gap and caused a false reroute; on ordinary roads along-route and straight-line progress agree. |
 | Only `OFF_ROUTE` and `REROUTING` are announced | Ambiguous junction matches produced flapping notices. |

@@ -11,7 +11,13 @@ export const ENDPOINT_GEOFENCE_M = 10;
 /** @deprecated Use ENDPOINT_GEOFENCE_M for new direction inference. */
 export const DIRECTION_INFERENCE_RADIUS_M = ENDPOINT_GEOFENCE_M;
 /** Parked return readiness after confirmed completion; never marks a stop arrived. */
-export const TURNAROUND_ARRIVAL_RADIUS_M = 75;
+/**
+ * A bus stopped within this distance of the terminus pin has arrived: it may
+ * have parked in a bay or beyond the pin (issue #661, 102 m).
+ */
+export const TERMINAL_COMPLETION_RADIUS_M = 120;
+/** Never below the terminal completion radius, or a ride completed that far out could not turn around. */
+export const TURNAROUND_ARRIVAL_RADIUS_M = Math.max(75, TERMINAL_COMPLETION_RADIUS_M);
 export const TURNAROUND_TELEMETRY_MAX_AGE_MS = 60_000;
 export const DIRECTION_INFERENCE_MAX_HDOP = 4;
 export const DIRECTION_INFERENCE_MAX_FUTURE_MS = 10_000;
