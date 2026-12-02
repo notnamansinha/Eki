@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-003 | 1.1 | Current | 2026-11-07 |
+| EKI-PKG-003 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -256,7 +256,7 @@ OTA never changes the bootloader, the partition table or eFuses. The application
 | Three LED pulses; HTTP 401 | Wrong `DEVICE_ID` or `DEVICE_SECRET`, or the device is disabled | Device record in the registry | Reprovision and reflash, or re-enable the device; then restart the board |
 | `[HTTPS] Device assignment unavailable; retrying without disabling Wi-Fi.` (HTTP 403) | Device has no usable bus and route assignment, or Cloud Run refuses the request because `allUsers` lacks the `roles/run.invoker` role on the service | Device record and the bus's `assignedRoutes`; the service's IAM policy ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#2-project-facts)) | Repair the assignment, or restore the invoker binding that `deploy-backend-staging` grants. The device retries every 60 s without a reflash. |
 | `[HTTPS] Check BACKEND_URL; the telemetry endpoint was not found.` (HTTP 404) | `BACKEND_URL` points at the wrong host | The URL in `secrets.h` | Correct and reflash |
-| `[HTTPS] Rate limited; server retry delay=<n>s.` (HTTP 429) | Backend ingress or per-device limit reached | `HTTPS_INGRESS_DEVICES_PER_IP` and `HTTPS_DEVICE_RATE_PER_MINUTE` in [configuration](../CONFIGURATION.md) | Raise the limit for the fleet size, or find the extra sender |
+| `[HTTPS] Rate limited; server retry delay=<n>s.` (HTTP 429) | Backend ingress or per-device limit reached, or too many failed credential checks from this public IP or for this device ID (`Retry-After: 10`) | `HTTPS_INGRESS_DEVICES_PER_IP` (3 on staging), `HTTPS_DEVICE_RATE_PER_MINUTE`, `DEVICE_CREDENTIAL_FAILURES_PER_IP` and `DEVICE_CREDENTIAL_FAILURES_PER_DEVICE` in [configuration](../CONFIGURATION.md) | Raise the limit for the fleet size, or find the extra sender or the board with a wrong secret on the same network |
 | `[HTTPS] Backend dependency is unavailable; retaining the latest fix.` (HTTP 5xx) | Backend or Firebase outage | Backend `GET /health` | Restore the backend; the device keeps retrying |
 | `[HTTPS] Transport failure <code> (read timeout)` on the first requests after the backend has been idle, then accepted telemetry | The Cloud Run service has no running instance and is starting one | The service's minimum instances ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#2-project-facts)) | None. The firmware retries after 250 ms to 2 s and keeps the newest fresh sample. On 2026-11-03 a client with the tracker's timeouts got its first answer about 5.7 s after its first request ([cold start measurement](../operations/STAGING_RUNTIME_CONFIG.md#8-verification)). |
 | `[Boot] Recovered from task-wdt reset` repeatedly | A task stalled for more than 25 s | Serial log before the reset; `resetTotal` in diagnostics | Capture the log and report it with the firmware version |
