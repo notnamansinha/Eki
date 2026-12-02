@@ -272,7 +272,7 @@ describe("passenger boarding workflow", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("tries while the bus is under a minute away, quietly waits if it is still too far, and boards when it is at the stop", async () => {
+  it("tries while the bus is under a minute away, explains calmly that it is still too far, and boards when it is at the stop", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response('{"error":"You must be near the bus to board."}', { status: 403 }))
       .mockResolvedValue(new Response('{"joined":true}'));
@@ -283,11 +283,25 @@ describe("passenger boarding workflow", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByText(/not close enough to the bus yet/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(joined).not.toHaveBeenCalled();
     arrive();
     await waitFor(() => expect(joined).toHaveBeenCalledOnce());
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops the too-far note when the passenger follows another ride", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"error":"You must be near the bus to board."}', { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { arrive } = await prepare();
+    arrive({ stopEstimates: { context: "s", minutes: { alpha: 0, beta: 4 }, nextStopIndex: 0 } });
+    expect(await screen.findByText(/not close enough to the bus yet/)).toBeTruthy();
+    // A new ride has not been tried yet, so the note is about the old one.
+    arrive({ sessionId: "qa-session-2", stopEstimates: approaching });
+    await waitFor(() => expect(screen.queryByText(/not close enough to the bus yet/)).toBeNull());
+    expect(screen.getByText(LOCATION_NOTICE)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("does not try the demo ride before its bus is at the stop", async () => {

@@ -66,6 +66,7 @@ export const LOCATION_NOTICE = "When the bus reaches your stop, Eki checks your 
 export const DEMO_NOTICE = "Demo ride: you are marked on board when the bus reaches your stop. Your location is not used.";
 const JOINING_NOTICE = "The bus has reached your stop. Checking your location to mark you on board…";
 const ARRIVING_NOTICE = "The bus is almost at your stop. Checking your location to mark you on board…";
+const TOO_FAR_NOTICE = "You are not close enough to the bus yet. Eki will check again when it reaches your stop.";
 const UPDATING_NOTICE = "Updating your stops…";
 const DEMO_JOINING_NOTICE = "The demo bus has reached your stop. Marking you on board…";
 
@@ -149,6 +150,7 @@ export default function PassengerBoardingView({
   const [alightingStopId, setAlightingStopId] = useState(destinationStopId ?? "");
   const [joinState, setJoinState] = useState<JoinState>("idle");
   const [joinError, setJoinError] = useState("");
+  const [tooFarFromBus, setTooFarFromBus] = useState(false);
   const [hasJoined, setHasJoined] = useState(false);
   const [renderedSessionId, setRenderedSessionId] = useState(sessionId);
   const [renderedDestination, setRenderedDestination] = useState(destinationStopId);
@@ -189,6 +191,7 @@ export default function PassengerBoardingView({
     setHasJoined(false);
     setJoinState("idle");
     setJoinError("");
+    setTooFarFromBus(false);
     setExpanded(false);
   }
   if (renderedDestination !== destinationStopId) {
@@ -294,6 +297,7 @@ export default function PassengerBoardingView({
     : onBoard ? undefined
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
+    : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status" }
     : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE }
     : undefined;
 
@@ -322,6 +326,7 @@ export default function PassengerBoardingView({
     const stage = arrivalStage;
     setJoinState("joining");
     setJoinError("");
+    setTooFarFromBus(false);
     const updatingExistingPassenger = hasJoined;
     const controller = new AbortController();
     joinAbortRef.current = controller;
@@ -378,10 +383,11 @@ export default function PassengerBoardingView({
       // If the server no longer sees the prior manifest entry, the next attempt
       // must perform the first-boarding proximity check again.
       if (updatingExistingPassenger) setHasJoined(false);
-      // Still too far while the bus was arriving: say nothing, and board when
-      // it is at the stop.
+      // Still too far while the bus was arriving: explain with a calm notice
+      // (not an error), and board when it is at the stop.
       if (automatic && !updatingExistingPassenger && stage === "arriving" && error instanceof ApiError && error.status === 403) {
         setJoinState("idle");
+        setTooFarFromBus(true);
         return;
       }
       setJoinState("error");
@@ -400,6 +406,8 @@ export default function PassengerBoardingView({
   const selectionChanged = () => {
     if (joinState === "joined" || joinState === "error") setJoinState("idle");
     setJoinError("");
+    // The "not close enough" note was about the old trip.
+    setTooFarFromBus(false);
   };
 
   // There is no Board button: the passenger is marked on board when the bus
