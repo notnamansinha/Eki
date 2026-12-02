@@ -100,3 +100,23 @@ export function formatStopTime(time: string): string {
   const hour12 = hours % 12 === 0 ? 12 : hours % 12;
   return `${hour12}:${String(minutes).padStart(2, "0")} ${suffix}`;
 }
+
+/**
+ * Minutes from the first to the last stop that has a published time, in the
+ * route's own stop order (the order the Routes tab lists). Null when fewer than
+ * two stops are timed or the times do not run forward, so callers fall back to
+ * the road-geometry estimate.
+ */
+export function publishedTimetableMinutes(
+  stops: readonly { id: string }[],
+  stopTimes: Record<string, string> | undefined,
+): number | null {
+  if (!stopTimes) return null;
+  const minutes = stops
+    .map(stop => stopTimes[stop.id])
+    .filter(isValidStopTime)
+    .map(time => { const [h, m] = time.split(":").map(Number); return h * 60 + m; });
+  if (minutes.length < 2) return null;
+  const span = minutes[minutes.length - 1] - minutes[0];
+  return span > 0 ? span : null;
+}

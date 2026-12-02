@@ -6,6 +6,7 @@ import {
   formatStopTime,
   isValidStopTime,
   normalizePassengerRouteConfig,
+  publishedTimetableMinutes,
 } from "./passengerRouteSchedule";
 
 function route(id: string, stopIds: string[], extra: Partial<RouteData> = {}): RouteData {
@@ -118,5 +119,17 @@ describe("stop time formatting", () => {
     for (const value of ["24:00", "7:05", "07:60", "07:05:00", " 07:05", null, 705]) {
       expect(isValidStopTime(value)).toBe(false);
     }
+  });
+});
+
+describe("publishedTimetableMinutes", () => {
+  const stops = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+  it("spans the first to the last timed stop in route order", () => {
+    expect(publishedTimetableMinutes(stops, { a: "18:00", b: "18:10", d: "19:07" })).toBe(67);
+  });
+  it("ignores untimed and invalid entries and refuses to guess", () => {
+    expect(publishedTimetableMinutes(stops, { a: "18:00", b: "late" })).toBeNull();
+    expect(publishedTimetableMinutes(stops, undefined)).toBeNull();
+    expect(publishedTimetableMinutes(stops, { a: "19:00", d: "18:00" })).toBeNull();
   });
 });
