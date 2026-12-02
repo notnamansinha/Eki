@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.5 | Current | 2026-12-02 |
+| EKI-ARC-003 | 4.7 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -121,7 +121,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 | Module | Responsibility | Key exports | Collaborators |
 |---|---|---|---|
 | `telemetryPayload.ts` | Closed schema and range validation | `parseTelemetryValue` | `routes/devices.ts` |
-| `deviceTelemetryService.ts` | Device credential cache and scrypt verification, rate-limit check, the ordered RTDB transaction with plausibility filter, metrics, scheduling of matching, recovery and automatic start | `ingestDeviceTelemetry`, `nextTelemetryValue`, `telemetrySampleIsNewer`, `publishDeviceCredentialInvalidation`, `getHttpsTelemetryStatus` | `lib/telemetryMotion`, `deviceRateLimiter`, `telemetryRouteService`, `durableRideRecovery`, `automaticServiceAdmission` |
+| `deviceTelemetryService.ts` | Device credential cache and scrypt verification, rate-limit check, the ordered RTDB transaction with plausibility filter, metrics, scheduling of matching (or, with `LIVE_PROJECTION_INLINE_PUBLISH`, the bounded inline match and publication), recovery and automatic start | `ingestDeviceTelemetry`, `nextTelemetryValue`, `telemetrySampleIsNewer`, `publishDeviceCredentialInvalidation`, `getHttpsTelemetryStatus` | `lib/telemetryMotion`, `deviceRateLimiter`, `telemetryRouteService`, `durableRideRecovery`, `automaticServiceAdmission` |
 | `deviceRateLimiter.ts` | Per-device one-minute budget, local or leased from RTDB | `AuthenticatedDeviceRateLimiter`, `reserveRateLimitTokens` | `_deviceRateLimits` |
 | `deviceDiagnostics.ts` | Diagnostics payload validation and storage | `ingestDeviceDiagnostics` | `_device_diagnostics` |
 | `firmwareRelease.ts` | Fail-closed parsing of the signed release descriptor | `readFirmwareRelease` | `routes/devices.ts` |
@@ -132,7 +132,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 
 | Module | Responsibility | Key exports | Runs on |
 |---|---|---|---|
-| `telemetryRouteService.ts` | Route catalog watcher, direction resolution, map matching, route adherence, rerouting and departure routes | `scheduleTelemetryRouteProcessing`, `startTelemetryRouteWatcher`, `drainTelemetryRouteProcessing` | Every replica |
+| `telemetryRouteService.ts` | Route catalog watcher, direction resolution, map matching, route adherence, rerouting and departure routes | `scheduleTelemetryRouteProcessing`, `processTelemetryRouteNow`, `startTelemetryRouteWatcher`, `drainTelemetryRouteProcessing` | Every replica |
 | `routeMatching.ts` | Pure projection, scoring, confidence and adherence | `matchRoutePosition`, `evaluateRouteAdherence`, `plausibleProgressBound` | Every replica |
 | `departureDirection.ts` | Direction from a departure trajectory | `inferDepartureDirection`, `departureSamples` | Every replica |
 | `rerouteRetry.ts` | Per-ride backoff and process-wide provider circuit | `rerouteBackoffMs`, `RerouteProviderCircuit` | Every replica |
@@ -297,7 +297,7 @@ The frontend is a Next.js App Router project built as a static export.
 |---|---|---|
 | Authentication | `useAuth.ts` | Sign-in state, role verification (10 s timeout, access retries at 1, 2, 4, 8, 16 and 30 s), profile bootstrap, sign-out cleanup (`frontend/src/hooks/useAuth.ts:24`). It loads the sign-in code one attempt at a time and retries a failed load after 2, 5, 10, 20 and then every 30 s, or at once on `online` (`useAuth.ts:30`). It enables sign-in as soon as that code loads unless a Google redirect is pending, and reports `restoreSlow` when Firebase has not reported the first auth state after 8 s, keeping the user state unknown (`useAuth.ts:27`). A sign-in tap during restoration or role verification verifies the restored account instead of starting another Google sign-in |
 | Firestore subscriptions | `useCollection.ts`, `collectionCache.ts`, `useBuses.ts`, `useRoutes.ts`, `useDrivers.ts`, `useSettings.ts`, `usePassengerRouteConfig.ts`, `useBusLocations.ts`, `useRideChatUnread.ts` | Shared listeners that start only after authentication is verified. `useRideChatUnread` counts, for the passenger's joined ride, messages from others that arrive while chat is closed; it listens for the whole ride to its own query of the latest 10 messages, separate from the chat panel's 200-message query. `usePassengerRouteConfig` listens to `settings/passengerRoutes` and saves through `PUT /api/v2/settings/passenger-routes` (administrators only) |
-| Live data | `useActiveBuses.ts`, `useLiveRouteCatalog.ts`, `useDynamicRouteGeometries.ts`, `useRTDBResume.ts`, `rtdbResumeState.ts` | Live bus subscriptions, route catalog and readiness, reroute geometry, reconnect after a 30 s suspension or a confirmed disconnect with a 1 to 1.5 s debounce and 5 s cooldown (`frontend/src/hooks/useRTDBResume.ts:14`) |
+| Live data | `useActiveBuses.ts`, `useLiveRouteCatalog.ts`, `useDynamicRouteGeometries.ts`, `useRTDBResume.ts`, `rtdbResumeState.ts` | Live bus subscriptions, route catalog and readiness, reroute geometry, go offline after the page has been hidden for 30 s, reconnect after a 30 s suspension or a confirmed disconnect with a 1 to 1.5 s debounce and 5 s cooldown (`frontend/src/hooks/useRTDBResume.ts:14`) |
 | Presentation timing | `useLiveHealthClock.ts`, `useLiveBusMarkerPosition.ts`, `useSmoothPosition.ts` | Live health deadline clock; marker selection; animation frame interpolation, skipped for reduced motion |
 | UI and diagnostics | `useDialogFocus.ts`, `useTelemetryRenderTrace.ts` | Dialog focus trap and restoration; render timing trace |
 
