@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.14 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.15 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -144,7 +144,7 @@ Figure 1. System context: the device pushes to the backend, the backend and work
 
 | ID | Assumption or dependency | Consequence if it does not hold |
 |---|---|---|
-| ASM-001 | Each configured stop pin lies within 40 m of the lane the bus drives in that direction (`backend/src/services/tripStateReducer.ts:68-75`). | The stop is never observed. It is credited `passed_unobserved` only when the bus drives through one of the next two stops; otherwise the ride waits at that stop. |
+| ASM-001 | Each configured stop pin lies within 40 m of the lane the bus drives in that direction (`backend/src/services/tripStateReducer.ts:68-75`). | The stop is never observed. It is credited `passed_unobserved` only when the bus drives through a later stop in the route direction; otherwise the ride waits at that stop. |
 | ASM-002 | A healthy device publishes about once per second, moving or stopped (`hardware/include/telemetry_policy.h:48-55`). | Passengers see "Updates delayed" after 12 s and "Live tracking lost" after 30 s; the backend opens a GNSS gap after 10 s. |
 | ASM-003 | Device and backend clocks agree within the accepted window (sample time from now minus 60 s to now plus 10 s). | Telemetry is rejected with HTTP 400. |
 | ASM-004 | `GOOGLE_MAPS_API_KEY` is configured with Places and Routes quota. | Place search and route geometry return HTTP 503; route saves and reroutes fail. |
@@ -489,7 +489,7 @@ These operations have no screen in the admin workspace.
 | FR-SYS-045 | The worker shall mark the origin left when the moving bus is at least min(50 m, max(10 m, half the origin to stop 1 distance)) away, or crosses stop 1. | `backend/src/services/tripStateReducer.ts:85-86,219-223,353-374` | T | Implemented but not physically accepted |
 | FR-SYS-046 | The worker shall record arrival at the next expected stop only, in route order, when a reliable fix is within 40 m of it or the segment from the previous reliable fix (at most 250 m and 10 s) passes within 40 m. | `backend/src/services/tripStateReducer.ts:75,225-241,393-397,543-579` | T | Implemented but not physically accepted |
 | FR-SYS-047 | The worker shall not record arrival for a moving bus at a stop more than 6 m to its right (the far kerb under left-hand traffic). | `backend/src/services/tripStateReducer.ts:101-110,188-201,429-436` | T | Implemented but not physically accepted |
-| FR-SYS-048 | With telemetry continuous, when the bus drives through one of the next 2 stops in the route direction (moving at least 4 m, within 70 degrees of the leg), the worker shall credit the skipped stops as `passed_unobserved`, never as arrivals. | `backend/src/services/tripStateReducer.ts:87-94,511-527` | T | Implemented but not physically accepted |
+| FR-SYS-048 | With telemetry continuous, when the bus drives through any later stop in the route direction (moving at least 4 m, within 70 degrees of the leg), the worker shall credit the skipped stops as `passed_unobserved`, never as arrivals. | `backend/src/services/tripStateReducer.ts:87-94,511-527` | T | Implemented but not physically accepted |
 | FR-SYS-049 | The worker shall open a GNSS gap on an unreliable fix (uncertain, or HDOP outside 0 to 4), a segment over 250 m or more than 10 s between fixes, and shall credit stops hidden by the gap as `skipped_gnss_gap` only when reachable at 25 m/s within the gap. | `backend/src/services/tripStateReducer.ts:20-24,111-117,283-294,444-506` | T | Implemented |
 | FR-SYS-050 | The worker shall publish `atStopIndex` for a fresh (at most 60 s) reliable fix within 40 m of the origin before departure, of the terminal while confirming, or of the last observed stop, and never for an unobserved stop. | `backend/src/services/tripStateReducer.ts:616-632`, `backend/src/services/tripStateEngine.ts:991,1011-1013` | T | Implemented |
 | FR-SYS-051 | The worker shall complete a ride when the departed bus is stopped (speed at most 2.5 km/h, HDOP 0 to 4) within 120 m of the terminal (or anywhere after passing within 40 m of the terminal moving in the route's direction) for at least 2 samples over `TERMINAL_ARRIVAL_CONFIRMATION_MS` (default 10 s); it shall then write `completed_trips`, complete the session, delete the recovery record and lock only when they carry the same session ID, and mark the live record offline after 30 s. | `backend/src/services/tripStateReducer.ts:118-122,561-577`, `backend/src/services/tripStateEngine.ts:1071-1277` | T | Implemented |
