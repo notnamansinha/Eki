@@ -99,6 +99,8 @@ export function flattenSpans(payloads) {
       resource: resourceAttributes, scope: scope.scope?.name ?? '',
       traceId: span.traceId, spanId: span.spanId, parentSpanId: span.parentSpanId || null,
       name: span.name, kind: span.kind, status: { code: span.status?.code ?? 0, message: span.status?.message ?? '' },
+      // The low 8 bits of OTLP span flags are the W3C trace flags; bit 0 is SAMPLED.
+      sampled: (Number(span.flags ?? 0) & 1) === 1,
       attributes: attributesOf(span.attributes),
       events: (span.events ?? []).map(event => ({ name: event.name, attributes: attributesOf(event.attributes) })),
     })));
@@ -297,6 +299,27 @@ export function samplingBand(sent, kept, p, z = 3.29) {
   const lower = Math.max(0, Math.floor(expected - spread));
   const upper = Math.min(sent, Math.ceil(expected + spread));
   return { sent, kept, ratio: p, expected, lower, upper, observedRatio: sent ? kept / sent : null, withinBand: kept >= lower && kept <= upper };
+}
+
+export const RETAINED_ATTRIBUTE = 'eki.trace.retained';
+const isFailedStatus = status => typeof status === 'number' && status >= 500;
+
+/**
+ * Root requests (no traceparent) against their exported server spans. The
+ * ratio applies to the non-5xx roots only: the backend keeps every failed
+ * trace, marking the ones the ratio did not sample (trace flags 00).
+ */
+export function rootTraceRetention(roots, rootSpans, p) {
+  const failedSpans = rootSpans.filter(span => isFailedStatus(Number(span.attributes['http.response.status_code'])));
+  const failedSent = roots.filter(request => isFailedStatus(request.status)).length;
+  const unsampled = failedSpans.filter(span => !span.sampled);
+  const marked = unsampled.filter(span => span.attributes[RETAINED_ATTRIBUTE] === 'error').length;
+  return {
+    band: samplingBand(roots.length - failedSent, rootSpans.length - failedSpans.length, p),
+    errors: { sent: failedSent, kept: failedSpans.length, ratioSampled: failedSpans.length - unsampled.length,
+      retainedUnsampled: unsampled.length, marked,
+      allKept: failedSent > 0 && failedSpans.length === failedSent && marked === unsampled.length },
+  };
 }
 
 /** Each histogram's unit and bucket bounds, flagging seconds with the SDK's millisecond-scale defaults. */
