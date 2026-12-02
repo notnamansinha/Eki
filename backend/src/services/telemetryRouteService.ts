@@ -30,6 +30,7 @@ import {
   withoutLiveRouteContext,
 } from "../lib/liveRouteContext";
 import { createLatestPendingScheduler } from "../lib/latestPendingScheduler";
+import { WorkCapacityError, WorkQueueExpired } from "../lib/boundedKeyedExecutor";
 import { LruCache } from "../lib/lruCache";
 import { settleTogether } from "../lib/reconciliationPages";
 import { invalidateRouteGeometryRead } from "./routeGeometryReads";
@@ -1325,14 +1326,30 @@ export function isReliableMovingSample(acceptedSample: TelemetryPayload): boolea
   );
 }
 
+/** Inline callers waiting for the matcher to reach their fix (`LIVE_PROJECTION_INLINE_PUBLISH`). */
+const inlineWaiters = new Map<string, Array<{ timestamp: number; resolve: () => void }>>();
+/** Releases waiters whose fix this run, or a newer one that replaced it in the coalescing queue, has now matched. */
+function settleInlineWaiters(nodeKey: string, upToTimestamp: number): void {
+  const waiting = inlineWaiters.get(nodeKey);
+  if (!waiting) return;
+  const rest = waiting.filter(waiter => waiter.timestamp > upToTimestamp);
+  for (const waiter of waiting) if (waiter.timestamp <= upToTimestamp) waiter.resolve();
+  if (rest.length) inlineWaiters.set(nodeKey, rest); else inlineWaiters.delete(nodeKey);
+}
+
 const routeProcessingScheduler = createLatestPendingScheduler<
   string,
   RouteProcessingTask
 >(
-  async (_nodeKey, task) => {
-    await processTelemetryRoute(task.assignment, task.sample);
+  async (nodeKey, task) => {
+    try { await processTelemetryRoute(task.assignment, task.sample); }
+    finally { settleInlineWaiters(nodeKey, task.sample.timestamp); }
   },
   (nodeKey, error) => {
+    // The task's own `finally` already released its waiters. Release the rest only
+    // when the queue dropped work (expired or over capacity); a failed matcher must
+    // not release a later fix before that fix has been matched.
+    if (error instanceof WorkQueueExpired || error instanceof WorkCapacityError) settleInlineWaiters(nodeKey, Infinity);
     recordBackgroundFailure(
       "devices.routeMatching",
       "Telemetry route matching",
@@ -1355,6 +1372,27 @@ export function scheduleTelemetryRouteProcessing(
     `${assignment.busId}_${assignment.routeId}`,
     { assignment, sample },
   );
+}
+
+/**
+ * Same coalescing queue as `scheduleTelemetryRouteProcessing`, but the promise
+ * settles once this fix (or a newer one that replaced it) has been matched, or
+ * dropped from the queue. It never rejects. Rerouting stays in its own queue.
+ */
+export function processTelemetryRouteNow(
+  assignment: DeviceAssignment,
+  sample: TelemetryPayload,
+): Promise<void> {
+  const nodeKey = `${assignment.busId}_${assignment.routeId}`;
+  return new Promise<void>(resolve => {
+    const waiter = { timestamp: sample.timestamp, resolve };
+    inlineWaiters.set(nodeKey, [...(inlineWaiters.get(nodeKey) ?? []), waiter]);
+    if (!routeProcessingScheduler.schedule(nodeKey, { assignment, sample })) {
+      const rest = (inlineWaiters.get(nodeKey) ?? []).filter(item => item !== waiter);
+      if (rest.length) inlineWaiters.set(nodeKey, rest); else inlineWaiters.delete(nodeKey);
+      resolve();
+    }
+  });
 }
 
 /** Operational counters exposed through the authenticated health endpoint. */

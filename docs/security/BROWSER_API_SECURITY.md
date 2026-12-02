@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-003 | 3.1 | Current | 2026-11-07 |
+| EKI-SEC-003 | 3.2 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -51,7 +51,7 @@ Driver checks on HTTP routes do not compare `authorizationVersion`. Ride start, 
 |---|---|---|
 | 401 | Missing, malformed, invalid, expired or revoked token. `requireAdmin` adds `code` `AUTH_REQUIRED` or `AUTH_INVALID` and `phase: "authentication"`. | Refresh the token or sign in again. |
 | 403 | Valid token without the required role, assignment or membership. `requireAdmin` adds `code: "ADMIN_REQUIRED"`. | Do not retry with the same token. |
-| 429 | Rate limit or cooldown exceeded. Every 429 carries `Retry-After`. The request limiters also send `RateLimit-*` headers, which CORS does not expose to browser scripts, and the chat limits and the `POST /api/feedback` cooldown add `retryAfterMs` to the body. | Wait for the `Retry-After` delay. |
+| 429 | Rate limit or cooldown exceeded. Every 429 carries `Retry-After`. The request limiters also send `RateLimit-*` headers, which CORS does not expose to browser scripts; the exception is the limiters on the four device-credential routes, which send only `Retry-After` (Section 2.4, issue #589). The chat limits and the `POST /api/feedback` cooldown add `retryAfterMs` to the body. | Wait for the `Retry-After` delay. |
 | 503 with `Retry-After: 1` | Token verification capacity is exhausted, or `requireAdmin` cannot read the authorization records. `requireAdmin` adds `code` `AUTH_BUSY` or `AUTH_UNAVAILABLE`. | Retry after the delay; the user is still signed in. |
 
 Routes shared with drivers and passengers do not send that signal when they cannot read the authorization records: ride start, delay, End ride early, the v2 ride read, the boarding code and chat return 500, and legacy ride status returns 503 without `Retry-After`.
@@ -63,6 +63,7 @@ Unhandled errors return a generic body (`Internal server error.`) without stack 
 - The browser calls the backend at the origin in `NEXT_PUBLIC_BACKEND_URL`. Firebase Hosting has no rewrites to the backend, so API requests are cross-origin and never pass through Hosting.
 - The backend allows only the origins in `CORS_ORIGIN`, plus `http://localhost:3000` outside production, with `credentials: false`. A production backend refuses to start when `CORS_ORIGIN` is empty. Besides the CORS-safelisted headers, browser scripts can read only the `Location`, `Retry-After`, `X-Reconciliation-Complete` and `X-Next-Cursor` response headers.
 - The browser sends credentials only in the `Authorization` header, never in cookies.
+- Security-header exception (issue #589): the four device-credential routes (`POST /api/devices/{deviceId}/telemetry`, `POST /api/devices/{deviceId}/diagnostics`, `POST /api/devices/{deviceId}/firmware/installation` and `GET /api/devices/{deviceId}/firmware`, matched by `isDeviceIngressPath`) answer without CSP, HSTS, frame and cross-origin policies, CORS, `RateLimit-*`, `ETag` and `X-Powered-By`, to save tracker SIM data; they keep `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. Browsers never call them, and an automated scan (ZAP, #556) that reports the missing headers on these four routes is a known exception. Administrator device routes keep every header.
 - Every response under `/api` carries `Cache-Control: no-store`, including authentication failures, rate-limit rejections, body-parser errors and CORS preflights. The service worker sends every API request to the network.
 - `TRACE` and `CONNECT` return 405. JSON bodies are parsed in strict mode with a 16 KB limit, except route saves (64 KiB).
 

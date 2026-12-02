@@ -9,7 +9,7 @@ import {
   BACKEND_SCOPE, HTTP_SCOPE, SDK_DEFAULT_BOUNDS,
   assertRelayRun, backendSources, canonicalTraceId, checkSelectors, createOtlpReceiver, dashboardSelectors, familyCollisions, flattenLogs, flattenMetrics, flattenSpans,
   histogramBuckets, latestSeries, metricCatalogFromSource, parseOtlpHeaders, prometheusName, redact, relayPayload, requestTraces,
-  printableText, ruleSelectors, samplingBand, scanCanaries, selectorsOf, structuredLines, totalsBy,
+  printableText, rootTraceRetention, ruleSelectors, samplingBand, scanCanaries, selectorsOf, structuredLines, totalsBy,
 } from './qa/observability-drill.mjs';
 
 const { load } = createRequire(resolve(repositoryRoot, 'backend/package.json'))('js-yaml');
@@ -118,6 +118,29 @@ test('the sampling band accepts counts consistent with the ratio and rejects the
   assert.equal(samplingBand(418, 0, 0.1).withinBand, false, 'nothing kept is not 10 %');
   const band = samplingBand(418, 40, 0.1);
   assert(band.lower < 41.8 && band.upper > 41.8);
+});
+
+test('root 5xx traces must all be exported, unsampled ones marked, with the ratio measured over the other roots', () => {
+  const server = (index, status, flags, retained) => ({ traceId: index.toString(16).padStart(32, 'c'), spanId: '1'.repeat(16), name: 'GET', kind: 2,
+    flags, status: { code: status >= 500 ? 2 : 0 },
+    attributes: [kv('http.response.status_code', status), ...(retained ? [kv('eki.trace.retained', retained)] : [])] });
+  const payload = spans => [{ signal: 'traces', body: { resourceSpans: [{ resource, scopeSpans: [{ scope: { name: HTTP_SCOPE }, spans }] }] } }];
+  const roots = [...Array.from({ length: 400 }, () => ({ status: 200 })), ...Array.from({ length: 18 }, () => ({ status: 503 }))];
+  const okSpans = Array.from({ length: 46 }, (_, index) => server(index, 200, 257));
+  const errorSpans = Array.from({ length: 18 }, (_, index) => server(100 + index, 503, index < 2 ? 257 : 256, index < 2 ? null : 'error'));
+  const spans = flattenSpans(payload([...okSpans, ...errorSpans]));
+  assert.deepEqual([spans[0].sampled, spans.at(-1).sampled], [true, false], 'bit 0 of the OTLP span flags is SAMPLED');
+
+  const kept = rootTraceRetention(roots, spans, 0.1);
+  assert.deepEqual(kept.errors, { sent: 18, kept: 18, ratioSampled: 2, retainedUnsampled: 16, marked: 16, allKept: true });
+  assert.deepEqual([kept.band.sent, kept.band.kept, kept.band.withinBand], [400, 46, true], 'the 18 kept 5xx roots do not count toward the ratio');
+  assert.equal(samplingBand(418, 64, 0.1).withinBand, false, 'counting them would push 46 ratio-sampled roots out of the band');
+
+  const dropped = rootTraceRetention(roots, flattenSpans(payload([...okSpans, ...errorSpans.slice(0, 3)])), 0.1);
+  assert.deepEqual([dropped.errors.kept, dropped.errors.allKept], [3, false], 'the main-branch result (3 of 18) fails');
+  const unmarked = rootTraceRetention(roots, flattenSpans(payload([...okSpans, ...errorSpans.slice(0, 17), server(999, 503, 256, null)])), 0.1);
+  assert.equal(unmarked.errors.allKept, false, 'an unsampled 5xx root without the marker fails');
+  assert.equal(rootTraceRetention(roots.slice(0, 400), spans.slice(0, 46), 0.1).errors.allKept, false, 'no 5xx sent is not a pass');
 });
 
 test('Prometheus names follow the OTLP translation: unit words, _total for monotonic sums, ratio for unit 1', () => {

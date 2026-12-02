@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-004 | 1.1 | Current | 2026-11-07 |
+| EKI-HW-004 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -40,6 +40,7 @@ Any other outcome closes the socket: an unknown, malformed, chunked or oversized
 
 ## 4. Constraints and risks
 
+- The four device-credential routes answer without CSP, HSTS, CORS, `RateLimit-*`, `ETag` and `X-Powered-By` to keep each response small, and keep `Content-Length`, `Retry-After`, `X-Eki-*`, `X-Content-Type-Options` and `Cache-Control: no-store` ([browser API security](../security/BROWSER_API_SECURITY.md), issue #589). The drain in Section 3.3 relies only on the kept headers.
 - Request duration includes backend processing; it is not a measure of certificate work.
 - Physical acceptance still needs cold and warm telemetry, idle expiry, peer close, Wi-Fi loss and recovery, certificate rejection, sustained heap, watchdog and GNSS checks, and connection counts before and after a change.
 

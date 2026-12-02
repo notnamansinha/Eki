@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-017 | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-017 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -23,7 +23,7 @@ This is a repeatable scan, not a snapshot. A record that moves behind the cursor
 | Path | Page | Concurrency | Continuation |
 |---|---|---|---|
 | Abandoned sessions (`ride_sessions` with status `pending`, `armed` or `active`) | 100 sessions, then targeted live record reads | 4 sessions at a time | `_reconciliation_cursors/abandoned-sessions`, when the process takes the worker lease and hourly after that |
-| Periodic fleet authorization (`drivers`) | 100 drivers with page-local bus and assignment caches | Batches of 10 Auth calls; no new batch after 30 s | `_reconciliation_cursors/fleet-authorizations`, when the process takes the worker lease and every 10 min after that |
+| Periodic fleet authorization (`drivers`) | 100 drivers with page-local bus and assignment caches | Batches of 10 Auth calls; no new batch after 30 s | `_reconciliation_cursors/fleet-authorizations`, when the process takes the worker lease every hour after that, and 30 s after the last administrator fleet change |
 | Fleet reconciliation job (admin) | 100 drivers and at most 100 result records | Batches of 10; 30 s budget | The caller submits `result.nextCursor` |
 | Bus save: route validation | 100 `active_rides` or `devices` per query | One page at a time | All pages are checked before the bus is saved |
 | Bus save: driver authorization repair | 100 drivers per query | Batches of 10, with an audit checkpoint per batch | All pages |
@@ -57,7 +57,7 @@ Bus mutations record batch and cursor progress in `_fleet_operations`, and the l
 | `ABANDONED_RIDE_THRESHOLD_HOURS` | Default 12 h; a value below 1 h or not a number uses the default | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciler.ts:77` |
 | Fleet Auth batch size | 10 drivers | `backend/src/routes/fleet.ts:188` |
 | Fleet page budget | 30 s | `backend/src/routes/fleet.ts:177`, `backend/src/services/workerCoordinator.ts:147` |
-| Periodic fleet interval | 10 min | `backend/src/services/workerCoordinator.ts:171` |
+| Periodic fleet interval | 1 h (plus a 30 s debounced run after an administrator fleet change) | `backend/src/services/workerCoordinator.ts:171` |
 | Fleet mutation admission | 2 active, 8 waiting, 2 s queue age | `backend/src/routes/fleet.ts:222` |
 | Live record cleanup page and concurrency | 100 keys, 4 transactions | `backend/src/routes/fleet.ts:384`, `backend/src/routes/fleet.ts:388` |
 

@@ -656,7 +656,7 @@
           "Devices"
         ],
         "summary": "Ingest an authenticated ordered GNSS fix",
-        "description": "202 only after the ordered live-node RTDB transaction commits; 200 acknowledges a duplicate/older sample safely ignored. Registry assignment is server-derived. Route matching and durable lifecycle repair are background work.",
+        "description": "202 only after the ordered live-node RTDB transaction commits; 200 acknowledges a duplicate/older sample safely ignored. Registry assignment is server-derived. Route matching and durable lifecycle repair are background work, except that with LIVE_PROJECTION_INLINE_PUBLISH=true on the worker leader the request first waits, up to LIVE_PROJECTION_INLINE_CAP_MS, for the route match of the fix and one publication to the public projection.",
         "security": [
           {
             "DeviceCredential": []
@@ -835,7 +835,7 @@
         },
         "x-auth-class": "device",
         "x-body-limit-bytes": 512,
-        "x-rate-limit": "Bypasses global/write limiters. Pre-auth IP budget per 10s: telemetry 15 x HTTPS_INGRESS_DEVICES_PER_IP (default 100), diagnostics/firmware separate pools 2 x configured devices; divided by replica shard factor. Telemetry additionally uses authenticated device budget HTTPS_DEVICE_RATE_PER_MINUTE (default 90) via distributed RTDB token leases. Local mode requires one replica.",
+        "x-rate-limit": "Bypasses global/write limiters. Pre-auth IP budget per 10s: telemetry 15 x HTTPS_INGRESS_DEVICES_PER_IP (default 100), diagnostics/firmware separate pools 2 x configured devices; divided by replica shard factor. Telemetry additionally uses authenticated device budget HTTPS_DEVICE_RATE_PER_MINUTE (default 90) via distributed RTDB token leases. Local mode requires one replica. Unverified credential checks also spend a failed-credential budget (DEVICE_CREDENTIAL_FAILURES_PER_IP default 20 per IP, DEVICE_CREDENTIAL_FAILURES_PER_DEVICE default 10 per device ID with a verified pair, per DEVICE_CREDENTIAL_FAILURE_WINDOW_MS default 15 min, divided by the shard factor); beyond it the check is refused with 429 and Retry-After: 10 before any Firestore read or scrypt run, never 401. A pair that already verified is never refused. Staging sets HTTPS_INGRESS_DEVICES_PER_IP=3 (ceil(1.5 x senders sharing one public IP)).",
         "x-cache-policy": "Cache-Control: no-store from the /api default, which also covers middleware and parser rejections; the handler sets it too. Server-only credential cache uses device ID plus secret digest: positive TTL at most 60 seconds, negative 5 seconds, anchored to fill start with monotonic expiry. Single-flight invalidation fences all in-flight digests of the device; failed fills clear for retry. Invalidation listener failure clears authorization.",
         "x-timeout-policy": "Request-body receipt is bounded by 15000 ms and headers by 70000 ms. Valid telemetry service admission starts an 8000 ms monotonic response budget; waiting execution age is 2000 ms, each credential/rate-limit/telemetry dependency stage at most 5000 ms within the remaining response budget. Eight dispatched pipelines and 32 waiting jobs per process, at most one dispatched and one waiting per device. Caller expiry does not free unsettled dependency permits. Credential fills retain their independent 16-fill, 64-caller/digest, 5000 ms bounds.",
         "x-retry-policy": "503 includes Retry-After: 1 and commitState not_dispatched or unknown. An unknown response may have committed; preserve sample timestamp/sequence or send a newer valid fix. Retries cannot dispatch another per-device pipeline until the unsettled predecessor finishes. Expired callbacks abort; compare current timestamps/sequences on every SDK retry. Repeated stale samples are idempotent duplicates.",
@@ -978,7 +978,7 @@
         },
         "x-auth-class": "device",
         "x-body-limit-bytes": 1024,
-        "x-rate-limit": "Bypasses global/write limiters. Pre-auth IP budget per 10s: telemetry 15 x HTTPS_INGRESS_DEVICES_PER_IP (default 100), diagnostics/firmware separate pools 2 x configured devices; divided by replica shard factor. Telemetry additionally uses authenticated device budget HTTPS_DEVICE_RATE_PER_MINUTE (default 90) via distributed RTDB token leases. Local mode requires one replica.",
+        "x-rate-limit": "Bypasses global/write limiters. Pre-auth IP budget per 10s: telemetry 15 x HTTPS_INGRESS_DEVICES_PER_IP (default 100), diagnostics/firmware separate pools 2 x configured devices; divided by replica shard factor. Telemetry additionally uses authenticated device budget HTTPS_DEVICE_RATE_PER_MINUTE (default 90) via distributed RTDB token leases. Local mode requires one replica. Unverified credential checks also spend a failed-credential budget (DEVICE_CREDENTIAL_FAILURES_PER_IP default 20 per IP, DEVICE_CREDENTIAL_FAILURES_PER_DEVICE default 10 per device ID with a verified pair, per DEVICE_CREDENTIAL_FAILURE_WINDOW_MS default 15 min, divided by the shard factor); beyond it the check is refused with 429 and Retry-After: 10 before any Firestore read or scrypt run, never 401. A pair that already verified is never refused. Staging sets HTTPS_INGRESS_DEVICES_PER_IP=3 (ceil(1.5 x senders sharing one public IP)).",
         "x-cache-policy": "Cache-Control: no-store from the /api default, which also covers middleware and parser rejections; the handler sets it too. Server-only credential cache uses device ID plus secret digest: positive TTL at most 60 seconds, negative 5 seconds, anchored to fill start with monotonic expiry. Single-flight invalidation fences all in-flight digests of the device; failed fills clear for retry. Invalidation listener failure clears authorization.",
         "x-timeout-policy": "HTTP request-body receipt timeout 15000 ms (not a handler execution deadline); header timeout 70000 ms. No general handler deadline; clients use bounded timeouts and reconcile uncertain writes. Credential cache-miss responses have a 5-second monotonic budget, at most 16 unsettled fills and 64 waiting callers per digest. Timed-out fills keep their slots until actual settlement; retries cannot multiply underlying DB/KDF fills.",
         "x-retry-policy": "Do not blindly retry 400/401/403/409/422. On 429 obey Retry-After when present. Retry transient failures with bounded exponential backoff and jitter only when the operation idempotency policy permits.",
@@ -1264,7 +1264,7 @@
         },
         "x-auth-class": "device",
         "x-body-limit-bytes": 16384,
-        "x-rate-limit": "Bypasses global/write limiters. Pre-auth IP budget per 10s: telemetry 15 x HTTPS_INGRESS_DEVICES_PER_IP (default 100), diagnostics/firmware separate pools 2 x configured devices; divided by replica shard factor. Telemetry additionally uses authenticated device budget HTTPS_DEVICE_RATE_PER_MINUTE (default 90) via distributed RTDB token leases. Local mode requires one replica.",
+        "x-rate-limit": "Bypasses global/write limiters. Pre-auth IP budget per 10s: telemetry 15 x HTTPS_INGRESS_DEVICES_PER_IP (default 100), diagnostics/firmware separate pools 2 x configured devices; divided by replica shard factor. Telemetry additionally uses authenticated device budget HTTPS_DEVICE_RATE_PER_MINUTE (default 90) via distributed RTDB token leases. Local mode requires one replica. Unverified credential checks also spend a failed-credential budget (DEVICE_CREDENTIAL_FAILURES_PER_IP default 20 per IP, DEVICE_CREDENTIAL_FAILURES_PER_DEVICE default 10 per device ID with a verified pair, per DEVICE_CREDENTIAL_FAILURE_WINDOW_MS default 15 min, divided by the shard factor); beyond it the check is refused with 429 and Retry-After: 10 before any Firestore read or scrypt run, never 401. A pair that already verified is never refused. Staging sets HTTPS_INGRESS_DEVICES_PER_IP=3 (ceil(1.5 x senders sharing one public IP)).",
         "x-cache-policy": "Cache-Control: no-store from the /api default, which also covers middleware and parser rejections; the handler sets it too. Server-only credential cache uses device ID plus secret digest: positive TTL at most 60 seconds, negative 5 seconds, anchored to fill start with monotonic expiry. Single-flight invalidation fences all in-flight digests of the device; failed fills clear for retry. Invalidation listener failure clears authorization.",
         "x-timeout-policy": "HTTP request-body receipt timeout 15000 ms (not a handler execution deadline); header timeout 70000 ms. No general handler deadline; clients use bounded timeouts and reconcile uncertain writes. Credential cache-miss responses have a 5-second monotonic budget, at most 16 unsettled fills and 64 waiting callers per digest. Timed-out fills keep their slots until actual settlement; retries cannot multiply underlying DB/KDF fills.",
         "x-retry-policy": "Do not blindly retry 400/401/403/409/422. On 429 obey Retry-After when present. Retry transient failures with bounded exponential backoff and jitter only when the operation idempotency policy permits.",
@@ -10951,7 +10951,7 @@
         },
         "x-auth-class": "device",
         "x-body-limit-bytes": 16384,
-        "x-rate-limit": "Bypasses global/write limiters. Pre-auth IP budget per 10s: telemetry 15 x HTTPS_INGRESS_DEVICES_PER_IP (default 100), diagnostics/firmware separate pools 2 x configured devices; divided by replica shard factor. Telemetry additionally uses authenticated device budget HTTPS_DEVICE_RATE_PER_MINUTE (default 90) via distributed RTDB token leases. Local mode requires one replica.",
+        "x-rate-limit": "Bypasses global/write limiters. Pre-auth IP budget per 10s: telemetry 15 x HTTPS_INGRESS_DEVICES_PER_IP (default 100), diagnostics/firmware separate pools 2 x configured devices; divided by replica shard factor. Telemetry additionally uses authenticated device budget HTTPS_DEVICE_RATE_PER_MINUTE (default 90) via distributed RTDB token leases. Local mode requires one replica. Unverified credential checks also spend a failed-credential budget (DEVICE_CREDENTIAL_FAILURES_PER_IP default 20 per IP, DEVICE_CREDENTIAL_FAILURES_PER_DEVICE default 10 per device ID with a verified pair, per DEVICE_CREDENTIAL_FAILURE_WINDOW_MS default 15 min, divided by the shard factor); beyond it the check is refused with 429 and Retry-After: 10 before any Firestore read or scrypt run, never 401. A pair that already verified is never refused. Staging sets HTTPS_INGRESS_DEVICES_PER_IP=3 (ceil(1.5 x senders sharing one public IP)).",
         "x-cache-policy": "Cache-Control: no-store from the /api default, which also covers middleware and parser rejections; the handler sets it too. Server-only credential cache uses device ID plus secret digest: positive TTL at most 60 seconds, negative 5 seconds, anchored to fill start with monotonic expiry. Single-flight invalidation fences all in-flight digests of the device; failed fills clear for retry. Invalidation listener failure clears authorization.",
         "x-timeout-policy": "HTTP request-body receipt timeout 15000 ms (not a handler execution deadline); header timeout 70000 ms. No general handler deadline; clients use bounded timeouts and reconcile uncertain writes. Credential cache-miss responses have a 5-second monotonic budget, at most 16 unsettled fills and 64 waiting callers per digest. Timed-out fills keep their slots until actual settlement; retries cannot multiply underlying DB/KDF fills.",
         "x-retry-policy": "Do not blindly retry 400/401/403/409/422. On 429 obey Retry-After when present. Retry transient failures with bounded exponential backoff and jitter only when the operation idempotency policy permits.",
@@ -11142,6 +11142,54 @@
           }
         }
       }
+    },
+    "/internal/worker-tick": {
+      "post": {
+        "operationId": "tickWorkers",
+        "tags": [
+          "Health"
+        ],
+        "summary": "Start the background workers (daily Cloud Scheduler tick)",
+        "description": "Internal. Verifies the OIDC token before any database call, starts the background workers once per process and waits up to 45 s for the worker lease. Answers 204 even when another instance holds the lease, and 503 when the workers did not start.",
+        "security": [
+          {
+            "SchedulerOidc": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Workers started; the call waited for the lease for at most 45 s."
+          },
+          "401": {
+            "description": "Missing, invalid, expired, wrong-audience or wrong-account credential, or the tick is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The background workers did not start (a starter failed, or shutdown began); Retry-After is 60 s and Cloud Scheduler retries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-auth-class": "scheduler-oidc",
+        "x-body-limit-bytes": 16384,
+        "x-rate-limit": "Exempt from browser ingress and UID quotas; called once a day by Cloud Scheduler.",
+        "x-cache-policy": "Cache-Control: no-store.",
+        "x-timeout-policy": "Waits for the worker lease for at most 45 s, then answers 204.",
+        "x-retry-policy": "Cloud Scheduler retries non-2xx answers; the call is idempotent.",
+        "x-idempotency": "Idempotent: workers start once per process."
+      }
     }
   },
   "components": {
@@ -11157,6 +11205,12 @@
         "in": "header",
         "name": "Authorization",
         "description": "Send the complete header value Device <per-device secret>. Never use Bearer or send this credential to the firmware artifact host."
+      },
+      "SchedulerOidc": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Google-signed OIDC ID token",
+        "description": "Cloud Scheduler OIDC token whose audience is WORKER_TICK_AUDIENCE and whose email is WORKER_TICK_SERVICE_ACCOUNT."
       }
     },
     "schemas": {
@@ -11544,7 +11598,7 @@
                   "publicProjection": {
                     "type": "object",
                     "additionalProperties": true,
-                    "description": "Public live-bus projection status: scheduler counters (scheduled, processed, coalesced, failed, rejected), publication counters (routeClaims, leafWriteAttempts, leafWrites, leafWriteDenials, leafWriteFallbacks, leafWriteDrifts, publicBytes) and writeMode (leaf, transaction or transaction-fallback)."
+                    "description": "Public live-bus projection status: scheduler counters (scheduled, processed, coalesced, failed, rejected), publication counters (routeClaims, leafWriteAttempts, leafWrites, leafWriteDenials, leafWriteFallbacks, leafWriteDrifts, publicBytes), the packed-format gate counters (gateHeld, gateReleasedByMatch, gateReleasedByNewer, gateReleasedByChange, gateTimeouts), writeMode (leaf, transaction or transaction-fallback), publicFormat (full, dual or packed) and gateMs, and inlinePublish (enabled, capMs, skipAfterMs and the counters inlineAttempts, inlinePublished, inlineTimeouts, inlineDenied, inlineFailed, inlineSkippedNoLease, inlineSkippedLate, with inlineLatencyMs p50 and p95) for LIVE_PROJECTION_INLINE_PUBLISH."
                   }
                 }
               },
