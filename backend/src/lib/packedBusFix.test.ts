@@ -104,6 +104,23 @@ describe("packed bus fix leaf", () => {
     expect(unpackBusFix(42)).toBeNull();
     expect(unpackBusFix("2;0," + "1".repeat(300))).toBeNull();
   });
+  it("rejects more values than the groups its mask names hold", () => {
+    const top = [(10_100_000).toString(36), (20_200_000).toString(36), "1", "2", AT.toString(36), "5", "", "", "", "", "", "", "", ""];
+    const raw = ["1.5", "", "", "", "", "", "", ""];
+    const base = { motionState: "moving", routeVersion: 7 };
+    // A full group set decodes; one more value than the mask's groups hold does not.
+    expect(unpackBusFix(`2;0,${top.join(",")}`)).toMatchObject({ lat: 10.1, seq: 5 });
+    expect(unpackBusFix(`2;0,${top.join(",")},1`)).toBeNull();
+    expect(unpackBusFix(`2;1,${[...top, ...raw].join(",")}`, base)).toMatchObject({ rawLocation: { gpsHdop: 1.5, seq: 5 } });
+    expect(unpackBusFix(`2;1,${[...top, ...raw].join(",")},1`, base)).toBeNull();
+    // A matched group alone (mask 2) holds 11 values after the top-level 14.
+    const matched = packBusFix({ ...record(), rawLocation: undefined })!;
+    expect(matched.startsWith("2;2,")).toBe(true);
+    const values = matched.slice(2).split(",");
+    const full = [...values, ...Array(1 + 14 + 11 - values.length).fill("")].join(",");
+    expect(unpackBusFix(`2;${full}`, base)).not.toBeNull();
+    expect(unpackBusFix(`2;${full},1`, base)).toBeNull();
+  });
   it("needs the record's motionState and routeVersion to resolve a repeated raw state or route version", () => {
     const f = packBusFix(record())!;
     expect(unpackBusFix(f, {})).toBeNull();
@@ -121,5 +138,11 @@ describe("packed bus fix leaf", () => {
   });
   it("expands a record with an invalid f to null", () => {
     expect(expandPublicBus({ busId: "bus1", routeId: "route1", f: "9;0" })).toBeNull();
+    expect(expandPublicBus({ busId: "bus1", routeId: "route1", lat: 1, lng: 2, f: "9;0" })).toBeNull();
+  });
+  it("falls back to the full fields of a dual record whose f is invalid", () => {
+    const dual = { busId: "bus1", routeId: "route1", lat: 1, lng: 2, timestamp: AT, seq: 4 };
+    expect(expandPublicBus({ ...dual, f: "9;0" })).toEqual(dual);
+    expect(expandPublicBus({ ...dual, motionState: "moving", routeVersion: 7, f: packBusFix(record())!.replace("1234.568", "12e4") })).toEqual({ ...dual, motionState: "moving", routeVersion: 7 });
   });
 });

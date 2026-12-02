@@ -379,15 +379,31 @@ describe("packed public format and the one-publication gate", () => {
     expect(gateWouldHold(onRoute(5))).toBe(true);
     expect(gateWouldHold(onRoute(5, 5))).toBe(false);
     expect(gateWouldHold(onRoute(5, 4, { routeState: "POSSIBLE_OFF_ROUTE" }))).toBe(true);
-    // The last match may be at most 3 s older than the fix (the app shows the raw position after 2 s).
-    expect(gateWouldHold(onRoute(5, 2))).toBe(true);
-    expect(gateWouldHold(onRoute(5, 1))).toBe(false);
+    // The last match may be for the previous fix or the one before; after that the app shows the raw position.
+    expect(gateWouldHold(onRoute(5, 3))).toBe(true);
+    expect(gateWouldHold(onRoute(5, 2))).toBe(false);
     for (const [name, change] of Object.entries({ offRoute: { routeState: "OFF_ROUTE" }, rerouting: { routeState: "REROUTING" }, noRouteState: { routeState: undefined },
       directionPending: { direction: "pending" }, directionDiffers: { routeDirection: "reverse" }, offline: { deviceState: "offline" }, uncertain: { motionState: "uncertain" },
       completed: { tripState: "completed" }, paused: { status: "paused" }, otherRouteVersion: { routeVersion: 8 }, noMatch: { matchedLocation: undefined },
       lowConfidence: { matchedLocation: match(4, 1_800_000_004_000, { matchConfidence: 0.3 }) }, staleMatch: { matchedLocation: match(1, 1_799_999_940_000), mapMatchSeq: 1 } })) {
       expect([name, gateWouldHold({ ...onRoute(5), ...change })]).toEqual([name, false]);
     }
+  });
+  it("holds a stopped-heartbeat fix whose last match is 3 s old, but not a stale or reconnected one", () => {
+    // A 3 s stopped heartbeat: the previous fix and its match are 3 s (plus jitter) before this one.
+    const stopped = (seq: number, matchedSeq: number, matchAgeMs: number) => {
+      const at = 1_800_000_000_000 + 60_000, matchedAt = at - matchAgeMs;
+      return { ...onRoute(seq, matchedSeq), motionState: "stopped", timestamp: at, receivedAt: at + 50, backendReceivedAt: at + 40,
+        mapMatchSampledAt: matchedAt, matchedLocation: match(matchedSeq, matchedAt) };
+    };
+    for (const ageMs of [2_600, 3_000, 3_400, 3_900]) expect([ageMs, gateWouldHold(stopped(5, 4, ageMs))]).toEqual([ageMs, true]);
+    // One stopped fix lost on the way: the app is waiting for the first fix after its last match.
+    expect(gateWouldHold(stopped(5, 3, 6_200))).toBe(true);
+    // Stale: three fixes without a match, the app already shows the raw position.
+    expect(gateWouldHold(stopped(5, 2, 9_300))).toBe(false);
+    // Reconnected after the app's signal-lost time: the app shows the raw position at once.
+    expect(gateWouldHold(stopped(5, 4, 30_001))).toBe(false);
+    expect(gateWouldHold(stopped(5, 4, 30_000))).toBe(true);
   });
   it("publishes once per fix: the raw fix is held and the match releases it", async () => {
     start(); await publish(onRoute(4, 4));

@@ -129,8 +129,19 @@ export function formatPublicBus(live: Record<string, unknown>, format: PublicFor
 
 const MIN_HOLD_MATCH_CONFIDENCE = 0.45;
 const HOLD_ROUTE_STATES = new Set(["ON_ROUTE", "ON_NEW_ROUTE", "POSSIBLE_OFF_ROUTE"]);
-/** Matches the app's `MATCH_PENDING_HOLD_MS` (2 s) with a little slack: past this the app shows the raw position, so holding it back would only lag the marker. */
-const HOLD_MAX_MATCH_AGE_MS = 3_000;
+/**
+ * The app starts its 2 s `MATCH_PENDING_HOLD_MS` wait when a fix newer than its
+ * last match arrives, and restarts it for each newer match, however old that
+ * match's sample is. So the age of the last match says little: with a 3 s
+ * stopped heartbeat it is already about 3 s. What matters is how many fixes
+ * have gone by without a match. The last match may be for the previous fix
+ * (the usual case) or the one before (a fix lost on the way, or one the matcher
+ * skipped, which the app is still waiting out at 1 Hz); after that the app has
+ * given up and shows the raw position, so holding it back would only lag it.
+ */
+const HOLD_MAX_SEQ_GAP = 2;
+/** The app's `SIGNAL_LOST_MS`: a fix this long after the last match is a reconnect, which the app shows raw at once. */
+const HOLD_MAX_MATCH_AGE_MS = 30_000;
 const isDirection = (value: unknown) => value === "forward" || value === "reverse";
 /** The route match of this very fix has landed. */
 const matchIsCurrent = (live: Record<string, unknown>) => live.mapMatchSeq === live.seq && live.mapMatchSampledAt === live.timestamp;
@@ -151,7 +162,7 @@ export function gateWouldHold(live: Record<string, unknown>): boolean {
     !!matched && typeof matched.lat === "number" && typeof matched.lng === "number" &&
     typeof matched.matchConfidence === "number" && matched.matchConfidence >= MIN_HOLD_MATCH_CONFIDENCE &&
     typeof live.routeVersion === "number" && matched.routeVersion === live.routeVersion &&
-    typeof matched.seq === "number" && matched.seq < live.seq &&
+    typeof matched.seq === "number" && matched.seq < live.seq && live.seq - matched.seq <= HOLD_MAX_SEQ_GAP &&
     typeof matched.sampledAt === "number" && live.timestamp - matched.sampledAt >= 0 && live.timestamp - matched.sampledAt <= HOLD_MAX_MATCH_AGE_MS &&
     !matchIsCurrent(live);
 }
