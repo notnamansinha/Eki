@@ -191,6 +191,7 @@ export default function PassengerBoardingView({
     setHasJoined(false);
     setJoinState("idle");
     setJoinError("");
+    setTooFarFromBus(false);
     setExpanded(false);
   }
   if (renderedDestination !== destinationStopId) {
@@ -294,9 +295,9 @@ export default function PassengerBoardingView({
     joinState === "error" && joinError ? { text: joinError, tone: "danger", role: "alert" }
     : joinState === "joining" ? { text: demoWording ? DEMO_JOINING_NOTICE : hasJoined ? UPDATING_NOTICE : arrivalStage === "arriving" ? ARRIVING_NOTICE : JOINING_NOTICE, role: "status" }
     : onBoard ? undefined
-    : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status" }
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
+    : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status" }
     : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE }
     : undefined;
 
@@ -405,6 +406,8 @@ export default function PassengerBoardingView({
   const selectionChanged = () => {
     if (joinState === "joined" || joinState === "error") setJoinState("idle");
     setJoinError("");
+    // The "not close enough" note was about the old trip.
+    setTooFarFromBus(false);
   };
 
   // There is no Board button: the passenger is marked on board when the bus

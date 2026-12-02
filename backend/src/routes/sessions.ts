@@ -268,7 +268,10 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
       }
       const distanceM = haversineMeters(passengerPosition!, busPosition);
       if (!Number.isFinite(distanceM) || distanceM > JOIN_RADIUS_M) {
-        throw new BoardingPolicyError(403, "You must be near the bus to board.");
+        // Say how far, so the passenger can tell a distant bus from a poor fix.
+        throw new BoardingPolicyError(403, Number.isFinite(distanceM)
+          ? `You must be near the bus to board: you are about ${Math.round(distanceM / 10) * 10} m away, and boarding needs ${JOIN_RADIUS_M} m or less.`
+          : "You must be near the bus to board.");
       }
     }
 

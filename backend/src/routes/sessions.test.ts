@@ -208,6 +208,17 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     expect(harness.updates).toHaveLength(0);
   });
 
+  it("tells a first-time passenger who is too far from the bus how far away they are", async () => {
+    const response = await join({ lat: 23.01, lng: 72.5, accuracy: 20 });
+
+    expect(response.status).toBe(403);
+    const body = await response.json() as { error: string };
+    expect(body.error).toContain("You must be near the bus to board");
+    expect(body.error).toContain("about 1110 m away");
+    expect(body.error).toContain("150 m or less");
+    expect(harness.updates).toHaveLength(0);
+  });
+
   it("requires a destination station so every new manifest entry is useful to administrators", async () => {
     const response = await join({ lat: 23, lng: 72.5, accuracy: 20, alightingStopId: null });
 

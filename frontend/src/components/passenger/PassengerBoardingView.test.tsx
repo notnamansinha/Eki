@@ -291,6 +291,19 @@ describe("passenger boarding workflow", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("drops the too-far note when the passenger follows another ride", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"error":"You must be near the bus to board."}', { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { arrive } = await prepare();
+    arrive({ stopEstimates: { context: "s", minutes: { alpha: 0, beta: 4 }, nextStopIndex: 0 } });
+    expect(await screen.findByText(/not close enough to the bus yet/)).toBeTruthy();
+    // A new ride has not been tried yet, so the note is about the old one.
+    arrive({ sessionId: "qa-session-2", stopEstimates: approaching });
+    await waitFor(() => expect(screen.queryByText(/not close enough to the bus yet/)).toBeNull());
+    expect(screen.getByText(LOCATION_NOTICE)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("does not try the demo ride before its bus is at the stop", async () => {
     const joined = vi.fn();
     render(<PassengerBoardingView sessionId="demo-1" route={route} tripState="in_service" demo onJoined={joined}
