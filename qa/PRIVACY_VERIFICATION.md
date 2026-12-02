@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-018 | 1.0 | Current | 2026-11-25 |
+| EKI-TST-018 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -10,7 +10,7 @@ These harnesses check what happens to a passenger's personal data, and which thi
 
 | Command | Level | What it checks |
 |---|---|---|
-| `npm run qa:privacy:deletion` | L2 | Deletes two synthetic passengers through the real backend, worker and Auth against disposable emulators, then checks every store in the inventory (Section 3), sweeps every Firestore document, RTDB node and Auth user for the synthetic values, scans the backend log and measures the request-to-completion time |
+| `npm run qa:privacy:deletion` | L2 | Deletes three synthetic passengers through the real backend, worker and Auth against disposable emulators, then checks every store in the inventory (Section 3), sweeps every Firestore document, RTDB node and Auth user for the synthetic values, scans the backend log and measures the request-to-completion time |
 | `npm run qa:privacy:deletion:staging` | L4 | Read-only check of one dedicated staging test account after its deletion, tied to the serving Cloud Run revision. `-- --dry-run` writes the read plan only |
 | `npm run qa:privacy:hosts` | L3 | Loads every public route of the built static export in Chromium without signing in, records every request host and blocks every host that is not loopback |
 | `npm run qa:privacy:hosts:live` | L4 | The same page loads against `https://bustrack-be165.web.app`, with real network access |
@@ -44,7 +44,7 @@ Section 6 compares the notice with the code and holds the data owner's sign-off.
 | Firestore | `ride_sessions/*` | `passengers.{uid}` (userId, userName, stops, join time), `passengerIds` | Retained by policy; 180 days after the ride ends | |
 | Firestore | `ride_sessions/*/messages/*` | senderId, senderName, text | Retained by policy, with the ride | |
 | Firestore | `ride_sessions/*/archivedMessages/*` | Copy of a cleared message | Retained by policy, with the ride | |
-| Firestore and RTDB | `_userAuthorization/{uid}` | The UID (key), role, version | Not deleted: written for accounts that were once operators or administrators | PRIV-02 |
+| Firestore and RTDB | `_userAuthorization/{uid}` | The UID (key), role, version | Deleted. Role sync writes it for every profile, passengers included, and a fleet demotion leaves one | PRIV-02 (fixed) |
 | Firestore | `_fleet_reconciliation_locks/singleton` | `privacyRequestId` while a deletion runs | Removed with the lock | |
 | Firestore | `_reconciliation_cursors/privacy-deletions` | `cursor`: the last UID of a full page of 20 pending requests | Overwritten by the next scan | PRIV-03 |
 | RTDB | `users/{uid}` (legacy) | Unknown legacy data; no current writer | Not deleted; retention removes it only when `LEGACY_RTDB_RETIRED=true` | PRIV-04 |
@@ -63,15 +63,15 @@ Stores outside the code:
 | ID | Severity | Finding |
 |---|---|---|
 | PRIV-01 | Medium | No record of a completed deletion survives. The worker deletes `_privacy_deletion_requests/{uid}`, the only record of the request, and logs omit UIDs, so nothing shows afterwards that a deletion was requested or when it finished. A completion time cannot be evidenced on a deployed project after the fact |
-| PRIV-02 | Low | `_userAuthorization/{uid}`, in Firestore and RTDB, survives the deletion of an account that was once an operator or administrator. It is keyed by the UID and holds the role and version. The [deletion procedure](../docs/operations/PRIVACY_DELETION.md) does not list it as retained |
+| PRIV-02 | Low | Fixed in code; not yet on the serving revision. `_userAuthorization/{uid}`, in Firestore and RTDB, survived the deletion of every account that had one. It is keyed by the UID and holds the role and version. `npm run sync-role-claims` writes it for every `users` profile, passengers included, and a fleet demotion leaves one behind, so the finding was not limited to former operators. The worker now deletes both copies ([deletion procedure](../docs/operations/PRIVACY_DELETION.md#32-processing)). Until a backend deploy carries the change, a staging run for a role-synced account still reports both stores `NOT_DELETED` |
 | PRIV-03 | Low | The privacy scan cursor can hold the UID of a pending request until the next scan, also after that account is deleted |
 | PRIV-04 | Unknown | The legacy RTDB `users` and `messages` trees are outside the deletion. Staging sets `LEGACY_RTDB_RETIRED=false` ([`staging.service.yaml`](../deploy/cloud-run/staging.service.yaml)). Whether a deployed project still holds passenger data there is unverified |
-| PRIV-05 | Medium | There is no completion-time commitment: the deletion procedure states that there is no guaranteed completion time. The worker scans every 60 s while an instance holds the lease, and staging scales to zero |
+| PRIV-05 | Medium | There is no completion-time commitment: the deletion procedure states that there is no guaranteed completion time. The worker scans every 15 min while an instance holds the lease, and at once when a request is created, and staging scales to zero |
 | PRIV-06 | Medium | There is no export or data-access path. No endpoint, screen or procedure gives a passenger a copy or summary of their data |
 | PRIV-07 | High | No privacy notice is published. `UNIVERSITY_LINKS` in [`frontend/src/config/university.ts`](../frontend/src/config/university.ts) leaves the privacy notice and terms URLs empty, so both links are hidden, and no page states purposes, retention, a grievance contact, a lawful basis or sub-processors |
 | PRIV-08 | Low | Many error handlers log the raw error object, for example the profile bootstrap handler in [`users.ts`](../backend/src/routes/users.ts) and `sendBoardingError` in [`sessions.ts`](../backend/src/routes/sessions.ts). A Firestore error can quote a document path such as `users/{uid}` |
 
-Severity is an engineering estimate. The findings are recorded here, not fixed.
+Severity is an engineering estimate. Apart from PRIV-02, the findings are recorded here, not fixed.
 
 ## 4. Procedure
 
@@ -79,14 +79,14 @@ Run every command from the repository root.
 
 ### 4.1 Deletion, local
 
-1. Run `npm run qa:privacy:deletion`. It builds the backend, starts the emulators through `firebase-tools@15.14.0 emulators:exec` with a 12 min deadline and reruns [`scripts/qa/run-privacy-deletion.mjs`](../scripts/qa/run-privacy-deletion.mjs) inside them. Expected: about 4 min, most of it the wait for the worker's 60 s scan, and `artifacts/qa/privacy-deletion-local-report.md` with `verdict: MATCHES_INVENTORY`.
+1. Run `npm run qa:privacy:deletion`. It builds the backend, starts the emulators through `firebase-tools@15.14.0 emulators:exec` with a 12 min deadline and reruns [`scripts/qa/run-privacy-deletion.mjs`](../scripts/qa/run-privacy-deletion.mjs) inside them. Expected: about 4 min, most of it the wait for the worker's scan (triggered at once by the request), and `artifacts/qa/privacy-deletion-local-report.md` with `verdict: MATCHES_INVENTORY`.
 
 Inside the emulators the runner:
 
 1. Starts the browser acceptance fixture [`e2e/emulator/backend.mjs`](../e2e/emulator/backend.mjs): the compiled backend with its worker, on `127.0.0.1:3116`, with the loopback network guard. Its output goes to `artifacts/qa/privacy-deletion-local/backend.log`.
-2. Creates two synthetic Auth accounts with distinctive values: a passenger, and a former operator that the real fleet endpoints assign to and then remove from an operator record.
+2. Creates three synthetic Auth accounts with distinctive values: a passenger; a former operator that the real fleet endpoints assign to and then remove from an operator record; and a synced passenger, whose authorization record the compiled role-sync code (`syncRoleClaimsChunk`, which `npm run sync-role-claims` runs for every profile) publishes for that UID only. The sync revokes the synced passenger's sessions, so it signs in again.
 3. Drives the passenger through the real endpoints: profile bootstrap, boarding with a synthetic location, a chat message, an administrator message clear (which archives it), and a second message. It writes one general feedback and its cooldown in the shape the browser writes ([`feedbackStore.ts`](../frontend/src/lib/feedbackStore.ts)), and a legacy `passenger_requests` record. `npm run qa:browser` covers the browser's own feedback write under the rules.
-4. Reads every inventory entry for both accounts, then requests deletion with `POST /api/v2/privacy-deletion-requests` and polls once a second, for up to 180 s, until the request record and the Auth user are gone.
+4. Reads every inventory entry for every account, then requests deletion with `POST /api/v2/privacy-deletion-requests` and polls once a second, for up to 180 s, until the request record and the Auth user are gone.
 5. Sends `POST /api/users/bootstrap` with each pre-deletion ID token. Expected: 401, and no profile is recreated.
 6. Reads every inventory entry again, then reads every Firestore document, every RTDB node two levels deep and every Auth user, and records each one that still holds a synthetic UID, e-mail, name, photo URL, coordinate, message or feedback text.
 7. Stops the backend, scans its log for the same values and for any JWT or bearer value, then rewrites the log with those values replaced.

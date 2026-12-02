@@ -28,18 +28,23 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/backend/dist ./dist
 COPY --from=builder /app/backend/package.json ./package.json
 
+# The pinned base still ships OpenSSL 3.5.9-r0 (CVE-2026-107494, CVE-2026-124709,
+# QUIC denial of service) and BusyBox 1.37.0-r30 (CVE-2026-140044, information
+# disclosure); Alpine publishes the fixes in 3.5.10-r0 and 1.37.0-r31. Upgrade
+# only these packages until the pinned node base image ships the fixes, then
+# drop this line.
+RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh
+
 # The server starts with node directly. Exclude the base image's bundled npm
 # toolchain from the runtime image; it is unused there and adds vulnerable
 # transitive packages that are not part of the application dependency tree.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
-# The pinned base image lags Alpine security fixes: it ships OpenSSL 3.5.9-r0
-# (CVE-2026-107494, CVE-2026-124709) and BusyBox 1.37.0-r30 (CVE-2026-140044).
-# Apply every patched Alpine package until a rebuilt node image is pinned; the
-# version floors fail the build rather than silently keeping the old packages.
-RUN apk upgrade --no-cache \
- && apk add --no-cache --upgrade 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0' \
-      'busybox>=1.37.0-r31' 'busybox-binsh>=1.37.0-r31' 'ssl_client>=1.37.0-r31'
+# The pinned base image predates Alpine's fixes for busybox/ssl_client
+# (CVE-2026-140044, fixed in 1.37.0-r31) and OpenSSL libcrypto3/libssl3
+# (CVE-2026-107494, CVE-2026-124709, fixed in 3.5.10-r0). Take the patched
+# packages until a rebuilt node:26.13.1-alpine3.23 digest replaces the pin.
+RUN apk upgrade --no-cache busybox ssl_client libcrypto3 libssl3
 
 # Run with no root privileges and no writable application source directory.
 RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001 -G nodejs
