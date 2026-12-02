@@ -118,7 +118,7 @@ static_assert(
 // Keep the retained ring below the 6 KiB RTC-state budget with reset stats.
 constexpr size_t TELEMETRY_QUEUE_CAPACITY = 100;
 constexpr uint32_t FIRST_REMOTE_DIAGNOSTIC_DELAY_MS = 30000;
-constexpr uint32_t REMOTE_DIAGNOSTIC_INTERVAL_MS = 5UL * 60 * 1000;
+// Later reports follow eki::telemetry::remoteDiagnosticIntervalMs (issue #589 D4).
 
 const char *httpTransportFailureName(int code) {
   switch (code) {
@@ -223,6 +223,9 @@ uint32_t otaValidationStartedAt = 0;
 bool firmwareCheckedBefore = false;
 bool previousFirmwareCheckFailed = false;
 uint32_t lastFirmwareCheckAt = 0;
+// Maintenance-owned outcome of the latest release check or signed-image
+// install, read by the publisher's diagnostics fault test (issue #589 D4).
+std::atomic<bool> firmwareReleaseCheckFailed{false};
 #endif
 
 enum class MotionState : uint8_t {
@@ -300,6 +303,9 @@ double lastCapturedHeading = 0;
 bool hasCapturedLocation = false;
 MotionState lastCapturedMotionState = MotionState::Uncertain;
 eki::telemetry::MotionTracker motionTracker;
+// millis() when the confirmed state last became "stopped"; drives the 1 Hz
+// settle window at the start of each stop.
+uint32_t stopStartedAt = 0;
 eki::telemetry::ReacquisitionCandidate reacquisitionCandidate;
 uint32_t lastCaptureAt = 0;
 uint32_t lastEvaluationAt = 0;
@@ -316,6 +322,12 @@ bool remoteDiagnosticPublished = false;
 uint32_t remoteDiagnosticRetryStartedAt = 0;
 uint32_t remoteDiagnosticRetryDelayMs = 0;
 uint8_t consecutiveRemoteDiagnosticFailures = 0;
+// Queue drop counters carried by the last accepted report and by the report
+// in flight; a change since the last accepted report is a diagnostics fault.
+uint32_t reportedQueueOverflowDrops = 0;
+uint32_t reportedQueueStaleDrops = 0;
+uint32_t inFlightQueueOverflowDrops = 0;
+uint32_t inFlightQueueStaleDrops = 0;
 uint8_t consecutiveHttpsFailures = 0;
 bool ntpCrossCheckStarted = false;
 bool gnssClockApplied = false;
@@ -1336,6 +1348,7 @@ void checkForSignedFirmware() {
   http.setConnectTimeout(eki::telemetry::MAINTENANCE_HTTP_TIMEOUT_MS);
   http.setTimeout(eki::telemetry::MAINTENANCE_HTTP_TIMEOUT_MS);
   if (!http.begin(maintenanceTlsClient, firmwareEndpoint)) {
+    firmwareReleaseCheckFailed = true;
     Serial.println("[OTA] Unable to initialize authenticated release check.");
     return;
   }
@@ -1345,16 +1358,19 @@ void checkForSignedFirmware() {
   if (responseCode == 401) {
     http.end();
     firmwareCredentialRejected = true;
+    firmwareReleaseCheckFailed = true;
     Serial.println("[OTA] Credential fault latched during release check.");
     return;
   }
   if (responseCode == 204) {
     previousFirmwareCheckFailed = false;
+    firmwareReleaseCheckFailed = false;
     http.end();
     return;
   }
   FirmwareManifest manifest{};
   if (responseCode != 200 || !parseFirmwareManifest(http, manifest)) {
+    firmwareReleaseCheckFailed = true;
     Serial.printf("[OTA] Release manifest rejected (HTTP %d).\n", responseCode);
     http.end();
     maintenanceTlsClient.stop();
@@ -1362,12 +1378,17 @@ void checkForSignedFirmware() {
   }
   http.end();
   maintenanceTlsClient.stop();
+  // The check itself succeeded; an install deferred for safety is not a fault.
+  firmwareReleaseCheckFailed = false;
   if (!installationLocallySafe()) return;
   firmwareReservationMayBeHeld = true; // unknown response may still commit
   if (!reserveFirmwareMaintenance(true)) return;
   // Reservation is durable, shared with ride startup and intentionally has
   // no expiry while an installation can still be writing flash.
-  if (installationLocallySafe()) previousFirmwareCheckFailed = !installSignedFirmware(manifest);
+  if (installationLocallySafe()) {
+    previousFirmwareCheckFailed = !installSignedFirmware(manifest);
+    firmwareReleaseCheckFailed = previousFirmwareCheckFailed;
+  }
   firmwareReservationMayBeHeld = !reserveFirmwareMaintenance(false);
 }
 
@@ -1613,13 +1634,39 @@ PublishResult publishFix(const TelemetryFix &fix) {
   return PublishResult::Accepted;
 }
 
+// Issue #589 D4: the fault test that shortens the diagnostics interval.
+bool diagnosticFaultActive() {
+  const TelemetryQueue::Stats queue = telemetryQueueStats();
+  portENTER_CRITICAL(&healthMetricsMux);
+  const bool gnssAvailable = diagnosticGnssAvailable;
+  const uint32_t noFixStartedAt = diagnosticNoFixStartedAt;
+  portEXIT_CRITICAL(&healthMetricsMux);
+  eki::telemetry::DiagnosticFaultInputs inputs{};
+  inputs.lastTelemetryResponseCode = lastTelemetryResponseCode;
+  inputs.credentialFaultLatched = credentialFaultActive;
+  inputs.queueOverflowDrops = queue.overflowDrops;
+  inputs.queueStaleDrops = queue.staleDrops;
+  inputs.reportedQueueOverflowDrops = reportedQueueOverflowDrops;
+  inputs.reportedQueueStaleDrops = reportedQueueStaleDrops;
+  inputs.gnssFixAvailable = gnssAvailable;
+  inputs.gnssNoFixMs = gnssAvailable ? 0 : elapsed(noFixStartedAt);
+#if EKI_FLEET_BUILD
+  inputs.firmwareCheckFailed = firmwareReleaseCheckFailed;
+#endif
+  return eki::telemetry::diagnosticFaultActive(inputs);
+}
+
 bool remoteDiagnosticIsDue() {
   if (remoteDiagnosticRetryDelayMs > 0) {
     return elapsed(remoteDiagnosticRetryStartedAt) >= remoteDiagnosticRetryDelayMs;
   }
-  return remoteDiagnosticPublished
-    ? elapsed(lastRemoteDiagnosticAt) >= REMOTE_DIAGNOSTIC_INTERVAL_MS
-    : firstDiagnosticDelay.due(millis(), FIRST_REMOTE_DIAGNOSTIC_DELAY_MS);
+  if (!remoteDiagnosticPublished) {
+    return firstDiagnosticDelay.due(millis(), FIRST_REMOTE_DIAGNOSTIC_DELAY_MS);
+  }
+  const uint32_t sinceLastReport = elapsed(lastRemoteDiagnosticAt);
+  // Neither interval has passed yet, so skip reading the fault inputs.
+  if (sinceLastReport < eki::telemetry::REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS) return false;
+  return eki::telemetry::periodicDiagnosticDue(sinceLastReport, diagnosticFaultActive());
 }
 
 void scheduleRemoteDiagnosticRetry() {
@@ -1717,7 +1764,12 @@ void publishRemoteDiagnostic() {
   memcpy(job.payload, payload, payloadLength);
   job.length = payloadLength;
   diagnosticInFlight = xQueueSend(diagnosticJobs, &job, 0) == pdTRUE;
-  if (!diagnosticInFlight) scheduleRemoteDiagnosticRetry();
+  if (!diagnosticInFlight) {
+    scheduleRemoteDiagnosticRetry();
+    return;
+  }
+  inFlightQueueOverflowDrops = queue.overflowDrops;
+  inFlightQueueStaleDrops = queue.staleDrops;
 }
 
 void collectDiagnosticResult() {
@@ -1742,6 +1794,8 @@ void collectDiagnosticResult() {
 #endif
     remoteDiagnosticPublished = true;
     lastRemoteDiagnosticAt = millis();
+    reportedQueueOverflowDrops = inFlightQueueOverflowDrops;
+    reportedQueueStaleDrops = inFlightQueueStaleDrops;
     consecutiveRemoteDiagnosticFailures = 0;
     remoteDiagnosticRetryDelayMs = 0;
   } else {
@@ -1967,7 +2021,8 @@ bool shouldCapture(const TelemetryFix &fix) {
     fix.speed,
     lastCapturedSpeed,
     fix.heading,
-    lastCapturedHeading
+    lastCapturedHeading,
+    elapsed(stopStartedAt)
   );
 }
 
@@ -1977,6 +2032,14 @@ void rememberCapturedFix(const TelemetryFix &fix) {
   lastCapturedSpeed = fix.speed;
   lastCapturedHdop = fix.gpsHdop;
   lastCapturedHeading = fix.heading;
+  // The stopped-bus settle window starts when the first stopped fix is captured,
+  // not when the confirming reading is parsed (up to 1 s earlier), so the three
+  // 1 Hz fixes that confirm arrival at the last stop are never cut short.
+  // Also covers a stopped first fix after boot.
+  if (fix.motionState == MotionState::Stopped &&
+      (!hasCapturedLocation || lastCapturedMotionState != MotionState::Stopped)) {
+    stopStartedAt = lastEvaluationAt;
+  }
   lastCapturedMotionState = fix.motionState;
   // The heartbeat is evaluated against the start of this same cycle. Using
   // its completion time can make the next 1000ms tick look only 999ms old,

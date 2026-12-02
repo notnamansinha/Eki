@@ -77,6 +77,15 @@ spec:
               value: "true"
             - name: LEGACY_RTDB_RETIRED
               value: "false"
+            # Issue #590: superseded route geometry is deleted 24 h after a sweep
+            # first sees it unreferenced. Rollback without code: "4320" (180 days).
+            - name: GEOMETRY_UNREFERENCED_RETENTION_HOURS
+              value: "24"
+            # Issue #590 D7-b: the first deploy with the 24 h rule only logs what the
+            # RTDB sweep would delete. A follow-up PR removes this entry once the owner
+            # has checked the "RTDB sweep complete" log (docs/operations/RTDB_RETENTION.md).
+            - name: RTDB_RETENTION_DRY_RUN
+              value: "true"
             - name: RIDE_SESSION_RETENTION_DAYS
               value: "180"
             - name: FEEDBACK_RETENTION_DAYS
