@@ -1,3 +1,4 @@
+import { clearFailedLockChecks } from "../lib/lockCheckNegativeCache";
 import { createHash } from "node:crypto";
 import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import type { Reference } from "firebase-admin/database";
@@ -213,6 +214,7 @@ export async function startAssignedService(assignment: ServiceAssignment, option
     if (!lockClaimed) {
       throw new RideSessionStartError(409, "This bus already has an active shift on another route.");
     }
+    clearFailedLockChecks(assignment.busId);
     const projections = [
       { ref: db.collection("ride_sessions").doc(current.sessionId), data: {
         id: current.sessionId,
@@ -442,6 +444,7 @@ export async function startAssignedService(assignment: ServiceAssignment, option
   if (!lockClaim) {
     throw new RideSessionStartError(409, "This bus already has an active shift on another route.");
   }
+  clearFailedLockChecks(assignment.busId);
   const sessionRef = db.collection("ride_sessions").doc(lockClaim.sessionId);
   const armedAt = lockClaim.armedAt;
   const direction = lockClaim.direction;

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.11 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.14 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -153,6 +153,10 @@ The Realtime Database bills stored data and downloaded data, not write operation
 
 The worker leader publishes each change to one bus as a multi-path update of only the changed fields under `publicRouteBuses/route:{routeId}/buses/node:{busId}_{routeId}` (`backend/src/services/liveBusProjectionWriter.ts:171-220`), two publications per fix (telemetry, then route match). A listener therefore receives the changed fields of one bus, whatever the number of buses on the route. Until 2026-11-21 each publication was a transaction on the whole route node, which resent every bus on the route to every listener and downloaded the node to the backend again; [EKI-EVD-068](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md) measures both. The worker rewrites the whole `liveRouteCatalog` node when a route's availability changes (`backend/src/services/liveBusProjection.ts:149-154`). Each bus's availability receipt moves in 30 s steps and the catalog stores one receipt per bus, so receipt changes add at most two catalog changes per minute per bus (`backend/src/services/liveBusProjection.ts:92-97`).
 
+The public record can be packed and published once per fix (`LIVE_PROJECTION_PUBLIC_FORMAT`, `LIVE_PROJECTION_GATE_MS`, [issue #586](https://github.com/notnamansinha/Eki/issues/586)). The format defaults to today's behaviour (`full`), but `LIVE_PROJECTION_GATE_MS` defaults to 400 in the code and the manifest, so the next backend deploy changes the publications per fix even at `full`: a fix that the app would hold anyway is published once, with its route match, instead of twice. The constants below therefore describe the state before the gate; only `LIVE_PROJECTION_GATE_MS=0` turns the gate off, and an invalid value (for example `off` or `-1`) is `400`. The issue's emulator figures for the packed format (1,273 B per fix to a passenger listener before) were first measured on an earlier, longer string in CI (242 B per fix to a passenger listener, 256 B to the fleet listener, one publication and one message per fix); the shortened string (107 characters in the same fixture, 35 fewer) has not been re-measured. The owner's on-route measurement replaces them.
+
+The inline publication (`LIVE_PROJECTION_INLINE_PUBLISH`, default `false`, [issue #587](https://github.com/notnamansinha/Eki/issues/587)) makes the tracker's request wait for the route match and then one publication: two writes in sequence, not one. The issue prices this at about 0.25 to 0.29 billable seconds per ping (an estimate, not measured), about Rs119 to Rs123 a month more at 5 h a day until the 3 s stopped heartbeat ships, against an acceptance threshold of 0.25. The constants below do not include it; the owner's staging measurement replaces the estimate.
+
 The backend constant comes from the loopback emulator run in the [R14 live projection evidence](../testing/R14_LIVE_PROJECTION.md) and counts application JSON bytes only. The listener constants come from the protocol-level emulator measurement in [EKI-EVD-068](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md), which counts the JSON the database sends for a bus record carrying every public field. Neither includes TLS overhead, so treat them as lower bounds on billed bytes.
 
 | Constant | Value | Evidence |
@@ -174,7 +178,7 @@ Because each publication carries only one bus's changed fields, both listener te
 | Passengers, catalog | `P * T * (2 * B / 60) * 0.081 * R` |
 | Admin fleet view | `A * H_a * 3,600 * 1.26 * B` |
 
-A hidden tab keeps its connection and listeners: `frontend/src/hooks/useRTDBResume.ts:40,51-53` only schedules a reconnect when the tab becomes visible again after at least 30 s (`useRTDBResume.ts:14`). Each such reconnect adds a TLS handshake and a fresh route snapshot.
+A page hidden for 30 s goes offline: `frontend/src/hooks/useRTDBResume.ts:108-113,119,135` calls `goOffline` once the timer ends (`useRTDBResume.ts:18`), which closes the Realtime Database socket and stops the downloads. Returning to visible before then cancels the timer. A page that went offline reconnects on return, bypassing the 5 s cooldown (`useRTDBResume.ts:62,126`), which adds a TLS handshake and a fresh route snapshot. A page hidden for less than 30 s keeps its connection and listeners.
 
 Stored data stays small: `activeBuses` holds one node per bus, and the retention job removes unreferenced `activeRouteGeometry` versions after 180 days (`backend/src/services/rtdbRetention.ts:3-5`). See [RTDB retention](../operations/RTDB_RETENTION.md).
 
@@ -470,7 +474,6 @@ Changes that would reduce the dominant Realtime Database terms (not implemented;
 | Change | Term reduced |
 |---|---|
 | Publish one public commit per fix instead of two | Passenger and admin downloads, about half |
-| Disconnect the Realtime Database while the tab is hidden | Passenger downloads from background tabs |
 | Replace the passenger Google map with a route view that does not use Google Maps; prerequisites are listed in [EKI-ADR-004](../design/GOOGLE_MAP_REUSE_DECISION.md) | Passenger Dynamic Maps loads, the largest Maps term |
 | Close admin dashboards when not in use | Admin fleet download |
 
