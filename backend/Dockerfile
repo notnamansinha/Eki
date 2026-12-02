@@ -33,6 +33,11 @@ COPY --from=builder /app/backend/package.json ./package.json
 # transitive packages that are not part of the application dependency tree.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
+# The pinned base image ships OpenSSL 3.5.9-r0 (CVE-2026-107494, CVE-2026-124709).
+# Take the patched Alpine packages until a rebuilt node image is pinned; the
+# version floor fails the build rather than silently keeping the old library.
+RUN apk add --no-cache --upgrade 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
+
 # Run with no root privileges and no writable application source directory.
 RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001 -G nodejs
 USER nodejs
