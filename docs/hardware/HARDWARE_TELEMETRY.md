@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 1.1 | Current | 2026-11-07 |
+| EKI-HW-001 | 1.6 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -133,7 +133,7 @@ The backend stores the packet with `signalState` `gnss_lost` so that clients can
 
 ### 3.3 Remote diagnostics
 
-`POST <BACKEND_URL>/api/devices/<DEVICE_ID>/diagnostics` with a closed JSON object of 21 fields that fits the firmware's 1,024-byte buffer. The first report is due 30 s after boot and later reports every 5 min. The publisher sends a report only when Wi-Fi is up, the clock is trusted, no credential fault is latched, no earlier report is in flight and no fresh telemetry sample is waiting. A separate `diagnostic-http` task opens a new TLS connection for each report and closes it afterwards, so a diagnostics failure never delays or removes a telemetry sample.
+`POST <BACKEND_URL>/api/devices/<DEVICE_ID>/diagnostics` with a closed JSON object of 21 fields that fits the firmware's 1,024-byte buffer. The first report is due 30 s after boot. After that a report is due 30 min after the last accepted one while the tracker is healthy, and 5 min after it while a fault is active (issue #589 D4), so a fault that starts more than 5 min after the last report is reported at once. A fault is any of: the last telemetry attempt was not accepted (any status other than `200` or `202`, or a transport failure; no attempt yet is not a fault), a credential fault is latched, `queueOverflowDrops` or `queueStaleDrops` changed since the last accepted report, no valid fix for more than 60 s, or, in fleet builds, the latest release check or signed-image install failed (a release whose install is deferred until the bus is idle is not a fault). The fault test is `diagnosticFaultActive` in `telemetry_policy.h`. The publisher sends a report only when Wi-Fi is up, the clock is trusted, no credential fault is latched, no earlier report is in flight and no fresh telemetry sample is waiting. A separate `diagnostic-http` task opens a new TLS connection for each report and closes it afterwards, so a diagnostics failure never delays or removes a telemetry sample.
 
 | Field | Meaning |
 |---|---|
@@ -217,7 +217,7 @@ A rejected fix produces no sample and the serial line `[GNSS] Ignoring implausib
 
 ### 4.3 Capture cadence and motion state
 
-The loop task evaluates the latest fix every 1 s. It captures the fix when the fix is valid, the clock is trusted, the fix is plausible, and at least 1 s has passed since the last capture. A change of at least 5 m, 15° or 5 km/h, or of motion state, also triggers a capture. The heartbeat is 1 s in both motion states, so in practice every evaluation with a valid fix produces a sample. The 1 s stopped heartbeat keeps a parked bus inside the backend's 60 s freshness requirement for endpoint arrival and automatic turnaround.
+The loop task evaluates the latest fix every 1 s. It captures the fix when the fix is valid, the clock is trusted, the fix is plausible, and at least 1 s has passed since the last capture. A change of at least 5 m, 15° or 5 km/h, or of motion state, also triggers a capture. The moving heartbeat is 1 s, so a moving bus produces a sample at every evaluation with a valid fix. The stopped heartbeat is 3 s, a fixed firmware constant (`STOPPED_HEARTBEAT_MS`), which still keeps a parked bus far inside the backend's 60 s freshness requirement for endpoint arrival and automatic turnaround. Two rules keep departure and arrival as fast as at 1 Hz: the first 3 s of every stop (`STOPPED_SETTLE_MS`) keep the 1 s cadence, and a raw speed reading of at least 2.5 km/h is captured at once when the last captured state was stopped, without waiting for the three readings that confirm the motion state. The 2.5 / 1.5 km/h thresholds and the three-reading confirmation are unchanged.
 
 The motion state changes to `moving` after three consecutive evaluations at 2.5 km/h or more, and to `stopped` after three consecutive evaluations at 1.5 km/h or less. A reading between the two thresholds resets a pending change, so isolated noisy readings cannot complete one.
 
@@ -252,7 +252,7 @@ These checks establish consistency between sources, not cryptographic authentici
 | Parameter | Value |
 |---|---|
 | Fix evaluation | Every 1 s |
-| Moving and stopped heartbeat | 1 s and 1 s |
+| Moving and stopped heartbeat | 1 s and 3 s (first 3 s of a stop at 1 s) |
 | Motion thresholds | Moving at 2.5 km/h or more, stopped at 1.5 km/h or less, 3 consecutive evaluations |
 | Material change | 5 m, 15°, 5 km/h |
 | Receiver silence limit | 2 s |
@@ -271,7 +271,7 @@ These checks establish consistency between sources, not cryptographic authentici
 | Telemetry retry | Section 2.4 |
 | Wi-Fi retry | First attempt at once, then 5, 10, 20, 40 and 60 s, repeating at 60 s |
 | Task watchdog | 25 s, panic and restart |
-| Diagnostics | First at 30 s, then every 5 min |
+| Diagnostics | First at 30 s, then every 30 min while healthy and every 5 min while a fault is active (Section 3.3) |
 | NTP cross-check | At Wi-Fi connection, then every 6 h; every 60 s while sources disagree |
 | GNSS clock correction | 1.5 s or more, at most once per minute |
 | Flash checkpoint | First captured fix after boot, then at most every 10 s |
@@ -315,7 +315,7 @@ Development builds print traces by default; fleet builds print them only when bu
 
 ### 7.2 Gap classification
 
-Treat a gap in live updates as intentional only when the `[Telemetry] Evidence` line shows `captureSeen=1`, a `captureAgeMs` within the 1 s heartbeat, and no queue or retry delay. A `captureAgeMs` above the heartbeat points to GNSS capture or fix quality. A current capture with a growing `acceptedAgeMs`, a non-zero queue, a retry delay, stale drops, transport errors or rejections points to delivery.
+Treat a gap in live updates as intentional only when the `[Telemetry] Evidence` line shows `captureSeen=1`, a `captureAgeMs` within the heartbeat (1 s moving or settling, 3 s stopped), and no queue or retry delay. A `captureAgeMs` above the heartbeat points to GNSS capture or fix quality. A current capture with a growing `acceptedAgeMs`, a non-zero queue, a retry delay, stale drops, transport errors or rejections points to delivery.
 
 ### 7.3 Backend latency metrics
 

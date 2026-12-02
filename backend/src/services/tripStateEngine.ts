@@ -1,3 +1,4 @@
+import { lockCheckRecentlyFailed, rememberFailedLockCheck, clearFailedLockChecks } from "../lib/lockCheckNegativeCache";
 import { assertWorkerLeadership, bindWorkerCallback, bindWorkerContext, workerTransaction, workerRtdbTransaction } from "../lib/workerFence";
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { createStaleBusSweeper } from "./staleBusSweeper";
@@ -15,6 +16,7 @@ import {
 } from "../lib/automaticRideDirection";
 import { withoutLiveRouteContext } from "../lib/liveRouteContext";
 import { SerializedChangeWriter } from "./serializedChangeWriter";
+import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { lifecycleIntakeFingerprint } from "./lifecycleIntake";
 import { reduceTripState, visitedStopIndex, type TerminalArrivalEvidence } from "./tripStateReducer";
@@ -115,8 +117,6 @@ const AUTOMATIC_TURNAROUND_DWELL_MS = readIntervalMs(
 );
 const TURNAROUND_CLAIM_STALE_MS = 60_000;
 const MISSING_ROUTE_TTL_MS = 60_000;
-const ROUTE_RECONNECT_INITIAL_MS = 1_000;
-const ROUTE_RECONNECT_MAX_MS = 30_000;
 const ENGINE_SHUTDOWN_TIMEOUT_MS = 8_000;
 const ENGINE_COMPLETION_FLUSH_MS = 2_000;
 
@@ -145,8 +145,12 @@ function fleetLifecycleState(data: Record<string, unknown>) {
 function lifecycleFingerprint(
   state: ReturnType<typeof fleetLifecycleState>,
 ): string {
+  // Moving <-> stopped flips are not fingerprinted (issue #596, D9): only losing
+  // or regaining the signal ("uncertain") forces a write. The current value is
+  // still saved whenever another field changes.
   return JSON.stringify({
     ...state,
+    motionState: state.motionState === "uncertain",
   });
 }
 
@@ -343,6 +347,7 @@ async function maybeArmAutomaticTurnaround(
       return true;
     });
     if (!durableCreated) return false;
+    clearFailedLockChecks(busId);
 
     const activated = await workerRtdbTransaction(nodeRef, (current) => {
       const live = current as Record<string, unknown> | null;
@@ -461,6 +466,8 @@ function persistFleetState(
   void fleetWrites.enqueue(busId, fingerprint, async () => {
     const lockRef = db.collection("_active_bus_locks").doc(busId);
     const locationRef = db.collection("bus_locations").doc(busId);
+    // A failed lock check is remembered for 30 s instead of repeated per fix.
+    if (lockCheckRecentlyFailed(busId, sessionId)) { fleetWrites.retry(busId, fingerprint); return; }
     try {
       const persisted = await workerTransaction(db, async (transaction) => {
         const lock = await transaction.get(lockRef);
@@ -480,7 +487,7 @@ function persistFleetState(
       });
       // The lock check failed, so this state was not persisted. Allow a later
       // identical event to retry instead of suppressing it as a no-change.
-      if (!persisted) fleetWrites.retry(busId, fingerprint);
+      if (!persisted) { fleetWrites.retry(busId, fingerprint); rememberFailedLockCheck(busId, sessionId); }
     } catch (error) {
       // Do not discard a newer fingerprint when an earlier queued write fails.
       fleetWrites.retry(busId, fingerprint);
@@ -708,6 +715,7 @@ function persistActiveRideLifecycle(
     const activeRideRef = db.collection("active_rides").doc(documentId);
     const lockRef = db.collection("_active_bus_locks").doc(busId);
     const sessionRef = db.collection("ride_sessions").doc(sessionId);
+    if (lockCheckRecentlyFailed(busId, sessionId)) { activeRideWrites.retry(documentId, fingerprint); return undefined; }
     try {
       const persisted = await workerTransaction(db, async (transaction) => {
         const [activeRide, lock, session] = await Promise.all([
@@ -772,7 +780,7 @@ function persistActiveRideLifecycle(
       });
       // The lock check failed, so this state was not persisted. Allow a later
       // identical event to retry instead of suppressing it as a no-change.
-      if (!persisted) activeRideWrites.retry(documentId, fingerprint);
+      if (!persisted) { activeRideWrites.retry(documentId, fingerprint); rememberFailedLockCheck(busId, sessionId); }
       else if (
         persisted.tripState !== tripState || persisted.currentStopIndex !== currentStopIndex ||
         persisted.hasDepartedOrigin !== hasDepartedOrigin
@@ -854,45 +862,27 @@ export function startTripStateEngine(): () => Promise<void> {
   replayTimer.unref();
   // Cold start must also discover missed removals in durable fleet state.
   replay.request();
-  let routeCacheUnsubscribe: (() => void) | null = null;
-  let routeReconnectTimer: NodeJS.Timeout | null = null;
-  let routeReconnectDelayMs = ROUTE_RECONNECT_INITIAL_MS;
-
-  /** Attaches the route watcher and schedules bounded-backoff recovery on failure. */
-  const attachRouteCacheWatcher = () => {
-    if (stopping) return;
-    routeCacheUnsubscribe = db.collection("routes").onSnapshot(
-      (snapshot) => {
-        routeReconnectDelayMs = ROUTE_RECONNECT_INITIAL_MS;
-        snapshot.docChanges().forEach((change) => {
-          const routeId = change.doc.id;
-          if (change.type === "removed") {
-            missingRouteUntil.set(routeId, Date.now() + MISSING_ROUTE_TTL_MS);
-            cacheRoute(routeId, undefined);
-            return;
-          }
-          missingRouteUntil.delete(routeId);
-          cacheRoute(routeId, change.doc.data());
-        });
-      },
-      (error) => {
-        routeCacheUnsubscribe = null;
-        console.error("[TripState] Route cache watcher failed:", error);
-        if (stopping || routeReconnectTimer) return;
-        const retryInMs = routeReconnectDelayMs;
-        routeReconnectDelayMs = Math.min(
-          routeReconnectDelayMs * 2,
-          ROUTE_RECONNECT_MAX_MS,
-        );
-        routeReconnectTimer = setTimeout(() => {
-          routeReconnectTimer = null;
-          attachRouteCacheWatcher();
-        }, retryInMs);
-        routeReconnectTimer.unref();
-      },
-    );
-  };
-  attachRouteCacheWatcher();
+  // The stop cache rides on the process's shared `routes` listener (issue
+  // #596); routeCatalogWatcher.ts owns the 1 s to 30 s reconnect backoff.
+  let routeCacheUnsubscribe: (() => void) | null = subscribeRouteCatalog({
+    snapshot: (snapshot) => {
+      if (stopping) return;
+      snapshot.docChanges().forEach((change) => {
+        const routeId = change.doc.id;
+        if (change.type === "removed") {
+          missingRouteUntil.set(routeId, Date.now() + MISSING_ROUTE_TTL_MS);
+          cacheRoute(routeId, undefined);
+          return;
+        }
+        missingRouteUntil.delete(routeId);
+        cacheRoute(routeId, change.doc.data());
+      });
+    },
+    error: (error) => {
+      if (stopping) return;
+      console.error("[TripState] Route cache watcher failed:", error);
+    },
+  });
 
   /** Applies one ordered RTDB telemetry snapshot to lifecycle state. */
   const processLiveSnapshot = async (
@@ -1378,10 +1368,6 @@ export function startTripStateEngine(): () => Promise<void> {
 
       routeCacheUnsubscribe?.();
       routeCacheUnsubscribe = null;
-      if (routeReconnectTimer) {
-        clearTimeout(routeReconnectTimer);
-        routeReconnectTimer = null;
-      }
       busesRef.off("child_added", liveSnapshotHandler);
       busesRef.off("child_changed", liveSnapshotHandler);
       busesRef.off("child_removed", childRemovedHandler);

@@ -16,6 +16,7 @@ import { useLiveRouteCatalog } from "@/hooks/useLiveRouteCatalog";
 import { getJoinedRideStatus } from "@/lib/joinedRideStatus";
 import { clearJoinedRidePointer, readJoinedRidePointer, saveJoinedRidePointer } from "@/lib/joinedRidePointer";
 import { getAuthVerificationGeneration } from "@/lib/authState";
+import { browserStatusPollerEnv, FatalStatusError, JoinedRideStatusPoller } from "@/lib/joinedRideStatusPoller";
 import { PASSENGER_BUS_START_TIME } from "@/config/passenger";
 import { useSettings } from "@/hooks/useSettings";
 import { formatNoBusesSubMessage } from "@/lib/serviceMessages";
@@ -105,6 +106,8 @@ const readServerTouchLayout = () => false;
 const HOME_SHEET_RISE_MS = 450;
 /** Below this much hidden panel, lowering the sheet would hide nothing useful. */
 const HOME_SHEET_MIN_HIDDEN_PX = 56;
+
+const STATUS_RECOVERY_ERROR = "Your joined ride status could not be recovered. Retry to check its authoritative status.";
 
 export default function PassengerWorkspace() {
   const {
@@ -252,17 +255,23 @@ export default function PassengerWorkspace() {
   const [completedRide, setCompletedRide] = useState<TrackedRide | null>(null);
   const [trackedSessionId, setTrackedSessionId] = useState("");
   const [joinedRouteId, setJoinedRouteId] = useState("");
-  const [detailDataError, setDetailDataError] = useState<string | null>(null);
+  // Stream errors by route so a detached route cannot keep an error alive.
+  const [detailErrors, setDetailErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // Routes whose stream has delivered authoritatively since they attached.
+  const [liveReadyRoutes, setLiveReadyRoutes] = useState<ReadonlySet<string>>(() => new Set());
   // Routes whose detail read was denied and has not delivered since. Tracked per
   // route so another route's network failure cannot clear an unresolved denial.
   const [detailDeniedRoutes, setDetailDeniedRoutes] = useState<ReadonlySet<string>>(() => new Set());
   const [rideRecoveryError, setRideRecoveryError] = useState<string | null>(null);
   const [rideRecoveryNotice, setRideRecoveryNotice] = useState<string | null>(null);
   const [rideStatusRetry, setRideStatusRetry] = useState(0);
+  const [rideStatusNoticeState, setRideStatusNotice] = useState<"paused" | "trouble" | null>(null);
+  const statusPollerRef = useRef<{ sessionId: string; retry: number; poller: JoinedRideStatusPoller } | null>(null);
   const [restoredBoarding, setRestoredBoarding] = useState<{
     uid: string; sessionId: string; boardingStopId: string; alightingStopId: string | null;
   } | null>(null);
-  const liveDataError = catalogError || detailDataError || rideRecoveryError;
+  // The quiet status notice belongs to a tracked ride: it never outlives the ride.
+  const rideStatusNotice = trackedSessionId ? rideStatusNoticeState : null;
   const trackedRideRef = useRef<TrackedRide | null>(null);
   const pendingCompletionSessionIdRef = useRef<string | null>(null);
   const latestTripStatesRef = useRef<Map<string, ActiveBusData["tripState"]>>(new Map());
@@ -308,6 +317,19 @@ export default function PassengerWorkspace() {
     return availability && (availability.active > 0 || availability.available > 0) &&
       ((route.stops?.length ?? 0) > 0 || (route.waypoints?.length ?? 0) > 0);
   });
+  // Keep observing the chosen route through temporary catalog/data gaps.
+  // Hiding choices after a detail error must not detach the listener needed
+  // to recover them. Catalog scope and user-selectable availability differ.
+  const effectiveRouteId = ((currentView === "tracking" && Boolean(selectedRouteId)) || catalogRoutes.some(route => route.id === selectedRouteId))
+    ? selectedRouteId : catalogRoutes[0]?.id ?? "";
+  // A permission denial is not a connection problem; never tell riders to check
+  // theirs. Only denials on routes still subscribed count.
+  // Stream the selected route only while its map is on screen; a joined ride stays observable.
+  const streamRouteId = currentView === "tracking" ? effectiveRouteId : "";
+  // The effect depends on the subscribed set, so a joined ride's listener survives Back and re-entry.
+  const subscribedRouteKey = [...new Set([streamRouteId, joinedRouteId].filter(Boolean))].sort().join(",");
+  const detailDataError = [...detailErrors].find(([routeId]) => routeId === streamRouteId || routeId === joinedRouteId)?.[1] ?? null;
+  const liveDataError = catalogError || detailDataError || rideRecoveryError;
   const displayRoutes = isConnected && !liveDataError ? catalogRoutes : [];
   const liveDataLoaded = isConnected && !liveDataError && projectionReady && catalogReady;
   // While the tour runs, its ride is listed first as a live route, standing in
@@ -317,14 +339,7 @@ export default function PassengerWorkspace() {
     : displayRoutes;
   // Shown with the live routes, once live data has loaded.
   const showDemoRide = demoRideEnabled && liveDataLoaded && !tourRide;
-  // Keep observing the chosen route through temporary catalog/data gaps.
-  // Hiding choices after a detail error must not detach the listener needed
-  // to recover them. Catalog scope and user-selectable availability differ.
-  const effectiveRouteId = ((currentView === "tracking" && Boolean(selectedRouteId)) || catalogRoutes.some(route => route.id === selectedRouteId))
-    ? selectedRouteId : catalogRoutes[0]?.id ?? "";
-  // A permission denial is not a connection problem; never tell riders to check
-  // theirs. Only denials on routes still subscribed count.
-  const detailAccessDenied = [...detailDeniedRoutes].some(routeId => routeId === effectiveRouteId || routeId === joinedRouteId);
+  const detailAccessDenied = [...detailDeniedRoutes].some(routeId => routeId === streamRouteId || routeId === joinedRouteId);
   const liveAccessDenied = Boolean((catalogError && catalogAccessDenied) || (detailDataError && detailAccessDenied));
 
   // Listen to Firebase Realtime Database for active buses using the existing
@@ -338,8 +353,27 @@ export default function PassengerWorkspace() {
     const current = () => alive && authGeneration === getAuthVerificationGeneration();
     const rawBuses = rawLiveBusesRef.current;
     // Keep an explicitly joined ride observable while browsing another route.
-    const subscribedRoutes = [...new Set([effectiveRouteId, joinedRouteId].filter((id): id is string => Boolean(id)))];
+    const subscribedRoutes = subscribedRouteKey ? subscribedRouteKey.split(",") : [];
     const authoritative = new Set<string>();
+    // A detached route leaves no stale buses, error or readiness behind.
+    const keepSubscribed = <T extends { routeId: string }>(buses: T[]) => {
+      const kept = buses.filter(bus => subscribedRoutes.includes(bus.routeId));
+      return kept.length === buses.length ? buses : kept;
+    };
+    // Deferred out of the effect body (react-hooks/set-state-in-effect).
+    queueMicrotask(() => {
+      if (!current()) return;
+      setActiveBuses(keepSubscribed);
+      setAvailableBuses(keepSubscribed);
+      setLiveReadyRoutes(ready => {
+        const kept = new Set([...ready].filter(routeId => subscribedRoutes.includes(routeId)));
+        return kept.size === ready.size ? ready : kept;
+      });
+      setDetailErrors(errors => {
+        const kept = new Map([...errors].filter(([routeId]) => subscribedRoutes.includes(routeId)));
+        return kept.size === errors.size ? errors : kept;
+      });
+    });
     const markRouteDenied = (routeId: string, denied: boolean) => setDetailDeniedRoutes(previous => {
       if (previous.has(routeId) === denied) return previous;
       const next = new Set(previous);
@@ -405,8 +439,15 @@ export default function PassengerWorkspace() {
         ));
         if (isAuthoritativeLiveBusDelivery(change.source)) {
           authoritative.add(routeId);
+          setLiveReadyRoutes(ready => ready.has(routeId) ? ready : new Set(ready).add(routeId));
+          setDetailErrors(errors => {
+            if (!errors.has(routeId)) return errors;
+            const next = new Map(errors);
+            next.delete(routeId);
+            return next;
+          });
           markRouteDenied(routeId, false);
-          if (authoritative.size === subscribedRoutes.length) { setDetailDataError(null); if (!catalogError) markSnapshotReceived(); }
+          if (authoritative.size === subscribedRoutes.length && !catalogError) markSnapshotReceived();
         }
         if (change.source === "invalidation") authoritative.delete(routeId);
       }, (error) => {
@@ -417,9 +458,10 @@ export default function PassengerWorkspace() {
         // not evidence that access returned. Only an authoritative delivery
         // from this route clears its denial.
         if (denied) markRouteDenied(routeId, true);
-        setDetailDataError(denied
+        const message = denied
           ? "Live bus data could not be loaded: access to live data was denied."
-          : `Live bus data could not be loaded. ${error.message}. Retry after checking your connection.`);
+          : `Live bus data could not be loaded. ${error.message}. Retry after checking your connection.`;
+        setDetailErrors(errors => new Map(errors).set(routeId, message));
       }));
 
     return () => {
@@ -428,45 +470,74 @@ export default function PassengerWorkspace() {
       rawBuses.clear();
       activeLiveBusesRef.current.clear();
     };
-  }, [user, projectionReady, catalogReady, catalogError, effectiveRouteId, joinedRouteId, trackedSessionId, connectionGeneration, markSnapshotReceived, resumeGeneration]);
+  }, [user, projectionReady, catalogReady, catalogError, subscribedRouteKey, trackedSessionId, connectionGeneration, markSnapshotReceived, resumeGeneration]);
 
   useEffect(() => {
-    if (projectionReady && catalogReady && !catalogError && !detailDataError && !effectiveRouteId && !joinedRouteId) markSnapshotReceived();
-  }, [projectionReady, catalogReady, catalogError, detailDataError, effectiveRouteId, joinedRouteId, markSnapshotReceived]);
+    if (projectionReady && catalogReady && !catalogError && !detailDataError && !streamRouteId && !joinedRouteId) markSnapshotReceived();
+  }, [projectionReady, catalogReady, catalogError, detailDataError, streamRouteId, joinedRouteId, markSnapshotReceived]);
 
   const joinedProjectionPresent = activeBuses.some(bus => bus.sessionId === trackedSessionId);
   useEffect(() => {
+    // A poller for a ride that is no longer tracked (left, ended, replaced) is discarded with its in-flight check.
+    if (statusPollerRef.current && statusPollerRef.current.sessionId !== trackedSessionId) {
+      statusPollerRef.current.poller.dispose(); statusPollerRef.current = null;
+    }
     const ride = trackedRideRef.current;
     if (!user || !projectionReady || !catalogReady || !ride?.hasJoined || !trackedSessionId || joinedProjectionPresent || latestTripStatesRef.current.get(trackedSessionId) === "completed") return;
     // The demo ride and the tour's ride have no server session to recover.
     if (isSimulatedRouteId(ride.routeId)) return;
-    const controller = new AbortController();
     const authGeneration = getAuthVerificationGeneration();
-    const current = () => !controller.signal.aborted && authGeneration === getAuthVerificationGeneration();
-    let timer: ReturnType<typeof setTimeout> | undefined, running = false, failed = false;
-    const visibleOnline = () => document.visibilityState === "visible" && navigator.onLine;
-    const check = async () => {
-      if (!current() || running || failed || !visibleOnline()) return;
-      if (timer) clearTimeout(timer); timer = undefined; running = true;
-      let nonterminal = false;
-      try {
-        const status = await getJoinedRideStatus(trackedSessionId, controller.signal);
-        if (!current() || trackedRideRef.current?.sessionId !== trackedSessionId) return;
-        if (status.sessionId !== trackedSessionId || status.busId !== ride.busId || status.routeId !== ride.routeId) throw Error("Recovered ride identity did not match the joined session.");
+    // One poller per joined session and Retry token; effect re-runs reuse it so the backoff survives.
+    let held = statusPollerRef.current;
+    if (!held || held.sessionId !== trackedSessionId || held.retry !== rideStatusRetry) {
+      held?.poller.dispose();
+      // Check now and Retry are a person's tap, so they check at once; a new ride keeps the 0-5 s spread.
+      const tapped = held?.sessionId === trackedSessionId;
+      held = { sessionId: trackedSessionId, retry: rideStatusRetry, poller: new JoinedRideStatusPoller(browserStatusPollerEnv, tapped ? 0 : undefined) };
+      queueMicrotask(() => setRideStatusNotice(null)); // a new poller starts with no notice (deferred: no synchronous setState in an effect)
+      statusPollerRef.current = held;
+    }
+    const poller = held.poller;
+    const sameRide = () => authGeneration === getAuthVerificationGeneration() && trackedRideRef.current?.sessionId === trackedSessionId;
+    const current = sameRide;
+    poller.start({
+      run: async signal => {
+        if (!sameRide()) return "done";
+        const status = await getJoinedRideStatus(trackedSessionId, signal);
+        // Detached: a readiness gate closed while the check was in flight; the poller drops the answer.
+        if (!poller.attached) return "nonterminal";
+        if (signal.aborted || !sameRide()) return "done";
+        if (status.sessionId !== trackedSessionId || status.busId !== ride.busId || status.routeId !== ride.routeId) throw new FatalStatusError("Recovered ride identity did not match the joined session.");
         setRideRecoveryError(null);
-        if (status.status === "completed") { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); }
-        else if (status.status === "interrupted" || status.status === "failed") {
+        if (status.status === "completed") { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); setRideStatusNotice(null); return "done"; }
+        if (status.status === "interrupted" || status.status === "failed") {
           setRideRecoveryNotice(status.status === "interrupted" ? "Your joined ride was interrupted." : "Your joined ride ended without completion.");
-          trackedRideRef.current = null; setTrackedSessionId(""); setJoinedRouteId("");
-        } else nonterminal = true;
-      } catch { if (current()) { failed = true; setRideRecoveryError("Your joined ride status could not be recovered. Retry to check its authoritative status."); } }
-      finally { running = false; if (nonterminal && current() && visibleOnline()) timer = setTimeout(() => { timer = undefined; void check(); }, 15_000); }
-    };
-    const resume = () => { if (visibleOnline()) void check(); else if (timer) { clearTimeout(timer); timer = undefined; } };
-    document.addEventListener("visibilitychange", resume); window.addEventListener("online", resume); window.addEventListener("offline", resume);
-    void check();
-    return () => { controller.abort(); if (timer) clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); window.removeEventListener("offline", resume); };
+          trackedRideRef.current = null; setTrackedSessionId(""); setJoinedRouteId(""); setRideStatusNotice(null);
+          if (user) clearJoinedRidePointer(user.uid); // the ride is over, so the next cold open has nothing to restore
+          return "done";
+        }
+        return "nonterminal";
+      },
+      onFatal: () => { if (current()) { setRideStatusNotice(null); setRideRecoveryError(STATUS_RECOVERY_ERROR); } },
+      onPaused: paused => setRideStatusNotice(paused ? "paused" : prev => prev === "paused" ? null : prev),
+      onTrouble: trouble => setRideStatusNotice(trouble ? "trouble" : prev => prev === "trouble" ? null : prev),
+    });
+    const onVisibility = () => poller.resume("return"), onOnline = () => poller.resume("online"), onOffline = () => poller.resume("return");
+    document.addEventListener("visibilitychange", onVisibility); window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline);
+    // stop() keeps an in-flight check: a resume or reconnect re-run re-attaches to it instead of firing another.
+    return () => { poller.stop(); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
   }, [projectionReady, catalogReady, trackedSessionId, joinedProjectionPresent, user, connectionGeneration, resumeGeneration, rideStatusRetry]);
+
+  // The bus is back in the live data: forget the backoff so the next outage starts at 15 s again.
+  useEffect(() => {
+    if (!joinedProjectionPresent) return;
+    statusPollerRef.current?.poller.dispose(); statusPollerRef.current = null;
+    // A fatal status error locked the screen only while the bus was missing; its return clears it (#592 D4-B).
+    queueMicrotask(() => { setRideStatusNotice(null); setRideRecoveryError(prev => prev === STATUS_RECOVERY_ERROR ? null : prev); }); // deferred: no synchronous setState in an effect
+  }, [joinedProjectionPresent]);
+
+  // Unmount discards the poller and aborts its in-flight check.
+  useEffect(() => () => { statusPollerRef.current?.poller.dispose(); statusPollerRef.current = null; }, []);
 
   // Presence expires without another RTDB event after power/network loss.
   useEffect(() => {
@@ -511,7 +582,12 @@ export default function PassengerWorkspace() {
   const activeBusHealth = activeBusOnRoute ? liveBusHealth(activeBusOnRoute, availabilityNow) : undefined;
   // Blame the connection only while the socket is down; a connected client
   // can still be waiting on the backend projection.
-  const pausedNotice = !isConnected
+  // Until the route's first authoritative delivery, the stream is connecting; that is not "no bus" or "paused".
+  const connectingToBus = currentView === "tracking" && Boolean(streamRouteId) && !isSimulatedRouteId(streamRouteId) &&
+    !liveReadyRoutes.has(streamRouteId) && isConnected && !isResuming && !liveDataError;
+  const pausedNotice = connectingToBus
+    ? { title: "Connecting to live bus", detail: "Getting the latest bus location. This usually takes a moment." }
+    : !isConnected
     ? { title: "Live tracking paused", detail: "This device is reconnecting to live bus data. The last known location is shown; live ETAs and boarding resume when the connection returns." }
     : liveAccessDenied
       ? { title: "Live tracking paused", detail: `${PASSENGER_LIVE_ACCESS_DENIED_MESSAGE} The last known location is shown.` }
@@ -520,8 +596,11 @@ export default function PassengerWorkspace() {
       : isAutomaticServicePaused(activeBusOnRoute)
         ? { title: "Tracking paused", detail: "Service is paused for this bus. Its location is shown, but there is no live ride to board." }
         : activeBusHealth && activeBusHealth.state !== "live" && activeBusHealth.state !== "delayed"
-          ? describeLiveBusHealth(activeBusHealth)
+          ? { ...describeLiveBusHealth(activeBusHealth), fromBusHealth: true as const }
           : { title: "Live tracking paused", detail: "Location updates are unavailable. The last known location is shown; live ETAs and boarding resume when tracking returns." };
+  // The map already announces a bus's health (GPS lost, tracking lost, offline) in its own status
+  // region, so the card repeats that text without a live region: one announcement, not two (#523 F4).
+  const pausedNoticeIsBusHealth = "fromBusHealth" in pausedNotice;
   // Chat is between passenger and driver; it needs the connection and a
   // reporting bus, not a GPS fix. A GNSS blip must not close or reset it.
   const chatAvailable = isConnected && !isResuming && !liveDataError && !isAutomaticServicePaused(activeBusOnRoute) &&
@@ -686,6 +765,11 @@ export default function PassengerWorkspace() {
 
     return () => clearTimeout(feedbackTimer);
   }, [completedRide]);
+
+  // A completed ride needs no restore on the next cold open, so drop the pointer now (issue #592 D6).
+  useEffect(() => {
+    if (completedRide && user && readJoinedRidePointer(user.uid) === completedRide.sessionId) clearJoinedRidePointer(user.uid);
+  }, [completedRide, user]);
 
   const handleOpenMessaging = () => {
     setIsMessagingOpen(true);
@@ -916,6 +1000,8 @@ export default function PassengerWorkspace() {
     getAvailableBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 0 : routeCatalog[routeId]?.available ?? 0,
     getDirectionState: (routeId: string) => {
       if (isSimulatedRouteId(routeId)) return "forward" as const;
+      // Home never streams a route it is not tracking, so there is no direction to show.
+      if (routeId !== streamRouteId && routeId !== joinedRouteId) return "unknown" as const;
       const bus = activeBuses.find((entry) => entry.routeId === routeId && isPassengerBusSelectable(entry, availabilityNow));
       if (!bus) return "unknown" as const;
       return bus?.directionState === "pending" ? "pending" as const : normalizeRideDirection(bus?.direction);
@@ -932,7 +1018,7 @@ export default function PassengerWorkspace() {
     <>
     {/* While the tour runs, only the part it spotlights can be used (see AppTour). */}
     <div data-passenger-workspace data-passenger-section={visibleView} data-tour-open={tour !== null || undefined} className="pp-workspace relative flex flex-col overflow-hidden" style={{ height: "100dvh" }}>
-      {(!isConnected || rideRecoveryNotice || routesError || liveDataError) && <div className="pp-alerts relative z-50 shrink-0 space-y-2 px-4 pb-2 pt-safe">
+      {(!isConnected || rideRecoveryNotice || rideStatusNotice || routesError || liveDataError) && <div className="pp-alerts relative z-50 shrink-0 space-y-2 px-4 pb-2 pt-safe">
       {!isConnected && (
         <div className="pp-banner" data-tone="warning" role="status" aria-live="polite">
           <WifiOff className="size-4" aria-hidden="true" />
@@ -943,6 +1029,14 @@ export default function PassengerWorkspace() {
         <div className="pp-banner" data-tone="warning" role="status">
           <Info className="size-4" aria-hidden="true" />
           <span>{rideRecoveryNotice}</span>
+        </div>
+      )}
+      {rideStatusNotice && !liveDataError && (
+        <div className="pp-banner" data-tone="warning" role="status">
+          <Info className="size-4" aria-hidden="true" />
+          {rideStatusNotice === "paused" ? (
+            <span>Status checks paused. <button type="button" className="underline" onClick={() => { setRideStatusNotice(null); setRideStatusRetry(value => value + 1); }}>Check now</button></span>
+          ) : <span>Having trouble checking your ride status. Still trying.</span>}
         </div>
       )}
       {(routesError || liveDataError) && (
@@ -1096,7 +1190,7 @@ export default function PassengerWorkspace() {
                         />
                       )}
                       {!busSelectable && (
-                        <div role="status" aria-live="polite">
+                        <div {...(pausedNoticeIsBusHealth ? {} : { role: "status", "aria-live": "polite" as const })}>
                           <p className="pp-status-title" data-tone={"tone" in pausedNotice && pausedNotice.tone === "danger" ? "danger" : "warning"}>{pausedNotice.title}</p>
                           <p className="pp-status-detail">
                             {pausedNotice.detail}
@@ -1121,7 +1215,7 @@ export default function PassengerWorkspace() {
                   ) : (
                     <div className="pp-float-card min-w-0 flex-1 flex flex-col justify-center gap-1 p-3 pointer-events-auto">
                       <p className="pp-status-title">
-                        Waiting for live bus data…
+                        {connectingToBus ? "Connecting to live bus" : "Waiting for live bus data…"}
                       </p>
                       <p className="pp-tracking-route break-words text-pretty">
                         {mapRoute.name}
@@ -1201,6 +1295,8 @@ export default function PassengerWorkspace() {
                     route={mapRoute}
                     resumeGeneration={resumeGeneration}
                     liveUpdatesAvailable={isConnected && !isResuming && !liveDataError}
+                    // The trip dock's live line already announces bus health (#523 F4).
+                    announceHealth={!tripChoiceShown}
                     preview={preview}
                     selectedBusKey={activeBusOnRoute ? passengerLiveBusSelectionKey(activeBusOnRoute) : undefined}
                   />

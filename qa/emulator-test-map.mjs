@@ -17,7 +17,10 @@ export const emulatorTestMap = [...telemetryMappings, {
   sourcePaths: ['backend/src/services/abandonedRideReconciler.ts', 'backend/src/services/abandonedRideReconciliationLogic.ts'],
   tests: [{ path: 'backend/src/reconciliation.integration.test.ts',
     name: 'bounded reconciliation against actual Firebase emulators > expires an unused automatic return after a day while protecting overnight readiness and a replacement lock', level: 'L2',
-    semantics: 'Seeds armed automatic returns at 18 and 48 hours of inactivity in actual emulators; the production sweep protects the overnight session, interrupts expired returns, removes the matching live node/lock, and preserves a replacement session lock.' }],
+    semantics: 'Seeds armed automatic returns at 18 and 48 hours of inactivity in actual emulators; the production sweep protects the overnight session, interrupts expired returns, removes the matching live node/lock, and preserves a replacement session lock.' },
+  { path: 'backend/src/reconciliation.integration.test.ts',
+    name: 'bounded reconciliation against actual Firebase emulators > retires the 2026-10-28 stuck ride node after the 10 min grace and never touches running sessions', level: 'L2',
+    semantics: 'Issue #577 step 6: the 2026-10-28 state (activeBuses/Bus01_route_01 active and in_service, its session interrupted by End ride early, no lock or active_rides) seeded through a second handle so the SDK transaction starts on a cold cache. The fenced stale pass leaves it alone 1 ms inside the 10 min grace, retires it at the grace (offline, paused, stamped with the pass generation, session fields gone) and repeats as a no-op; nodes of pending, armed and active sessions, a replacement ride and a node a successor generation stamped are untouched, and Firestore is not written. The scheduled reconciler then retires the same state and logs the key under [RideReconciliation] Stale live nodes.' }],
 }, {
   caseId: 'SEC02',
   scope: 'Actual Firestore and RTDB rules reject stale/missing authorization versions, reassigned/unassigned/deleted drivers and demoted admins while preserving current operator/admin and passenger membership/public reads. Tokens are synthetic; live Auth/provider propagation is separate.',
@@ -50,6 +53,16 @@ emulatorTestMap.push({
   }],
 });
 
+// Issue #577 D6: catalog entries of routes deleted in Firestore.
+emulatorTestMap.push({
+  caseId: 'TRIP25',
+  scope: 'Actual loopback Firestore/RTDB: the projection leader prunes the live catalog entries (values, revisions, generations) and the public route node of routes deleted in Firestore that have no bus, under its worker fence. Deployed rules and multi-replica acceptance remain separate.',
+  sourcePaths: ['backend/src/services/routeCatalogPrune.ts', 'backend/src/services/liveBusProjection.ts'],
+  tests: [{ path: 'backend/src/reconciliation.integration.test.ts',
+    name: 'bounded reconciliation against actual Firebase emulators > prunes the catalog entries and public node of deleted routes, keeping routes that exist or still have a bus', level: 'L2',
+    semantics: 'With route_01 and Route-1 in Firestore, the two staging QA routes are removed from all three catalog maps and publicRouteBuses; a deleted route with an activeBuses node and one whose public node lists a bus are kept; the remaining routes keep their generations under the new stamp, and a second run prunes nothing.' }],
+});
+
 // Public projection leaf writes (EKI-EVD-068): the stale-leader fence enforced by the committed rules, and measured bytes per fix.
 const projectionSuite = 'R14 actual SDK publisher fences, recovery and listener isolation';
 const projectionSources = ['backend/src/lib/workerFence.ts', 'backend/src/services/liveBusProjection.ts', 'backend/src/services/liveBusProjectionWriter.ts', 'database.rules.json'];
@@ -62,13 +75,19 @@ emulatorTestMap.push({
       semantics: 'A resent update, a skipped or omitted revision, a lower or unclaimed generation, a bus whose identity does not match its keys and the former leader after a successor claim are all refused by the committed rules; the writer identity has no other write.' },
     { path: 'backend/src/liveBusProjection.fences.integration.test.ts', name: `${projectionSuite} > stops a still-running former leader at the destination once its successor has claimed the route`, level: 'L2',
       semantics: 'With both generations publishing, the former leader makes one refused attempt and then stops, and the route holds only the successor state.' },
+    { path: 'backend/src/liveBusProjection.fences.integration.test.ts', name: `${projectionSuite} > publishes an inline fix once under the claimed generation, with one revision step per fix and no write without the fence`, level: 'L2',
+      semantics: 'A fix published from the request path under the claimed generation is one accepted write at the next revision, whichever of the request and the listener writes first; a call without the worker fence writes nothing.' },
+    { path: 'backend/src/rulesIntegration.test.ts', name: 'Firebase security rules integration > lets the projection writer publish a packed fix leaf f of at most 256 characters beside the bus identity leaves', level: 'L2',
+      semantics: 'The writer can publish f of 256 characters and not 257 or a non-string, a packed bus keeps busId and routeId beside f, and no one else can write f.' },
     { path: 'backend/src/rulesIntegration.test.ts', name: 'Firebase security rules integration > grants the projection writer identity only a route write fenced by the stored generation and the next revision', level: 'L2',
       semantics: 'Passenger, administrator and unauthenticated clients cannot write the projection; the writer uid gets only the fenced route write, once per revision, with matching bus identities.' },
   ],
 }, {
   caseId: 'OBS07',
   scope: 'Loopback RTDB emulator measurement of protocol bytes per fix to a passenger route listener, the admin fleet listener and the publisher connections, for whole-route transactions against leaf writes with 1, 5 and 10 buses on a route. TLS and production billing remain separate.',
-  sourcePaths: ['backend/src/services/liveBusProjection.ts', 'backend/src/services/liveBusProjectionWriter.ts'],
+  sourcePaths: ['backend/src/services/liveBusProjection.ts', 'backend/src/services/liveBusProjectionWriter.ts', 'backend/src/lib/packedBusFix.ts'],
   tests: [{ path: 'backend/src/liveBusProjection.fences.integration.test.ts', name: `${projectionSuite} > delivers a route listener only the changed leaves of a fix, whatever the number of buses on the route`, level: 'L2',
-    semantics: 'Leaf listener bytes per fix stay within 2 % across 1, 5 and 10 buses while transaction bytes grow with the bus count; the measurement is printed as R14_LISTENER_WIRE_MEASUREMENT.' }],
+    semantics: 'Leaf listener bytes per fix stay within 2 % across 1, 5 and 10 buses while transaction bytes grow with the bus count; the measurement is printed as R14_LISTENER_WIRE_MEASUREMENT.' },
+    { path: 'backend/src/liveBusProjection.fences.integration.test.ts', name: `${projectionSuite} > delivers a packed on-route fix to a route listener in one small publication`, level: 'L2',
+    semantics: 'With the packed format and the gate on, an on-route moving bus costs one publication per fix, at most 260 B to a passenger listener and 275 B to the fleet listener, and the first snapshot of one bus at most 1,000 B net of the listener handshake; printed as R14_PACKED_WIRE_MEASUREMENT.' }],
 });

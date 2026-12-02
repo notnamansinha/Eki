@@ -7,7 +7,7 @@ type RouteRead = { exists: boolean; data: Record<string, unknown> | undefined; e
 // Firestore limits each document to 1 MiB; cap retained documents independently
 // of matcher geometry. No response is placed in a shared browser/proxy cache.
 const cache = new LruCache<string, RouteRead>(100);
-const fills = createBoundedSingleFlight<RouteRead>({ maxFills: 16, maxWaitersPerFill: 32, responseMs: 3_000 });
+const fills = createBoundedSingleFlight<RouteRead>({ maxFills: 16, maxWaitersPerFill: 32, responseMs: 3_000, label: "Route geometry read" });
 
 export function invalidateRouteGeometryRead(routeId?: string): void {
   routeListCache.invalidate();

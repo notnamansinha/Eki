@@ -2,9 +2,11 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-011 | 1.0 | Historical | 2026-10-04 |
+| EKI-OPS-011 | 1.1 | Historical | 2026-11-30 |
 
 > Historical evidence: original run dates, commits, measurements and limits below remain authoritative for that run. This documentation update does not rerun the test. See [current testing gates](../testing/README.md).
+
+> Update 2026-11-30: uptime checks are replaced by passive alerts, and an uptime check against Cloud Run is forbidden because it keeps the service awake. App Check stays off at launch. See [cost guardrails](COST_GUARDRAILS.md).
 
 Audit refreshed: 2026-09-14. Scope: every tracked project source,
 configuration, documentation, build/deploy and CI surface across firmware,

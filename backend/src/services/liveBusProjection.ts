@@ -6,6 +6,9 @@ import { LruCache } from "../lib/lruCache";
 import { createPagedLifecycleReplay } from "./pagedLifecycleReplay";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { drainDynamicPromises } from "./tripStateLifecycle";
+import { expandPublicBus, packPublicBus } from "../lib/packedBusFix";
+import { getInlinePublishStatus, registerInlinePublisher } from "../lib/inlinePublishState";
+import { catalogGenerations, pruneDeletedRouteCatalog } from "./routeCatalogPrune";
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export { projectionLeafChanges, projectionRouteKey } from "./liveBusProjectionWriter";
@@ -81,7 +84,10 @@ export function publicLiveBus(value: unknown): Record<string, unknown> | null {
 export function routeAvailability(buses: Record<string, Record<string, unknown>>, now = Date.now()) {
   let active = 0; let available = 0; let freshestAt = 0;
   const activeReceipts: number[] = [], availableReceipts: number[] = [];
-  for (const bus of Object.values(buses)) {
+  for (const stored of Object.values(buses)) {
+    // A packed record keeps its timestamps inside `f`.
+    const bus = expandPublicBus(stored);
+    if (!bus) continue;
     if (bus.tripState === "completed") continue;
     const isRide = bus.status === "active" && typeof bus.sessionId === "string" &&
       (bus.tripState === "pre_departure" || bus.tripState === "in_service");
@@ -101,8 +107,75 @@ export function routeAvailability(buses: Record<string, Record<string, unknown>>
   return { active, available, freshestAt, activeReceipts: activeReceipts.sort((a, b) => a - b), availableReceipts: availableReceipts.sort((a, b) => a - b) };
 }
 
+export type PublicFormat = "full" | "dual" | "packed";
+/** `LIVE_PROJECTION_PUBLIC_FORMAT`: anything but `dual` or `packed` (trimmed, any case) keeps today's record. */
+export function parsePublicFormat(value: string | undefined): PublicFormat {
+  const normalized = value?.trim().toLowerCase();
+  return normalized === "dual" || normalized === "packed" ? normalized : "full";
+}
+export const DEFAULT_GATE_MS = 400;
+const MAX_GATE_MS = 2000;
+/** `LIVE_PROJECTION_GATE_MS`: unset or invalid is 400; 0 turns the gate off; larger values stop at 2000 (the app's own match hold is 2 s). */
+export function parseGateMs(value: string | undefined): number {
+  const text = value?.trim();
+  if (!text || !/^\d+$/.test(text)) return DEFAULT_GATE_MS;
+  return Math.min(Number(text), MAX_GATE_MS);
+}
+/** The public record in the configured format. `full` is the record itself. */
+export function formatPublicBus(live: Record<string, unknown>, format: PublicFormat): Record<string, unknown> {
+  if (format === "full") return live;
+  const packed = packPublicBus(live);
+  return format === "dual" && packed !== live ? { ...live, f: packed.f } : packed;
+}
+
+const MIN_HOLD_MATCH_CONFIDENCE = 0.45;
+const HOLD_ROUTE_STATES = new Set(["ON_ROUTE", "ON_NEW_ROUTE", "POSSIBLE_OFF_ROUTE"]);
+/**
+ * The app starts its 2 s `MATCH_PENDING_HOLD_MS` wait when a fix newer than its
+ * last match arrives, and restarts it for each newer match, however old that
+ * match's sample is. So the age of the last match says little: with a 3 s
+ * stopped heartbeat it is already about 3 s. What matters is how many fixes
+ * have gone by without a match. The last match may be for the previous fix
+ * (the usual case) or the one before (a fix lost on the way, or one the matcher
+ * skipped, which the app is still waiting out at 1 Hz); after that the app has
+ * given up and shows the raw position, so holding it back would only lag it.
+ */
+const HOLD_MAX_SEQ_GAP = 2;
+/** The app's `SIGNAL_LOST_MS`: a fix this long after the last match is a reconnect, which the app shows raw at once. */
+const HOLD_MAX_MATCH_AGE_MS = 30_000;
+const isDirection = (value: unknown) => value === "forward" || value === "reverse";
+/** The route match of this very fix has landed. */
+const matchIsCurrent = (live: Record<string, unknown>) => live.mapMatchSeq === live.seq && live.mapMatchSampledAt === live.timestamp;
+/**
+ * True only while the app would keep the marker on its last matched point
+ * anyway (`match_pending` in the app's marker selection): on route, a direction
+ * both sides agree on, a valid earlier match for the current route version, a
+ * live signal, and no match yet for this fix. Raw-shown states (off route,
+ * direction pending, uncertain signal, a stale or missing match) are never held.
+ */
+export function gateWouldHold(live: Record<string, unknown>): boolean {
+  const matched = live.matchedLocation as Record<string, unknown> | undefined;
+  return live.status === "active" && live.deviceState !== "offline" && live.motionState !== "uncertain" &&
+    live.tripState !== "completed" &&
+    typeof live.seq === "number" && typeof live.timestamp === "number" &&
+    HOLD_ROUTE_STATES.has(String(live.routeState)) &&
+    isDirection(live.direction) && live.direction === live.routeDirection &&
+    !!matched && typeof matched.lat === "number" && typeof matched.lng === "number" &&
+    typeof matched.matchConfidence === "number" && matched.matchConfidence >= MIN_HOLD_MATCH_CONFIDENCE &&
+    typeof live.routeVersion === "number" && matched.routeVersion === live.routeVersion &&
+    typeof matched.seq === "number" && matched.seq < live.seq && live.seq - matched.seq <= HOLD_MAX_SEQ_GAP &&
+    typeof matched.sampledAt === "number" && live.timestamp - matched.sampledAt >= 0 && live.timestamp - matched.sampledAt <= HOLD_MAX_MATCH_AGE_MS &&
+    !matchIsCurrent(live);
+}
+
+/** The first route catalog prune runs this long after the projection starts, once startup recovery has settled. */
+export const ROUTE_CATALOG_PRUNE_FIRST_DELAY_MS = 5 * 60_000;
+/** Then once an hour, like the abandoned-ride reconciler. */
+export const ROUTE_CATALOG_PRUNE_INTERVAL_MS = 60 * 60_000;
+
 let projectionStatus = () => ({ scheduled: 0, processed: 0, coalesced: 0, failed: 0, rejected: 0 });
-export function getLiveBusProjectionStatus() { return projectionStatus(); }
+/** The projection's counters, with the inline-publication counters (`LIVE_PROJECTION_INLINE_PUBLISH`) under `inlinePublish`. */
+export function getLiveBusProjectionStatus() { return { ...projectionStatus(), inlinePublish: getInlinePublishStatus() }; }
 
 /** Leader-owned materialization, separate from durable lifecycle FIFO work. */
 export function startLiveBusProjection(): () => Promise<void> {
@@ -119,7 +192,10 @@ export function startLiveBusProjection(): () => Promise<void> {
   const startupPublished = new LruCache<string, boolean>(1000);
   const startupPending = new Set<string>();
   const counters = { events: 0, skipped: 0, sourceReads: 0, sourceReadBytes: 0, reconstructionReads: 0, reconstructionReadBytes: 0, transactionAttempts: 0, committed: 0, publicBytes: 0, catalogTransactionAttempts: 0, committedCatalogWrites: 0, catalogPublicBytes: 0,
-    routeClaims: 0, leafWriteAttempts: 0, leafWrites: 0, leafWriteDenials: 0, leafWriteFallbacks: 0, leafWriteDrifts: 0 };
+    routeClaims: 0, leafWriteAttempts: 0, leafWrites: 0, leafWriteDenials: 0, leafWriteFallbacks: 0, leafWriteDrifts: 0,
+    gateHeld: 0, gateReleasedByMatch: 0, gateReleasedByNewer: 0, gateReleasedByChange: 0, gateTimeouts: 0 };
+  const publicFormat = parsePublicFormat(process.env.LIVE_PROJECTION_PUBLIC_FORMAT);
+  const gateMs = parseGateMs(process.env.LIVE_PROJECTION_GATE_MS);
   // An unfenced run and LIVE_PROJECTION_WRITE_MODE=transaction keep the
   // whole-node transaction for every publication.
   const writer = createLiveBusProjectionWriter({ generation, counters, isStopped: () => stopped, mode: process.env.LIVE_PROJECTION_WRITE_MODE });
@@ -135,10 +211,8 @@ export function startLiveBusProjection(): () => Promise<void> {
     void tail.then(() => { if (routeTails.get(routeId) === tail) routeTails.delete(routeId); });
     return task;
   };
-  // Revisions belong to one publisher generation. Preserve every route's
-  // previous lineage when the global catalog first advances to a successor.
-  const catalogGenerations = (current: { values?: Record<string, unknown>; generations?: Record<string, number>; _workerGeneration?: number } | null) =>
-    Object.fromEntries(Object.keys(current?.values ?? {}).map(key => [key, current?.generations?.[key] ?? Number(current?._workerGeneration ?? 0)]));
+  // Revisions belong to one publisher generation: catalogGenerations keeps
+  // every route's previous lineage when the catalog first advances to a successor.
   async function publishCatalog(routeId: string, view: { buses?: Record<string, Record<string, unknown>>; revision?: number } | null) {
     if (stopped) return;
     assertWorkerLeadership();
@@ -154,8 +228,9 @@ export function startLiveBusProjection(): () => Promise<void> {
     });
     if (catalog.committed) { catalogFingerprints.set(routeId, fingerprint); counters.committedCatalogWrites++; counters.catalogPublicBytes += Buffer.byteLength(JSON.stringify(catalog.snapshot.val()?.values ?? null)); }
   }
-  const materialize = async (key: string, routeId: string) => {
-    if (stopped) return;
+  /** True once the leader's copy of this bus is published (or already matched the source). */
+  const materialize = async (key: string, routeId: string): Promise<boolean> => {
+    if (stopped) return false;
     assertWorkerLeadership();
     const routeKey = projectionRouteKey(routeId), busKey = projectionBusKey(key);
     // Persist discoverability before the view: a crash cannot leave an orphan
@@ -168,21 +243,22 @@ export function startLiveBusProjection(): () => Promise<void> {
         return { ...current, generations: catalogGenerations(current), values: { ...current?.values, [routeKey]: { active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [] } } };
       });
       if (registered.committed) { counters.committedCatalogWrites++; counters.catalogPublicBytes += Buffer.byteLength(JSON.stringify(registered.snapshot.val()?.values ?? null)); }
-      if (stopped) return;
+      if (stopped) return false;
       registeredRoutes.set(routeId, true);
     }
     // Replay and queued notifications read current authority, never publish an old captured session.
     counters.sourceReads++;
     const snapshot = await rtdb.ref(`activeBuses/${key}`).once("value");
     counters.sourceReadBytes += Buffer.byteLength(JSON.stringify(snapshot.val()));
-    if (stopped) return;
+    if (stopped) return false;
     const live = publicLiveBus(snapshot.val());
-    const value = live?.routeId === routeId && key === `${live.busId}_${routeId}` ? live : null;
+    const value = live?.routeId === routeId && key === `${live.busId}_${routeId}` ? formatPublicBus(live, publicFormat) : null;
     assertWorkerLeadership();
     const publication = await writer.publish(routeId, busKey, value);
-    if (stopped || !publication) return;
+    if (stopped || !publication) return false;
     assertWorkerLeadership();
     await publishCatalog(routeId, publication.route);
+    return true;
   };
   const scheduler = createLatestPendingScheduler<string, string>(async (key, routeId) => {
     await inRoute(routeId, () => materialize(key, routeId));
@@ -193,6 +269,18 @@ export function startLiveBusProjection(): () => Promise<void> {
     fingerprints.delete(key); replay.request();
     recordBackgroundFailure("worker.liveProjection", "Public live projection", "[LiveProjection] Materialization failed:", error);
   }, () => performance.now(), { maxConcurrent: 2, maxPending: 64, maxQueueAgeMs: 5000 });
+  // Publishes one committed fix from a tracker request (LIVE_PROJECTION_INLINE_PUBLISH).
+  // It queues behind and ahead of the listener's publications on the same route, so
+  // the revision lineage holds and the listener's later pass finds no leaf changes.
+  // Only under this generation's fence: an unfenced caller writes nothing.
+  const unregisterInline = registerInlinePublisher({
+    generation,
+    publish: async (key, routeId) => {
+      if (stopped || generation <= 0 || workerGeneration() !== generation) return false;
+      if (!SAFE_ID.test(routeId) || key !== `${key.slice(0, -(routeId.length + 1))}_${routeId}`) return false;
+      return inRoute(routeId, () => materialize(key, routeId));
+    },
+  });
   const schedule = (key: string, routeId: string) => {
     const busId = key.slice(0, -(routeId.length + 1));
     if (stopped || !SAFE_ID.test(routeId) || !SAFE_ID.test(busId) || key !== `${busId}_${routeId}`) return false;
@@ -262,27 +350,68 @@ export function startLiveBusProjection(): () => Promise<void> {
     admit: item => schedule(item.key, item.routeId),
     onError: error => recordBackgroundFailure("worker.liveProjectionReplay", "Public view recovery", "[LiveProjection] Recovery failed:", error),
   });
+  /**
+   * A raw-telemetry publication held for the route match of the same fix. The
+   * match runs after the tracker is answered, so most fixes would otherwise
+   * publish twice. Nothing is published for the held fix until it is released.
+   */
+  const gates = new Map<string, { routeId: string; seq: unknown; fingerprint: string; timer: ReturnType<typeof setTimeout> }>();
+  const dropGate = (key: string) => {
+    const gate = gates.get(key);
+    if (gate) { clearTimeout(gate.timer); gates.delete(key); }
+    return gate;
+  };
+  const publishNow = (key: string, routeId: string, fingerprint: string) => {
+    if (schedule(key, routeId)) fingerprints.set(key, fingerprint); else replay.request();
+  };
   const receive = bindWorkerCallback((snapshot: import("firebase-admin/database").DataSnapshot) => {
     counters.events++;
     const raw = snapshot.val(); const live = publicLiveBus(raw); const key = snapshot.key;
     if (key && !live && typeof raw?.retiredAssignmentRevision === "number" &&
         typeof raw.routeId === "string" && key === `${raw.busId}_${raw.routeId}`) {
+      dropGate(key);
       fingerprints.delete(key);
       if (!schedule(key, raw.routeId)) replay.request();
       return;
     }
-    if (!key || !live) { replay.request(); return; }
+    if (!key || !live) { if (key) dropGate(key); replay.request(); return; }
     const fingerprint = JSON.stringify(live);
-    if (fingerprints.get(key) === fingerprint) { counters.skipped++; return; }
-    if (schedule(key, live.routeId as string)) fingerprints.set(key, fingerprint); else replay.request();
+    const held = gates.get(key);
+    // Only a change to the public record moves a held fix.
+    if (held?.fingerprint === fingerprint) { counters.skipped++; return; }
+    if (!held && fingerprints.get(key) === fingerprint) { counters.skipped++; return; }
+    if (held) {
+      dropGate(key);
+      if (matchIsCurrent(live)) counters.gateReleasedByMatch++;
+      else if (live.seq !== held.seq) counters.gateReleasedByNewer++;
+      else counters.gateReleasedByChange++;
+      // The publication reads the source when it runs, so it carries this event too.
+      publishNow(key, live.routeId as string, fingerprint);
+      return;
+    }
+    if (gateMs > 0 && gateWouldHold(live)) {
+      const routeId = live.routeId as string;
+      const gateTimer = setTimeout(bindWorkerCallback(() => {
+        const gate = dropGate(key);
+        if (!gate || stopped) return;
+        counters.gateTimeouts++;
+        publishNow(key, gate.routeId, gate.fingerprint);
+      }), gateMs);
+      gateTimer.unref();
+      gates.set(key, { routeId, seq: live.seq, fingerprint, timer: gateTimer });
+      counters.gateHeld++;
+      return;
+    }
+    publishNow(key, live.routeId as string, fingerprint);
   });
   const removed = bindWorkerCallback((snapshot: import("firebase-admin/database").DataSnapshot) => {
     const live = publicLiveBus(snapshot.val());
+    if (snapshot.key) dropGate(snapshot.key);
     if (snapshot.key && live) { fingerprints.delete(snapshot.key); if (!schedule(snapshot.key, live.routeId as string)) replay.request(); }
   });
   const fail = bindWorkerCallback(() => replay.request());
   source.on("child_added", receive, fail); source.on("child_changed", receive, fail); source.on("child_removed", removed, fail);
-  projectionStatus = () => ({ ...scheduler.snapshot(), ...counters, writeMode: writer.writeMode() });
+  projectionStatus = () => ({ ...scheduler.snapshot(), ...counters, writeMode: writer.writeMode(), publicFormat, gateMs });
   replay.request();
   function publishReadiness(ready: boolean) {
     if (stopped || readinessWrite) return;
@@ -292,7 +421,7 @@ export function startLiveBusProjection(): () => Promise<void> {
       if (stopped) return;
       const recovery = replay.snapshot();
       if (ready && (startupPending.size || recovery.requested || recovery.inFlight)) return;
-      return { public: { schemaVersion: 1, ready } };
+      return { public: { schemaVersion: publicFormat === "packed" ? 2 : 1, ready } };
       });
     }).then(result => { if (result?.committed && !stopped) { initialized = true; readyPublished = ready; } }).catch(report).finally(() => { if (readinessWrite === writing) readinessWrite = null; });
     readinessWrite = writing;
@@ -307,13 +436,30 @@ export function startLiveBusProjection(): () => Promise<void> {
     }).catch(report);
   }), 1000); timer.unref();
   const recover = setInterval(() => replay.request(), 60_000); recover.unref();
+  // Catalog entries of routes deleted in Firestore (issue #577, D6). Each
+  // route is pruned in its publication queue, and the publisher then forgets
+  // the route, so a route created again under the same ID registers afresh.
+  let pruning: Promise<void> | null = null;
+  const pruneCatalog = bindWorkerContext(() => {
+    if (stopped || pruning) return;
+    const run = pruneDeletedRouteCatalog({
+      inRoute, isStopped: () => stopped,
+      onPruned: routeId => { registeredRoutes.delete(routeId); catalogFingerprints.delete(routeId); writer.forgetRoute(routeId); },
+    }).then(summary => {
+      if (summary.missingRouteIds.length) console.log("[LiveProjection] Route catalog prune", summary);
+    }).catch(error => recordBackgroundFailure("worker.routeCatalogPrune", "Route catalog prune", "[LiveProjection] Route catalog prune failed:", error))
+      .finally(() => { if (pruning === run) pruning = null; });
+    pruning = run;
+  });
+  const pruneFirst = setTimeout(pruneCatalog, ROUTE_CATALOG_PRUNE_FIRST_DELAY_MS); pruneFirst.unref();
+  const pruneTimer = setInterval(pruneCatalog, ROUTE_CATALOG_PRUNE_INTERVAL_MS); pruneTimer.unref();
   return bindWorkerContext(() => {
     if (stopPromise) return stopPromise;
-    stopped = true; clearInterval(timer); clearInterval(recover); replay.stop();
+    stopped = true; unregisterInline(); for (const key of [...gates.keys()]) dropGate(key); clearInterval(timer); clearInterval(recover); clearTimeout(pruneFirst); clearInterval(pruneTimer); replay.stop();
     source.off("child_added", receive); source.off("child_changed", receive); source.off("child_removed", removed);
     let drained = false;
     const draining = scheduler.drain().then(() => { drained = true; });
-    stopPromise = drainDynamicPromises(() => [...(!drained ? [draining] : []), ...(replay.pending() ? [replay.pending()!] : []), ...(readinessWrite ? [readinessWrite] : [])], Date.now() + 8000).then(() => {});
+    stopPromise = drainDynamicPromises(() => [...(!drained ? [draining] : []), ...(replay.pending() ? [replay.pending()!] : []), ...(readinessWrite ? [readinessWrite] : []), ...(pruning ? [pruning] : [])], Date.now() + 8000).then(() => {});
     return stopPromise;
   });
 }

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ verify: vi.fn(), current: vi.fn() }));
 vi.mock("./verifiedRequest", () => ({ verifyRequestToken: state.verify }));
 vi.mock("../services/userAuthorization", () => ({ authorizationIsCurrent: state.current }));
+import { configureWorkerStartup, resetWorkerStartupForTests } from "../services/workerStartup";
 import { requireAdmin } from "./requireAdmin";
 
 async function attempt() {
@@ -57,5 +58,34 @@ describe("current admin HTTP authorization", () => {
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
     expect(state.current).not.toHaveBeenCalled();
+  });
+});
+
+describe("worker start trigger on admin requests", () => {
+  const watcher = vi.fn(() => () => undefined);
+  beforeEach(() => {
+    resetWorkerStartupForTests();
+    watcher.mockClear();
+    configureWorkerStartup({ startCoordinator: () => async () => undefined, startRouteWatcher: watcher });
+    state.verify.mockReset().mockResolvedValue({ uid: "admin", admin: true, role: "admin", authorizationVersion: "current" });
+    state.current.mockReset().mockResolvedValue(true);
+  });
+
+  it("starts the workers for an authorized admin", async () => {
+    await attempt();
+    expect(watcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts nothing on missing credentials, 403 and 503", async () => {
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), set: vi.fn().mockReturnThis() };
+    await requireAdmin({ headers: {} } as Request, res as unknown as Response, vi.fn());
+    expect(res.status).toHaveBeenCalledWith(401);
+    state.current.mockResolvedValue(false);
+    await attempt();
+    state.current.mockRejectedValue(new Error("outage"));
+    await attempt();
+    state.verify.mockResolvedValue({ uid: "p", role: "passenger" });
+    await attempt();
+    expect(watcher).not.toHaveBeenCalled();
   });
 });

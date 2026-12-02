@@ -505,7 +505,9 @@ describe("production security configuration", () => {
     expect(admission).toContain("read: 200, mutation: 30");
     expect(admission).toContain("shardedLimit(limits.read");
     expect(admission).toContain("shardedLimit(limits.mutation");
-    expect(server.indexOf("app.use(cors(")).toBeLessThan(server.indexOf("app.use(createBrowserIngressLimiter("));
+    const corsAt = server.indexOf("corsMiddleware(req, res, next)");
+    expect(corsAt).toBeGreaterThan(-1);
+    expect(corsAt).toBeLessThan(server.indexOf("app.use(createBrowserIngressLimiter("));
     expect(server).toContain("shardedLimit(30");
     expect(server).toContain("createRouteComputeLimiter(RATE_LIMIT_SHARD_FACTOR)");
     expect(workspaceFile("backend/src/lib/routeComputeLimiter.ts")).toContain("shardedLimit(10");
@@ -656,7 +658,7 @@ describe("production security configuration", () => {
     const telemetryQueue = workspaceFile("hardware/include/telemetry_queue.h");
     const tripStateEngine = workspaceFile("backend/src/services/tripStateEngine.ts");
 
-    expect(telemetryPolicy).toContain("STOPPED_HEARTBEAT_MS = 1000");
+    expect(telemetryPolicy).toContain("STOPPED_HEARTBEAT_MS = 3000");
     expect(telemetryPolicy).toContain("motionStateChanged");
     expect(tripStateEngine).toContain("const STALE_BUS_MS = readIntervalMs");
     expect(telemetryPolicy).toContain("TELEMETRY_FRESHNESS_MARGIN_MS = 55000");
@@ -997,7 +999,7 @@ describe("production security configuration", () => {
     expect(headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
   });
 
-  it("keeps exactly the exported pages out of HTTP caches", () => {
+  it("makes every exported page revalidate on each use", () => {
     const firebase = JSON.parse(workspaceFile("firebase.json"));
     const pageRule = (firebase.hosting.headers as Array<{
       source: string;
@@ -1024,8 +1026,22 @@ describe("production security configuration", () => {
       "Dynamic routes need cache coverage checked against their generated paths",
     ).toEqual([]);
     expect(firebase.hosting.cleanUrls).toBe(true);
-    expect(cacheControl).toBe("no-cache, no-store, must-revalidate");
+    // no-cache (not no-store) lets a browser keep the page and revalidate it
+    // for a ~0.5 KB 304 on every use; the 404 page keeps no-store (see
+    // scripts/hosting-not-found.test.mjs).
+    expect(cacheControl).toBe("no-cache");
     expect([...covered].sort()).toEqual([...pages].sort());
+  });
+
+  it("serves sw.js with no-cache and the Service-Worker-Allowed header", () => {
+    const firebase = JSON.parse(workspaceFile("firebase.json"));
+    const rule = (firebase.hosting.headers as Array<{
+      source: string;
+      headers: Array<{ key: string; value: string }>;
+    }>).find((entry) => entry.source === "/sw.js");
+    const value = (key: string) => rule?.headers.find((header) => header.key === key)?.value;
+    expect(value("Cache-Control")).toBe("no-cache");
+    expect(value("Service-Worker-Allowed")).toBe("/");
   });
 
   it("redirects trailing-slash page URLs to the slashless exported pages", () => {

@@ -79,6 +79,11 @@ export function setWorkerLeadership(isLeader: boolean): void {
   workerLeader = isLeader ? 1 : 0;
 }
 
+/** True while this process holds the worker lease. */
+export function isWorkerLeader(): boolean {
+  return workerLeader === 1;
+}
+
 export function recordWorkerRun(worker: string, outcome: "success" | "failure"): void {
   workerRuns.add(1, { worker, outcome });
 }

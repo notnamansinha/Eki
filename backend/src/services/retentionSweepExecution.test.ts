@@ -11,6 +11,7 @@ vi.mock("./firebaseRtdbRetention", () => ({ firebaseRtdbRetentionStore: () => ({
   async read() { return null; }, async observe() { return Date.now(); },
   async removeIfUnchanged() { return false; }, async forget() {}, async cleanOrphans() {},
 }) }));
+vi.mock("./retentionSweepMarker", () => ({ retentionSweepIsDue: async () => true, recordRetentionSweepSuccess: async () => undefined }));
 vi.mock("../lib/firebaseAdmin", () => ({ db: {
   collection: (name: string) => {
     const filters: unknown[][] = [];
@@ -69,7 +70,7 @@ describe("retention window configuration bounds", () => {
       mocks.rtdbRoots.length = 0;
       vi.stubEnv(name, "99999999999");
       const now = Date.UTC(2026, 9, 2, 10);
-      await expect(runRetentionSweep(now)).resolves.toBeUndefined();
+      await expect(runRetentionSweep(now)).resolves.toBe("completed");
       // Every other category and the RTDB sweep still ran.
       expect(mocks.rtdbRoots).toContain("activeRouteGeometry");
       expect(mocks.filters.get("feedbacks")).toHaveLength(1);

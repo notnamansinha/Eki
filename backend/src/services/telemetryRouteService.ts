@@ -30,9 +30,11 @@ import {
   withoutLiveRouteContext,
 } from "../lib/liveRouteContext";
 import { createLatestPendingScheduler } from "../lib/latestPendingScheduler";
+import { WorkCapacityError, WorkQueueExpired } from "../lib/boundedKeyedExecutor";
 import { LruCache } from "../lib/lruCache";
 import { settleTogether } from "../lib/reconciliationPages";
 import { invalidateRouteGeometryRead } from "./routeGeometryReads";
+import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { routeGeometrySignature } from "../lib/routeGeometrySignature";
 import { readBooleanEnv } from "../lib/booleanEnv";
 import {
@@ -183,7 +185,9 @@ function catalogEntry(data: Record<string, unknown> | undefined, cacheGeneration
 /** Read-only route data. Legacy repair belongs to explicit authorized admin work. */
 async function loadStoredRoute(routeId: string): Promise<StoredRoute | null> {
   const cached = routeCache.get(routeId);
-  if (cached && cached.expiresAt > performance.now()) return cached.value;
+  // While a route listener is current it keeps every entry up to date, so the
+  // 5-min freshness read runs only without one (issue #596).
+  if (cached && (catalogWatcherCurrent() || cached.expiresAt > performance.now())) return cached.value;
   const pending = routeLoads.get(routeId);
   if (pending) return pending;
   const generation = routeGeneration(routeId);
@@ -218,66 +222,54 @@ export function telemetryRouteSnapshotIsCurrent(
   return (routeCacheGenerations.get(routeId) ?? 0) === cacheGeneration;
 }
 
+// Subscriptions whose route listener has delivered a snapshot and has not
+// failed or stopped since. While one is current, entries do not expire: every
+// edit reaches the cache through the listener (issue #596).
+const currentCatalogWatchers = new Set<object>();
+function catalogWatcherCurrent(): boolean { return currentCatalogWatchers.size > 0; }
+
 /**
  * Watch route documents on every API replica so edits invalidate local matcher
- * caches even when another replica accepted the admin request.
+ * caches even when another replica accepted the admin request. The Firestore
+ * listener is shared with the trip-state engine (`routeCatalogWatcher.ts`),
+ * which also owns the reconnect backoff.
  */
 export function startTelemetryRouteWatcher(): () => void {
-  const initialDelayMs = 1_000;
-  const maximumDelayMs = 30_000;
+  const token = {};
   let stopped = false;
-  let unsubscribe: (() => void) | null = null;
-  let reconnectTimer: NodeJS.Timeout | null = null;
-  let reconnectDelayMs = initialDelayMs;
-  let watcherGeneration = 0;
   const invalidateCatalog = () => {
     invalidateRouteGeometryRead();
     for (const id of new Set([...routeCache].map(([key]) => key).concat([...routeLoads.keys()]))) invalidateTelemetryRoute(id);
   };
 
-  const attach = () => {
-    if (stopped) return;
-    const generation = ++watcherGeneration;
-    let initial = true;
-    unsubscribe = db.collection("routes").onSnapshot(
-      (snapshot) => {
-        if (stopped || generation !== watcherGeneration) return;
-        reconnectDelayMs = initialDelayMs;
-        if (initial) {
-          const present = new Set(snapshot.docs.map(doc => doc.id));
-          for (const [id] of routeCache) if (!present.has(id)) invalidateTelemetryRoute(id);
-          initial = false;
-        }
-        for (const change of snapshot.docChanges()) {
-          const id = change.doc.id;
-          invalidateTelemetryRoute(id);
-          routeCache.set(id, catalogEntry(change.type === "removed" ? undefined : change.doc.data(), routeGeneration(id)));
-        }
-      },
-      () => {
-        if (stopped || generation !== watcherGeneration) return;
-        watcherGeneration++; invalidateCatalog();
-        unsubscribe = null;
-        console.warn("[Routes] Catalog watcher failed; freshness reads are required.");
-        if (stopped || reconnectTimer) return;
-        const retryInMs = reconnectDelayMs;
-        reconnectDelayMs = Math.min(reconnectDelayMs * 2, maximumDelayMs);
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          attach();
-        }, retryInMs);
-        reconnectTimer.unref();
-      },
-    );
-  };
-  attach();
+  const unsubscribe = subscribeRouteCatalog({
+    snapshot: (snapshot, initial) => {
+      if (stopped) return;
+      if (initial) {
+        const present = new Set(snapshot.docs.map(doc => doc.id));
+        for (const [id] of routeCache) if (!present.has(id)) invalidateTelemetryRoute(id);
+      }
+      for (const change of snapshot.docChanges()) {
+        const id = change.doc.id;
+        invalidateTelemetryRoute(id);
+        routeCache.set(id, catalogEntry(change.type === "removed" ? undefined : change.doc.data(), routeGeneration(id)));
+      }
+      currentCatalogWatchers.add(token);
+    },
+    error: () => {
+      if (stopped) return;
+      currentCatalogWatchers.delete(token);
+      invalidateCatalog();
+      console.warn("[Routes] Catalog watcher failed; freshness reads are required.");
+    },
+  });
 
   return () => {
-    stopped = true; watcherGeneration++; invalidateCatalog();
-    unsubscribe?.();
-    unsubscribe = null;
-    if (reconnectTimer) clearTimeout(reconnectTimer);
-    reconnectTimer = null;
+    if (stopped) return;
+    stopped = true;
+    currentCatalogWatchers.delete(token);
+    invalidateCatalog();
+    unsubscribe();
   };
 }
 
@@ -1325,14 +1317,30 @@ export function isReliableMovingSample(acceptedSample: TelemetryPayload): boolea
   );
 }
 
+/** Inline callers waiting for the matcher to reach their fix (`LIVE_PROJECTION_INLINE_PUBLISH`). */
+const inlineWaiters = new Map<string, Array<{ timestamp: number; resolve: () => void }>>();
+/** Releases waiters whose fix this run, or a newer one that replaced it in the coalescing queue, has now matched. */
+function settleInlineWaiters(nodeKey: string, upToTimestamp: number): void {
+  const waiting = inlineWaiters.get(nodeKey);
+  if (!waiting) return;
+  const rest = waiting.filter(waiter => waiter.timestamp > upToTimestamp);
+  for (const waiter of waiting) if (waiter.timestamp <= upToTimestamp) waiter.resolve();
+  if (rest.length) inlineWaiters.set(nodeKey, rest); else inlineWaiters.delete(nodeKey);
+}
+
 const routeProcessingScheduler = createLatestPendingScheduler<
   string,
   RouteProcessingTask
 >(
-  async (_nodeKey, task) => {
-    await processTelemetryRoute(task.assignment, task.sample);
+  async (nodeKey, task) => {
+    try { await processTelemetryRoute(task.assignment, task.sample); }
+    finally { settleInlineWaiters(nodeKey, task.sample.timestamp); }
   },
   (nodeKey, error) => {
+    // The task's own `finally` already released its waiters. Release the rest only
+    // when the queue dropped work (expired or over capacity); a failed matcher must
+    // not release a later fix before that fix has been matched.
+    if (error instanceof WorkQueueExpired || error instanceof WorkCapacityError) settleInlineWaiters(nodeKey, Infinity);
     recordBackgroundFailure(
       "devices.routeMatching",
       "Telemetry route matching",
@@ -1355,6 +1363,27 @@ export function scheduleTelemetryRouteProcessing(
     `${assignment.busId}_${assignment.routeId}`,
     { assignment, sample },
   );
+}
+
+/**
+ * Same coalescing queue as `scheduleTelemetryRouteProcessing`, but the promise
+ * settles once this fix (or a newer one that replaced it) has been matched, or
+ * dropped from the queue. It never rejects. Rerouting stays in its own queue.
+ */
+export function processTelemetryRouteNow(
+  assignment: DeviceAssignment,
+  sample: TelemetryPayload,
+): Promise<void> {
+  const nodeKey = `${assignment.busId}_${assignment.routeId}`;
+  return new Promise<void>(resolve => {
+    const waiter = { timestamp: sample.timestamp, resolve };
+    inlineWaiters.set(nodeKey, [...(inlineWaiters.get(nodeKey) ?? []), waiter]);
+    if (!routeProcessingScheduler.schedule(nodeKey, { assignment, sample })) {
+      const rest = (inlineWaiters.get(nodeKey) ?? []).filter(item => item !== waiter);
+      if (rest.length) inlineWaiters.set(nodeKey, rest); else inlineWaiters.delete(nodeKey);
+      resolve();
+    }
+  });
 }
 
 /** Operational counters exposed through the authenticated health endpoint. */

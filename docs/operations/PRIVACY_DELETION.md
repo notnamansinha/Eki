@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-015 | 1.2 | Current | 2026-11-24 |
+| EKI-OPS-015 | 1.5 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -24,24 +24,25 @@ Passenger accounts only. Operator and administrator accounts are offboarded by u
 
 ### 3.2 Processing
 
-The [worker](WORKER_LEADERSHIP.md) scans for due requests when it acquires the lease and every 60 s afterwards. There is no waiting period and no routine approval. There is also no guaranteed completion time: a backlog, contention or dependency failures delay processing, and requests stay queued while no worker runs, for example while a backend that scales to zero has no instance ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts)).
+The [worker](WORKER_LEADERSHIP.md) scans for due requests when it acquires the lease, every 15 min afterwards, and at once when a request is created (issue #596). There is no waiting period and no routine approval. There is also no guaranteed completion time: a backlog, contention or dependency failures delay processing, and requests stay queued while no worker runs, for example while a backend that scales to zero has no instance ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts)).
 
 - Each scan reads one page of 20 `pending` requests in document-ID order from the cursor in `_reconciliation_cursors/privacy-deletions`. A completed pass resets the cursor. Requests that are not yet due are skipped without blocking later IDs.
+- The cursor stays non-null only while scans keep reading full pages of 20, so only while at least 20 requests are pending. A request whose ID sorts before a non-null cursor is not on the pages that follow it, and this includes a new request: the scan its creation starts begins after the cursor. Such a request waits until a scan reaches the end of the queue and resets the cursor, which takes one scan per remaining page of 20 (15 min each unless new requests start scans sooner), and is read by the scan after that.
 - One deletion runs at a time per process, with at most 20 waiting (one per UID) and a 2 s limit on undispatched queue age. If the queue is full, the scan keeps its cursor; the work remains durable for a later scan.
 - An execution claims the request (`status: processing`, executor ID, new generation, `deadlineAt`) and has a 30 s monotonic budget. Every write checks the claim and the worker lease in the same transaction.
-- Inside the fleet lock (`_fleet_reconciliation_locks/singleton`) the worker rechecks eligibility, then deletes the account's `messageRateLimits` documents in pages of 200. A full page ends the turn and requeues the request so other requests get a turn.
-- When no rate-limit documents remain, the worker rechecks eligibility, sets `phase: auth_deletion_dispatched`, deletes `users/{uid}`, `feedbackCooldowns/{uid}` and `passenger_requests/{uid}`, deletes the Auth user (an already missing user counts as success) and finally deletes the queue record.
+- Inside the fleet lock (`_fleet_reconciliation_locks/singleton`) the worker rechecks eligibility, then deletes the account's `messageRateLimits` documents in pages of 200. A full page ends the turn and requeues the request, due at once, so other requests get a turn. Nothing schedules an earlier scan for it, so the next 200 documents are deleted by the next scan: the 15 min timer, or a scan started sooner by a new request. An account with more than 200 rate-limit documents therefore takes up to 15 min longer per further page of 200.
+- When no rate-limit documents remain, the worker rechecks eligibility, sets `phase: auth_deletion_dispatched`, deletes `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}` and the Firestore copy of `_userAuthorization/{uid}`, deletes the Auth user (an already missing user counts as success), removes the RTDB copy of `_userAuthorization/{uid}` and finally deletes the queue record. `npm run sync-role-claims` writes the authorization record for every profile, passengers included, and a fleet demotion leaves one behind; a passenger who never had one is unaffected. If the RTDB removal fails, the request returns to `pending` and the retry finds the Auth user already gone. Removing the record cannot grant access: the rules and `authorizationIsCurrent` deny a token whose version has no matching record.
 
 ### 3.3 Retry and failure
 
 | Outcome | Next state | Error code |
 |---|---|---|
-| Fleet lock held by another operation | `pending`, retried after 60 s, no failure counted | `FLEET_BUSY` |
+| Fleet lock held by another operation | `pending`, due again after 60 s but retried only at the first scan after that (up to 15 min later), no failure counted | `FLEET_BUSY` |
 | Account ineligible or its identity changed | `failed` immediately | `ACCOUNT_INELIGIBLE` |
 | 30 s budget exceeded | `pending` with backoff, or `failed` on the fifth consecutive failure | `DEPENDENCY_DEADLINE` |
 | Any other dependency failure | `pending` with backoff, or `failed` on the fifth consecutive failure | `DEPENDENCY_FAILURE` |
 
-The backoff starts at 1 min, doubles per consecutive failure, adds up to 20 % jitter and is capped at 1 h. Scans skip `failed` requests. Logs omit UIDs, dependency payloads and stack traces; monitoring uses the fixed error codes.
+The backoff starts at 1 min, doubles per consecutive failure, adds up to 20 % jitter and is capped at 1 h. The stored `nextAttemptAt` is the earliest retry time, not a schedule: nothing starts a scan when it passes, so the retry runs at the first scan after it, which is the next 15 min timer or a scan started sooner by a new request. In practice the 1, 2, 4 and 8 min backoffs all wait for the next scan, and a longer backoff waits for the first scan after it ends. Issue #596 D7 sets the scan cadence to every 15 min plus a run on request creation, with no separate retry scan. Scans skip `failed` requests. Logs omit UIDs, dependency payloads and stack traces; monitoring uses the fixed error codes.
 
 ### 3.4 Access after deletion
 
@@ -62,11 +63,11 @@ None of these values is configurable at run time.
 | Admission and admin control single flight | 8 fills, 16 waiters per fill, 3 s caller deadline | `backend/src/services/privacyDeletionRequests.ts:9` |
 | Consecutive failures before `failed` | 5 | `backend/src/services/privacyDeletionRequests.ts:7` |
 | Admin list page | 20 records | `backend/src/services/privacyDeletionRequests.ts:68` |
-| Scan interval and page | 60 s, 20 requests | `backend/src/services/privacyDeletionWorker.ts:126`, `backend/src/services/privacyDeletionWorker.ts:95` |
-| Execution queue | 1 active, 20 waiting, 2 s queue age | `backend/src/services/privacyDeletionWorker.ts:10` |
-| Execution budget | 30 s | `backend/src/services/privacyDeletionWorker.ts:20` |
+| Scan interval and page | 15 min and on request creation, 20 requests | `backend/src/services/privacyDeletionWorker.ts:10`, `backend/src/services/privacyDeletionWorker.ts:96` |
+| Execution queue | 1 active, 20 waiting, 2 s queue age | `backend/src/services/privacyDeletionWorker.ts:11` |
+| Execution budget | 30 s | `backend/src/services/privacyDeletionWorker.ts:21` |
 | Rate-limit deletion page | 200 documents | `backend/src/services/privacyDeletionWorker.ts:9` |
-| Backoff | 1 min doubling, up to 20 % jitter, 1 h cap; 60 s when the lock is busy | `backend/src/services/privacyDeletionWorker.ts:80` |
+| Backoff | 1 min doubling, up to 20 % jitter, 1 h cap; 60 s when the lock is busy. Each is the earliest retry time; the retry runs at the next scan after it (section 3.3) | `backend/src/services/privacyDeletionWorker.ts:81` |
 
 ## 5. Monitoring and recovery
 
@@ -91,7 +92,7 @@ Every fleet endpoint that changes Auth and the privacy worker share the fleet lo
 |---|---|
 | Request validation, privileged refusal, status codes | `backend/src/routes/privacy.test.ts` |
 | Queue fairness, backoff, failure budget, poison records, claim and lease fencing | `backend/src/services/privacyDeletionQueue.test.ts`, `backend/src/services/qaPrivacyResubmissionEdge.test.ts` |
-| Cursor, retained records, rate-limit pages, an executor killed during Auth deletion | `backend/src/privacyDeletion.integration.test.ts`, run by `npm run test:rules` |
+| Cursor, retained records, rate-limit pages, an executor killed during Auth deletion, both authorization records of a role-synced passenger and a retried RTDB removal | `backend/src/privacyDeletion.integration.test.ts`, run by `npm run test:rules` |
 | Confirmation, acknowledgement and sign-out in the browser | `frontend/src/components/passenger/AccountTab.test.tsx` |
 | Every store holding passenger data after a real deletion, with emulator Auth, the worker, a database sweep and a backend log scan; a read-only staging check | `npm run qa:privacy:deletion`, `npm run qa:privacy:deletion:staging` ([privacy verification](../../qa/PRIVACY_VERIFICATION.md)) |
 
