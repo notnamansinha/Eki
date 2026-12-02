@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.11 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.14 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -433,7 +433,7 @@ These operations have no screen in the admin workspace.
 | FR-DEV-032 | The device shall treat 200 and 202 as accepted; on 401 stop all publishing, turn Wi-Fi off and blink 3 pulses until restart; wait 60 s after 403 or 404; honour `Retry-After` on 429 (at most 300 s, default 60 s); retry transport errors and 408 after 250 to 749 ms and then 1 to 2 s, and 425 and 5xx with backoff from 1 s doubling to 30 s plus up to 999 ms jitter; and drop the sample after any other status and wait 30 s. | `hardware/include/telemetry_policy.h:62-67,371-468`, `hardware/src/main.cpp:903-917,1589-1596` | T | Implemented |
 | FR-DEV-033 | The device shall reuse an HTTPS connection only after a response with `Content-Length` at most 1,024 B, no `Transfer-Encoding`, drained within 1 s. | `hardware/include/http_response.h:63-146` | T | Implemented |
 | FR-DEV-034 | The device shall run Wi-Fi as a station without modem sleep and reconnect at once, then after 5, 10, 20, 40 and 60 s, repeating at 60 s indefinitely. | `hardware/src/main.cpp:841-882`, `hardware/include/connectivity_policy.h:11-50` | T | Implemented |
-| FR-DEV-035 | The device shall send diagnostics (21 fields, at most 1,024 B) first after 30 s of uptime and then every 5 min, only when no fresh telemetry is queued. | `hardware/src/main.cpp:120-121,1616-1705` | T | Implemented |
+| FR-DEV-035 | The device shall send diagnostics (21 fields, at most 1,024 B) first after 30 s of uptime, then 30 min after the last accepted report while healthy and 5 min after it while a fault is active (telemetry not accepted, credential fault, new queue drops, no fix for more than 60 s, or a failed release check), only when no fresh telemetry is queued. | `hardware/src/main.cpp:120,1638-1670,1683-1773`, `hardware/include/telemetry_policy.h:423-473` | T | Implemented |
 | FR-DEV-040 | The device shall verify the backend against the pinned `BACKEND_ROOT_CA`, offer only ECDHE-RSA-AES128-GCM-SHA256 and ECDHE-RSA-AES256-GCM-SHA384 on curve secp256r1, and not follow redirects. | `hardware/src/tls_profile.cpp:15-32`, `hardware/src/main.cpp:1444,2216-2225` | T | Implemented but not physically accepted |
 | FR-DEV-041 | The fleet build `esp32dev-secure` shall enable Secure Boot V2 with RSA-3072 signing, release-mode flash encryption, app rollback, and disabled ROM download and JTAG; it shall fail to compile without them, halt with 4 LED pulses at runtime unless both protections are active, and refuse plain HTTP. | `hardware/platformio.ini:39-53`, `hardware/sdkconfig.defaults:14-37`, `hardware/src/main.cpp:57-98,2148-2159` | I, D | Implemented but not physically accepted |
 | FR-DEV-042 | The fleet device shall check for firmware first after 2 min of uptime, then every 6 h (15 min after a failure), only when linked, without a credential fault, with a synchronized clock, an empty queue and a stopped fix at most 2 s old; it shall reserve the bus, verify size (at most 1,966,080 B) and SHA-256 while streaming, and abort if the bus moves. | `hardware/include/firmware_update_policy.h:9-16,114-144`, `hardware/src/main.cpp:1106-1308` | T | Implemented but not physically accepted |

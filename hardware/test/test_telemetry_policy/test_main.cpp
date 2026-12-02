@@ -925,9 +925,92 @@ void test_first_diagnostic_delay_is_rollover_safe_and_latched() {
     TEST_ASSERT_TRUE(first.due(UINT32_MAX - 10000, 30000)); // ready stays latched over another rollover
 }
 
+static DiagnosticFaultInputs healthyDiagnosticInputs() {
+  DiagnosticFaultInputs inputs{};
+  inputs.lastTelemetryResponseCode = 202;
+  inputs.credentialFaultLatched = false;
+  inputs.queueOverflowDrops = 7;
+  inputs.queueStaleDrops = 3;
+  inputs.reportedQueueOverflowDrops = 7;
+  inputs.reportedQueueStaleDrops = 3;
+  inputs.gnssFixAvailable = true;
+  inputs.gnssNoFixMs = 0;
+  inputs.firmwareCheckFailed = false;
+  return inputs;
+}
+
+void test_diagnostic_interval_is_thirty_minutes_healthy_and_five_during_a_fault() {
+  TEST_ASSERT_EQUAL_UINT32(30UL * 60 * 1000, REMOTE_DIAGNOSTIC_HEALTHY_INTERVAL_MS);
+  TEST_ASSERT_EQUAL_UINT32(5UL * 60 * 1000, REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS);
+  TEST_ASSERT_EQUAL_UINT32(60000, DIAGNOSTIC_NO_FIX_FAULT_MS);
+  TEST_ASSERT_EQUAL_UINT32(1800000, remoteDiagnosticIntervalMs(false));
+  TEST_ASSERT_EQUAL_UINT32(300000, remoteDiagnosticIntervalMs(true));
+
+  // Healthy: due at exactly 30 min, not one millisecond before.
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(300000, false));
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(1799999, false));
+  TEST_ASSERT_TRUE(periodicDiagnosticDue(1800000, false));
+  // Fault: due at exactly 5 min.
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(299999, true));
+  TEST_ASSERT_TRUE(periodicDiagnosticDue(300000, true));
+  // A fault that starts 12 min into a healthy interval is reported at once.
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(720000, false));
+  TEST_ASSERT_TRUE(periodicDiagnosticDue(720000, true));
+  // The caller passes an unsigned millis() difference across a rollover.
+  const uint32_t lastReportAt = UINT32_MAX - 1000;
+  TEST_ASSERT_TRUE(periodicDiagnosticDue(static_cast<uint32_t>(299000u - lastReportAt), true));
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(static_cast<uint32_t>(298998u - lastReportAt), true));
+}
+
+void test_diagnostic_fault_test_covers_the_d4_fault_list() {
+  TEST_ASSERT_FALSE(diagnosticFaultActive(healthyDiagnosticInputs()));
+
+  // Last telemetry not accepted; no request yet is not a fault.
+  DiagnosticFaultInputs inputs = healthyDiagnosticInputs();
+  inputs.lastTelemetryResponseCode = 0;
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+  inputs.lastTelemetryResponseCode = 200;
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+  const int notAccepted[] = {-1, -11, 204, 400, 401, 403, 429, 500, 503};
+  for (const int code : notAccepted) {
+    inputs.lastTelemetryResponseCode = code;
+    TEST_ASSERT_TRUE_MESSAGE(diagnosticFaultActive(inputs), "telemetry status not accepted");
+  }
+
+  inputs = healthyDiagnosticInputs();
+  inputs.credentialFaultLatched = true;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+
+  // Queue overflow or stale drops grew since the last accepted report.
+  inputs = healthyDiagnosticInputs();
+  inputs.queueOverflowDrops = 8;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+  inputs = healthyDiagnosticInputs();
+  inputs.queueStaleDrops = 4;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+  inputs.reportedQueueStaleDrops = 4; // the next accepted report carried it
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+
+  // No GNSS fix for more than 60 s.
+  inputs = healthyDiagnosticInputs();
+  inputs.gnssFixAvailable = false;
+  inputs.gnssNoFixMs = 60000;
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+  inputs.gnssNoFixMs = 60001;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+  inputs.gnssFixAvailable = true; // a fix clears it whatever the stale age says
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+
+  inputs = healthyDiagnosticInputs();
+  inputs.firmwareCheckFailed = true;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_first_diagnostic_delay_is_rollover_safe_and_latched);
+  RUN_TEST(test_diagnostic_interval_is_thirty_minutes_healthy_and_five_during_a_fault);
+  RUN_TEST(test_diagnostic_fault_test_covers_the_d4_fault_list);
   RUN_TEST(test_haversine_and_heading_wrap);
   RUN_TEST(test_gnss_fix_requires_fresh_coherent_fields);
   RUN_TEST(test_out_of_range_coordinates_are_not_a_fix);

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-002 | 4.1 | Current | 2026-12-01 |
+| EKI-TST-002 | 4.5 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -298,6 +298,7 @@ Use a dedicated test device and project. Do not expose production secrets in pac
 | Cold and warm fix | Power cycle indoors and outdoors | Time to first trusted fix recorded; HDOP gate applied |
 | Motion hysteresis | Replay speeds around the 1.5 km/h stop and 2.5 km/h moving thresholds | Three consecutive readings change state; no flapping |
 | Publish cadence | Replay stationary and moving paths | One publish per second while moving and during the first 3 s of a stop, one per 3 s once settled, and an immediate publish on a raw speed of 2.5 km/h after a stopped fix (`MOVING_HEARTBEAT_MS`, `STOPPED_HEARTBEAT_MS`, `STOPPED_SETTLE_MS`) |
+| Diagnostics cadence | Count `POST /diagnostics` request logs for a healthy bench tracker, then force a fault (cover the GNSS antenna for more than 60 s) | First report 30 s after boot; healthy gaps of 29 to 31 min; during the fault the next report 5 min after the last one (at once if that is already past) and then every 5 min (`REMOTE_DIAGNOSTIC_HEALTHY_INTERVAL_MS`, `REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS`, issue #589 check 5) |
 | Payload | Capture the backend request in a controlled test | Nine fields, at most 512 bytes, `Device` authorization header, no secrets logged |
 | TLS | Correct and wrong CA, hostname and clock | Correct case succeeds; every wrong case fails closed |
 | GNSS clock | Block NTP with fresh, stale and invalid GNSS UTC | Fresh UTC sets a TLS-valid clock; stale or invalid UTC never changes it |
