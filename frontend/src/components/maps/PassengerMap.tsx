@@ -150,6 +150,7 @@ function measureBottomInset(map: google.maps.Map): number {
   const overlap = overlay ? Math.max(0, bounds.bottom - Math.max(bounds.top, overlay.top)) : 0;
   return Math.round(Math.min(bounds.height * 0.65, overlap + 24));
 }
+const FOLLOW_PAN_EPSILON_DEG = 0.00002;
 function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset }: {
   target: { lat: number; lng: number } | null;
   isCentered: boolean;
@@ -166,6 +167,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   const topInsetRef = useRef(topInset);
   useEffect(() => { topInsetRef.current = topInset; }, [topInset]);
   const fittedStage = useRef<string | null>(null);
+  const lastPanned = useRef<{ lat: number; lng: number } | null>(null);
   // Content identity, not array identity: a rebuilt but identical path must not
   // refit over a manual drag, while an edited route path must refit.
   const geometryKey = useMemo(() => {
@@ -176,7 +178,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   }, [previewPoints]);
   useEffect(() => {
     if (!map) return;
-    if (!isCentered) { fittedStage.current = null; return; }
+    if (!isCentered) { fittedStage.current = null; lastPanned.current = null; return; }
     if (previewPoints) {
       // Fit once for the route, and once when its first GPS fix arrives.
       // Subsequent fixes must not repeatedly zoom or override a manual drag.
@@ -194,7 +196,13 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
       return;
     }
     if (isCentered && target && map) {
-      map.panTo(target);
+      // A raw fix followed by its map-matched twin (or a stationary bus) must
+      // not re-pan the camera: skip moves under ~2 m (#674).
+      const last = lastPanned.current;
+      if (!last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
+        map.panTo(target);
+        lastPanned.current = { lat: target.lat, lng: target.lng };
+      }
       if (fittedStage.current !== "follow") map.setZoom(16);
       fittedStage.current = "follow";
     }

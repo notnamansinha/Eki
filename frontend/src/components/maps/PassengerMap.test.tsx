@@ -76,6 +76,19 @@ describe("published passenger stop progress", () => {
     act(() => state.listener?.({ bus: { ...bus, lat: 23.006, seq: 3, timestamp: Date.now() } }));
     expect(state.panTo).not.toHaveBeenCalledWith({ lat: 23.006, lng: bus.lng });
   });
+  it("pans once per meaningful bus move, not for a repeated or sub-2m fix while following (#674)", () => {
+    const bus = fixtureBus("forward");
+    state.snapshot = { bus };
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+    act(() => state.listener?.({ bus: { ...bus, lat: 23.004, seq: 2, timestamp: Date.now() } }));
+    const pans = state.panTo.mock.calls.length;
+    act(() => state.listener?.({ bus: { ...bus, lat: 23.004, seq: 3, timestamp: Date.now() } }));
+    act(() => state.listener?.({ bus: { ...bus, lat: 23.004005, seq: 4, timestamp: Date.now() } }));
+    expect(state.panTo).toHaveBeenCalledTimes(pans);
+    act(() => state.listener?.({ bus: { ...bus, lat: 23.005, seq: 5, timestamp: Date.now() } }));
+    expect(state.panTo).toHaveBeenCalledTimes(pans + 1);
+    expect(state.panTo).toHaveBeenLastCalledWith({ lat: 23.005, lng: bus.lng });
+  });
   it.each([true, false])("fits above the measured bottom sheet rather than a fixed inset with bus=%s", hasBus => {
     if (!hasBus) state.snapshot = {};
     const frame=document.createElement("div"), viewport=document.createElement("div"),sheet=document.createElement("div");
