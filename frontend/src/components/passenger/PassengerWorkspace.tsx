@@ -596,8 +596,11 @@ export default function PassengerWorkspace() {
       : isAutomaticServicePaused(activeBusOnRoute)
         ? { title: "Tracking paused", detail: "Service is paused for this bus. Its location is shown, but there is no live ride to board." }
         : activeBusHealth && activeBusHealth.state !== "live" && activeBusHealth.state !== "delayed"
-          ? describeLiveBusHealth(activeBusHealth)
+          ? { ...describeLiveBusHealth(activeBusHealth), fromBusHealth: true as const }
           : { title: "Live tracking paused", detail: "Location updates are unavailable. The last known location is shown; live ETAs and boarding resume when tracking returns." };
+  // The map already announces a bus's health (GPS lost, tracking lost, offline) in its own status
+  // region, so the card repeats that text without a live region: one announcement, not two (#523 F4).
+  const pausedNoticeIsBusHealth = "fromBusHealth" in pausedNotice;
   // Chat is between passenger and driver; it needs the connection and a
   // reporting bus, not a GPS fix. A GNSS blip must not close or reset it.
   const chatAvailable = isConnected && !isResuming && !liveDataError && !isAutomaticServicePaused(activeBusOnRoute) &&
@@ -1187,7 +1190,7 @@ export default function PassengerWorkspace() {
                         />
                       )}
                       {!busSelectable && (
-                        <div role="status" aria-live="polite">
+                        <div {...(pausedNoticeIsBusHealth ? {} : { role: "status", "aria-live": "polite" as const })}>
                           <p className="pp-status-title" data-tone={"tone" in pausedNotice && pausedNotice.tone === "danger" ? "danger" : "warning"}>{pausedNotice.title}</p>
                           <p className="pp-status-detail">
                             {pausedNotice.detail}
@@ -1292,6 +1295,8 @@ export default function PassengerWorkspace() {
                     route={mapRoute}
                     resumeGeneration={resumeGeneration}
                     liveUpdatesAvailable={isConnected && !isResuming && !liveDataError}
+                    // The trip dock's live line already announces bus health (#523 F4).
+                    announceHealth={!tripChoiceShown}
                     preview={preview}
                     selectedBusKey={activeBusOnRoute ? passengerLiveBusSelectionKey(activeBusOnRoute) : undefined}
                   />

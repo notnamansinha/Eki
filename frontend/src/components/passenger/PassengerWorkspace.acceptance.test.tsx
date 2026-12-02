@@ -214,7 +214,7 @@ describe("scoped passenger acceptance", () => {
     // The route streams only while tracked (#585), so the paused bus arrives after the tap.
     act(() => emit("A", { bus_A: { busId: "bus", routeId: "A", lat: 23, lng: 72, deviceState: "online", status: "offline",
       timestamp: Date.now(), backendReceivedAt: Date.now(), motionState: "moving", directionState: "pending", automaticServiceState: "paused" } }));
-    expect(screen.getByText("Tracking paused", { selector: ".pp-status-title" })).toBeTruthy();
+    expect(screen.getByText("Tracking paused", { selector: ".pp-status-title" }).closest("[role=status]")).not.toBeNull();
     expect(screen.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toBeTruthy();
     expect(screen.queryByText("Bus online · service not started")).toBeNull();
     expect(screen.queryByText(/^Held for /)).toBeNull();
