@@ -121,9 +121,26 @@ describe("field ride: a missed stop no longer strands the ride", () => {
     const far = drove(1200, 1190);
     expect(far).toMatchObject({ tripState: "in_service", currentStopIndex: 5, unobservedStopIndices: [1, 2, 3] });
     expect(far.skippedStopIndices).toBeUndefined();
-    // Never from the far carriageway, nor when the bus is not travelling the route's way.
-    expect(drove(1200, 1190, 40).currentStopIndex).toBe(1);
+    // Never from the far carriageway (the stop 12 m to the bus's offside), a
+    // parallel road outside the arrival corridor, nor against the route.
+    expect(drove(1200, 1190, -12).currentStopIndex).toBe(1);
+    expect(drove(1200, 1190, STOP_ARRIVAL_GEOFENCE_M + 10).currentStopIndex).toBe(1);
     expect(drove(1190, 1210).currentStopIndex).toBe(1);
+  });
+
+  it("never skips the outbound leg of a long out-and-back from a return copy far ahead (#657)", () => {
+    // A B C D E(turn) D' C' B' A': return copies on the other kerb, 18 m east.
+    const outAndBack = [at(0), at(300), at(600), at(900), at(1200), at(900, 18), at(600, 18), at(300, 18), at(0, 18)];
+    const pass = (from: { lat: number; lng: number }, to: { lat: number; lng: number }, currentStopIndex: number) =>
+      reduceTripState({ ...to, previousPosition: { ...from, timestamp: 999, motionState: "moving", gpsHdop: 1 },
+        motionState: "moving", gpsHdop: 1, speed: 30, timestamp: 1000, now: 1000, stops: outAndBack,
+        currentTripState: "in_service", currentStopIndex, hasDepartedOrigin: true });
+    // B missed; the bus drives south past C' (return direction) before ever passing C.
+    const wrongWay = pass(at(610, 18), at(598, 18), 1);
+    expect(wrongWay.currentStopIndex).toBe(1);
+    expect(wrongWay.unobservedStopIndices).toBeUndefined();
+    // Driving the outbound leg instead credits C, the first stop it reaches.
+    expect(pass(at(590, 3), at(602, 3), 1)).toMatchObject({ currentStopIndex: 3, unobservedStopIndices: [1] });
   });
 
   it("does not complete the ride by jumping to a far terminal", () => {

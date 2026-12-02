@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.14 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.15 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -144,7 +144,7 @@ Figure 1. System context: the device pushes to the backend, the backend and work
 
 | ID | Assumption or dependency | Consequence if it does not hold |
 |---|---|---|
-| ASM-001 | Each configured stop pin lies within 15 m of the lane the bus drives in that direction (`backend/src/services/tripStateReducer.ts:68-75`). | The stop is never observed. It is credited `passed_unobserved` only when the bus drives through one of the next two stops; otherwise the ride waits at that stop. |
+| ASM-001 | Each configured stop pin lies within 15 m of the lane the bus drives in that direction (`backend/src/services/tripStateReducer.ts:68-75`). | The stop is never observed. It is credited `passed_unobserved` only when the bus drives through a later stop in the route direction; otherwise the ride waits at that stop. |
 | ASM-002 | A healthy device publishes about once per second, moving or stopped (`hardware/include/telemetry_policy.h:48-55`). | Passengers see "Updates delayed" after 12 s and "Live tracking lost" after 30 s; the backend opens a GNSS gap after 10 s. |
 | ASM-003 | Device and backend clocks agree within the accepted window (sample time from now minus 60 s to now plus 10 s). | Telemetry is rejected with HTTP 400. |
 | ASM-004 | `GOOGLE_MAPS_API_KEY` is configured with Places and Routes quota. | Place search and route geometry return HTTP 503; route saves and reroutes fail. |
