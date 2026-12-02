@@ -435,6 +435,10 @@ integration("R14 actual SDK publisher fences, recovery and listener isolation", 
     const handshake = emptyRoute.read().bytes; emptyRoute.close();
     const attach = await wireListener(route); await new Promise(done => setTimeout(done, 150));
     const snapshot = { bytes: attach.read().bytes - handshake }; attach.close();
+    // Seed the bus afresh, uncounted, so the first measured fix follows its last match closely however long the setup took.
+    const seeded = metrics().committed;
+    await realtime.ref("activeBuses/bus0_routeA").set(onRoute());
+    await eventually(async () => metrics().committed > seeded, "re-seeded publication"); await idle();
     const listener = await wireListener(route), fleet = await wireListener("publicRouteBuses");
     try {
       await new Promise(done => setTimeout(done, 100));
