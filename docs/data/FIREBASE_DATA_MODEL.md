@@ -135,6 +135,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `turnaroundEligibleAt`, `turnaroundSampledAt` | epoch ms | Earliest return arming time and the minimum fix time for it |
 | `turnaroundClaimId`, `turnaroundClaimedAt` | string, epoch ms | Cross-replica turnaround claim; stale after 60 s |
 | `automaticTurnaround`, `previousSessionId` | boolean, string | Set on an automatically armed return ride |
+| `adminOnlyReturn` | boolean | The return ride is admin-only: not projected to passengers, not boardable. Set from the route's `returnTripPassengerVisible` (default admin-only) |
 | `serviceSetupPending` | boolean | Automatic start is still writing its projections |
 | `automaticServicePaused` | boolean | Set by End ride early |
 | `automaticServiceState` | `assignment_required`, `paused`, `awaiting_return`, `setup_pending`, null | Why automatic start is blocked |

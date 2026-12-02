@@ -41,6 +41,8 @@ export function publicLiveBus(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const live = value as Record<string, unknown>;
   if (typeof live.retiredAssignmentRevision === "number") return null;
+  // An admin-only return is never part of the passenger contract.
+  if (live.adminOnlyReturn === true) return null;
   if (typeof live.busId !== "string" || !SAFE_ID.test(live.busId) ||
       typeof live.routeId !== "string" || !SAFE_ID.test(live.routeId)) return null;
   const output: Record<string, unknown> = pick(live, PUBLIC_FIELDS);

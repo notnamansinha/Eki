@@ -79,6 +79,10 @@ describe("public live projection", () => {
     expect(fixture.data.publicRouteBuses["route:route1"].buses).toEqual({});
     expect(fixture.data.liveRouteCatalog.values["route:route1"]).toMatchObject({ active: 0, available: 0 });
   });
+  it("keeps an admin-only return trip out of the public view", () => {
+    expect(publicLiveBus({ ...live(), adminOnlyReturn: true })).toBeNull();
+    expect(publicLiveBus({ ...live(), adminOnlyReturn: false })).not.toBeNull();
+  });
   it("whitelists nested and scalar fields without history, claims or worker state", () => {
     expect(publicLiveBus({ ...live(), _workerGeneration: 9, recentSamples: [{ secret: true }], turnaroundClaimId: "private", telemetryRouteContext: { private: true },
       rawLocation: { lat: 23, secret: "private" }, matchedLocation: { lat: 24, history: [] } })).toEqual({ ...live(), rawLocation: { lat: 23 }, matchedLocation: { lat: 24 } });

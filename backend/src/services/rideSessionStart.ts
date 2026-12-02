@@ -524,6 +524,7 @@ export async function startAssignedService(assignment: ServiceAssignment, option
       delayMinutes: claimedDelayMinutes,
       delayUpdatedAt: claimedDelayUpdatedAt,
       automaticTurnaround: false,
+      adminOnlyReturn: false,
       previousSessionId: null,
       completedAt: null,
       turnaroundEligibleAt: null,

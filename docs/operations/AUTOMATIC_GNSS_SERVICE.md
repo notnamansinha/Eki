@@ -71,7 +71,7 @@ The table lists the rules an operator needs when placing stops and reading Live 
 | GNSS gap | More than 10 s without a fix, an untrusted fix, or a segment longer than 250 m |
 | After a gap | A reliably observed later stop credits the stops in between as `skipped_gnss_gap`, if the bus could have covered the distance at 25 m/s or less |
 | Final stop | Speed of 2.5 km/h or less within 15 m, confirmed by fixes spanning 2 s (`TERMINAL_ARRIVAL_CONFIRMATION_MS`) |
-| Return service | After a 30 s wait (`AUTOMATIC_TURNAROUND_DWELL_MS`), a fresh stopped fix within 75 m of the final stop starts a new session in the opposite direction |
+| Return service | After a 30 s wait (`AUTOMATIC_TURNAROUND_DWELL_MS`), a fresh stopped fix within 150 m (`TURNAROUND_ARRIVAL_RADIUS_M`, kept above the 120 m completion radius) of the final stop starts a new session in the opposite direction. That return is **admin-only** (`adminOnlyReturn: true`): it is not in the passenger live view, cannot be boarded, and so never prompts for feedback; it tracks only the first and last stop, with no intermediate stops. A route with `returnTripPassengerVisible: true` (a morning pickup route) keeps a passenger-visible return. When an admin-only return completes at the first stop, the next service in the opposite direction is a normal passenger-visible ride |
 
 While the bus is at a stop, the live record publishes `atStopIndex`, and passengers see `At <stop>`. A device that boots mid-route does not claim the stops before its first observation. These rules have been validated on simulated tracks only ([risk TRK-01](ARCHITECTURE_RISK_REGISTER.md#37-trk-01-stop-progress-is-validated-on-simulated-tracks-only)).
 
