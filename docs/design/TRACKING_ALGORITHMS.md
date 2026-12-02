@@ -262,7 +262,7 @@ A reroute is scheduled each time the matching transaction commits a confirmed de
 | Circuit open time | min(300 s, 60 s * 2^(openings - 1)), times 0.5 to 1 | `rerouteRetry.ts:49` |
 | Half-open | One probe request at a time | `rerouteRetry.ts:33` |
 | Minimum time between reroutes | 60 s from the last successful reroute (`REROUTE_MIN_INTERVAL_S`) | `backend/src/lib/rerouteGuard.ts` |
-| Reroutes per leg and per session | 10 and 40 (`REROUTE_MAX_PER_LEG`, session is 4 times it), counted at claim | `rerouteGuard.ts` |
+| Reroutes per leg and per ride | 10 and 20 (`REROUTE_MAX_PER_LEG`, `REROUTE_MAX_PER_RIDE`), counted at claim | `rerouteGuard.ts` |
 | Terminus guard | No reroute with only the final stop left and the bus within 300 m of it (`REROUTE_TERMINUS_RADIUS_M`) | `rerouteGuard.ts` |
 
 A held reroute leaves the ride `OFF_ROUTE` with its last line; departure routes are exempt. The full policy and its evidence are in the [reroute retry policy](../operations/REROUTE_RETRY_POLICY.md).

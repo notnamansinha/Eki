@@ -41,6 +41,7 @@ import {
   getRerouteGuardStatus,
   guardAfterSuccessfulReroute,
   readRerouteGuardConfig,
+  recordRerouteCapReached,
   recordRerouteHeld,
   recordRoutesCall,
   rerouteLegKey,
@@ -952,6 +953,27 @@ async function refreshDepartureRoute(
   } finally { finishProvider(); }
 }
 
+/**
+ * Surfaces a ride that hit its reroute cap on the live node (`rerouteCapReached`),
+ * where admin tooling already reads ride state. Written once per session.
+ */
+async function flagRerouteCapReached(nodeKey: string, sessionId: string, limit: number, leg: string): Promise<void> {
+  const flag = { first: false };
+  try {
+    await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
+      if (current === null) return null;
+      const live = current as Record<string, unknown>;
+      const flagged = live.rerouteCapReached as { sessionId?: unknown } | undefined;
+      if (live.sessionId !== sessionId || flagged?.sessionId === sessionId) return;
+      flag.first = true;
+      return { ...live, rerouteCapReached: { sessionId, limit, at: { ".sv": "timestamp" } } };
+    }, undefined, false);
+    if (flag.first) recordRerouteCapReached(leg);
+  } catch (error) {
+    console.warn("reroute_cap_flag_failed", { event: "reroute_cap_flag_failed", error: error instanceof Error ? error.message : "unknown" });
+  }
+}
+
 async function requestReroute(
   assignment: DeviceAssignment,
   sample: TelemetryPayload,
@@ -1013,7 +1035,10 @@ async function requestReroute(
       };
     }, undefined, false);
     if (!started.committed) {
-      if (hold.reason) recordRerouteHeld(hold.reason, leg);
+      if (hold.reason) {
+        recordRerouteHeld(hold.reason, leg);
+        if (hold.reason === "session_cap") await flagRerouteCapReached(nodeKey, expectedSessionId, guardConfig.maxPerSession, leg);
+      }
       return;
     }
 

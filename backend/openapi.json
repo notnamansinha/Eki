@@ -11497,7 +11497,7 @@
               "routeProcessing": {
                 "type": "object",
                 "additionalProperties": true,
-                "description": "Bounded latest-position matching (8 active, 256 waiting keys) and rerouting (2 active, 64 waiting keys), including coalesced/rejected/expired counts and queue age. One replaceable follow-up per active key; undispatched age is at most 5 seconds. rerouting.guard counts Routes calls by trigger and outcome and held reroutes by reason (interval, leg_cap, session_cap, terminus)."
+                "description": "Bounded latest-position matching (8 active, 256 waiting keys) and rerouting (2 active, 64 waiting keys), including coalesced/rejected/expired counts and queue age. One replaceable follow-up per active key; undispatched age is at most 5 seconds. rerouting.guard counts Routes calls by trigger and outcome and held reroutes by reason (interval, leg_cap, session_cap, terminus) and ridesCapped, the rides that hit the per-ride reroute cap."
               },
               "metricWindow": {
                 "type": "object",

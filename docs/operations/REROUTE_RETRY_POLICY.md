@@ -59,17 +59,17 @@ The backoff above limits failed requests only. A ride that keeps leaving each ne
 
 | Rule | Default | Setting |
 |---|---|---|
-| Minimum time between two reroutes of a ride, counted from the last successful reroute | 60 s | `REROUTE_MIN_INTERVAL_S` |
+| Minimum time between two reroutes of a ride, counted from the previous attempt, successful or failed | 60 s | `REROUTE_MIN_INTERVAL_S` |
 | Reroutes per leg (session and direction) | 10 | `REROUTE_MAX_PER_LEG` |
-| Reroutes per session | 4 times the per-leg value (40) | `REROUTE_MAX_PER_LEG` |
+| Reroutes per ride (session) | 20 | `REROUTE_MAX_PER_RIDE` |
 | No reroute when only the final stop remains and the bus is within this distance of it | 300 m | `REROUTE_TERMINUS_RADIUS_M` |
 
-- Counting happens when the billable call is claimed, so a failed call still counts. The interval starts only when a deviation reroute is published.
+- Counting happens when the billable call is claimed, so a failed call still counts. The interval starts at the claim, so a failed attempt is spaced like a successful one (issue #660).
 - A different session starts a fresh guard; a different leg restarts only the leg count. The guard is never cleared by a successful reroute, by returning on route or by a direction reset, and survives a restart.
 - Departure routes (Section 3.5 of the tracking algorithms) are exempt: they neither count nor start the interval.
 - A held reroute only declines the claim. The ride stays `OFF_ROUTE`, the last drawn line stays, and telemetry and the bus marker are never blocked. The terminus guard skips scheduling instead.
-- Logs and health: one `routes_call` line per Google Routes request (`trigger` of `reroute` or `departure`, `outcome` of `success` or `failure`) and one `reroute_held` line per leg and reason (`interval`, `leg_cap`, `session_cap`, `terminus`). The log message carries the event name; lines hold no positions, polylines or keys. `/api/health` shows the counters under `telemetry.routeProcessing.rerouting.guard` (`routesCalls` and `held`; process-local, reset on restart).
-- Setting all three values to `0` restores the unguarded behaviour.
+- Logs and health: one `routes_call` line per Google Routes request (`trigger` of `reroute` or `departure`, `outcome` of `success` or `failure`) and one `reroute_held` line per leg and reason (`interval`, `leg_cap`, `session_cap`, `terminus`). The log message carries the event name; lines hold no positions, polylines or keys. `/api/health` shows the counters under `telemetry.routeProcessing.rerouting.guard` (`routesCalls`, `held` and `ridesCapped`; process-local, reset on restart). A ride that reaches the per-ride cap is flagged once: the live node gets `rerouteCapReached` (`sessionId`, `limit`, `at`) and one `reroute_cap_reached` warning is logged.
+- Setting all four values to `0` restores the unguarded behaviour.
 
 ## 4. Configuration
 

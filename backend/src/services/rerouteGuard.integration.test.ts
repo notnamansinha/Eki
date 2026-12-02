@@ -121,6 +121,7 @@ describe("reroute success rate guard", () => {
   it("gives a new direction a fresh leg count but still applies the session total", async () => {
     vi.stubEnv("REROUTE_MIN_INTERVAL_S", "0");
     vi.stubEnv("REROUTE_MAX_PER_LEG", "1");
+    vi.stubEnv("REROUTE_MAX_PER_RIDE", "4");
     state.compute.mockImplementation(fromBus);
     const directions = ["forward", "reverse", "forward", "reverse", "forward"] as const;
     const callsAfterLeg: number[] = [];
@@ -132,6 +133,15 @@ describe("reroute success rate guard", () => {
     expect(callsAfterLeg).toEqual([1, 2, 3, 4, 4]);
     expect(bus().rerouteGuard).toMatchObject({ sessionCount: 4 });
     expect(service.getRouteProcessingStatus().rerouting.guard.held.session_cap).toBeGreaterThan(0);
+    expect(bus().rerouteCapReached).toMatchObject({ sessionId: "s1", limit: 4 });
+    expect(service.getRouteProcessingStatus().rerouting.guard.ridesCapped).toBe(1);
+  });
+
+  it("starts the interval at the claim, so a failed reroute is also spaced", async () => {
+    state.compute.mockRejectedValue(new Error("provider down"));
+    await storm(30);
+    expect(state.compute).toHaveBeenCalledTimes(1);
+    expect((bus().rerouteGuard as { notBefore: number }).notBefore).toBeGreaterThan(now - 30_000);
   });
 
   it("keeps the guard through a process restart and starts fresh for a new session", async () => {
