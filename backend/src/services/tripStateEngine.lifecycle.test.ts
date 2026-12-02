@@ -1042,6 +1042,36 @@ describe("trip-state engine lifecycle", () => {
     await stop();
   });
 
+  it("writes bus_locations on a moving/stopped flip only when the signal is lost or regained", async () => {
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 0, hasDepartedOrigin: true });
+    mocks.transactionGet.mockImplementation(async (ref: { collectionName?: string }) => (
+      ref.collectionName === "_active_bus_locks" || ref.collectionName === "active_rides"
+        ? { exists: true, data: () => ({ sessionId: "session-1" }) } : { exists: false, data: () => undefined }));
+    const stop = startTripStateEngine();
+    armRoute();
+    const emit = async (motionState: string) => {
+      mocks.rtdbHandlers.get("child_changed")!({
+        key: "bus_48d_route_2",
+        val: () => ({ busId: "bus_1", routeId: "route_2", driverId: "driver-1", sessionId: "session-1",
+          status: "active", deviceState: "online", tripState: "in_service", currentStopIndex: 0,
+          hasDepartedOrigin: true, motionState, lat: 23.1, lng: 72.1, timestamp: 1 }),
+        ref: { update: vi.fn(async () => undefined), transaction: vi.fn(async () => undefined) },
+      });
+      await flushMicrotasks();
+    };
+    const locationWrites = () => mocks.transactionSet.mock.calls
+      .filter(([ref]) => ref.collectionName === "bus_locations").map(([, data]) => data.motionState);
+    await emit("moving");
+    expect(locationWrites()).toEqual(["moving"]);
+    await emit("stopped"); await emit("moving"); await emit("stopped");
+    expect(locationWrites()).toEqual(["moving"]);
+    await emit("uncertain");
+    expect(locationWrites()).toEqual(["moving", "uncertain"]);
+    await emit("moving");
+    expect(locationWrites()).toEqual(["moving", "uncertain", "moving"]);
+    await stop();
+  });
+
   const queuedSnapshot = (store: ReturnType<typeof makeNodeRef>, nodeKey: string) => ({
     key: nodeKey,
     val: () => ({

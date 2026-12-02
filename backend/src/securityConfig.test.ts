@@ -505,7 +505,9 @@ describe("production security configuration", () => {
     expect(admission).toContain("read: 200, mutation: 30");
     expect(admission).toContain("shardedLimit(limits.read");
     expect(admission).toContain("shardedLimit(limits.mutation");
-    expect(server.indexOf("app.use(cors(")).toBeLessThan(server.indexOf("app.use(createBrowserIngressLimiter("));
+    const corsAt = server.indexOf("corsMiddleware(req, res, next)");
+    expect(corsAt).toBeGreaterThan(-1);
+    expect(corsAt).toBeLessThan(server.indexOf("app.use(createBrowserIngressLimiter("));
     expect(server).toContain("shardedLimit(30");
     expect(server).toContain("createRouteComputeLimiter(RATE_LIMIT_SHARD_FACTOR)");
     expect(workspaceFile("backend/src/lib/routeComputeLimiter.ts")).toContain("shardedLimit(10");
