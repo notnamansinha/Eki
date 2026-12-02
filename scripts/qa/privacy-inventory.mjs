@@ -72,7 +72,7 @@ export const OTHER_STORES = Object.freeze({
     _fleet_reconciliation_jobs: 'Admin operations; administrator UID', _fleet_operations: 'Fleet mutation audit; administrator UID',
     _fleet_lock_recoveries: 'Lock recovery audit; administrator UID', _ride_history_deletion_jobs: 'Session ID retry marker',
     _retention_deletion_jobs: 'Session ID retry marker', _ride_session_creation_keys: 'Ride start idempotency; driver scope',
-    _device_diagnostics: 'Tracker diagnostics', _rtdb_retention_inventory: 'RTDB paths of operational data', _health: 'Health probe',
+    _device_diagnostics: 'Tracker diagnostics', _rtdb_retention_inventory: 'RTDB paths of operational data', _health: 'Health probe', _retention_state: 'Last retention sweep completion time; no personal data',
     messages: 'Subcollection; see chatMessage', archivedMessages: 'Subcollection; see archivedMessage',
     messageRateLimits: 'Subcollection; see chatRateLimit', _reconciliation_cursors: 'Scan cursors; see privacyCursor',
     _fleet_reconciliation_locks: 'Fleet mutex; see fleetLock',

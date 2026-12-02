@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 4.3 | Current | 2026-11-30 |
+| EKI-DAT-001 | 4.4 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -401,6 +401,7 @@ Clients cannot read or write any of these collections, by explicit rule or throu
 | `_fleet_reconciliation_locks/singleton` | `owner`, `operationId`, `auditOperationId`, `privacyRequestId`, `executorId`, `createdAt` | Mutex for fleet and privacy Auth mutations (`backend/src/services/fleetMutationLock.ts:22`) | Deleted by its owner or by audited recovery |
 | `_fleet_lock_recoveries/{id}` | Recovered owner, operation, executor, admin UID, `recoveredAt` | Audit of lock recovery | 90 days after `recoveredAt` |
 | `_device_diagnostics/{deviceId}` | Device, bus and route IDs, `firmwareVersion`, uptime, `freeHeapBytes`, `rssiDbm`, counters, `fault`, security state, device time, `receivedAt` | Latest diagnostics report, replaced on each report; read through `GET /api/devices/{deviceId}/diagnostics` | Replaced |
+| `_retention_state/daily_sweep` | `completedAt` (epoch ms) | Marker of the last fully successful retention sweep; the sweep skips while it is under 24 h old (`backend/src/services/retentionSweepMarker.ts`) | Overwritten by each successful sweep |
 | `_rtdb_retention_inventory/{hash}` | `path`, `fingerprint`, `firstSeenAt` | First-seen record for RTDB data without a usable time (`backend/src/services/firebaseRtdbRetention.ts:35`) | Removed with the RTDB entry or as an orphan |
 | `_health` | None | Read with `limit(1)` every 30 s by the health probe (`backend/src/server.ts:233`) | Not applicable |
 | `passenger_requests/{uid}` | `passengerId`, `busId`, `type`, `lat`, `lng`, `status`, `createdAt` | Legacy; nothing creates it. Admin `PATCH` and `DELETE /api/requests/{uid}` change or remove it (`backend/src/routes/requests.ts:33`), and passenger account deletion removes it (`privacyDeletionWorker.ts:66`) | Removed by those two paths |
