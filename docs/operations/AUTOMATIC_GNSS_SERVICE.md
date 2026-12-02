@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 1.2 | Current | 2026-11-07 |
+| EKI-OPS-009 | 1.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -67,7 +67,7 @@ The table lists the rules an operator needs when placing stops and reading Live 
 | Leaving stop 1 | 50 m from stop 1; when stop 2 is closer than 100 m, half the distance to stop 2, but at least 10 m |
 | Stop arrival | A reliable fix, or the segment between two consecutive reliable fixes, within 15 m of the stop, in route order |
 | Wrong side of a divided road | A stop more than 6 m to the right of a moving bus is not credited (traffic keeps left) |
-| Stop missed with telemetry running | Credited `passed_unobserved` (`Passed · not confirmed`) when the bus reaches one of the next two stops in its direction of travel; never an arrival |
+| Stop missed with telemetry running | Credited `passed_unobserved` (`Passed · not confirmed`) when the bus reaches any later stop in its direction of travel; never an arrival |
 | GNSS gap | More than 10 s without a fix, an untrusted fix, or a segment longer than 250 m |
 | After a gap | A reliably observed later stop credits the stops in between as `skipped_gnss_gap`, if the bus could have covered the distance at 25 m/s or less |
 | Final stop | Speed of 2.5 km/h or less within 15 m, confirmed by fixes spanning 2 s (`TERMINAL_ARRIVAL_CONFIRMATION_MS`) |
