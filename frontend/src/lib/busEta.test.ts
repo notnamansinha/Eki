@@ -67,7 +67,7 @@ describe("busStopArrivalTimestamps", () => {
     const path = stops.map(({ lat, lng }) => ({ lat, lng }));
     const key = (stop: { id: string; lat: number; lng: number }) => JSON.stringify([stop.id, stop.lat, stop.lng]);
     const metres = (lat: number) => (lat - 23) * 111_195;
-    const stopPositions = new Map(stops.map((stop) => [key(stop), metres(stop.lat)] as const));
+    const stopPositions: ReadonlyMap<string, number | null> = new Map(stops.map((stop) => [key(stop), metres(stop.lat)] as const));
     const run = (busPathPosition: number | null, positions = stopPositions) => busStopArrivalTimestamps({
       busPoint: { lat: 23.015, lng: 72 }, heading: 0, speedKmh: 36, path, remainingStops: stops,
       now: 0, stopPositions: positions, busPathPosition,
@@ -83,7 +83,7 @@ describe("busStopArrivalTimestamps", () => {
     });
 
     it("keeps ETAs monotonic when positions are out of order", () => {
-      const scrambled = new Map(stopPositions);
+      const scrambled = new Map<string, number | null>(stopPositions);
       scrambled.set(key(stops[3]), metres(23.016));
       scrambled.set(key(stops[2]), metres(23.03));
       const arrivals = run(0, scrambled);
@@ -96,7 +96,7 @@ describe("busStopArrivalTimestamps", () => {
     });
 
     it("omits a stop that cannot be placed on the path", () => {
-      const partial = new Map(stopPositions);
+      const partial = new Map<string, number | null>(stopPositions);
       partial.set(key(stops[2]), null);
       const arrivals = run(0, partial);
       expect(arrivals).not.toHaveProperty("s2");
