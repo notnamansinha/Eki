@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.6 | Current | 2026-12-02 |
+| EKI-SEC-002 | 5.7 | Current | 2026-12-02 |
 
 ## 1. Introduction
 

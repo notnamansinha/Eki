@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-002 | 2.5 | Current | 2026-12-02 |
+| EKI-DAT-002 | 2.6 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
