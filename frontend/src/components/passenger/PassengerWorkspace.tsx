@@ -102,6 +102,15 @@ function subscribeTouchLayout(onChange: () => void) {
 }
 const readTouchLayout = () => window.matchMedia?.(TOUCH_LAYOUT_QUERY)?.matches ?? false;
 const readServerTouchLayout = () => false;
+// The browser's own network state: a device that is offline before the first
+// connection is told to check its connection rather than shown "Loading" (#678).
+function subscribeBrowserOnline(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => { window.removeEventListener("online", onChange); window.removeEventListener("offline", onChange); };
+}
+const readBrowserOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
+const readServerBrowserOnline = () => true;
 /** The sheet's rise (theme.css: 0.45s); route taps wait it out. */
 const HOME_SHEET_RISE_MS = 450;
 /** Below this much hidden panel, lowering the sheet would hide nothing useful. */
@@ -132,6 +141,7 @@ export default function PassengerWorkspace() {
   // Choosing a route leaves it raised for the way back.
   const [homeSheetChoice, setHomeSheetChoice] = useState<boolean | null>(null);
   const touchLayout = useSyncExternalStore(subscribeTouchLayout, readTouchLayout, readServerTouchLayout);
+  const browserOnline = useSyncExternalStore(subscribeBrowserOnline, readBrowserOnline, readServerBrowserOnline);
   const homeHeading = useRef<HTMLDivElement>(null);
   const homePanel = useRef<HTMLDivElement>(null);
   // Peek = panel top to the end of the heading; panel = the raised height.
@@ -343,8 +353,10 @@ export default function PassengerWorkspace() {
   const liveAccessDenied = Boolean((catalogError && catalogAccessDenied) || (detailDataError && detailAccessDenied));
   // Until the first connection, catalog snapshot, routes and settings arrive,
   // the empty/error copy would be a false claim (#678): show a loading state.
-  // A reported error or a reconnect after a first connection is not "loading".
+  // A reported error, a reconnect after a first connection, or a browser that
+  // is offline is not "loading": those keep their own copy.
   const homeLoading = homeRoutes.length === 0 && !routesError && !liveDataError && !liveAccessDenied &&
+    (isConnected || browserOnline) &&
     (Boolean(settingsLoading) || Boolean(routesLoading) ||
       (isConnected ? !(projectionReady && catalogReady) : connectionGeneration === 0));
 

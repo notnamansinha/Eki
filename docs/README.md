@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.14 | Current | 2026-12-02 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.15 | Current | 2026-12-02 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -88,7 +88,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 4.1 | Current | 2026-12-01 |
+| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 4.2 | Current | 2026-12-02 |
 | EKI-UIX-002 | [Transit Artwork Delivery](context-docs/TRANSIT_ARTWORK.md) | 2.1 | Current | 2026-11-08 |
 
 ### 4.6 Interfaces (API)
@@ -148,7 +148,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-018 | [Live Reroute Retry Policy](operations/REROUTE_RETRY_POLICY.md) | 1.1 | Current | 2026-11-30 |
 | EKI-OPS-019 | [Telemetry Route Catalog](operations/ROUTE_CATALOG.md) | 1.3 | Current | 2026-12-02 |
 | EKI-OPS-020 | [Route Geometry Reads and Repair](operations/ROUTE_GEOMETRY_READS.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-021 | [Browser Reconnect and Access Recovery](operations/RTDB_RECONNECT_RECOVERY.md) | 2.2 | Current | 2026-12-02 |
+| EKI-OPS-021 | [Browser Reconnect and Access Recovery](operations/RTDB_RECONNECT_RECOVERY.md) | 2.3 | Current | 2026-12-02 |
 | EKI-OPS-022 | [RTDB Retention](operations/RTDB_RETENTION.md) | 1.3 | Current | 2026-12-02 |
 | EKI-OPS-023 | [Telemetry Execution Deadlines](operations/TELEMETRY_DEADLINES.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-024 | [Telemetry Ingestion Load Test](operations/TELEMETRY_INGESTION_LOAD_TEST.md) | 1.3 | Current | 2026-12-02 |

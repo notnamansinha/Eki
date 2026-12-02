@@ -131,6 +131,20 @@ describe("passenger workspace navigation", () => {
       expect(screen.queryByText("0 routes")).toBeNull();
     } finally { resume.mockRestore(); }
   });
+  it("tells a device that is offline before the first connection to check it, not that routes are loading (#678)", () => {
+    const resume = vi.spyOn(fixtures, "useRTDBResume").mockReturnValue({ isConnected: false, isResuming: true,
+      resumeGeneration: 0, connectionGeneration: 0, markSnapshotReceived: () => {} });
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      render(<PassengerWorkspace />);
+      expect(screen.getByText("Unable to reach live data. Check your connection.")).toBeTruthy();
+      expect(screen.queryByText("Loading live routes…")).toBeNull();
+      online.mockReturnValue(true);
+      act(() => { window.dispatchEvent(new Event("online")); });
+      expect(screen.getByText("Loading live routes…")).toBeTruthy();
+      expect(screen.queryByText("Unable to reach live data. Check your connection.")).toBeNull();
+    } finally { online.mockRestore(); resume.mockRestore(); }
+  });
   it("shows a loading state while settings are still loading, then the configured no-bus copy (#678)", () => {
     setScenario("empty");
     const settings = vi.spyOn(fixtures, "useSettings").mockReturnValue({ loading: true, saveSettings: async () => {},

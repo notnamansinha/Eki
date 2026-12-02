@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-021 | 2.2 | Current | 2026-12-02 |
+| EKI-OPS-021 | 2.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -49,7 +49,7 @@ Manual and automatic retries share the current verification attempt and always f
 
 ### 3.5 Passenger connection notices
 
-`useRTDBResume` reports two states. `isConnected` becomes `true` when `.info/connected` reports `true`, and `false` when it reports `false`, when the browser fires `offline` and while a manual handshake runs. `isResuming` stays `true` until the connection is confirmed and an authoritative snapshot has arrived. The passenger workspace names the connection as the cause only while `isConnected` is `false`: the banner reads "Connecting to live bus data…" before the first connection and "Reconnecting to live bus data…" after a disconnection, and the empty state reads "Unable to reach live data. Check your connection."
+`useRTDBResume` reports two states. `isConnected` becomes `true` when `.info/connected` reports `true`, and `false` when it reports `false`, when the browser fires `offline` and while a manual handshake runs. `isResuming` stays `true` until the connection is confirmed and an authoritative snapshot has arrived. The passenger workspace names the connection as the cause only while `isConnected` is `false`: the banner reads "Connecting to live bus data…" before the first connection and "Reconnecting to live bus data…" after a disconnection, and the empty state reads "Unable to reach live data. Check your connection." Before the first connection on a browser that reports itself online, the empty Live routes panel reads "Loading live routes…" instead, and it keeps that text until the first catalog snapshot, routes and settings arrive (#678); a drop after the first connection, or a browser that is offline, keeps the connection message.
 
 A connected page that is still waiting for its snapshot, or whose live data failed, shows "Live bus data is not available right now." instead. The live route catalog waits for `clientProjectionStatus/public` to report `schemaVersion` 1 and `ready` `true`; while the status is missing or reports anything else, the page also shows the "Live bus data is unavailable." alert with **Retry**. The passenger projection that writes this status runs only in the [worker leader](WORKER_LEADERSHIP.md). Each new leader first writes `ready` `false` and writes `true` once its backfill and recovery pass finish, so the alert can appear briefly after a leadership change or a cold start. Bus selection, boarding and chat stay unavailable while `isResuming` is `true` or live data has failed.
 

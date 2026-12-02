@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 4.1 | Current | 2026-12-01 |
+| EKI-UIX-001 | 4.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -251,7 +251,7 @@ Choosing stops and the trip drawer sit in the thumb zone, 12 px above the timeli
 
 Focus stays on the combobox while its list is open (`aria-activedescendant`; Up, Down, Page Up, Page Down, Home, End, Enter, Space, Escape, Tab and type-ahead), and the active option is outlined only while the keyboard moves it. Choosing the boarding stop moves focus to the destination combobox; docking moves it to ‹ (or **Try again** after a failed check); ‹ moves it to the boarding combobox; boarding moves it to ‹. While the route timeline sheet is open, the thumb zone is hidden. With reduced motion the bar, drawer and picker appear without movement.
 
-The blocked notice names the connection only while the realtime socket is disconnected ("This device is reconnecting to live bus data. The last known location is shown; live ETAs and boarding resume when the connection returns."). While the client is connected but waiting for the live projection, or after a data error, it reads "Live bus data is not available right now." The reconnect banner likewise appears only while the socket is disconnected, and the empty Live routes panel says "Unable to reach live data. Check your connection." only then. While connected but resuming, or after a data error, the panel shows the same "not available" text, and otherwise the configured service start message.
+The blocked notice names the connection only while the realtime socket is disconnected ("This device is reconnecting to live bus data. The last known location is shown; live ETAs and boarding resume when the connection returns."). While the client is connected but waiting for the live projection, or after a data error, it reads "Live bus data is not available right now." The reconnect banner likewise appears only while the socket is disconnected, and the empty Live routes panel says "Unable to reach live data. Check your connection." only then. While connected but resuming, or after a data error, the panel shows the same "not available" text, and otherwise the configured service start message. Before the first live data arrives (first connection, catalog snapshot, routes and settings, on an online browser with no error) the panel shows only "Loading live routes…" as a polite status and hides the route count, so a fresh load never flashes "0 routes" or "No buses running" (#678).
 
 ### 3.3 Stop states
 
