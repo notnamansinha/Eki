@@ -33,6 +33,7 @@ vi.mock("../lib/firebaseAdmin", () => {
       set: (r: any, data: any) => harness.requests.set(r.id, { ...harness.requests.get(r.id), ...data }) }) } };
 });
 
+import { configureWorkerStartup, resetWorkerStartupForTests } from "../services/workerStartup";
 import privacyRouter, { privacyDeletionRequestsRouter } from "./privacy";
 
 let server: Server;
@@ -57,7 +58,12 @@ afterAll(async () => {
   });
 });
 
+const workerWatcher = vi.fn(() => () => undefined);
+
 beforeEach(() => {
+  resetWorkerStartupForTests();
+  workerWatcher.mockClear();
+  configureWorkerStartup({ startCoordinator: () => async () => undefined, startRouteWatcher: workerWatcher });
   harness.role = "passenger";
   harness.claims = {}; harness.driver = false; harness.profileRole = "passenger";
   harness.requests = new Map();
@@ -123,5 +129,18 @@ describe("privacy deletion request aliases", () => {
     });
     expect(response.status).toBe(400);
     expect(harness.requests.size).toBe(0);
+  });
+});
+
+describe("worker start triggers on privacy deletion", () => {
+  it("starts the workers once the passenger request is queued, on both paths", async () => {
+    expect((await contractFetch(`${baseUrl}/api/v2/privacy-deletion-requests`, { method: "POST" })).status).toBe(202);
+    expect((await contractFetch(`${baseUrl}/api/privacy/deletion-request`, { method: "POST" })).status).toBe(202);
+    expect(workerWatcher).toHaveBeenCalledTimes(1);
+  });
+  it("starts nothing when the request is refused", async () => {
+    harness.role = "admin";
+    expect((await contractFetch(`${baseUrl}/api/privacy/deletion-request`, { method: "POST" })).status).toBe(409);
+    expect(workerWatcher).not.toHaveBeenCalled();
   });
 });

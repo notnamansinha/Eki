@@ -9,7 +9,7 @@ import { collectBackendEvidence, main, servingRevisions, shasTaggedAt } from "./
 // Shapes as `gcloud ... --format json` printed them for the staging service on 2026-11-11.
 const PROJECT = "bustrack-be165";
 const SERVICE = "eki-backend-staging";
-const REGIONS = ["asia-south2", "us-central1", "asia-southeast1"];
+const REGIONS = ["asia-south2", "asia-southeast1"];
 const REPOSITORY = "asia-south2-docker.pkg.dev/bustrack-be165/eki/backend";
 const DIGEST = "sha256:f95eaca252037d22a96d5306aa61a11d59d178fc26514646d26b1801f605ec6a";
 const OTHER_DIGEST = `sha256:${"1".repeat(64)}`;
@@ -112,9 +112,9 @@ describe("release evidence: serving Cloud Run revision", () => {
   it("marks the backend unverified, with the reason, whenever something cannot be read", () => {
     const cases = [
       [{ authOutcome: "failure" }, fakeGcloud(), /authentication failure/],
-      [{}, fakeGcloud({ fail: { services: ["us-central1"] } }), /Could not read eki-backend-staging in us-central1: .*PERMISSION_DENIED/],
+      [{}, fakeGcloud({ fail: { services: ["asia-southeast1"] } }), /Could not read eki-backend-staging in asia-southeast1: .*PERMISSION_DENIED/],
       [{}, fakeGcloud({ services: {} }), /exists in none of/],
-      [{}, fakeGcloud({ services: { "asia-south2": serviceJson(), "us-central1": serviceJson() } }), /several regions/],
+      [{}, fakeGcloud({ services: { "asia-south2": serviceJson(), "asia-southeast1": serviceJson() } }), /several regions/],
       [{}, fakeGcloud({ services: { "asia-south2": serviceJson([]) } }), /No revision receives traffic/],
       [{}, fakeGcloud({ fail: { revisions: true } }), /Could not read revision eki-backend-staging-00009-7sh/],
       [{}, fakeGcloud({ fail: { tags: true } }), /image tags could not be read: .*PERMISSION_DENIED/],

@@ -25,7 +25,10 @@
         "buses": {
           ".read": "auth != null",
           ".write": false,
-          "$busKey": { ".validate": "newData.hasChildren(['busId', 'routeId']) && newData.child('busId').isString() && newData.child('routeId').isString() && $routeId === 'route:' + newData.child('routeId').val() && $busKey === 'node:' + newData.child('busId').val() + '_' + newData.child('routeId').val()" }
+          "$busKey": {
+            ".validate": "newData.hasChildren(['busId', 'routeId']) && newData.child('busId').isString() && newData.child('routeId').isString() && $routeId === 'route:' + newData.child('routeId').val() && $busKey === 'node:' + newData.child('busId').val() + '_' + newData.child('routeId').val()",
+            "f": { ".validate": "newData.isString() && newData.val().length <= 256" }
+          }
         }
       }
     },

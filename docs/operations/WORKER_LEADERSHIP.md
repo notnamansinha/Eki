@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-026 | 2.0 | Current | 2026-11-21 |
+| EKI-OPS-026 | 2.5 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -57,11 +57,33 @@ Firestore and RTDB cannot share one lease atomically. An RTDB generation check a
 
 ### 3.4 Single-instance deployments
 
-The staging Cloud Run service (`deploy/cloud-run/staging.service.yaml`) runs at most one instance per revision (`maxScale` 1) with `WORKER_ENABLED=true` and CPU that is not throttled outside requests, so outside a deploy that instance is the worker leader while it runs. Each process starts the coordinator when its HTTP listener starts, and its first renewal runs at once and takes the lease when it is free or expired more than 2 s ago. Orderly shutdown on `SIGTERM` releases the lease when the process holds it and no renewal is in flight, so another instance takes it at its next renewal. After a crash, the lease stays held until 45 s after the last renewal, and another instance takes it at its first renewal more than 2 s after that.
+The staging Cloud Run service (`deploy/cloud-run/staging.service.yaml`) runs at most one instance per revision (`maxScale` 1) with `WORKER_ENABLED=true`, so outside a deploy the workers run on that instance once they start. Under request-based billing (`run.googleapis.com/cpu-throttling: "true"`) Cloud Run gives the instance CPU only while it is serving a request or running a probe, and throttles it between requests. The workers' timers (lease renewal every 15 s, retention, privacy deletion, ride and fleet reconciliation) therefore advance only during request traffic: tracker telemetry and administrator requests while a bus runs, and the daily tick, which holds its own request open for 45 s when it started the workers so their first passes get CPU. On an idle instance the lease can lapse between the 30 s liveness probes, stopping leader work until a renewal with CPU reacquires it, and the instance closes about 15 minutes after its last request. With `lazy` start an authenticated trigger starts them (tracker telemetry, an administrator request, a deletion request or the daily tick), so a request alone does not make the instance the leader. With `WORKER_START_MODE=eager` (the code default) each process starts the coordinator when its HTTP listener starts; with `lazy` (set in the manifest) it starts once per process on the first authenticated trigger (see below), through `ensureWorkersStarted` in `services/workerStartup.ts`. Its first renewal runs at once and takes the lease when it is free or expired more than 2 s ago. Orderly shutdown on `SIGTERM` releases the lease when the process holds it and no renewal is in flight, so another instance takes it at its next renewal. After a crash, the lease stays held until 45 s after the last renewal, and another instance takes it at its first renewal more than 2 s after that.
 
 During a backend deploy, `deploy-backend-staging` gates a candidate revision on its `/health` before moving traffic to it (`.github/workflows/deploy.yml`), so the candidate's instance can run beside the serving one. The instance that holds the lease keeps it; the other runs no leader work until the lease is released or expires.
 
-While no instance runs, no leader work runs. When an instance takes the lease, the trip state engine rereads current state ([work admission](WORK_ADMISSION.md#32-lifecycle-recovery-after-overload)) and, with `RETENTION_SWEEPER_ENABLED=true`, the retention sweep runs at once. The staging minimum-instance schedule and wake-on-traffic behaviour are described in the [staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts). Before starting a local backend against shared staging, set `WORKER_ENABLED=false` in `backend/.env`. The example sets `true`, which allows the local process to acquire the shared lease and run stop progress, retention and other leader work against staging.
+Lazy start triggers: an authenticated tracker request (telemetry accepted, diagnostics accepted, firmware check with an accepted credential), an authenticated admin request, the passenger privacy-deletion request once queued, and the daily `POST /internal/worker-tick`. A wake by a bot, a 401, a 404 or any other passenger call starts nothing and logs no `Leadership acquired`. The tick is verified with a Google-signed OIDC token (`WORKER_TICK_AUDIENCE`, `WORKER_TICK_SERVICE_ACCOUNT`), starts the workers, waits up to 45 s for the lease and answers 204, keeping the request open for the full 45 s when it started the workers; it answers 503 with `Retry-After` when the workers are not running after the start attempt (a starter failed or shutdown began), so Cloud Scheduler retries; without a valid token it answers 401 before any database call. Cloud Scheduler job `eki-worker-tick` (`30 23 * * *`, Asia/Kolkata) calls it, so retention and privacy deletion run on days without tracker traffic. Setup steps are in the [staging runtime configuration](STAGING_RUNTIME_CONFIG.md#9-daily-worker-tick).
+
+While no instance runs, no leader work runs. When an instance takes the lease, the trip state engine rereads current state ([work admission](WORK_ADMISSION.md#32-lifecycle-recovery-after-overload)) and, with `RETENTION_SWEEPER_ENABLED=true`, the retention sweep runs at once unless a sweep succeeded in the last 24 h ([RTDB retention](RTDB_RETENTION.md#31-schedule)). The staging service minimum is pinned to 0 and it runs wake-on-traffic; this is described in the [staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts). Before starting a local backend against shared staging, set `WORKER_ENABLED=false` in `backend/.env`. The example sets `true`, which allows the local process to acquire the shared lease and run stop progress, retention and other leader work against staging.
+
+### 3.5 Inline publication of a committed fix
+
+With `LIVE_PROJECTION_INLINE_PUBLISH=true` the tracker request uses the leader's authority once, for the publication of its own fix. The coordinator publishes the fence of its confirmed leadership (`currentWorkerFence()` in `backend/src/lib/workerFence.ts`); it is null unless this instance holds the lease and the local deadline has not passed, and it is withdrawn when leadership stops. After the raw commit the request does this, in order:
+
+1. No fence, or the projection is not running under that fence's generation: skip, and queue the route match in the background as with the flag off (`inlineSkippedNoLease`). Nothing is written without the fence.
+2. The request is already `LIVE_PROJECTION_INLINE_SKIP_AFTER_MS` old (default 900): skip (`inlineSkippedLate`).
+3. Otherwise wait, up to `LIVE_PROJECTION_INLINE_CAP_MS` (default 400), for the route match of the fix through the same per-node queue the background path uses, then for one publication through the projection's per-route queue under `fence.run`. The match and the publication are two writes: the match writes `activeBuses` as the Admin SDK, while the publication goes through the rules-bound writer, so they cannot share one RTDB write. Reroute calls, trip state and arrival stay in the background.
+4. Reply 202. A publication that is slow (`inlineTimeouts`), refused because a successor owns the route (`inlineDenied`) or failed (`inlineFailed`) does not change the reply: the match is queued and the listener publishes as it does with the flag off, so nothing is lost. A lease that lapses mid-request counts as `inlineSkippedNoLease`.
+
+Because the inline publication runs in the same per-route queue as the listener's, `revision` rises by one per publication and the listener's later pass finds no changed leaves. The 202 still means the ordered live-node transaction committed.
+
+Owner checklist before the flag stays on, and before the 3 s stopped heartbeat firmware ([#588](https://github.com/notnamansinha/Eki/issues/588)) goes out:
+
+1. Confirm #616 is merged and deployed first: the manifest must pin request billing (`cpu-throttling: "true"`), because with the earlier instance-billed manifest the deploy puts staging back on instance billing and the ride would measure the wrong billing mode. Then merge the packed-leaf change (#586); deploy the backend to staging from the Actions "Deploy" dispatch with the flag set to `true` in `deploy/cloud-run/staging.service.yaml`, never a console edit.
+2. Run one measured 1 Hz ride on staging (at least 1,000 samples) and one 3 s stopped-heartbeat bench run, with the method of the earlier delay measurement (a streaming listener on `publicRouteBuses/route:route_01/buses`).
+3. Pass criteria: fix-to-listener delay p95 at most 0.8 s, maximum at most 2.0 s, none over 3 s, share over 1 s at most 2%; stopped-fix delay p95 at most 3.0 s, maximum at most 3.5 s; tracker 202 latency p95 at most 400 ms and p99 at most 600 ms; billable seconds per accepted ping at most 0.25; `inlineTimeouts + inlineDenied` at most 1% of `inlineAttempts`; `inlineSkippedNoLease` only after a cold start or during a deploy; passenger listener events stay at one per fix.
+4. If the inline step costs more than 0.10 s per ping but the delay passes: set the flag back to `false`, or ask for a follow-up that publishes inline for stopped fixes only (the flag is boolean today, so there is no stopped-only code path). The match and the publication cannot be folded into one write. If the 202 p99 is over 600 ms or the timeouts exceed 1%: set `LIVE_PROJECTION_INLINE_CAP_MS` to 250. If the over-1 s share is not below 2%: set the flag back to `false` and do not ship #588 unless the maintainer chooses the other design.
+   The cost assumption is two writes in a row, not one: the issue (#587 sections 3.2 and 8) prices the match then the publication at about 0.25 to 0.29 billable s per ping, about Rs119 to Rs123 a month more at 5 h a day until #588, against the 0.25 threshold in step 3. Decision D5-B's condition of one combined write is therefore not met, so the 0.25 threshold may fail on cost alone even if the delay passes.
+5. Rollback: set `LIVE_PROJECTION_INLINE_PUBLISH` to `false` in the manifest and redeploy. No data, rules or firmware change is involved.
 
 ## 4. Configuration
 
@@ -72,8 +94,12 @@ While no instance runs, no leader work runs. When an instance takes the lease, t
 | Renewal interval | 15 s | `backend/src/services/workerCoordinator.ts:16` |
 | Clock allowance | 2 s | `backend/src/lib/workerFence.ts:6` |
 | Local deadline | `min(45 s - 2 x 2 s - elapsed, expiresAt - now - 2 s)` | `backend/src/services/workerCoordinator.ts:117` |
-| Fleet reconciliation interval | 10 min | `backend/src/services/workerCoordinator.ts:171` |
+| Fleet reconciliation interval | 60 min, plus one run after each administrator fleet change (`requestFleetReconcile`) | `backend/src/services/workerCoordinator.ts` (`FLEET_RECONCILE_INTERVAL_MS`) |
+| Privacy deletion scan interval | 15 min, plus one scan when a deletion request is created | `backend/src/services/privacyDeletionWorker.ts` (`PRIVACY_SCAN_INTERVAL_MS`) |
+| Firestore readiness signal | On the leader, the last successful lease renewal (`lastLeaseRenewalAt`), valid 45 s; on other instances a `_health` query every 60 s. `/health` therefore reports Firestore as reachable on the leader only while lease renewals succeed | `backend/src/server.ts`, `backend/src/lib/healthState.ts` |
 | `WORKER_ENABLED` | Default `true`; `false`, `0`, `no` or `off` (trimmed, case-insensitive) keeps the process out of the election; an unrecognized value stops the backend at startup | `backend/src/services/workerCoordinator.ts:20`, `backend/src/lib/booleanEnv.ts:23` |
+| `WORKER_START_MODE` | Default `eager` starts the workers when the HTTP listener starts; `lazy` starts them once per process on the first authenticated trigger; an unrecognized value stops the backend at startup | `backend/src/services/workerStartup.ts`, `backend/src/server.ts` |
+| `LIVE_PROJECTION_INLINE_PUBLISH` | Default `false`; see [section 3.5](#35-inline-publication-of-a-committed-fix); an unrecognized value stops the backend at startup | `backend/src/services/inlinePublish.ts`, `backend/src/lib/booleanEnv.ts` |
 | `WORKER_INSTANCE_ID` | Default `worker`; diagnostic label only | `backend/src/services/workerCoordinator.ts:27` |
 
 ## 5. Failure modes and recovery
@@ -91,6 +117,7 @@ Every runtime clock must stay within 2 s of the reference clock. Monitor time sy
 | Behaviour | Tests |
 |---|---|
 | Cutoff, late replies, timely renewal, backward clock changes, clock allowance, unique ownership, preserved generations, a hung renewal | `backend/src/services/workerCoordinator.test.ts` |
+| The leader's fence for request code, the inline publication's cap, skips, fallbacks and counters | `backend/src/services/inlinePublish.test.ts`, `backend/src/services/liveBusProjection.test.ts`, `backend/src/services/deviceTelemetryDeadline.test.ts` |
 | Context propagation and RTDB callback retries | `backend/src/lib/workerFence.test.ts`, `backend/src/services/durableRideRecovery.workerFence.test.ts` |
 | Valid and superseded Firestore writes, expiry after a destination read, RTDB generation rejection, against the Firebase emulators | `backend/src/workerFence.integration.test.ts` |
 

@@ -289,6 +289,11 @@ export function recordRealtimeWatch(source: RealtimeSource, attached: boolean): 
   recordRealtime("realtime_watch", { source, attached });
 }
 
+/** A live bus whose packed `f` could not be read was dropped; `dropped` is the running count since page load. */
+export function recordPackedBusDrop(dropped: number): void {
+  recordRealtime("packed_bus_dropped", { dropped });
+}
+
 /** Application JSON size only: never store payload values or claim wire/billed bytes. */
 export function recordRealtimePayload(source: RealtimeSource, value: unknown, fromCache = false): void {
   if (!telemetryTraceEnabled()) return;
