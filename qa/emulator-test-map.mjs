@@ -17,7 +17,10 @@ export const emulatorTestMap = [...telemetryMappings, {
   sourcePaths: ['backend/src/services/abandonedRideReconciler.ts', 'backend/src/services/abandonedRideReconciliationLogic.ts'],
   tests: [{ path: 'backend/src/reconciliation.integration.test.ts',
     name: 'bounded reconciliation against actual Firebase emulators > expires an unused automatic return after a day while protecting overnight readiness and a replacement lock', level: 'L2',
-    semantics: 'Seeds armed automatic returns at 18 and 48 hours of inactivity in actual emulators; the production sweep protects the overnight session, interrupts expired returns, removes the matching live node/lock, and preserves a replacement session lock.' }],
+    semantics: 'Seeds armed automatic returns at 18 and 48 hours of inactivity in actual emulators; the production sweep protects the overnight session, interrupts expired returns, removes the matching live node/lock, and preserves a replacement session lock.' },
+  { path: 'backend/src/reconciliation.integration.test.ts',
+    name: 'bounded reconciliation against actual Firebase emulators > retires the 2026-10-28 stuck ride node after the 10 min grace and never touches running sessions', level: 'L2',
+    semantics: 'Issue #577 step 6: the 2026-10-28 state (activeBuses/Bus01_route_01 active and in_service, its session interrupted by End ride early, no lock or active_rides) seeded through a second handle so the SDK transaction starts on a cold cache. The fenced stale pass leaves it alone 1 ms inside the 10 min grace, retires it at the grace (offline, paused, stamped with the pass generation, session fields gone) and repeats as a no-op; nodes of pending, armed and active sessions, a replacement ride and a node a successor generation stamped are untouched, and Firestore is not written. The scheduled reconciler then retires the same state and logs the key under [RideReconciliation] Stale live nodes.' }],
 }, {
   caseId: 'SEC02',
   scope: 'Actual Firestore and RTDB rules reject stale/missing authorization versions, reassigned/unassigned/deleted drivers and demoted admins while preserving current operator/admin and passenger membership/public reads. Tokens are synthetic; live Auth/provider propagation is separate.',
@@ -48,6 +51,16 @@ emulatorTestMap.push({
     level: 'L2',
     semantics: 'The same signed emulator principal reads a retained message with its profile present, then is denied after profile deletion while the manifest/message are retained; trusted operator/admin neighbors still succeed.',
   }],
+});
+
+// Issue #577 D6: catalog entries of routes deleted in Firestore.
+emulatorTestMap.push({
+  caseId: 'TRIP25',
+  scope: 'Actual loopback Firestore/RTDB: the projection leader prunes the live catalog entries (values, revisions, generations) and the public route node of routes deleted in Firestore that have no bus, under its worker fence. Deployed rules and multi-replica acceptance remain separate.',
+  sourcePaths: ['backend/src/services/routeCatalogPrune.ts', 'backend/src/services/liveBusProjection.ts'],
+  tests: [{ path: 'backend/src/reconciliation.integration.test.ts',
+    name: 'bounded reconciliation against actual Firebase emulators > prunes the catalog entries and public node of deleted routes, keeping routes that exist or still have a bus', level: 'L2',
+    semantics: 'With route_01 and Route-1 in Firestore, the two staging QA routes are removed from all three catalog maps and publicRouteBuses; a deleted route with an activeBuses node and one whose public node lists a bus are kept; the remaining routes keep their generations under the new stamp, and a second run prunes nothing.' }],
 });
 
 // Public projection leaf writes (EKI-EVD-068): the stale-leader fence enforced by the committed rules, and measured bytes per fix.

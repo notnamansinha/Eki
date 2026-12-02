@@ -49,10 +49,12 @@ describe("timeline keyboard and hidden content", () => {
     render(<Sheet />); const user = userEvent.setup();
     const toggle = screen.getByRole("button", { name: "Configured route" });
     const sheet = toggle.closest<HTMLElement>("[data-map-sheet]")!;
+    // jsdom 31 serializes a unitless zero as 0px, as browsers do; compare either form.
+    const clipPath = () => sheet.style.clipPath.replace(/\b0px\b/g, "0");
     // The body slides behind the navigation, which the floating desktop dock leaves uncovered.
-    expect(sheet.style.clipPath).toBe("inset(-40px 0 calc(100% - 56px))");
+    expect(clipPath()).toBe("inset(-40px 0 calc(100% - 56px))");
     await user.click(toggle);
-    expect(sheet.style.clipPath).toBe("inset(-40px 0 0)");
+    expect(clipPath()).toBe("inset(-40px 0 0)");
     // One transition for the slide and the clip keeps the moving edge on the navigation.
     expect(sheet.classList.contains("transition-[translate,clip-path]")).toBe(true);
   });

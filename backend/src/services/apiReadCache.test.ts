@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApiReadCache } from "./apiReadCache";
+import type { Response } from "express";
+import { apiReadFailure, createApiReadCache } from "./apiReadCache";
+import { SingleFlightDeadlineError } from "../lib/boundedSingleFlight";
 afterEach(() => vi.useRealTimers());
 describe("authenticated API read work cache", () => {
   it("coalesces a burst, then expires successful results without caching failures", async () => {
@@ -38,5 +40,24 @@ describe("authenticated API read work cache", () => {
     await vi.advanceTimersByTimeAsync(3000); await Promise.all(waiting);
     expect(cache.snapshot()).toMatchObject({ activeFills: 8, waitingCallers: 0, cached: 0 });
     await expect(cache.read("overflow", work)).rejects.toThrow();
+  });
+  it("names the cache when a fill misses its deadline and still answers 503 with Retry-After", async () => {
+    vi.useFakeTimers();
+    const cache = createApiReadCache<number>("routeCatalog", 0);
+    const stalled = cache.read("page", () => new Promise<number>(() => {})).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(3000);
+    const error = await stalled;
+    expect(error).toBeInstanceOf(SingleFlightDeadlineError);
+    expect((error as Error).message).toBe("routeCatalog read response deadline exceeded.");
+    let finish!: (value: number) => void;
+    const invalidated = cache.read("next", () => new Promise<number>(resolve => { finish = resolve; })).catch((reason: unknown) => reason);
+    await Promise.resolve(); cache.invalidate(); finish(1);
+    expect(((await invalidated) as Error).message).toBe("routeCatalog read response deadline exceeded.");
+    const res = { set: vi.fn(), status: vi.fn(), json: vi.fn() };
+    res.status.mockReturnValue(res);
+    apiReadFailure(res as unknown as Response, error, "Failed to load routes");
+    expect(res.set).toHaveBeenCalledWith("Retry-After", "1");
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith({ error: "Failed to load routes" });
   });
 });

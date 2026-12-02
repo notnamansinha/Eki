@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.7 | Current | 2026-12-02 |
+| EKI-ARC-003 | 4.11 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -133,6 +133,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 | Module | Responsibility | Key exports | Runs on |
 |---|---|---|---|
 | `telemetryRouteService.ts` | Route catalog watcher, direction resolution, map matching, route adherence, rerouting and departure routes | `scheduleTelemetryRouteProcessing`, `processTelemetryRouteNow`, `startTelemetryRouteWatcher`, `drainTelemetryRouteProcessing` | Every replica |
+| `routeCatalogWatcher.ts` | The process's one Firestore `routes` listener, shared by the route catalog watcher and the trip-state stop cache; reconnect backoff and replay to a late subscriber | `subscribeRouteCatalog` | Every replica |
 | `routeMatching.ts` | Pure projection, scoring, confidence and adherence | `matchRoutePosition`, `evaluateRouteAdherence`, `plausibleProgressBound` | Every replica |
 | `departureDirection.ts` | Direction from a departure trajectory | `inferDepartureDirection`, `departureSamples` | Every replica |
 | `rerouteRetry.ts` | Per-ride backoff and process-wide provider circuit | `rerouteBackoffMs`, `RerouteProviderCircuit` | Every replica |
@@ -239,7 +240,7 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 | Work | Runs on | Schedule | Bound | Source |
 |---|---|---|---|---|
 | Health probes of Firestore and RTDB | Every replica | RTDB every 30 s; Firestore by `_health` query every 60 s, or on the leader by its last lease renewal (no query) | 5 s per probe; result fresh for 75 s | `server.ts`, `backend/src/lib/healthState.ts` |
-| Route catalog watcher | Every replica | Firestore listener | Entries cached 5 min, 1,000 routes | `backend/src/services/telemetryRouteService.ts:54` |
+| Route catalog watcher | Every replica | One shared Firestore listener per process (the leader's trip-state engine subscribes to the same one) | Entries kept while the listener is current, otherwise cached 5 min; 1,000 routes | `backend/src/services/routeCatalogWatcher.ts:102`, `backend/src/services/telemetryRouteService.ts:190` |
 | Matching scheduler | Every replica | Per accepted fix | 1 running and 1 newest waiting per node; 8 running, 256 waiting nodes, 5 s queue age | `telemetryRouteService.ts:1290`, `backend/src/lib/boundedKeyedExecutor.ts:43` |
 | Reroute scheduler | Every replica | On confirmed deviation | 2 running, 64 waiting nodes | `telemetryRouteService.ts:1335` |
 | Automatic start | Every replica | Per eligible fix | 8 running, 128 waiting, 10 s queue age; 30 s retry | `backend/src/services/automaticServiceAdmission.ts:14` |
@@ -248,12 +249,12 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 | Lifecycle replay | Leader | 1 s tick, on request | Pages of 25 live nodes then `bus_locations` | `tripStateEngine.ts:853` |
 | Stale sweep | Leader | 1 s tick | 25 nodes per page, 4 writes at once, failure backoff up to 30 s | `tripStateEngine.ts:1361`, `backend/src/services/staleBusSweeper.ts:4` |
 | Completed ride retirement | Leader | 30 s after completion | One timer per node | `tripStateEngine.ts:1273` |
-| Route watcher reconnect | Leader | On listener error | 1 s doubling to 30 s | `tripStateEngine.ts:118` |
+| Route watcher reconnect | Every replica | On listener error | 1 s doubling to 30 s, once for all subscribers | `backend/src/services/routeCatalogWatcher.ts:27` |
 | Public projection readiness and repair | Leader | 1 s and 60 s | One readiness write at a time | `backend/src/services/liveBusProjection.ts:308` |
 | Abandoned-ride reconciliation | Leader | Startup and every hour | Pages of 100 | `backend/src/services/abandonedRideReconciler.ts:18`, `backend/src/lib/reconciliationPages.ts:2` |
 | Fleet authorization reconciliation | Leader | Startup, every hour, and 30 s after the last administrator fleet change | 30 s budget per page; cursor persisted | `workerCoordinator.ts:147`, `workerCoordinator.ts:171` |
 | Privacy deletion queue | Leader | Startup, every 15 min, and when a deletion request is created | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:126` |
-| Retention sweep | Leader | Gate check at startup and every hour; sweeps at most once per 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:203`, `backend/src/services/retentionSweepMarker.ts:14` |
+| Retention sweep | Leader | Gate check at startup and every hour; sweeps at most once per 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:207`, `backend/src/services/retentionSweepMarker.ts:14` |
 
 Admission limits and their evidence are in [work admission](../operations/WORK_ADMISSION.md).
 
@@ -336,7 +337,7 @@ The firmware runs on an ESP32 with a u-blox GNSS receiver on UART. Behaviour and
 |---|---|---|---|
 | Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2266`, `main.cpp:508`, `main.cpp:108` |
 | `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2251` |
-| `diagnostic-http` | 0 | Diagnostics report 30 s after boot and every 5 min | `main.cpp:2246`, `main.cpp:120` |
+| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2309`, `main.cpp:120`, `telemetry_policy.h:428-429` |
 | `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2237` |
 
 The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:119`, `main.cpp:261`).
