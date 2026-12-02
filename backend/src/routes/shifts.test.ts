@@ -191,7 +191,7 @@ vi.mock("../lib/firebaseAdmin", () => {
             // locally; null sends a compare-and-set and re-runs on server data.
             if (callback(null) === undefined) return { committed: false, snapshot: { val: () => harness.liveNode } };
           }
-          if (harness.uncommittedLiveTransaction) return { committed: false, snapshot: { val: () => harness.liveNode } };
+          if (harness.uncommittedLiveTransaction) throw new Error("RTDB transaction failed");
           const result = callback(harness.liveNode);
           if (result === undefined) {
             return {
@@ -484,7 +484,6 @@ describe("manual shift termination", () => {
   });
 
   it("does not report an error when a replacement session owns the live key", async () => {
-    harness.uncommittedLiveTransaction = true;
     harness.liveNode.sessionId = "replacement_session";
     const response = await stopShift();
     expect(response.status).toBe(200);

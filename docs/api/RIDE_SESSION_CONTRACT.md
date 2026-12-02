@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 2.3 | Current | 2026-12-01 |
+| EKI-API-003 | 3.0 | Current | 2026-12-02 |
 
 ## 1. Purpose
 

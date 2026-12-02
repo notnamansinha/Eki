@@ -350,21 +350,24 @@ router.post("/stop", requireAuth, async (req: AuthenticatedRequest, res: Respons
     const nodeRef = rtdb.ref(
       `activeBuses/${activeRideId(assignment.busId, assignment.routeId)}`,
     );
-    const retirement = await nodeRef.transaction((currentValue) => {
-      // A cold SDK cache supplies null first; returning null sends the
-      // compare-and-set and retries on server data instead of aborting with
-      // the ride still published as active.
-      if (currentValue === null) return null;
-      if (typeof currentValue !== "object") return;
-      const current = currentValue as Record<string, unknown>;
-      if (current.sessionId !== sessionId) return;
-      return retireRideLifecycle(current);
-    });
-    // A transaction that did not commit is fine when another session now owns
-    // the key. When this session still owns it, the ride is saved but still
-    // published as live: say so instead of answering stopped.
-    if (!retirement.committed && retirement.snapshot.val()?.sessionId === sessionId) {
-      console.error("[Shifts] Live record not cleared after stop:", { sessionId });
+    // An aborted callback (another session owns the key, or the node is gone)
+    // is fine and reports committed: false. The Firebase SDK returns the value
+    // the callback saw, which never carries this session, so only a rejected
+    // transaction means the ride is saved but still published as live: say so
+    // instead of answering stopped.
+    try {
+      await nodeRef.transaction((currentValue) => {
+        // A cold SDK cache supplies null first; returning null sends the
+        // compare-and-set and retries on server data instead of aborting with
+        // the ride still published as active.
+        if (currentValue === null) return null;
+        if (typeof currentValue !== "object") return;
+        const current = currentValue as Record<string, unknown>;
+        if (current.sessionId !== sessionId) return;
+        return retireRideLifecycle(current);
+      });
+    } catch (error) {
+      console.error("[Shifts] Live record not cleared after stop:", { sessionId }, error);
       res.status(500).json({ error: "Ride ended, but the live record was not cleared; retry End ride early." });
       return;
     }
