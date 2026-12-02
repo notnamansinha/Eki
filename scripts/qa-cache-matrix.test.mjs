@@ -328,6 +328,7 @@ test('a comparison refuses swapped or unfinished reports and reports without a b
   assert.deepEqual(comparisonProblems(nobuild, allStale), ['the before report recorded no build ID for /']);
   assert.deepEqual(comparisonProblems(before, { ...after, identity: { ...after.identity, buildId: null } }), ['the after report recorded no build ID for /']);
   assert.deepEqual(comparisonProblems({ ...before, mode: 'local' }, after), ['the before report is not a live report']);
+  assert.deepEqual(comparisonProblems(before, { ...after, mode: 'local' }), ['the after report is not a live report']);
   // evaluateMatrix records no sw.js hash when /sw.js does not answer 200; an unknown worker cannot be compared.
   const noWorker = report => ({ ...report, verdict: 'FAIL', identity: { ...report.identity, swSha256: null } });
   const oldWorker = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER, worker: BUILD });
@@ -348,6 +349,10 @@ test('a dirty report or a Last-Modified that goes backwards is a finding, not a 
   assert.equal(status(dirty, 'clean-checkout'), 'WARN');
   assert.match(dirty.checks.find(entry => entry.name === 'clean-checkout').warnings.join('\n'), /^the after report comes from a checkout of 78ea81c0 with uncommitted changes/);
   assert.equal(status(compareSnapshots(before, liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER })), 'clean-checkout'), 'PASS');
+  // A report that never recorded `dirty` is still compared, and says so; only a live run treats unknown as dirty.
+  const unrecorded = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER }, { dirty: undefined });
+  assert.deepEqual(comparisonProblems(before, unrecorded), []);
+  assert.match(compareSnapshots(before, unrecorded).checks.find(entry => entry.name === 'clean-checkout').detail, /after not recorded/);
   const rolledBack = compareSnapshots(before, liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: 'Thu, 19 Nov 2026 08:00:00 GMT' }));
   assert.equal(rolledBack.verdict, 'INVALIDATED');
   assert.equal(status(rolledBack, 'new-release'), 'WARN');

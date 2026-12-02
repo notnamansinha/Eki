@@ -144,10 +144,10 @@ function markdown() {
   const lines = [`# Cache matrix: ${report.mode}`, '', '| Item | Value |', '|---|---|',
     `| Verdict | ${report.verdict}${report.setupError ? `: ${cell(report.setupError)}` : ''} |`,
     `| Source commit | \`${report.sourceCommit}\`, dirty: ${describeDirty(report)} |`,
-    `| Target | ${cell(typeof report.target === 'string' ? report.target : JSON.stringify(report.target))} |`,
+    `| Target | ${report.target ? cell(typeof report.target === 'string' ? report.target : JSON.stringify(report.target)) : 'not reached: the run was refused before its first request'} |`,
     `| Started, finished (UTC) | ${report.startedAt}, ${report.finishedAt} |`];
   if (report.mode !== 'compare') {
-    lines.push(`| Requests | ${report.requestsSent} sent of ${report.plan?.requests ?? 0} planned; bound ${report.bounds?.maxRequests}, at least ${report.bounds?.minDelayMs} ms apart |`,
+    lines.push(`| Requests | ${report.requestsSent} sent of ${report.plan?.requests ?? 0} planned${report.bounds ? `; bound ${report.bounds.maxRequests}, at least ${report.bounds.minDelayMs} ms apart` : '; no bound applied'} |`,
       `| User-Agent | \`${report.userAgent}\` |`,
       `| firebase.json SHA-256 | \`${short(report.firebaseJsonSha256)}\` |`);
     if (report.identity) {

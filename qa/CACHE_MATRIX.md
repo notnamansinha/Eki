@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-017 | 1.1 | Current | 2026-12-01 |
+| EKI-TST-017 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -107,7 +107,7 @@ The comparison needs a Hosting release that changes a frontend build input. A de
 3. Run `npm run qa:cache:live` again.
 4. Run `npm run qa:cache:compare -- artifacts/qa/cache-matrix-before.json artifacts/qa/cache-matrix-live-report.json`. Expected: verdict `INVALIDATED` in `artifacts/qa/cache-matrix-compare-report.md`.
 
-Before it compares, the comparison refuses with `BLOCKED` a pair it cannot judge, and `setupError` names each reason: a report that is not a live report, a `BLOCKED` report (the run did not finish), a report without a build ID for `/`, a report without a `sw.js` hash (`/sw.js` did not answer 200, so `new-service-worker` would have nothing to compare), or an after report whose `startedAt` is not later than the before report's. Without that refusal, a swapped pair around a stale release reads `INVALIDATED`, because the new build ID is taken as the old one. A report from a dirty checkout is still compared, and `clean-checkout` reports it as a finding. A live report with the verdict `FAIL` is compared when it recorded both, because it still names the release it measured.
+Before it compares, the comparison refuses with `BLOCKED` a pair it cannot judge, and `setupError` names each reason: a report that is not a live report, a `BLOCKED` report (the run did not finish), a report without a build ID for `/`, a report without a `sw.js` hash (`/sw.js` did not answer 200, so `new-service-worker` would have nothing to compare), or an after report whose `startedAt` is not later than the before report's. Without that refusal, a swapped pair around a stale release reads `INVALIDATED`, because the new build ID is taken as the old one. A report from a dirty checkout is still compared, and `clean-checkout` reports it as a finding; a report that never recorded the dirty flag is compared too and shows `not recorded`, while a live run treats an unknown state as dirty and refuses it. A live run that is refused before its first request writes a report whose target reads `not reached`. A live report with the verdict `FAIL` is compared when it recorded both, because it still names the release it measured.
 
 | Comparison check | Passes when |
 |---|---|

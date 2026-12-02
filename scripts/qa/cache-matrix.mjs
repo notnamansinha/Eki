@@ -575,7 +575,9 @@ function liveChecks(rows, observations, find) {
  * unchanged worker pass new-service-worker; a BLOCKED report did not finish.
  * A FAIL report is compared when it names both. A report from a dirty checkout
  * is not refused: compareSnapshots reports it as a finding, so comparisons
- * already on record still run.
+ * already on record still run. A report that never recorded `dirty` is compared
+ * the same way and shown as "not recorded"; only a live run, which leaves the
+ * machine, treats an unknown state as dirty (assertCleanLiveCheckout).
  */
 export function comparisonProblems(before, after) {
   const problems = [];
