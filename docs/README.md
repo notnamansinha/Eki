@@ -166,7 +166,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 1.2 | Current | 2026-12-01 |
 | EKI-HW-002 | [Cold Power Recovery](hardware/COLD_POWER_RECOVERY.md) | 1.0 | Current | 2026-10-30 |
 | EKI-HW-003 | [DNS Cold Connect](hardware/DNS_COLD_CONNECT.md) | 1.1 | Current | 2026-11-07 |
-| EKI-HW-004 | [HTTPS Response Reuse](hardware/HTTPS_RESPONSE_REUSE.md) | 1.1 | Current | 2026-11-07 |
+| EKI-HW-004 | [HTTPS Response Reuse](hardware/HTTPS_RESPONSE_REUSE.md) | 1.2 | Current | 2026-12-02 |
 
 ### 4.12 Package and test-suite guides (PKG)
 
@@ -174,7 +174,7 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.4 | Current | 2026-11-07 |
 | EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.1 | Current | 2026-11-30 |
-| EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.1 | Current | 2026-11-07 |
+| EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.2 | Current | 2026-12-02 |
 | EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-PKG-006 | [Fleet Signing Keys](../hardware/keys/README.md) | 1.0 | Current | 2026-10-30 |

@@ -2,11 +2,11 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-003 | 1.1 | Current | 2026-11-07 |
+| EKI-PKG-003 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
-This guide describes the tracker hardware, the firmware package in `hardware/`, and the procedure to build, flash and check a development tracker. The tracker is an ESP32 board wired to a u-blox NEO-M8N GNSS receiver. The firmware reads NMEA sentences, timestamps each accepted fix with a disciplined UTC clock and posts it over HTTPS to the backend once per second. It holds no Firebase credential and no route, stop, bus or driver data: the backend device registry maps the device to its bus and route.
+This guide describes the tracker hardware, the firmware package in `hardware/`, and the procedure to build, flash and check a development tracker. The tracker is an ESP32 board wired to a u-blox NEO-M8N GNSS receiver. The firmware reads NMEA sentences, timestamps each accepted fix with a disciplined UTC clock and posts it over HTTPS to the backend every second while the bus moves and every 3 s once it has stopped. It holds no Firebase credential and no route, stop, bus or driver data: the backend device registry maps the device to its bus and route.
 
 | Topic | Authoritative document |
 |---|---|

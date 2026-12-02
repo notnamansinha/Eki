@@ -2,11 +2,11 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-004 | 1.1 | Current | 2026-11-07 |
+| EKI-HW-004 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
-The telemetry publisher keeps one verified HTTPS connection open between samples, so a sample sent every second normally skips DNS, TCP and TLS setup. This document describes when the firmware reuses that connection and when it closes it. Reuse does not make the first certificate verification faster, and the firmware does not use TLS session tickets. New connections follow the [DNS cold connect](DNS_COLD_CONNECT.md) design. Diagnostics, release checks and firmware downloads open a new connection each time and are outside this design.
+The telemetry publisher keeps one verified HTTPS connection open between samples, so a sample sent every second while the bus moves, or every 3 s once it has stopped, normally skips DNS, TCP and TLS setup. This document describes when the firmware reuses that connection and when it closes it. Reuse does not make the first certificate verification faster, and the firmware does not use TLS session tickets. New connections follow the [DNS cold connect](DNS_COLD_CONNECT.md) design. Diagnostics, release checks and firmware downloads open a new connection each time and are outside this design.
 
 ## 2. Context
 
@@ -22,7 +22,7 @@ The telemetry publisher keeps one verified HTTPS connection open between samples
 
 ### 3.1 Connection ownership
 
-One publisher-owned, static `HTTPClient` lives for the whole process, so its destructor never closes the socket between samples. It is configured once: 1 s connect timeout, 1.5 s request timeout, reuse on, redirects off, and six collected response headers (`Retry-After`, `X-Eki-Server-Received-At`, `X-Eki-Server-Responded-At`, `Ngrok-Error-Code`, `Content-Length`, `Transfer-Encoding`). Root CA, hostname and clock validation stay on. The server that terminates the device's TLS connection decides how long an idle socket stays open: Google's front end for the Cloud Run backend, the ngrok edge for a tunnelled workstation, or the TLS reverse proxy in front of a VPS backend ([VPS guide](../../deploy/vps/README.md)). The repository sets none of these idle limits. The Node.js server's own limits, a 65 s keep-alive timeout and at most 100 requests per socket (`backend/src/server.ts`), apply only to a device that connects to the backend process directly over `http://` on a bench network. Between accepted samples the telemetry socket is idle for about 1 s.
+One publisher-owned, static `HTTPClient` lives for the whole process, so its destructor never closes the socket between samples. It is configured once: 1 s connect timeout, 1.5 s request timeout, reuse on, redirects off, and six collected response headers (`Retry-After`, `X-Eki-Server-Received-At`, `X-Eki-Server-Responded-At`, `Ngrok-Error-Code`, `Content-Length`, `Transfer-Encoding`). Root CA, hostname and clock validation stay on. The server that terminates the device's TLS connection decides how long an idle socket stays open: Google's front end for the Cloud Run backend, the ngrok edge for a tunnelled workstation, or the TLS reverse proxy in front of a VPS backend ([VPS guide](../../deploy/vps/README.md)). The repository sets none of these idle limits. The Node.js server's own limits, a 65 s keep-alive timeout and at most 100 requests per socket (`backend/src/server.ts`), apply only to a device that connects to the backend process directly over `http://` on a bench network. Between accepted samples the telemetry socket is idle for about 1 s while the bus moves and about 3 s once it has stopped.
 
 ### 3.2 Request boundary guard
 

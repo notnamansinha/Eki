@@ -56,7 +56,8 @@ export function createTelemetryIngressLimiter(requestsPerWindow = 6_000, windowM
 }
 // Short windows limit recovery stalls after NAT-wide throttling. Capacity is
 // configured from the largest fleet sharing one public IP, including stopped
-// devices (both publish at 1 Hz). Caller-controlled IDs never create buckets.
+// devices (budgeted at 1 Hz each: moving devices publish every second and
+// stopped ones every 3 s). Caller-controlled IDs never create buckets.
 function ingressFleetSize(): number {
   const raw = process.env.HTTPS_INGRESS_DEVICES_PER_IP ?? "100";
   const count = Number(raw);
