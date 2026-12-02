@@ -161,14 +161,15 @@ describe("scoped passenger acceptance", () => {
 
   // Bus01, 1 Dec 2026: its automatic service was paused by "End ride early", and the live
   // feed carried that only as the state, so passengers read "service not started".
-  it("says tracking is paused for a bus whose automatic service is paused, with no stop choice or chat", async () => {
+  // #664: passengers never see a paused bus, so there is no card, stop choice or chat for it.
+  it("hides a bus whose automatic service is paused from passengers", async () => {
     render(<PassengerWorkspace />);
     const user = userEvent.setup();
     act(() => emit("A", { bus_A: { busId: "bus", routeId: "A", lat: 23, lng: 72, deviceState: "online", status: "offline",
       timestamp: Date.now(), backendReceivedAt: Date.now(), motionState: "moving", directionState: "pending", automaticServiceState: "paused" } }));
     await user.click(screen.getByRole("button", { name: "Track A" }));
-    expect(screen.getByText("Tracking paused", { selector: ".pp-status-title" }).closest("[role=status]")).not.toBeNull();
-    expect(screen.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toBeTruthy();
+    expect(screen.queryByText("Tracking paused")).toBeNull();
+    expect(screen.queryByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toBeNull();
     expect(screen.queryByText("Bus online · service not started")).toBeNull();
     expect(screen.queryByText(/^Held for /)).toBeNull();
     expect(screen.queryByRole("button", { name: /Join / })).toBeNull();
@@ -201,7 +202,20 @@ describe("scoped passenger acceptance", () => {
     expect(screen.getByText("Feedback old")).toBeTruthy();
   });
 
-  it.each(["interrupted", "failed", "active"])("never converts oracle %s into completion or feedback", async status => {
+  // #665: a boarded passenger is asked for feedback when the ride ended early.
+  it("offers ride feedback after the oracle reports the joined ride interrupted", async () => {
+    await mountJoined();
+    let answer!: (value: { sessionId: string; busId: string; routeId: string; status: string }) => void;
+    fixture.status.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); }); await act(flush);
+    expect(fixture.status).toHaveBeenCalledOnce();
+    vi.useFakeTimers();
+    await act(async () => { answer({ sessionId: "old", busId: "bus", routeId: "A", status: "interrupted" }); await flush(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.getByText("Feedback old")).toBeTruthy();
+  });
+
+  it.each(["failed", "active"])("never converts oracle %s into completion or feedback", async status => {
     await mountJoined(); fixture.status.mockResolvedValue({ sessionId: "old", busId: "bus", routeId: "A", status });
     await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); }); await act(flush);
     expect(fixture.status).toHaveBeenCalledOnce();

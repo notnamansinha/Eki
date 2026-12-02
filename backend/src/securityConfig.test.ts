@@ -307,7 +307,7 @@ describe("production security configuration", () => {
     );
 
     expect(passengerSource).toContain("recordSuccessfulJoin(");
-    expect(passengerSource).toContain("isPostRideFeedbackEligible(");
+    expect(passengerSource).toContain("postRideFeedbackPrompt(");
     expect(passengerSource).toContain("if (!hasSessionId(bus)) continue;");
     // The boarding view is remounted per ride: its key is `session:<id>` for a ride
     // (before the ride starts it is the bus, and nothing can be joined).
