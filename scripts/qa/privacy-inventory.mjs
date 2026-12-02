@@ -47,11 +47,9 @@ export const PASSENGER_STORES = Object.freeze([
   { id: 'archivedMessage', store: 'firestore', match: 'ride_sessions/*/archivedMessages/*', fields: 'Copy of a cleared message',
     writer: 'backend/src/routes/shifts.ts (admin message clear)', handling: 'retained' },
   { id: 'authorizationRecord', store: 'firestore', match: '_userAuthorization/{uid}', fields: 'Document ID is the UID; version, role, driverId, assignedBusId',
-    writer: 'backend/src/services/userAuthorization.ts', handling: 'residual', finding: 'PRIV-02',
-    scope: 'Accounts that were once operators or administrators (fleet demotion, role sync)' },
+    writer: 'backend/src/services/userAuthorization.ts (role sync for every profile, passengers included; fleet demotion)', handling: 'deleted' },
   { id: 'authorizationMirror', store: 'rtdb', match: '_userAuthorization/{uid}', fields: 'Key is the UID; version, role, driverId, assignedBusId',
-    writer: 'backend/src/services/userAuthorization.ts', handling: 'residual', finding: 'PRIV-02',
-    scope: 'Accounts that were once operators or administrators (fleet demotion, role sync)' },
+    writer: 'backend/src/services/userAuthorization.ts (role sync for every profile, passengers included; fleet demotion)', handling: 'deleted' },
   { id: 'fleetLock', store: 'firestore', match: '_fleet_reconciliation_locks/singleton', fields: 'privacyRequestId names the UID being deleted',
     writer: 'backend/src/services/fleetMutationLock.ts', handling: 'transient' },
   { id: 'privacyCursor', store: 'firestore', match: '_reconciliation_cursors/privacy-deletions', fields: 'cursor names the last pending UID of a full 20-request page',
@@ -93,7 +91,7 @@ export const OTHER_STORES = Object.freeze({
  */
 export const FINDINGS = Object.freeze([
   { id: 'PRIV-01', severity: 'Medium', title: 'No record of a completed deletion survives' },
-  { id: 'PRIV-02', severity: 'Low', title: 'Authorization records of former operators survive deletion' },
+  { id: 'PRIV-02', severity: 'Low', title: 'Authorization records of role-synced passengers and former operators survived deletion (fixed in code)' },
   { id: 'PRIV-03', severity: 'Low', title: 'The privacy scan cursor can name a pending UID' },
   { id: 'PRIV-04', severity: 'Unknown', title: 'Legacy RTDB trees are outside the deletion' },
   { id: 'PRIV-05', severity: 'Medium', title: 'No completion-time commitment' },
@@ -154,13 +152,14 @@ export function unclassifiedStores({ firestore, rtdb }) {
   return { firestore: firestore.filter(name => !known.firestore.has(name)), rtdb: rtdb.filter(name => !known.rtdb.has(name)) };
 }
 
-/** The collections the deletion worker deletes by UID, read from its source. */
+/** The collections and RTDB roots the deletion worker deletes by UID, read from its source. */
 export function workerDeletedCollections(workerSource) {
   const list = /for \(const name of \[([^\]]+)\]\) transaction\.delete\(db\.collection\(name\)\.doc\(uid\)\)/.exec(workerSource);
   if (!list) throw new Error('The deletion worker no longer deletes a fixed list of per-UID documents');
   const direct = [...list[1].matchAll(/"([^"]+)"/g)].map(match => match[1]);
   const groups = [...workerSource.matchAll(/collectionGroup\("([^"]+)"\)\.where\("userId", "==", uid\)/g)].map(match => match[1]);
-  return { direct, groups, authDeleted: /auth\.deleteUser\(uid\)/.test(workerSource), requestDeleted: /writer\.delete\(ref\)/.test(workerSource) };
+  const rtdbDeleted = [...workerSource.matchAll(/rtdb\.ref\(\x60([A-Za-z_][\w-]*)\/\$\{uid\}\x60\)\.remove\(\)/g)].map(match => match[1]);
+  return { direct, groups, rtdbDeleted, authDeleted: /auth\.deleteUser\(uid\)/.test(workerSource), requestDeleted: /writer\.delete\(ref\)/.test(workerSource) };
 }
 
 // ---- evaluation ------------------------------------------------------------

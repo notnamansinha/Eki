@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.2 | Current | 2026-11-30 |
+| EKI-SEC-002 | 5.3 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -401,7 +401,7 @@ The retention sweeper in `backend/src/services/retentionSweeper.ts` deletes reco
 
 ### 9.3 Deletion
 
-A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, the user's message rate-limit documents and the queue record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
+A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, `_userAuthorization/{uid}` in Firestore and RTDB, the user's message rate-limit documents and the queue record. Removing the authorization record grants nothing, because the rules deny a token whose `authorizationVersion` has no matching record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
 
 ### 9.4 Logs and metrics
 

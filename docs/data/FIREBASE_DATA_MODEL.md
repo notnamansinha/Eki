@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 4.3 | Current | 2026-11-30 |
+| EKI-DAT-001 | 4.4 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -233,7 +233,7 @@ Writer: leader. Reader: the passenger route list (`frontend/src/hooks/useLiveRou
 
 | Path | Fields | Writer and readers | Retention |
 |---|---|---|---|
-| `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent` | Kept |
+| `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent`. Role sync writes it for every profile, passengers included | Kept; deleted with a passenger account (`privacyDeletionWorker.ts:71`) |
 | `driverRouteAssignments/{driverId}` | `{ {busId}: { {routeId}: true } }` | Written and removed by fleet management and role sync (`backend/src/routes/fleet.ts:125`, `backend/src/syncRoleClaims.ts:82`); read only by fleet reconciliation | Removed on unassignment |
 | `_deviceRateLimits/{deviceId}` | `{startedAt, count}`, a fixed one-minute window | Distributed device rate limiter (`deviceTelemetryService.ts:547`) | Overwritten each window |
 | `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:307`, `deviceTelemetryService.ts:919`) | Kept |
@@ -389,7 +389,7 @@ Clients cannot read or write any of these collections, by explicit rule or throu
 | `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:760`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:997`) | Deleted at completion, early end or reconciliation |
 | `_active_bus_locks/{busId}` | `busId`, `routeId`, `driverId`, `sessionId`, `direction`, optional `automaticTurnaround` and direction fields, `createdAt`, `updatedAt` | One non-terminal ride per bus; created in the ride-start transaction (`rideSessionStart.ts:420`) | Deleted with the ride's terminal state |
 | `_ride_session_creation_keys/{hash}` | `driverId`, `busId`, `routeId`, `sessionId`, `createdAt` | Idempotency binding of a ride start; the ID is the SHA-256 of the principal scope and the `Idempotency-Key` (`rideSessionStart.ts:138`) | Kept; survives session deletion |
-| `_userAuthorization/{uid}` | As RTDB Section 3.6 | `publishUserAuthorization`; read by rules (`firestore.rules:21`) | Kept |
+| `_userAuthorization/{uid}` | As RTDB Section 3.6 | `publishUserAuthorization`; read by rules (`firestore.rules:21`) | Kept; deleted with a passenger account (`privacyDeletionWorker.ts:66`) |
 | `_worker_leases/trip-state-worker` | `ownerId`, `generation`, `renewedAt`, `expiresAt` | Worker coordinator. Release sets `ownerId: null` and an expired time and keeps `generation` (`backend/src/services/workerCoordinator.ts:109`) | Kept |
 | `_reconciliation_cursors/{scan}` | `cursor`, `updatedAt`, for `abandoned-sessions`, `fleet-authorizations` and `privacy-deletions` | Paged scans; advanced in a lease-checked transaction | Kept |
 | `_privacy_deletion_requests/{uid}` | `status`, `attempts`, `failures`, `nextAttemptAt`, `generation`, `executorId`, `deadlineAt`, `phase`, `requestedAt`, `updatedAt`, `targetCreatedAt`, error and recovery audit fields | Passenger deletion queue ([privacy deletion](../operations/PRIVACY_DELETION.md)) | Removed after a successful deletion |
