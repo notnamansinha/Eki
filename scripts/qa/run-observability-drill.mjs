@@ -10,7 +10,7 @@ import { canonicalCount, canonicalStatus } from './dast-plan.mjs';
 import {
   BACKEND_SCOPE, DEFAULT_RECEIVER_PORT, HTTP_SCOPE, SERVICE_NAME, STATUS_ERROR,
   assertRelayRun, backendSources, checkSelectors, createOtlpReceiver, dashboardSelectors, familyCollisions, flattenLogs, flattenMetrics,
-  flattenSpans, histogramBuckets, latestSeries, metricCatalogFromExport, metricCatalogFromSource, redact, relayPayload, requestTraces, samplingBand,
+  flattenSpans, histogramBuckets, latestSeries, metricCatalogFromExport, metricCatalogFromSource, redact, relayPayload, requestTraces, rootTraceRetention,
   sameCounts, scanCanaries, serverSpans, statusCounts, structuredLines, totalsBy, traceparent,
 } from './observability-drill.mjs';
 
@@ -415,23 +415,29 @@ function evaluatePhase(entry, { payloads, logs, canaries, transport, relayResult
     const parentIds = new Set(requests.filter(request => request.traceId).map(request => request.traceId));
     const roots = requests.filter(request => !request.traceId);
     const rootSpans = appSpans.filter(span => !parentIds.has(span.traceId));
-    const band = samplingBand(roots.length, rootSpans.length, 0.1);
+    // Every 5xx root is kept by error retention, so the ratio is measured over the other roots.
+    const retention = rootTraceRetention(roots, rootSpans, 0.1);
+    const band = retention.band;
     entry.observations.sampling = band;
-    check(entry, 'default-ratio', 'With the sampler unset, the share of exported root traces is consistent with 0.1 (99.9 % band)',
+    check(entry, 'default-ratio', 'With the sampler unset, the share of exported non-5xx root traces is consistent with 0.1 (99.9 % band)',
       band.withinBand, `${band.kept}/${band.sent} kept; band ${band.lower} to ${band.upper}`);
     const sampled = traced.filter(item => item.sampledParent === true);
     const unsampled = traced.filter(item => item.sampledParent === false);
     check(entry, 'parent-sampled', 'Requests with a sampled parent are always exported', sampled.every(item => item.exported), `${sampled.filter(item => item.exported).length}/${sampled.length}`);
-    check(entry, 'parent-unsampled', 'Requests with an unsampled parent are never exported', unsampled.every(item => !item.exported), `${unsampled.filter(item => item.exported).length}/${unsampled.length}`);
-    const failedRoots = roots.filter(request => typeof request.status === 'number' && request.status >= 500);
-    const keptErrors = rootSpans.filter(span => Number(span.attributes['http.response.status_code']) >= 500);
+    const unsampledOk = unsampled.filter(item => !(typeof item.status === 'number' && item.status >= 500));
+    check(entry, 'parent-unsampled', 'Requests with an unsampled parent that did not fail are not exported',
+      unsampledOk.length > 0 && unsampledOk.every(item => !item.exported), `${unsampledOk.filter(item => item.exported).length}/${unsampledOk.length}`);
+    const errors = retention.errors;
+    check(entry, 'error-traces-kept', 'Every root 5xx trace is exported; those the ratio did not sample carry eki.trace.retained=error and trace flags 00',
+      errors.allKept, `${errors.kept}/${errors.sent} exported (${errors.ratioSampled} sampled by the ratio, ${errors.retainedUnsampled} retained); `
+        + `${errors.marked}/${errors.retainedUnsampled} retained roots marked`);
     const exportedTraceIds = new Set(spans.map(span => span.traceId));
     const errorLogIds = entry.observations.errorLogTraceIds ?? [];
-    entry.observations.errorTraces = { sent: failedRoots.length, kept: keptErrors.length,
+    entry.observations.errorTraces = { ...errors,
       inMetrics: Object.entries(counter).filter(([status]) => Number(status) >= 500).reduce((sum, [, count]) => sum + count, 0),
       errorLogs: errorLogIds.length, errorLogsWhoseTraceWasExported: errorLogIds.filter(id => exportedTraceIds.has(id)).length };
-    if (keptErrors.length < failedRoots.length) {
-      report.findings.push({ id: 'ERROR_TRACES_DROPPED', detail: `With the default sampler, ${keptErrors.length} of ${failedRoots.length} root 5xx traces were exported. `
+    if (errors.kept < errors.sent) {
+      report.findings.push({ id: 'ERROR_TRACES_DROPPED', detail: `With the default sampler, ${errors.kept} of ${errors.sent} root 5xx traces were exported. `
         + `Metrics counted ${entry.observations.errorTraces.inMetrics}; the Places handler logged ${errorLogIds.length}, and ${entry.observations.errorTraces.errorLogsWhoseTraceWasExported} of those log records name a trace that was exported` });
     }
   }
@@ -483,8 +489,9 @@ function markdown() {
       + `payloads ${JSON.stringify(observations.payloads ?? {})}; server spans ${observations.serverSpans ?? '-'}; OTLP log records ${observations.logRecords ?? '-'}.`, '',
     '| Check | Result | Detail |', '|---|---|---|');
     for (const item of phase.checks) lines.push(`| ${item.id} | ${item.pass ? 'PASS' : 'FAIL'} | ${String(item.detail).replace(/\|/g, '/').slice(0, 300)} |`);
-    if (observations.sampling) lines.push('', `Root traces kept: ${observations.sampling.kept}/${observations.sampling.sent} (expected ${observations.sampling.expected.toFixed(1)}, band ${observations.sampling.lower} to ${observations.sampling.upper}). `
-      + `5xx root traces kept: ${observations.errorTraces.kept}/${observations.errorTraces.sent}; 5xx in metrics: ${observations.errorTraces.inMetrics}.`);
+    if (observations.sampling) lines.push('', `Non-5xx root traces kept: ${observations.sampling.kept}/${observations.sampling.sent} (expected ${observations.sampling.expected.toFixed(1)}, band ${observations.sampling.lower} to ${observations.sampling.upper}). `
+      + `5xx root traces kept: ${observations.errorTraces.kept}/${observations.errorTraces.sent} (${observations.errorTraces.retainedUnsampled} by error retention); 5xx in metrics: ${observations.errorTraces.inMetrics}; `
+      + `5xx log records whose trace was exported: ${observations.errorTraces.errorLogsWhoseTraceWasExported}/${observations.errorTraces.errorLogs}.`);
     lines.push('');
   }
   if (report.dashboard) {

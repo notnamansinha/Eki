@@ -71,6 +71,18 @@ describe("backend deploy manifest", () => {
     assert.equal(env.DEVICE_CREDENTIAL_FAILURES_PER_DEVICE, "10");
   });
 
+  // Issue #590 D7-b: the first deploy of the 24 h geometry rule is a dry run. The
+  // follow-up PR that removes RTDB_RETENTION_DRY_RUN after the owner has checked
+  // the sweep log changes this test to expect it gone.
+  it("deploys the 24 h unreferenced geometry rule with the RTDB sweep in dry run first (issue #590 D7-b)", () => {
+    const service = yaml.load(manifest.replace(/^\$\{TRAFFIC\}\r?$/m, "").replace(/\$\{[A-Z_]+\}/g, "0"));
+    const env = Object.fromEntries(service.spec.template.spec.containers[0].env.map((entry) => [entry.name, entry.value]));
+    assert.equal(env.RETENTION_SWEEPER_ENABLED, "true");
+    assert.equal(env.GEOMETRY_UNREFERENCED_RETENTION_HOURS, "24");
+    assert.equal(env.RTDB_RETENTION_DRY_RUN, "true", "remove RTDB_RETENTION_DRY_RUN only in the follow-up PR, after the dry-run sweep log is checked");
+    assert.equal(env.LEGACY_RTDB_RETIRED, "false");
+  });
+
   it("renders every manifest placeholder the job provides", () => {
     const rendered = new Set([...candidateStep.run.matchAll(/envsubst '([^']+)'/g)].flatMap(([, list]) => list.match(/[A-Z_]+/g)));
     const used = new Set([...manifest.replace(/^\s*#.*$/gm, "").matchAll(/\$\{([A-Z_]+)\}/g)].map(([, name]) => name));

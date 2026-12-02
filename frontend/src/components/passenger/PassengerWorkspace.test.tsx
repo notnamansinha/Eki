@@ -89,6 +89,8 @@ describe("passenger workspace navigation", () => {
     act(() => setScenario("gnss-lost"));
     expect(await screen.findByText("GPS signal lost")).toBeTruthy();
     expect(screen.queryByText("Live tracking paused")).toBeNull();
+    // The map announces GPS loss; the card repeats it without a second live region (#523 F4).
+    expect(screen.getByText("GPS signal lost").closest("[role=status]")).toBeNull();
     // The boarding card stays mounted (boarding waits inside it); chat needs no GPS fix.
     expect(screen.getByText("Boarding qa-session")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open live chat" })).toBeTruthy();
@@ -140,6 +142,8 @@ describe("passenger workspace navigation", () => {
       expect(screen.getAllByText(/Live bus data is not available right now\./).length).toBeGreaterThan(0);
       expect(screen.queryByText(/This device is reconnecting/)).toBeNull();
       expect(screen.queryByText("Reconnecting to live bus data…")).toBeNull();
+      // Not bus health, so the card keeps its own live region (#523 F4).
+      expect(screen.getAllByText("Live tracking paused", { selector: ".pp-status-title" })[0].closest("[role=status]")).not.toBeNull();
     } finally { resume.mockRestore(); }
   });
   it("acknowledges a ready empty catalog without waiting for a nonexistent bus subscription", async () => {
