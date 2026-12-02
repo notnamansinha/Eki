@@ -60,14 +60,17 @@ export function tryInlinePublish(assignment: DeviceAssignment, sample: Telemetry
     return false;
   })().catch(() => false);
   const cap = parseInlineMs(process.env.LIVE_PROJECTION_INLINE_CAP_MS, DEFAULT_INLINE_CAP_MS, MAX_INLINE_CAP_MS);
+  // A request that reached the cap waited the whole cap, so it is sampled at
+  // the cap; sampling only the publications that beat it would hide the tail.
+  const recordLatency = (ms: number) => {
+    latencies.push(ms);
+    if (latencies.length > MAX_LATENCY_SAMPLES) latencies.shift();
+  };
   return new Promise<void>(resolve => {
-    const timer = setTimeout(() => { capped = true; counters.inlineTimeouts++; resolve(); }, cap);
+    const timer = setTimeout(() => { capped = true; counters.inlineTimeouts++; recordLatency(cap); resolve(); }, cap);
     void work.then(published => {
       clearTimeout(timer);
-      if (published && !capped) {
-        latencies.push(performance.now() - started);
-        if (latencies.length > MAX_LATENCY_SAMPLES) latencies.shift();
-      }
+      if (published && !capped) recordLatency(performance.now() - started);
       resolve();
     });
   });

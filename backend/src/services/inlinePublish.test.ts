@@ -122,4 +122,13 @@ describe("inline publication of a committed fix", () => {
     const done = tryInlinePublish(assignment, sample, Date.now())!; await vi.advanceTimersByTimeAsync(60); await done;
     expect(getInlinePublishStatus().inlineLatencyMs.p50).toBeGreaterThanOrEqual(50);
   });
+  it("samples a request that reached the cap at the cap, so the p95 shows the tail", async () => {
+    leader(); publisher(async () => { await new Promise(resolve => setTimeout(resolve, 50)); return true; });
+    for (let fix = 0; fix < 9; fix++) { const done = tryInlinePublish(assignment, sample, Date.now())!; await vi.advanceTimersByTimeAsync(60); await done; }
+    route.now.mockReturnValue(new Promise(() => {}));
+    const capped = tryInlinePublish(assignment, sample, Date.now())!; await vi.advanceTimersByTimeAsync(400); await capped;
+    expect(getInlinePublishStatus()).toMatchObject({ inlinePublished: 9, inlineTimeouts: 1 });
+    expect(getInlinePublishStatus().inlineLatencyMs.p50).toBeLessThan(400);
+    expect(getInlinePublishStatus().inlineLatencyMs.p95).toBe(400);
+  });
 });
