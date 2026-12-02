@@ -282,7 +282,7 @@ describe("production security configuration", () => {
     expect(feedbackRoute).toContain('router.patch("/:feedbackId/status", requireAdmin');
     expect(feedbackRoute).not.toContain("req.body?.userName");
     expect(feedbackRoute).toContain("transaction.getAll(cooldownRef");
-    expect(feedbackService).toContain("sessionCompleted");
+    expect(feedbackService).toContain("sessionEnded");
     expect(feedbackService).toContain("isSessionPassenger");
     const messagingPanel = workspaceFile("frontend/src/components/shared/MessagingPanel.tsx");
     const feedbackPage = workspaceFile("frontend/src/components/admin/FeedbackPanel.tsx");

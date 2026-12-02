@@ -42,8 +42,10 @@ import {
 } from "./passengerFrame";
 import {
   decideRideTracking,
-  isPostRideFeedbackEligible,
+  observeRide,
+  postRideFeedbackPrompt,
   recordSuccessfulJoin,
+  type RideEndOutcome,
   type RideIdentity,
   type TrackedRide,
 } from "@/lib/rideFeedbackEligibility";
@@ -64,6 +66,7 @@ import {
   reuseUnchangedAvailabilities,
   type PassengerBusAvailability,
 } from "@/lib/passengerBusAvailability";
+import { SERVICE_ENDED_NOTICE_MS, isServiceEndedNoticeActive, serviceEndedMessage, type ServiceEndedNotice } from "@/lib/serviceEndedNotice";
 
 const PassengerTrackingMap = dynamic(() => import("@/components/maps/PassengerTrackingMap"), {
   ssr: false,
@@ -252,6 +255,13 @@ export default function PassengerWorkspace() {
   const [feedbackBusId, setFeedbackBusId] = useState("");
   const [feedbackDriverId, setFeedbackDriverId] = useState("");
   const [feedbackSessionId, setFeedbackSessionId] = useState("");
+  // The lighter "How was this ride?" prompt for a passenger who followed but never boarded (#665).
+  const [feedbackLight, setFeedbackLight] = useState(false);
+  const [serviceEnded, setServiceEnded] = useState<ServiceEndedNotice | null>(null);
+  // A followed ride (From/To chosen, no successful join), kept to ask for light feedback when it ends.
+  const watchedRideRef = useRef<TrackedRide | null>(null);
+  const rideOutcomesRef = useRef(new Map<string, RideEndOutcome>());
+  const previousLiveSessionsRef = useRef<{ routeId: string; sessions: Map<string, string> }>({ routeId: "", sessions: new Map() });
   const [completedRide, setCompletedRide] = useState<TrackedRide | null>(null);
   const [trackedSessionId, setTrackedSessionId] = useState("");
   const [joinedRouteId, setJoinedRouteId] = useState("");
@@ -477,6 +487,12 @@ export default function PassengerWorkspace() {
         if (status.status === "completed") { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); setRideStatusNotice(null); return "done"; }
         if (status.status === "interrupted" || status.status === "failed") {
           setRideRecoveryNotice(status.status === "interrupted" ? "Your joined ride was interrupted." : "Your joined ride ended without completion.");
+          // A boarded passenger is asked for feedback when the ride ended early too (#665).
+          if (status.status === "interrupted" && trackedRideRef.current?.sessionId === status.sessionId) {
+            const interruptedRide = trackedRideRef.current;
+            rideOutcomesRef.current.set(status.sessionId, "interrupted");
+            queueMicrotask(() => setCompletedRide(interruptedRide));
+          }
           trackedRideRef.current = null; setTrackedSessionId(""); setJoinedRouteId(""); setRideStatusNotice(null);
           if (user) clearJoinedRidePointer(user.uid); // the ride is over, so the next cold open has nothing to restore
           return "done";
@@ -522,8 +538,9 @@ export default function PassengerWorkspace() {
   // The tour's ride is simulated the same way, but reads as a real ride.
   const trackingTour = isTourRouteId(effectiveRouteId);
   const trackingSimulated = trackingDemo || trackingTour;
+  // Passengers never see a paused or non-service bus (#664).
   const busesOnRoute: VisibleBusData[] = [...activeBuses, ...availableBuses].filter(
-    (bus) => bus.routeId === effectiveRouteId,
+    (bus) => bus.routeId === effectiveRouteId && !isAutomaticServicePaused(bus),
   );
   const selectedBusOnRoute =
     busesOnRoute.find((bus) => bus.sessionId === trackedSessionId) ??
@@ -597,6 +614,8 @@ export default function PassengerWorkspace() {
       } : null));
   const endedMessage = completedRide !== null;
   const demoEnded = completedRide !== null && isDemoRouteId(completedRide.routeId);
+  const serviceEndedShown = isServiceEndedNoticeActive(serviceEnded, effectiveRouteId, availabilityNow);
+  const serviceEndedText = serviceEndedMessage(settings.serviceStartTime);
   // Several buses (or a paused one with alternatives) need the bus choice first.
   const showBusSelector = Boolean(activeBusOnRoute) &&
     (selectableBusesOnRoute.length > 1 || (!busSelectable && selectableBusesOnRoute.length > 0)) &&
@@ -705,17 +724,55 @@ export default function PassengerWorkspace() {
     return undefined;
   }, [activeBuses, completedRide]);
 
+  // Follow a ride the passenger chose From/To for without boarding, and note when service ends on this route (#664, #665).
+  const watchedSessionId = activeBusOnRoute?.sessionId;
+  const watchedBusId = activeBusOnRoute?.busId;
+  const watchedDriverId = activeBusOnRoute && "driverId" in activeBusOnRoute ? activeBusOnRoute.driverId : undefined;
+  useEffect(() => {
+    if (!watchedSessionId || !watchedBusId || !effectiveRouteId || trackingSimulated) return;
+    if (!selectedBoardingStopId || !effectiveDestinationStopId || trackedRideRef.current?.sessionId === watchedSessionId) return;
+    watchedRideRef.current = observeRide(
+      watchedRideRef.current,
+      { sessionId: watchedSessionId, busId: watchedBusId, routeId: effectiveRouteId, driverId: watchedDriverId || "" },
+    );
+  }, [watchedSessionId, watchedBusId, watchedDriverId, effectiveRouteId, selectedBoardingStopId, effectiveDestinationStopId, trackingSimulated]);
+
+  useEffect(() => {
+    const sessions = new Map<string, string>();
+    for (const bus of activeBuses) if (hasSessionId(bus)) sessions.set(bus.sessionId, bus.routeId);
+    const previous = previousLiveSessionsRef.current;
+    previousLiveSessionsRef.current = { routeId: effectiveRouteId, sessions };
+    // Switching route swaps the subscribed buses; only an ended ride on the route being viewed counts.
+    if (previous.routeId !== effectiveRouteId) return;
+    for (const [sessionId, routeId] of previous.sessions) {
+      if (sessions.has(sessionId) || routeId !== effectiveRouteId) continue;
+      if (!isSimulatedRouteId(routeId)) queueMicrotask(() => setServiceEnded({ routeId, endedAt: serverNow() }));
+      const watched = watchedRideRef.current;
+      if (watched?.sessionId === sessionId && trackedRideRef.current?.sessionId !== sessionId && pendingCompletionSessionIdRef.current !== sessionId && !completedRide) {
+        watchedRideRef.current = null;
+        queueMicrotask(() => setCompletedRide(watched));
+      }
+    }
+  }, [activeBuses, effectiveRouteId, completedRide]);
+
   useEffect(() => {
     if (!completedRide) return;
 
     const feedbackTimer = setTimeout(() => {
       const currentTripState = latestTripStatesRef.current.get(completedRide.sessionId);
-      if (!isSimulatedRouteId(completedRide.routeId) && isPostRideFeedbackEligible(completedRide, currentTripState)) {
-        setFeedbackSessionId(completedRide.sessionId);
-        setFeedbackBusId(completedRide.busId);
-        setFeedbackDriverId(completedRide.driverId);
+      const outcome: RideEndOutcome | undefined = rideOutcomesRef.current.get(completedRide.sessionId) ??
+        (currentTripState === "completed" ? "completed" : completedRide.hasJoined ? undefined : "interrupted");
+      const prompt = isSimulatedRouteId(completedRide.routeId) ? null : postRideFeedbackPrompt(completedRide, outcome);
+      if (prompt) {
+        const light = prompt === "light";
+        // The light prompt is general feedback: a passenger who never boarded is not in the ride manifest.
+        setFeedbackLight(light);
+        setFeedbackSessionId(light ? "" : completedRide.sessionId);
+        setFeedbackBusId(light ? "" : completedRide.busId);
+        setFeedbackDriverId(light ? "" : completedRide.driverId);
         setShowFeedbackModal(true);
       }
+      rideOutcomesRef.current.delete(completedRide.sessionId);
       latestTripStatesRef.current.delete(completedRide.sessionId);
       pendingCompletionSessionIdRef.current = null;
       setCompletedRide(null);
@@ -1086,6 +1143,8 @@ export default function PassengerWorkspace() {
                           ? PASSENGER_LIVE_ACCESS_DENIED_MESSAGE
                           : isResuming || liveDataError
                             ? "Live bus data is not available right now."
+                            : serviceEnded && availabilityNow >= serviceEnded.endedAt && availabilityNow - serviceEnded.endedAt < SERVICE_ENDED_NOTICE_MS
+                              ? serviceEndedText
                             : formatNoBusesSubMessage(settings.noBusesSubMessage || "Service starts at {time}", settings.serviceStartTime || PASSENGER_BUS_START_TIME)}
                       </p>
                     </div>
@@ -1173,7 +1232,7 @@ export default function PassengerWorkspace() {
                   ) : (
                     <div className="pp-float-card min-w-0 flex-1 flex flex-col justify-center gap-1 p-3 pointer-events-auto">
                       <p className="pp-status-title">
-                        Waiting for live bus data…
+                        {serviceEndedShown ? serviceEndedText : "Waiting for live bus data…"}
                       </p>
                       <p className="pp-tracking-route break-words text-pretty">
                         {mapRoute.name}
@@ -1290,7 +1349,7 @@ export default function PassengerWorkspace() {
               {!demoEnded && (
                 <p className="pp-ended-wait" role="status">
                   <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                  Waiting for the next bus
+                  {serviceEndedText}
                 </p>
               )}
               <button
@@ -1329,6 +1388,7 @@ export default function PassengerWorkspace() {
           busId={feedbackBusId}
           driverId={feedbackDriverId}
           sessionId={feedbackSessionId}
+          lightPrompt={feedbackLight}
           onClose={() => setShowFeedbackModal(false)}
         />
       )}

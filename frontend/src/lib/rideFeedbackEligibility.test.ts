@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   decideRideTracking,
   isPostRideFeedbackEligible,
+  postRideFeedbackPrompt,
   observeRide,
   recordSuccessfulJoin,
   type RideIdentity,
@@ -16,17 +17,21 @@ const ride = (overrides: Partial<RideIdentity> = {}): RideIdentity => ({
 });
 
 describe("post-ride feedback eligibility", () => {
-  it("never prompts a spectator when a ride completes", () => {
-    const tracked = observeRide(null, ride());
+  const joined = recordSuccessfulJoin(null, ride());
+  const trackedOnly = observeRide(null, ride());
 
-    expect(isPostRideFeedbackEligible(tracked, "completed")).toBe(false);
-  });
-
-  it("prompts a successfully joined passenger only after completion", () => {
-    const tracked = recordSuccessfulJoin(null, ride());
-
-    expect(isPostRideFeedbackEligible(tracked, "in_service")).toBe(false);
-    expect(isPostRideFeedbackEligible(tracked, "completed")).toBe(true);
+  it.each([
+    // hasJoined, outcome, expected prompt
+    [true, "completed", "ride"],
+    [true, "interrupted", "ride"],
+    [true, undefined, null],
+    [false, "completed", "light"],
+    [false, "interrupted", "light"],
+    [false, undefined, null],
+  ] as const)("hasJoined=%s outcome=%s -> %s", (hasJoined, outcome, expected) => {
+    const tracked = hasJoined ? joined : trackedOnly;
+    expect(postRideFeedbackPrompt(tracked, outcome)).toBe(expected);
+    expect(isPostRideFeedbackEligible(tracked, outcome)).toBe(expected !== null);
   });
 });
 
