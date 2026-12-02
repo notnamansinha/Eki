@@ -637,6 +637,7 @@ export default function DashboardPanel() {
   const {
     isConnected,
     isResuming,
+    isLoading = false,
     connectionGeneration,
     resumeGeneration,
     markSnapshotReceived,
@@ -809,11 +810,12 @@ export default function DashboardPanel() {
   const liveDataUnavailable = isResuming || liveReadFailed;
   // A denied read never delivers a snapshot, so isResuming alone would claim a
   // reconnect forever; say which problem it is.
-  const liveStatus = liveDataStatus({ isConnected, isResuming, readFailure: liveReadFailure });
+  const liveStatus = liveDataStatus({ isConnected, isResuming, isLoading, readFailure: liveReadFailure });
   const liveReconnecting = liveStatus === "connecting";
   const liveAccessDenied = liveStatus === "access_denied";
+  const liveLoading = liveStatus === "loading";
   // One label for the status pill and the empty fleet list while live data is out.
-  const liveUnavailableLabel = liveAccessDenied ? "Live data access denied" : isResuming ? "Live data unavailable" : null;
+  const liveUnavailableLabel = liveAccessDenied ? "Live data access denied" : liveLoading ? "Loading live data..." : isResuming ? "Live data unavailable" : null;
   const chatReceiver = liveChatEntry ?? (liveDataUnavailable ? chatEntry ?? undefined : undefined);
   // A chat whose receiver went offline, or whose ride was replaced, ends instead
   // of reopening later over whatever the admin is doing.
@@ -929,8 +931,8 @@ export default function DashboardPanel() {
         <div className="flex shrink-0 flex-col gap-2 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
           <p className="text-xs font-bold uppercase tracking-[0.25em] text-ui-quiet px-1">Live Fleet</p>
           {activeEntries.length === 0 ? (
-            <div className={`flex flex-col items-center justify-center py-16 text-center gap-2 ${liveUnavailableLabel ? "text-ui-warning" : "text-ui-quiet"}`}>
-              {liveAccessDenied ? <AlertTriangle className="w-8 h-8" aria-hidden="true" /> : isResuming ? <WifiOff className="w-8 h-8" /> : <Wifi className="w-8 h-8" />}
+            <div className={`flex flex-col items-center justify-center py-16 text-center gap-2 ${liveUnavailableLabel && !liveLoading ? "text-ui-warning" : "text-ui-quiet"}`}>
+              {liveAccessDenied ? <AlertTriangle className="w-8 h-8" aria-hidden="true" /> : liveLoading ? <Wifi className="w-8 h-8" aria-hidden="true" /> : isResuming ? <WifiOff className="w-8 h-8" /> : <Wifi className="w-8 h-8" />}
               <p className="text-xs font-semibold uppercase tracking-widest">
                 {liveUnavailableLabel ?? "No buses active"}
               </p>

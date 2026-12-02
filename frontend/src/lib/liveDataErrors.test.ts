@@ -23,4 +23,12 @@ describe("live data read failure classification", () => {
     expect(liveDataStatus({ isConnected: true, isResuming: false, readFailure: "unavailable" })).toBe("read_failed");
     expect(liveDataStatus({ isConnected: true, isResuming: false, readFailure: null })).toBe("live");
   });
+
+  it("reports loading, not an error, while the first snapshot is pending", () => {
+    expect(liveDataStatus({ isConnected: false, isResuming: true, isLoading: true, readFailure: null })).toBe("loading");
+    expect(liveDataStatus({ isConnected: true, isResuming: true, isLoading: true, readFailure: null })).toBe("loading");
+    expect(liveDataStatus({ isConnected: true, isResuming: true, isLoading: true, readFailure: "unavailable" })).toBe("connecting");
+    expect(liveDataStatus({ isConnected: true, isResuming: true, isLoading: true, readFailure: "permission_denied" })).toBe("access_denied");
+    expect(liveDataStatus({ isConnected: false, isResuming: true, isLoading: false, readFailure: null })).toBe("connecting");
+  });
 });
