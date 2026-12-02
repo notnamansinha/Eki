@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 3.8 | Current | 2026-12-02 |
+| EKI-API-001 | 3.9 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -536,7 +536,7 @@ All operations in this section require an administrator and return `Cache-Contro
 
 ### 3.9 Fleet administration
 
-All operations in this section require an administrator. Every `/api/fleet` mutation writes an audit record to `_fleet_operations`, runs through a bounded executor and takes the fleet lock shared with reconciliation and privacy deletion. Besides their own statuses, these mutations return 409 with `Retry-After: 1` while the fleet lock is held, and 503 with `Retry-After: 1` when the executor is full or the audit record cannot be written; inspect the current state before retrying a 503.
+All operations in this section require an administrator. Every `/api/fleet` mutation writes an audit record to `_fleet_operations`, runs through a bounded executor and takes the fleet lock shared with reconciliation and privacy deletion. Besides their own statuses, these mutations return 409 with `Retry-After: 1` while the fleet lock is held, and 503 with `Retry-After: 1` when the executor is full or the audit record cannot be written; inspect the current state before retrying a 503. A mutation that finds the lock held waits up to 5 s for it, retrying after 0.25, 0.5 and then 1 s, before it answers 409; it retries only while its change has not started, and stops waiting when the backend begins shutting down.
 
 #### 3.9.1 Reconcile fleet authorization
 
