@@ -286,10 +286,13 @@ describe("production security configuration", () => {
     expect(feedbackService).toContain("isSessionPassenger");
     const messagingPanel = workspaceFile("frontend/src/components/shared/MessagingPanel.tsx");
     const feedbackPage = workspaceFile("frontend/src/components/admin/FeedbackPanel.tsx");
-    // The chat panel and the passenger unread badge read the same bounded window.
-    expect(workspaceFile("frontend/src/lib/rideChatMessages.ts")).toContain("limitToLast(200)");
+    // The chat panel reads 200 messages; the passenger unread badge has its own 10-message query.
+    expect(workspaceFile("frontend/src/lib/rideChatWindows.ts")).toContain("RIDE_CHAT_PANEL_WINDOW = 200");
+    expect(workspaceFile("frontend/src/lib/rideChatWindows.ts")).toContain("RIDE_CHAT_UNREAD_WINDOW = 10");
     expect(messagingPanel).toContain("rideChatMessagesQuery(sessionId)");
-    expect(workspaceFile("frontend/src/hooks/useRideChatUnread.ts")).toContain("rideChatMessagesQuery(sessionId)");
+    const unreadHook = workspaceFile("frontend/src/hooks/useRideChatUnread.ts");
+    expect(unreadHook).toContain("rideChatUnreadQuery(sessionId)");
+    expect(unreadHook).not.toContain("rideChatMessagesQuery");
     expect(messagingPanel).toContain("requestId: pending.requestId");
     expect(messagingPanel).not.toContain("currentUserName");
     expect(feedbackPage).toContain("loadFeedback()");
@@ -306,9 +309,14 @@ describe("production security configuration", () => {
     expect(passengerSource).toContain("recordSuccessfulJoin(");
     expect(passengerSource).toContain("isPostRideFeedbackEligible(");
     expect(passengerSource).toContain("if (!hasSessionId(bus)) continue;");
-    expect(passengerSource).toContain("key={activeBusOnRoute.sessionId}");
-    expect(passengerSource).toContain("sessionId={activeBusOnRoute.sessionId}");
+    // The boarding view is remounted per ride: its key is `session:<id>` for a ride
+    // (before the ride starts it is the bus, and nothing can be joined).
+    expect(passengerSource).toContain("key={passengerLiveBusSelectionKey(activeBusOnRoute)}");
+    expect(workspaceFile("frontend/src/lib/passengerLiveBus.ts")).toContain("`session:${bus.sessionId}`");
+    expect(passengerSource).toContain("sessionId={hasSessionId(activeBusOnRoute) ? activeBusOnRoute.sessionId : undefined}");
+    expect(passengerSource).toContain("if (!hasSessionId(activeBusOnRoute)) return;");
     expect(passengerSource).toContain("sessionId={feedbackSessionId}");
+    expect(boardingView).toContain("if (joinAbortRef.current || !sessionId) return;");
     expect(boardingView).toContain("result.joined !== true");
     expect(boardingView).toContain("onJoined?.()");
     expect(passengerSource).not.toContain("recordStopSelection(");
@@ -989,7 +997,7 @@ describe("production security configuration", () => {
     expect(headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
   });
 
-  it("keeps exactly the exported pages out of HTTP caches", () => {
+  it("makes every exported page revalidate on each use", () => {
     const firebase = JSON.parse(workspaceFile("firebase.json"));
     const pageRule = (firebase.hosting.headers as Array<{
       source: string;

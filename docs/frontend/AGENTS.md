@@ -157,6 +157,27 @@ it, since a passenger on board is still within the 150 m check. Each stage is
 one attempt; a failed check offers Try again rather than retrying by itself
 (FR-PAS-052).
 
+Before the ride (2026-12-01): a reporting bus with no ride session, or a ride
+whose direction is pending, gets the same From → To bar, never a dropdown in
+the status card (the user saw Bus01's old destination dropdown on a live bus).
+Boarding waits with a note ("Boarding opens when this bus starts its ride." /
+"…once this bus's direction is known."); no location check or join is sent.
+Until the direction is known the stops are in configured order, so either
+order is a trip. The chosen stops carry into the ride, and a trip the resolved
+direction runs backwards gets "This bus reaches X before Y" (FR-PAS-018).
+A bus whose automatic service is paused ("End ride early" until Resume) is not
+one of these: it says "Tracking paused" and offers no stops. Read the pause
+with `isAutomaticServicePaused`, since a bus without a ride carries it only as
+`automaticServiceState: "paused"` (FR-PAS-015).
+
+## Passenger ETAs (2026-11-30)
+
+Admin-set times appear only in the Routes tab: the published schedule's stop
+times. The live map's arrival estimates are responsive only. They come from
+the bus's position along its path and its speed (`src/lib/busEta.ts`), and the
+Live Ops delay is not added to them (the user's request). The delay stays on
+the admin dashboard.
+
 ## Demo ride (2026-11-25)
 
 Live routes lists a "Demo ride" under "Practice", after the live routes or

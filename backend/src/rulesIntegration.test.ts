@@ -7,6 +7,9 @@ import {
   doc,
   getDoc,
   getDocs,
+  limitToLast,
+  onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -15,6 +18,7 @@ import {
   where,
   deleteDoc,
 } from "firebase/firestore";
+import { RIDE_CHAT_PANEL_WINDOW, RIDE_CHAT_UNREAD_WINDOW } from "../../frontend/src/lib/rideChatWindows";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const enabled = process.env.FIREBASE_RULES_TEST === "1";
@@ -249,6 +253,11 @@ rulesDescribe("Firebase security rules integration", () => {
       await assertFails(update(route(writer), { _workerGeneration: 7, revision: 2, "buses/node:bus_4_route_1": { busId: "bus_4", routeId: "route_2" } }));
       await assertFails(update(route(writer), { _workerGeneration: 7, revision: 2, "buses/node:bus_4_route_1": { busId: "bus_5", routeId: "route_1" } }));
       await assertFails(update(route(writer), { _workerGeneration: 7, revision: 2, "buses/node:bus_1_route_1/busId": null }));
+      // A route node holds only buses, revision and _workerGeneration: any other child is refused,
+      // even when the generation and revision fences are satisfied.
+      await assertFails(update(route(writer), { ...valid, extra: 1 }));
+      await assertFails(update(route(writer), { ...valid, "extra/nested": { a: 1 } }));
+      await assertFails(update(route(writer), { ...valid, revision: "2" }));
       await assertSucceeds(update(route(writer), valid));
       // The accepted write moved the revision: the same update cannot be applied twice.
       await assertFails(update(route(writer), valid));
@@ -572,5 +581,34 @@ rulesDescribe("Firebase security rules integration", () => {
     });
     await assertFails(getDoc(feedback(fresh)));
     await assertFails(get(fleet(fresh)));
+  });
+
+  it("delivers at most 10 documents in the first unread-badge snapshot of a long chat, while the panel window reads more", async () => {
+    const session = "badge_window_session";
+    await environment.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), "users", "badge_passenger"), { role: "passenger" });
+      await setDoc(doc(context.firestore(), "ride_sessions", session), {
+        driverId: "badge_driver", busId: "badge_bus", passengers: { badge_passenger: { userId: "badge_passenger" } },
+      });
+      for (let index = 0; index < 50; index++) {
+        await setDoc(doc(context.firestore(), "ride_sessions", session, "messages", `m${String(index).padStart(2, "0")}`),
+          { text: `message ${index}`, senderId: "badge_driver", timestamp: new Date(Date.UTC(2026, 10, 30, 8, 0, index)) });
+      }
+    });
+    const firestore = environment.authenticatedContext("badge_passenger", { role: "passenger" }).firestore();
+    const messages = collection(firestore, "ride_sessions", session, "messages");
+    // The same windows the app's rideChatUnreadQuery and rideChatMessagesQuery use.
+    const firstSnapshot = (count: number) => new Promise<string[]>((resolve, reject) => {
+      // The first server snapshot: the SDK may first answer from documents an
+      // earlier listener left in its memory cache, which is not what was read.
+      const stop = onSnapshot(query(messages, orderBy("timestamp", "asc"), limitToLast(count)), snapshot => {
+        if (snapshot.metadata.fromCache) return;
+        stop(); resolve(snapshot.docs.map(message => message.id));
+      }, reject);
+    });
+    const badge = await firstSnapshot(RIDE_CHAT_UNREAD_WINDOW);
+    expect(badge.length).toBeLessThanOrEqual(10);
+    expect(badge).toEqual(Array.from({ length: 10 }, (_, index) => `m${40 + index}`));
+    expect((await firstSnapshot(RIDE_CHAT_PANEL_WINDOW)).length).toBe(50);
   });
 });

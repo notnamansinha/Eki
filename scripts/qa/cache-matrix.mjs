@@ -272,7 +272,9 @@ export function buildPlan({ hosting, documents, html, publicImages = [], live = 
     ...documents.map(path => ({ origin: 'primary', variant: 'credentials', path })),
   ];
   if (live) {
-    for (const path of ['/', assets.js, paths.find(entry => entry.class === 'image')?.path].filter(Boolean)) {
+    // Every document and sw.js are no-cache: each must answer a conditional request with 304, or Hosting saves nothing.
+    const conditionalTargets = [...new Set(['/', ...documents, '/sw.js', assets.js, paths.find(entry => entry.class === 'image')?.path].filter(Boolean))];
+    for (const path of conditionalTargets) {
       probes.push({ origin: 'primary', variant: 'if-none-match', path }, { origin: 'primary', variant: 'if-modified-since', path });
     }
     if (assets.js) probes.push({ origin: 'primary', variant: 'range', path: assets.js });

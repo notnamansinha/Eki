@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.0 | Current | 2026-11-23 |
+| EKI-SEC-002 | 5.4 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -199,7 +199,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 
 ### 4.1 Browser users
 
-The browser uses Firebase Authentication with the Google provider only (`frontend/src/lib/firebaseAuth.ts`), by popup or redirect. The session persists in local storage, IndexedDB or session storage, in that order of preference. Until Firebase reports the restored auth state, the browser treats the user as unknown: it mounts no protected view and publishes no signed-out state, and a slow restoration produces a notice with **Reload**, not an access error ([frontend guide](../../frontend/README.md#8-authentication-flow)).
+The browser uses Firebase Authentication with the Google provider only (`frontend/src/lib/firebaseAuth.ts`), by popup or redirect. The session persists in local storage, IndexedDB or session storage, in that order of preference. Until Firebase reports the restored auth state, the browser treats the user as unknown: it mounts no protected view and publishes no signed-out state, and a slow restoration produces a notice with **Reload**, not an access error ([frontend guide](../../frontend/README.md#8-authentication-flow)). The Firebase project enables only the Google provider; Phone sign-in is off, so the project sends no SMS.
 
 After sign-in, the browser calls `POST /api/users/bootstrap`. The backend creates `users/{uid}` with role `passenger` if it is missing and sets only the passenger claim; it never grants `driver` or `admin`. For a profile whose role is `driver` or `admin`, the browser forces a token refresh and requires matching claims (`admin: true` for administrators) before it publishes the user to the app.
 
@@ -282,7 +282,7 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 
 ### 5.3 Realtime Database rules
 
-`database.rules.json` denies reads and writes at the root, and no path allows a client write. The backend's Admin SDK bypasses the rules, except for the projection writer: a second Admin app whose auth override is `{uid: 'eki:live-projection-writer'}`. `publicRouteBuses/{routeId}` grants it a write only when the stored `_workerGeneration` is a number equal to the one written and the written `revision` is the stored one plus 1, so a former worker leader cannot overwrite its successor's projection. Its reads are not narrowed: as a signed-in `auth` it reads what any signed-in client reads (route buses, `activeRouteGeometry`, `liveRouteCatalog/values` and `clientProjectionStatus/public`), but not a route node or `activeBuses`. Ordinary sign-in cannot produce that uid; a custom token for it needs the project's service-account signing rights, which already amount to Admin access. See [live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md).
+`database.rules.json` denies reads and writes at the root, and no path allows a client write. The backend's Admin SDK bypasses the rules, except for the projection writer: a second Admin app whose auth override is `{uid: 'eki:live-projection-writer'}`. `publicRouteBuses/{routeId}` grants it a write only when the stored `_workerGeneration` is a number equal to the one written and the written `revision` is the stored one plus 1, so a former worker leader cannot overwrite its successor's projection. A route node may hold only `buses`, `revision` and `_workerGeneration`, both counters must be numbers, and any other child is refused. Its reads are not narrowed: as a signed-in `auth` it reads what any signed-in client reads (route buses, `activeRouteGeometry`, `liveRouteCatalog/values` and `clientProjectionStatus/public`), but not a route node or `activeBuses`. Ordinary sign-in cannot produce that uid; a custom token for it needs the project's service-account signing rights, which already amount to Admin access. See [live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md).
 
 | Path | Client read |
 |---|---|
@@ -311,7 +311,7 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
 | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(self), payment=(), usb=()` |
 
-The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache, no-store, must-revalidate`, and so is the `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`); `/sw.js` also carries `Service-Worker-Allowed: /`. `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
+The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache`: a browser keeps a copy but asks Hosting before every use, and gets a 304 of about 0.5 KB when nothing changed. The `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`) keeps `no-cache, no-store, must-revalidate`, as do `/404` and `/_not-found`, at which the export serves the same page with status 200 (the `/@(404|_not-found)` rule); `/sw.js` also carries `Service-Worker-Allowed: /`. A 304 from Hosting is about 459 B of headers and cannot carry the Content-Security-Policy that `firebase.json` sets on every file (1,328 characters), so a returning phone keeps the policy of its stored copy. A change made only in `firebase.json` (for example a new `connect-src` host) with unchanged HTML therefore reaches such a phone only when the page's HTML changes: ship a page change in the same release, or check a returning client after the release (accepted as D2 = B in issue #597, section 8). `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
 
 `firebase.json` defines no rewrites. Hosting serves only the static export, and the browser calls the backend at the origin in `NEXT_PUBLIC_BACKEND_URL` (Section 6.4). `npm run verify:hosting-rewrites` (`scripts/verify-hosting-rewrites.mjs`) is a read-only check for a future rewrite to the backend; the [HTTP contract](../api/HTTP_CONTRACT.md#34-hosting-rewrite-check) records why rewrites are not used.
 

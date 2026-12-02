@@ -8,6 +8,7 @@ import BusPositionGlyph from "@/components/maps/BusPositionGlyph";
 import { RouteStop } from "@/hooks/useRoutes";
 import { getDistanceMeters } from "@/lib/mapUtils";
 import { serverNow } from "@/lib/serverClock";
+import { isAutomaticServicePaused } from "@/lib/passengerAvailability";
 import { subscribeRouteBuses } from "@/lib/passengerLiveSource";
 import {
   normalizePassengerMapBus,
@@ -522,7 +523,6 @@ function PassengerMapInner({
           busPoint,
           heading: bus.heading,
           speedKmh: bus.speed,
-          delayMinutes: bus.delayMinutes ?? 0,
           path: busPath,
           remainingStops,
           now,
@@ -597,7 +597,7 @@ function PassengerMapInner({
     : signalLostBuses.length === buses.size && buses.size > 0
       ? busList.every(bus => busHealth.get(bus.busId)?.state === "gnss_lost") ? "GPS signal lost" : "Live tracking lost"
     // Paused automatic service has fresh location but no live ride progress.
-    : buses.size > 0 && [...buses.values()].every(bus => bus.automaticServicePaused === true) ? "Tracking paused"
+    : buses.size > 0 && [...buses.values()].every(isAutomaticServicePaused) ? "Tracking paused"
     : preview ? (firstBus?.sessionId ? "Direction pending" : "Service not started")
     : buses.size === 0 ? "Waiting for bus"
     : progressBus && activeBusStopIndex === undefined ? "Stop progress unavailable"

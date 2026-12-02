@@ -21,6 +21,20 @@ test("ETA follows the later itinerary visit at identical coordinates and heading
   await page.screenshot({ path: info.outputPath("repeated-road-eta.png"), fullPage: true });
 });
 
+test("live ETAs stay responsive and ignore the administrator's Live Ops delay", async ({ page }, info) => {
+  const minutesToDelta = async (url: string) => {
+    await page.goto(url);
+    await page.getByRole("combobox", { name: "Destination station" }).click();
+    const delta = page.getByRole("option", { name: "Delta", exact: true });
+    await expect(delta).toContainText(/min/);
+    return Number(/(\d+)\s*min/.exec(await delta.innerText())?.[1]);
+  };
+  const responsive = await minutesToDelta("/");
+  expect(responsive).toBeGreaterThan(0);
+  expect(await minutesToDelta("/?delay=30")).toBe(responsive);
+  await page.screenshot({ path: info.outputPath("eta-ignores-admin-delay.png"), fullPage: true });
+});
+
 for (const direction of ["forward", "reverse"]) {
   test(`workspace shows ETA and authoritative corridor stop passage after credible ${direction} departure`, async ({ page }, info) => {
     const errors: string[] = [];
@@ -187,5 +201,59 @@ test("field ride 29 Oct 2026: A marked at A, B at B, GNSS loss and silence shown
   await expect(page.getByText(/^Ride in service · Live$/)).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("tracking-lost.png"), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(errors).toEqual([]);
+});
+
+// Bus01 on route_02, 1 Dec 2026: a tracker online before its ride showed the old
+// destination dropdown in the status card instead of the From → To bar.
+test("a tracker with no ride offers the From → To bar, holds boarding and keeps the trip into the ride", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/?workspace&unstarted");
+  await page.getByRole("button", { name: "Track Synthetic campus route", exact: true }).click();
+  await expect(page.getByText("Bus online · service not started")).toBeVisible();
+  await expect(page.getByText("Choose destination stop")).toHaveCount(0);
+  // Before the direction is known the trip may run either way.
+  await page.getByRole("combobox", { name: "Boarding stop" }).click();
+  await expect(page.getByRole("option", { name: "Delta", exact: true })).toContainText("Service not started");
+  await page.getByRole("option", { name: "Delta", exact: true }).click();
+  await page.getByRole("option", { name: "Beta", exact: true }).click();
+  const drawer = page.getByRole("group", { name: "Your trip" });
+  await expect(drawer).toContainText("Delta");
+  await expect(page.getByText("Boarding opens when this bus starts its ride.")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("no-ride-drawer.png") });
+  await page.getByRole("button", { name: "Start the ride", exact: true }).click();
+  await expect(page.getByText("Boarding opens once this bus's direction is known.")).toBeVisible();
+  await expect(drawer).toContainText("Delta");
+  await page.getByRole("button", { name: "Show trip" }).click();
+  await expect(page.getByRole("combobox", { name: "Destination station" })).toContainText("Beta");
+  expect(errors).toEqual([]);
+});
+
+// Moved from e2e/passenger-layout, whose fixture replaces the From → To bar with a placeholder.
+test("the stop picker stays above the map's notices", async ({ page }) => {
+  await page.goto("/?workspace&pending");
+  await page.getByRole("button", { name: "Track Synthetic campus route", exact: true }).click();
+  await page.getByRole("combobox", { name: "Destination station" }).click();
+  for (const name of ["Alpha", "Beta", "Gamma", "Delta"]) {
+    const option = page.getByRole("option", { name, exact: true });
+    await expect(option).toBeVisible();
+    expect(await option.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return top === element || element.contains(top);
+    }), name).toBe(true);
+  }
+});
+
+// Bus01, 1 Dec 2026: with automatic service paused it read "service not started" to passengers.
+test("a tracker whose automatic service is paused says tracking is paused and offers no stops", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/?workspace&unstarted&paused");
+  await page.getByRole("button", { name: "Track Synthetic campus route", exact: true }).click();
+  await expect(page.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toBeVisible();
+  await expect(page.getByText("Bus online · service not started")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Boarding stop" })).toHaveCount(0);
   expect(errors).toEqual([]);
 });

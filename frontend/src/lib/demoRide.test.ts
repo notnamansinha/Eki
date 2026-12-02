@@ -104,7 +104,7 @@ describe("scripted ride", () => {
     const path = decodePolyline(demoRoute.forwardPolyline!);
     const arrivals = busStopArrivalTimestamps({
       busPoint: { lat: bus.lat as number, lng: bus.lng as number }, heading: bus.heading as number,
-      speedKmh: bus.speed as number, delayMinutes: 0, path, remainingStops: demoRoute.stops.slice(DEMO_FIRST_NEXT_STOP), now: NOW,
+      speedKmh: bus.speed as number, path, remainingStops: demoRoute.stops.slice(DEMO_FIRST_NEXT_STOP), now: NOW,
     });
     const nextStop = demoRoute.stops[DEMO_FIRST_NEXT_STOP];
     expect(Math.abs(arrivals[nextStop.id] - NOW - (drive.endMs - drive.startMs))).toBeLessThan(5_000);

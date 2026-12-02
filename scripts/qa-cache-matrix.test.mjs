@@ -46,7 +46,7 @@ const html = (build = BUILD) => `<!DOCTYPE html><html><head><link rel="manifest"
 
 test('the real firebase.json gives every class the policy it needs', () => {
   assert.ok(appRoutes.includes('/') && appRoutes.length >= 5, appRoutes.join(', '));
-  // A page added without a no-store rule falls back to Hosting's one-hour default and fails here.
+  // A page added without a no-cache rule falls back to Hosting's one-hour default and fails here.
   for (const route of appRoutes) assert.deepEqual(policyProblems('document', expectedHeaders(realHosting, route).cacheControl), [], route);
   const sw = expectedHeaders(realHosting, '/sw.js');
   assert.deepEqual(policyProblems('service-worker', sw.cacheControl, Object.fromEntries(sw.headers)), []);
@@ -196,6 +196,8 @@ test('each deviation fails its own check', () => {
     ['compression', (probe, response) => { if (probe.variant === 'br') response.headers.vary = 'x-fh-requested-host'; }, /lacks Accept-Encoding/],
     ['compression', (probe, response) => { if (probe.variant === 'gzip') { response.body = response.body.subarray(0, 0); delete response.headers['content-encoding']; } }, /Content-Encoding "none"/],
     ['cdn-cache', (probe, response) => { if (probe.variant === 'repeat' && probe.path === NOT_FOUND_PATH) response.headers['x-cache'] = 'HIT'; }, /\(repeat\): X-Cache "HIT"/],
+    ['conditional', (probe, response) => { if (probe.variant === 'if-none-match' && probe.path === '/sw.js') response.status = 200; }, /^\/sw\.js: if-none-match answered 200, not 304$/m],
+    ['conditional', (probe, response) => { if (probe.variant === 'if-modified-since' && probe.path === '/admin') response.status = 200; }, /^\/admin: if-modified-since answered 200, not 304$/m],
     // A no-cache page that answers 200 to a conditional request saves nothing: this is the preview-channel revert rule.
     ['conditional', (probe, response) => { if (probe.variant === 'if-none-match' && probe.path === '/') response.status = 200; }, /\/: if-none-match answered 200, not 304$/m],
     ['configured-headers', (probe, response) => { if (probe.path === '/') delete response.headers['x-frame-options']; }, /x-frame-options missing/],
