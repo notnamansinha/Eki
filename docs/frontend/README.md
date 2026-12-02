@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-002 | 5.0 | Current | 2026-11-25 |
+| EKI-PKG-002 | 5.1 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
@@ -127,7 +127,7 @@ The browser reads live and configuration data directly from Firebase and sends e
 | Global settings | Firestore `settings/global` | `onSnapshot` | `hooks/useSettings.ts` |
 | Passenger route schedules | Firestore `settings/passengerRoutes`, joined with `routes` | `onSnapshot`; malformed entries are dropped and deleted routes and stops skipped (`lib/passengerRouteSchedule.ts`) | `hooks/usePassengerRouteConfig.ts` |
 | Chat | Firestore `ride_sessions/<id>/messages`, latest 200 | `onSnapshot` while the chat is open | `components/shared/MessagingPanel.tsx`, `lib/rideChatMessages.ts` |
-| Chat unread count (the passenger's joined ride) | Same query as Chat | `onSnapshot` for the whole joined ride; an open chat shares its watch target | `hooks/useRideChatUnread.ts` |
+| Chat unread count (the passenger's joined ride) | Same collection, its own query of the latest 10 messages (enough for 1 to 9 and "9+") | `onSnapshot` for the whole joined ride, apart from the chat panel's 200-message query | `hooks/useRideChatUnread.ts` |
 | Ride chat history (admin) | Firestore `ride_sessions/<id>/messages` and `ride_sessions/<id>/archivedMessages` | `onSnapshot` through `useCollection`, 100 messages per page, only while the ride is expanded | `components/admin/RideHistoryPanel.tsx` |
 | Role fallback | Firestore `users/<uid>` | `getDoc` | `hooks/useAuth.ts` |
 

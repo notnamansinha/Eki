@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const metrics = vi.hoisted(() => ({ leader: false }));
 vi.mock("../lib/metrics", () => ({ isWorkerLeader: () => metrics.leader }));
 import {
-  configureWorkerStartup, ensureWorkersStarted, resetWorkerStartupForTests,
+  configureWorkerStartup, ensureWorkersStarted, holdUntilDeadline, resetWorkerStartupForTests,
   stopStartedWorkers, waitForWorkerLeadership, workerStartMode,
 } from "./workerStartup";
 
@@ -27,6 +27,11 @@ describe("ensureWorkersStarted", () => {
     await Promise.all(Array.from({ length: 100 }, async () => ensureWorkersStarted("device")));
     expect(startCoordinator).toHaveBeenCalledTimes(1);
     expect(startRouteWatcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports true only for the call that started the workers", () => {
+    expect(ensureWorkersStarted("tick")).toBe(true);
+    expect(ensureWorkersStarted("tick")).toBe(false);
   });
 
   it("logs the first trigger once", () => {
@@ -97,5 +102,24 @@ describe("waitForWorkerLeadership", () => {
     const waiting = waitForWorkerLeadership(45_000);
     await vi.advanceTimersByTimeAsync(45_500);
     await expect(waiting).resolves.toBe(false);
+  });
+});
+
+describe("holdUntilDeadline", () => {
+  it("resolves at the deadline", async () => {
+    vi.useFakeTimers();
+    const holding = holdUntilDeadline(Date.now() + 45_000);
+    let done = false; void holding.then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(44_000);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(done).toBe(true);
+  });
+  it("returns early once shutdown began", async () => {
+    vi.useFakeTimers();
+    const holding = holdUntilDeadline(Date.now() + 45_000);
+    await stopStartedWorkers();
+    await vi.advanceTimersByTimeAsync(300);
+    await expect(holding).resolves.toBeUndefined();
   });
 });

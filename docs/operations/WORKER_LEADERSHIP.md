@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-026 | 2.1 | Current | 2026-11-30 |
+| EKI-OPS-026 | 2.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -57,7 +57,7 @@ Firestore and RTDB cannot share one lease atomically. An RTDB generation check a
 
 ### 3.4 Single-instance deployments
 
-The staging Cloud Run service (`deploy/cloud-run/staging.service.yaml`) runs at most one instance per revision (`maxScale` 1) with `WORKER_ENABLED=true` and CPU that is not throttled outside requests, so outside a deploy that instance is the worker leader while it runs. With `WORKER_START_MODE=eager` (the code default) each process starts the coordinator when its HTTP listener starts; with `lazy` (set in the manifest) it starts once per process on the first authenticated trigger (see below), through `ensureWorkersStarted` in `services/workerStartup.ts`. Its first renewal runs at once and takes the lease when it is free or expired more than 2 s ago. Orderly shutdown on `SIGTERM` releases the lease when the process holds it and no renewal is in flight, so another instance takes it at its next renewal. After a crash, the lease stays held until 45 s after the last renewal, and another instance takes it at its first renewal more than 2 s after that.
+The staging Cloud Run service (`deploy/cloud-run/staging.service.yaml`) runs at most one instance per revision (`maxScale` 1) with `WORKER_ENABLED=true` and CPU that is not throttled outside requests, so outside a deploy the workers run on that instance once they start. With `lazy` start an authenticated trigger starts them (tracker telemetry, an administrator request, a deletion request or the daily tick), so a request alone does not make the instance the leader. With `WORKER_START_MODE=eager` (the code default) each process starts the coordinator when its HTTP listener starts; with `lazy` (set in the manifest) it starts once per process on the first authenticated trigger (see below), through `ensureWorkersStarted` in `services/workerStartup.ts`. Its first renewal runs at once and takes the lease when it is free or expired more than 2 s ago. Orderly shutdown on `SIGTERM` releases the lease when the process holds it and no renewal is in flight, so another instance takes it at its next renewal. After a crash, the lease stays held until 45 s after the last renewal, and another instance takes it at its first renewal more than 2 s after that.
 
 During a backend deploy, `deploy-backend-staging` gates a candidate revision on its `/health` before moving traffic to it (`.github/workflows/deploy.yml`), so the candidate's instance can run beside the serving one. The instance that holds the lease keeps it; the other runs no leader work until the lease is released or expires.
 
@@ -76,6 +76,7 @@ While no instance runs, no leader work runs. When an instance takes the lease, t
 | Local deadline | `min(45 s - 2 x 2 s - elapsed, expiresAt - now - 2 s)` | `backend/src/services/workerCoordinator.ts:117` |
 | Fleet reconciliation interval | 10 min | `backend/src/services/workerCoordinator.ts:171` |
 | `WORKER_ENABLED` | Default `true`; `false`, `0`, `no` or `off` (trimmed, case-insensitive) keeps the process out of the election; an unrecognized value stops the backend at startup | `backend/src/services/workerCoordinator.ts:20`, `backend/src/lib/booleanEnv.ts:23` |
+| `WORKER_START_MODE` | Default `eager` starts the workers when the HTTP listener starts; `lazy` starts them once per process on the first authenticated trigger; an unrecognized value stops the backend at startup | `backend/src/services/workerStartup.ts`, `backend/src/server.ts` |
 | `WORKER_INSTANCE_ID` | Default `worker`; diagnostic label only | `backend/src/services/workerCoordinator.ts:27` |
 
 ## 5. Failure modes and recovery

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-002 | 3.1 | Current | 2026-11-07 |
+| EKI-ARC-002 | 3.2 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -86,7 +86,7 @@ Both databases deny by default. No client can write RTDB, ride lifecycle, fleet 
 | Tracker loses network, or the backend is unreachable | Missing fixes; HTTP errors or timeouts on the tracker | The tracker keeps up to 100 samples in RTC memory and retries with jittered backoff from 1 to 30 s, replaying only fresh samples. Passengers see "Updates delayed" after 12 s and "Live tracking lost" after 30 s, timed in the browser on the server timeline. The stale sweep marks the bus offline after `BUS_STALE_MS` (300 s by default) without ending the ride |
 | Tracker loses power | Boot after a cold start | A flash checkpoint written every 10 s restores the last committed fix; samples not yet sent can be lost ([cold power recovery](../hardware/COLD_POWER_RECOVERY.md)) |
 | Backend process stops or crashes | Lease not renewed within 45 s | Another process acquires the lease with a higher generation; fencing rejects writes from the old leader. The new leader replays `activeBuses` and fleet state. Telemetry restores missing live lifecycle fields from `active_rides` ([worker leadership](../operations/WORKER_LEADERSHIP.md)) |
-| Backend scaled to zero (Cloud Run staging without a minimum instance) | The first request after an idle period starts an instance; a cold start took about 4.5 s on 2026-11-03 | The tracker's 1.5 s request timeout expires and it retries until the instance answers. `/health` returns 503 until the first Firestore and RTDB probes succeed. With no other lease holder, the new instance becomes the worker leader and replays live state as above ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#8-verification)) |
+| Backend scaled to zero (Cloud Run staging without a minimum instance) | The first request after an idle period starts an instance; a cold start took about 4.5 s on 2026-11-03 | The tracker's 1.5 s request timeout expires and it retries until the instance answers. `/health` returns 503 until the first Firestore and RTDB probes succeed. With no other lease holder, the new instance becomes the worker leader once an authenticated trigger starts the workers (tracker telemetry, an administrator request, a deletion request or the daily tick), and then replays live state as above ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#8-verification)) |
 | Write succeeds in Firestore but not in RTDB | Live record behind the durable checkpoint | Firestore is always written first. The next fix or replay republishes the live state without moving the durable stop index backwards. Ride creation retries reuse a stable creation key and resume the same session |
 | Delayed work for an old session | Session ID differs from the current owner | Every lifecycle, completion and cleanup transaction compares the session ID and aborts on mismatch |
 | Ride left open | No activity for 12 h | The hourly reconciler marks the session `interrupted` and releases only its own lock and recovery record |

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-001 | 5.0 | Current | 2026-11-24 |
+| EKI-OPS-001 | 5.1 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -205,7 +205,7 @@ The repository builds and tests a backend container (`backend/Dockerfile`: Node.
 | Cloud Billing, Cloud Run API, `sts.googleapis.com` | Linked and enabled on `bustrack-be165` (checked on 2026-11-01) |
 | Artifact Registry repository `eki` | `asia-south2` and `us-central1` (read 2026-11-07) |
 
-The manifest runs the service with `WORKER_ENABLED=true`, revision-level `minScale` 0 and `maxScale` 1 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). Two Cloud Scheduler jobs own its service-level minimum instances: `eki-workers-up` sets it to 1 hourly from 06:00 to 21:00 IST, and `eki-workers-down` sets it to 0 at 22:00 IST. While they run, the lease-owned workers run on Cloud Run from 06:00 to 22:00 IST; overnight the service scales to zero, and a request that wakes an instance makes it the worker leader until it idles ([worker leadership](WORKER_LEADERSHIP.md)). Local backends that use the same project shall run with `WORKER_ENABLED=false`, because the variable defaults to true and an idle lease goes to whichever process asks first.
+The manifest runs the service with `WORKER_ENABLED=true`, revision-level `minScale` 0 and `maxScale` 1 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). Two Cloud Scheduler jobs own its service-level minimum instances: `eki-workers-up` sets it to 1 hourly from 06:00 to 21:00 IST, and `eki-workers-down` sets it to 0 at 22:00 IST. While they run, the lease-owned workers run on Cloud Run from 06:00 to 22:00 IST; overnight the service scales to zero, and an authenticated trigger (tracker telemetry, an administrator request, a deletion request or the daily tick) starts the workers on the instance that a request woke, which then becomes the worker leader until it idles ([worker leadership](WORKER_LEADERSHIP.md)). Local backends that use the same project shall run with `WORKER_ENABLED=false`, because the variable defaults to true and an idle lease goes to whichever process asks first.
 
 Both Scheduler jobs have been paused since 19:07 UTC on 2026-11-02. The serving revision `eki-backend-staging-00009-7sh`, deployed with `gcloud` outside this workflow on 2026-11-03, runs with `WORKER_ENABLED=true` and no minimum instance, the same values as the manifest, and the service accepts public requests (ingress `all`, `allUsers` as invoker). These values were read from Cloud Run and Cloud Scheduler on 2026-11-07. Staging therefore runs in wake-on-traffic mode: the workers run only while an instance is up, which is while a bus-powered tracker sends and for 15 to 17 minutes afterwards. A `deploy_backend` run keeps this state, because the manifest also sets `WORKER_ENABLED=true` and the job copies the live service-level minimum (Section 5.2).
 

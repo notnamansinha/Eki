@@ -35,10 +35,11 @@ export function configureWorkerStartup(next: WorkerStarters): void {
 /**
  * Starts the worker coordinator and the route watcher once per process.
  * Synchronous and non-throwing, so a trigger never slows or fails a response;
- * a no-op after shutdown began or when no starters are registered.
+ * a no-op after shutdown began or when no starters are registered. Returns
+ * true only when this call started them.
  */
-export function ensureWorkersStarted(trigger: WorkerTrigger): void {
-  if (started || closed || !starters) return;
+export function ensureWorkersStarted(trigger: WorkerTrigger): boolean {
+  if (started || closed || !starters) return false;
   try {
     const stopRoutes = starters.startRouteWatcher();
     let stopWorkers: () => Promise<void>;
@@ -50,8 +51,17 @@ export function ensureWorkersStarted(trigger: WorkerTrigger): void {
     }
     started = { stopRoutes, stopWorkers };
     console.log(`[Worker] Background workers started (trigger: ${trigger}).`);
+    return true;
   } catch (error) {
     console.error("[Worker] Background workers failed to start; the next trigger retries.", error);
+    return false;
+  }
+}
+
+/** Resolves at `untilMs` (epoch milliseconds) or as soon as shutdown begins. */
+export async function holdUntilDeadline(untilMs: number, pollMs = 250): Promise<void> {
+  while (!closed && Date.now() < untilMs) {
+    await new Promise<void>(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, untilMs - Date.now()))));
   }
 }
 

@@ -44,6 +44,7 @@ import { verifiedUserKeyGenerator } from "./lib/rateLimitIdentity";
 import { readRateLimitShardFactor, shardedLimit } from "./lib/rateLimitShard";
 import { readTrustProxySetting } from "./lib/trustProxy";
 import { assertBooleanEnvConfiguration } from "./lib/booleanEnv";
+import { assertRerouteGuardEnvConfiguration } from "./lib/rerouteGuard";
 import { configureWorkerStartup, ensureWorkersStarted, stopStartedWorkers, workerStartMode } from "./services/workerStartup";
 import { workerTickHandler } from "./routes/workerTick";
 import { createRouteSaveBodyParser } from "./lib/routeSaveBody";
@@ -88,6 +89,7 @@ const configuredCorsOrigins = (process.env.CORS_ORIGIN || "")
 // agent so tunnelled clients do not all share the agent's loopback bucket.
 const TRUST_PROXY = readTrustProxySetting();
 assertBooleanEnvConfiguration();
+assertRerouteGuardEnvConfiguration();
 workerStartMode(); // a typo in WORKER_START_MODE stops startup
 
 const app = express();

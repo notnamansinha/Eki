@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-004 | 2.3 | Current | 2026-11-08 |
+| EKI-GEN-004 | 2.4 | Current | 2026-11-29 |
 
 ## 1. Purpose
 
@@ -27,7 +27,7 @@ Commands are written for PowerShell and run from the repository root unless a st
 Create these before you start. Use a project that holds no production data.
 
 1. A Firebase project for development with:
-   - Authentication, with the Google sign-in provider enabled;
+   - Authentication, with the Google sign-in provider enabled and every other provider, including Phone, left off;
    - a Cloud Firestore default database;
    - a Realtime Database (RTDB) instance;
    - a registered web app, whose configuration values you copy in Section 5.

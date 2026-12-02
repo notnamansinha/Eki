@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 4.0 | Current | 2026-11-25 |
+| EKI-UIX-001 | 4.1 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -223,7 +223,7 @@ The map notice (`.pp-notice`) shows the worst state among the displayed buses: a
 
 ### 3.2 Tracking header and Thumb drawer
 
-The top line of the tracking view (`components/passenger/PassengerWorkspace.tsx`) holds the 44 px back button and, at the right, the 48 px chat button; **Center on bus** and **Show route overview** continue that column. The top of the map stays clear. A `.pp-float-card` (`--pp-float-bg`, a 0.5 px hairline border, a 14 px radius and a 20 px backdrop blur) appears between Back and chat only when there is something to say: the bus picker when several buses are selectable, the boarding blocked notice, the "Direction pending" or "Bus online · service not started" status with its destination picker, or "Waiting for live bus data…".
+The top line of the tracking view (`components/passenger/PassengerWorkspace.tsx`) holds the 44 px back button and, at the right, the 48 px chat button; **Center on bus** and **Show route overview** continue that column. The top of the map stays clear. A `.pp-float-card` (`--pp-float-bg`, a 0.5 px hairline border, a 14 px radius and a 20 px backdrop blur) appears between Back and chat only when there is something to say: the bus picker when several buses are selectable, the boarding blocked notice, the "Direction pending" or "Bus online · service not started" status, or "Waiting for live bus data…". The status card never holds a stop picker: before the ride starts, or while its direction is pending, stops are chosen in the From → To bar as on a live ride, and the note above the drawer says why boarding waits.
 
 The route timeline's 56 px peek says where the bus is: `Next · <stop>` or `At <stop>` (15 px; the prefix in `--text-secondary`, the stop in weight 500), with a **Live** chip (12 px `--status-live` on `--status-live-bg`, with a dot) while the followed bus is `live`. The toggle keeps the accessible name "Route timeline" and takes the summary as its description. The ride status texts stay in a visually hidden `role="status"` region with `aria-live="polite"` in `components/passenger/PassengerBoardingView.tsx`, so changes are still announced:
 

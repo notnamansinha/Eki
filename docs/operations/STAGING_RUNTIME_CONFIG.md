@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-029 | 1.7 | Current | 2026-11-30 |
+| EKI-OPS-029 | 1.8 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -41,7 +41,7 @@ These values were read from the live project on 2026-10-31 and the Cloud Run ser
 | `LEGACY_RTDB_RETIRED` | `false` | Keep `false` until every legacy consumer is retired. |
 | `RIDE_SESSION_RETENTION_DAYS`, `FEEDBACK_RETENTION_DAYS`, `COMPLETED_TRIP_RETENTION_DAYS` | `180` | The `.env.example` values. Deletion starts as soon as the sweeper runs. |
 | `OPERATION_LOG_RETENTION_DAYS` | `90` | The `.env.example` value. |
-| `WORKER_ENABLED` | `true` | The serving revision `eki-backend-staging-00009-7sh` runs `true`, so the workers run while an instance is up and the instance takes the worker lease within about 5 s of starting (measured on 2026-11-03). The handoff was rehearsed on 2026-11-02 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). `false` keeps an instance out of leader election; it does not stop the HTTP server. Set `WORKER_ENABLED=false` before starting a local backend against this project to keep it out of the election ([worker leadership](WORKER_LEADERSHIP.md)). |
+| `WORKER_ENABLED` | `true` | The serving revision `eki-backend-staging-00009-7sh` runs `true`, so the workers run while an instance is up and the instance takes the worker lease within about 5 s of the workers starting (measured on 2026-11-03, before lazy start; with `lazy` the workers start on the first authenticated trigger). The handoff was rehearsed on 2026-11-02 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). `false` keeps an instance out of leader election; it does not stop the HTTP server. Set `WORKER_ENABLED=false` before starting a local backend against this project to keep it out of the election ([worker leadership](WORKER_LEADERSHIP.md)). |
 | `WORKER_START_MODE` | `lazy` | Workers start on the first authenticated tracker, admin or passenger-deletion request, or the daily tick, not on every wake. Rollback: set `eager` in the manifest and redeploy ([Section 9](#9-daily-worker-tick)). |
 | `WORKER_TICK_AUDIENCE`, `WORKER_TICK_SERVICE_ACCOUNT` | The tick URL and `eki-worker-tick@bustrack-be165.iam.gserviceaccount.com` | OIDC audience and signer accepted by `POST /internal/worker-tick`. |
 | `HTTPS_DEVICE_RATE_LIMIT_MODE` | `distributed` | `local` also requires `RATE_LIMIT_SHARD_FACTOR=1`. |

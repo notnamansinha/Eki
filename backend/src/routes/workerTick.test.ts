@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
-const state = vi.hoisted(() => ({ verify: vi.fn(), ensure: vi.fn(), wait: vi.fn() }));
+const state = vi.hoisted(() => ({ verify: vi.fn(), ensure: vi.fn(), wait: vi.fn(), hold: vi.fn() }));
 vi.mock("../lib/workerTickAuth", () => ({ verifyWorkerTick: state.verify }));
-vi.mock("../services/workerStartup", () => ({ ensureWorkersStarted: state.ensure, waitForWorkerLeadership: state.wait }));
+vi.mock("../services/workerStartup", () => ({ ensureWorkersStarted: state.ensure, waitForWorkerLeadership: state.wait, holdUntilDeadline: state.hold }));
 import { workerTickHandler, WORKER_TICK_WAIT_MS } from "./workerTick";
 
 function call() {
@@ -13,9 +13,11 @@ function call() {
 
 beforeEach(() => {
   state.verify.mockReset().mockResolvedValue(true);
-  state.ensure.mockReset();
+  state.ensure.mockReset().mockReturnValue(false);
+  state.hold.mockReset().mockResolvedValue(undefined);
   state.wait.mockReset().mockResolvedValue(true);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
 });
 
 describe("daily worker tick", () => {
@@ -33,6 +35,30 @@ describe("daily worker tick", () => {
     expect(WORKER_TICK_WAIT_MS).toBe(45_000);
     expect(state.wait).toHaveBeenCalledWith(45_000);
     expect(res.status).toHaveBeenCalledWith(204);
+  });
+
+  it("holds the request to the 45 s deadline only when this tick started the workers", async () => {
+    state.ensure.mockReturnValue(true);
+    const before = Date.now();
+    await call();
+    expect(state.hold).toHaveBeenCalledTimes(1);
+    const deadline = state.hold.mock.calls[0][0] as number;
+    expect(deadline).toBeGreaterThanOrEqual(before + WORKER_TICK_WAIT_MS);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + WORKER_TICK_WAIT_MS);
+    state.hold.mockClear();
+    state.ensure.mockReturnValue(false);
+    await call();
+    expect(state.hold).not.toHaveBeenCalled();
+  });
+
+  it("logs one line per authenticated tick, including when the workers were already running", async () => {
+    await call();
+    expect(console.log).toHaveBeenCalledTimes(1);
+    expect(String(vi.mocked(console.log).mock.calls[0][0])).toContain("Tick accepted");
+    vi.mocked(console.log).mockClear();
+    state.verify.mockResolvedValue(false);
+    await call();
+    expect(console.log).not.toHaveBeenCalled();
   });
 
   it("still answers 204 when a peer holds the lease", async () => {

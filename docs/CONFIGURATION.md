@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.1 | Current | 2026-11-30 |
+| EKI-GEN-005 | 2.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -59,6 +59,9 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `AUTOMATIC_TURNAROUND_DWELL_MS` | No | `30000` | Wait after a confirmed completion before a fresh stopped fix at the terminal can arm the opposite direction. `0` is allowed; negative or non-numeric values use the default. | `services/tripStateEngine.ts` |
 | `TERMINAL_ARRIVAL_CONFIRMATION_MS` | No | `2000` | Time that reliable stopped fixes at the final stop must span before the ride completes. Values below `1000` or non-numeric values use the default; there is no upper bound. | `services/tripStateReducer.ts` |
 | `LIVE_DEPARTURE_ROUTES_ENABLED` | No | `true` | Enables the billable departure-time Google Routes traffic calculation: one request at arming, reused at departure for up to five minutes. Boolean flag (Section 3.9). | `services/telemetryRouteService.ts`, `lib/booleanEnv.ts` |
+| `REROUTE_MIN_INTERVAL_S` | No | `60` | Minimum seconds between two deviation reroutes of the same ride, counted from the last successful one. The first reroute after a quiet interval and departure routes are never delayed. A whole number; `0` disables the interval (Section 3.9). | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
+| `REROUTE_MAX_PER_LEG` | No | `10` | Deviation reroutes one leg (a session in one direction) may claim; the session total is four times this. A held reroute keeps the last drawn line and the ride stays off route. A whole number; `0` disables both caps. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
+| `REROUTE_TERMINUS_RADIUS_M` | No | `300` | No reroute when only the final stop remains and the bus is within this many metres of it. A whole number; `0` disables the guard. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
 | `ABANDONED_RIDE_THRESHOLD_HOURS` | No | `12` | Inactivity after which the worker ends a `pending`, `armed` or `active` session as `interrupted`. Values below `1` use the default. An automatic return that has not departed gets at least 24 hours. | `services/abandonedRideReconciler.ts`, `services/abandonedRideReconciliationLogic.ts` |
 
 ### 3.4 Rate limits and authentication
@@ -129,6 +132,7 @@ Instrumentation starts only when an OTLP endpoint is set and `OTEL_SDK_DISABLED`
 ### 3.9 Parsing rules
 
 - `WORKER_ENABLED` and `LIVE_DEPARTURE_ROUTES_ENABLED` are boolean flags. After trimming and lowercasing, `true`, `1`, `yes` and `on` enable; `false`, `0`, `no` and `off` disable; unset or blank uses the default. Any other value refuses startup with an error that names the variable (`lib/booleanEnv.ts`).
+- `REROUTE_MIN_INTERVAL_S`, `REROUTE_MAX_PER_LEG` and `REROUTE_TERMINUS_RADIUS_M` must be whole numbers from `0` to `1000000`; `0` disables that guard, and any other value refuses startup with an error that names the variable (`lib/rerouteGuard.ts`).
 - The `*_RETENTION_DAYS` values must be whole numbers of at least `1`; other values use the default. Values above `36500` are capped at `36500`.
 - The backend reads configuration at startup. Restart it after every change.
 
@@ -239,7 +243,7 @@ The release flow is described in [CI, deployment and releases](operations/CI_CD_
 
 Eki signs users in with Google through Firebase Authentication. Firebase App Check is not used: the browser sends no App Check token, and the backend relies on Firebase ID tokens and trusted role claims.
 
-1. In the Firebase console of the development project, enable the Google sign-in provider. `localhost` is an authorized domain by default; add any other host you open the app from.
+1. In the Firebase console of the development project, enable the Google sign-in provider and leave every other provider, including Phone, disabled. `localhost` is an authorized domain by default; add any other host you open the app from.
 2. Use the same Firebase project in `backend/.env` and `frontend/.env.local`. A token issued by one project is rejected by a backend configured for another.
 3. If App Check enforcement was ever enabled for Firestore or RTDB in the project, disable it. Otherwise every browser read fails with a permission error. The Deploy workflow runs `node scripts/disable-appcheck-enforcement.mjs --project <project-id> --disable` with `FIREBASE_TOKEN`; without `--disable` the script only verifies. Changing code does not change a deployed project.
 4. Roles come from custom claims that only the backend writes. A first sign-in creates a passenger profile. To make an account an administrator, set `role` to `admin` in its `users/<uid>` Firestore document, run `npm run sync-role-claims --workspace=backend`, then sign out and in again. Admin access needs `role: "admin"`, `admin: true` and a current `authorizationVersion`; editing the profile or Auth claims by hand grants nothing. See [privileged database authorization](security/PRIVILEGED_DATABASE_AUTHORIZATION.md).
