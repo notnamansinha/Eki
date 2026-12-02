@@ -42,12 +42,19 @@ for (const sample of nonLatinSamples) {
     await expectReflow(page, "Live routes", [sample.name], 1);
 
     await trackRoute(page, `Track ${sample.name}`);
-    const destination = page.getByRole("combobox", { name: "Destination station" });
-    await expect(destination).toBeVisible({ timeout: 15_000 });
-    await destination.click();
-    for (const stop of stops) await expect(page.getByRole("option", { name: stop, exact: true })).toBeVisible();
-    await expectReflow(page, "destination list", stops, 2);
-    await page.keyboard.press("Escape");
+    // The stops are listed in the route timeline ("Configured route" until the ride's direction
+    // is known); this fixture replaces the From → To bar and its stop picker with a placeholder.
+    const timeline = page.getByRole("button", { name: "Configured route", exact: true });
+    await expect(timeline).toBeVisible({ timeout: 15_000 });
+    await timeline.click();
+    await expect(timeline).toHaveAttribute("aria-expanded", "true");
+    const sheet = page.locator("[data-map-sheet]");
+    for (const stop of stops) await expect(sheet.getByText(stop, { exact: true }).first()).toBeVisible();
+    // The sheet rises and fades in; measure the stops once it has settled.
+    await sheet.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    await expect.poll(async () => (await horizontalReflow(page, stops)).matched).toBeGreaterThanOrEqual(2);
+    await expectReflow(page, "route timeline", stops, 2);
+    await timeline.click();
 
     // Without a live bus the tracking header shows the full route name.
     await page.getByText("QA controls (synthetic)", { exact: true }).click();
