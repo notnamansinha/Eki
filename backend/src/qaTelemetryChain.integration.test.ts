@@ -216,12 +216,12 @@ integration("authenticated telemetry to durable lifecycle and public emulator pr
     stopEngine = new WorkerFence("qa-worker", 41, performance.now() + 300000).run(startTripStateEngine);
     expect((await send(stopped(3))).status).toBe(202);
     await vi.waitFor(async () => expect((await state.realtime!.ref(node).get()).val()).toMatchObject({
-      direction: "reverse", tripState: "pre_departure", previousSessionId: session,
+      direction: "reverse", tripState: "pre_departure", previousSessionId: session, adminOnlyReturn: true,
     }), { timeout: 15000 });
     expect((await send(stopped(4))).status).toBe(202);
-    await vi.waitFor(async () => expect((await state.realtime!.ref(publicNode).get()).val()).toMatchObject({
-      direction: "reverse", tripState: "pre_departure", previousSessionId: session,
-    }), { timeout: 10000 });
+    // The return after a ride is admin-only: never projected to the passenger view.
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    expect((await state.realtime!.ref(publicNode).get()).exists()).toBe(false);
     const sessions = await state.firestore!.collection("ride_sessions").get();
     expect(sessions.docs.filter(doc => doc.data().previousSessionId === session)).toHaveLength(1);
     const returnSession = sessions.docs.find(doc => doc.data().previousSessionId === session)!;
