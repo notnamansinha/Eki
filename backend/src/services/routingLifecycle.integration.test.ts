@@ -213,10 +213,11 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
   it("publishes each arrival as it happens and a stop missed off-road as unobserved, end to end", async () => {
     const f = await fixture(false, 4);
     const metersNorth = (meters: number) => 23 + meters / 6_371_000 * 180 / Math.PI;
-    // Stop 2 is pinned 30 m east of the road the bus drives (field ride, 29 Oct 2026).
+    // Stop 2 is pinned beside the road the bus drives, on its own (left) side
+    // but beyond the arrival corridor (field rides, 29 Oct and 1 Dec 2026).
     const route = state.docs.get(`routes/${f.routeId}`);
     route.stops = route.stops.map((point: typeof f.stops[number], index: number) => index === 2
-      ? { ...point, lng: 72 + 30 / (6_371_000 * Math.cos(23 * Math.PI / 180)) * 180 / Math.PI } : point);
+      ? { ...point, lng: 72 - (STOP_ARRIVAL_GEOFENCE_M + 15) / (6_371_000 * Math.cos(23 * Math.PI / 180)) * 180 / Math.PI } : point);
     stop = startTripStateEngine();
     await f.send(23, 0, "stopped");
     expect(publicLiveBus(f.live())).toMatchObject({ currentStopIndex: 0, atStopIndex: 0 });

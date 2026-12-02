@@ -71,8 +71,8 @@ describe("terminal completion", () => {
 describe("terminal completion radius and pass-through (issue #661)", () => {
   type Fix = { n: number; motion: "moving" | "stopped"; speed: number };
   const stops = [at(0), at(300), at(600)];
-  const run = (fixes: Fix[], stopList = stops) => {
-    let ride: Ride = { tripState: "in_service", currentStopIndex: stopList.length - 1, hasDepartedOrigin: true };
+  const run = (fixes: Fix[], stopList = stops, startIndex = stopList.length - 1) => {
+    let ride: Ride = { tripState: "in_service", currentStopIndex: startIndex, hasDepartedOrigin: true };
     let prev: { lat: number; lng: number; timestamp: number; motionState: "moving" | "stopped"; gpsHdop: number } | undefined;
     const states: Ride[] = [];
     fixes.forEach((f, i) => {
@@ -125,5 +125,27 @@ describe("terminal completion radius and pass-through (issue #661)", () => {
     const states = run([...approach(560), ...stopped(560, 30)], close);
     expect(states.at(-1)!.currentStopIndex).toBe(3);
     expect(states.at(-1)!.tripState).toBe("in_service");
+  });
+
+  it("does not take rolling up to a stop 40 m before the terminal as passing the terminal", () => {
+    // The last moving fix ends exactly 40 m short of the terminal pin, inside its corridor.
+    const close = [at(0), at(300), at(560), at(600)];
+    const states = run([...approach(552), ...moving(556, 560), ...stopped(560, 30)], close);
+    expect(states.every(s => s.terminalArrival?.passedAt === undefined)).toBe(true);
+    expect(states.at(-1)!.tripState).toBe("in_service");
+  });
+
+  it("completes a field-like terminus: last stop pinned off the road, bus drives through the terminal pin and parks beyond (#657 with #661)", () => {
+    // Y (index 2) is pinned 85 m off the road, so it is never reached; Z is the terminal.
+    const field = [at(0), at(300), at(600, -85), at(900)];
+    // Parked 102 m short of Z while Y is still expected: no completion yet.
+    const stoppedShort = run([...moving(700, 708, 716, 724, 790), ...stopped(798, 30)], field, 2);
+    expect(stoppedShort.at(-1)).toMatchObject({ tripState: "in_service", currentStopIndex: 2 });
+    const lead = moving(800, 808, 816, 880, 888, 896, 904, 912, 1000, 1100);
+    const states = run([...lead, ...stopped(1100, TERMINAL_ARRIVAL_CONFIRMATION_MS / 1000 + 4)], field, 2);
+    const pass = states.find(s => s.currentStopIndex === 3)!;
+    expect(pass).toMatchObject({ tripState: "in_service", unobservedStopIndices: [2] });
+    expect(pass.terminalArrival?.passedAt).toBeDefined();
+    expect(states.at(-1)!.tripState).toBe("completed");
   });
 });

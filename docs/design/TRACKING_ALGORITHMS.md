@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 1.8 | Current | 2026-12-02 |
+| EKI-ARC-004 | 1.9 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -407,13 +407,13 @@ Only the next expected stop can advance the ride (`tripStateReducer.ts:547`). Th
 - the next stop is reached (Section 7.2);
 - the bus is at least as close to the next stop as to the stop just reached, so a dwell at one stop cannot credit a close neighbour;
 - crossings along the segment occur in travel order;
-- a U-turn pair is told apart. Two consecutive stops 2.5 to 30 m apart on a route that reverses between them (opposite kerbs) count for the later stop only after a moving pass of at least 3 m along its own leg, within 70 degrees, or, for a terminal, a fix within 8 m (`tripStateReducer.ts:535`).
+- a U-turn pair is told apart. Two consecutive stops 2.5 to 80 m apart on a route that reverses between them (opposite kerbs) count for the later stop only after a moving pass of at least 3 m along its own leg, within 70 degrees, or, for a terminal, a fix within 8 m (`tripStateReducer.ts:535`).
 
 ### 7.5 Passed but not observed
 
 With continuous telemetry a bus can still miss a corridor (a detour, or a pin off the travelled road). When no GNSS gap is open and the next stop is not reached, the reducer checks every later stop in order (no fixed window, so any number of consecutive missed stops can be recovered). The first one that is reached **and** travelled through in the route's direction credits every stop before it as `passed_unobserved` (`tripStateReducer.ts:517`).
 
-"Travelled through" means: the previous fix is reliable and `moving`, this fix is `moving`, the bus moved at least 4 m, and the movement lies within 70 degrees of the leg arriving at or leaving that stop (`tripStateReducer.ts:440`, `tripStateReducer.ts:166`). A target within 30 m of a stop already passed, or of a stop it would skip (an out-and-back copy), is never credited this way: a bus on the return copy that never passed the outbound copy at the same place may be driving the road the wrong way. A `passed_unobserved` stop is never an arrival.
+"Travelled through" means: the previous fix is reliable and `moving`, this fix is `moving`, the bus moved at least 4 m, and the movement lies within 70 degrees of the leg arriving at or leaving that stop (`tripStateReducer.ts:440`, `tripStateReducer.ts:166`). A target within 80 m (twice the arrival corridor) of a stop already passed, or of a stop it would skip (an out-and-back copy), is never credited this way: a bus on the return copy that never passed the outbound copy at the same place may be driving the road the wrong way. A `passed_unobserved` stop is never an arrival.
 
 ### 7.6 GNSS gaps
 
@@ -423,8 +423,8 @@ While a gap is open and the next stop is not reached, the reducer looks at later
 
 1. **Feasible**: route distance to it, minus 40 m, is coverable at 25 m/s (90 km/h) within the gap (`tripStateReducer.ts:447`). The search stops at the first infeasible stop.
 2. **Strongly observed**: reached and either travelled through or within 8 m (`tripStateReducer.ts:444`).
-3. **Not a revisit too soon**: a stop sharing a passed stop's location (within 30 m) needs a gap at least as long as max(10 s, route distance from the last passed stop / 25 m/s) (`tripStateReducer.ts:473`).
-4. **Shared locations resolved**: if a later copy of the stop lies within 30 m (out-and-back), the copy is chosen by gap length, by a fix within 8 m of exactly one pin, or by the direction of travel; a terminal copy defaults to the later one. If none decides, nothing is credited and the gap stays open (`tripStateReducer.ts:449`).
+3. **Not a revisit too soon**: a stop sharing a passed stop's location (within 80 m) needs a gap at least as long as max(10 s, route distance from the last passed stop / 25 m/s) (`tripStateReducer.ts:473`).
+4. **Shared locations resolved**: if a later copy of the stop lies within 80 m (out-and-back), the copy is chosen by gap length, by a fix within 8 m of exactly one pin, or by the direction of travel; a terminal copy defaults to the later one. If none decides, nothing is credited and the gap stays open (`tripStateReducer.ts:449`).
 
 Credited stops are recorded as `skipped_gnss_gap`. Observing any stop closes the gap. While a fix still sits at a passed location that a later stop shares, the gap start is moved to the current fix (at most every half revisit time), so a long dwell cannot age into a revisit (`tripStateReducer.ts:479`). The cost is linear in the number of stops (`tripStateReducer.ts:420`).
 

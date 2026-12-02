@@ -589,11 +589,15 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
       const prior = input.terminalArrival;
       const priorPassedAt = prior && Number.isSafeInteger(prior.passedAt) && Number.isSafeInteger(prior.startedAt) &&
         Number.isSafeInteger(prior.lastSampledAt) && prior.passedAt! <= (input.timestamp ?? Infinity) ? prior.passedAt : undefined;
+      const closerThanPrevious = haversineMeters(position, terminal) <= haversineMeters(position, stops[lastIndex - 1]);
       // Passing through the arrival radius moving the route's way, then
       // stopping anywhere, is arrival too (the bus parked beyond the pin).
-      const passedNow = hasDepartedOrigin && distinguishable(lastIndex) && reachedStop(lastIndex) && travelledThrough(lastIndex);
+      // The corridor can reach back to a stop just before the terminal: a bus
+      // rolling up to that stop is not passing the terminal until it is at
+      // least as close to the terminal as to that stop.
+      const passedNow = hasDepartedOrigin && distinguishable(lastIndex) && closerThanPrevious &&
+        reachedStop(lastIndex) && travelledThrough(lastIndex);
       const passedAt = priorPassedAt ?? (passedNow && Number.isSafeInteger(input.timestamp) ? input.timestamp : undefined);
-      const closerThanPrevious = haversineMeters(position, terminal) <= haversineMeters(position, stops[lastIndex - 1]);
       const withinCompletionRadius = distinguishable(lastIndex) && closerThanPrevious &&
         haversineMeters(position, terminal) <= TERMINAL_COMPLETION_RADIUS_M;
       const reliableStop = hasDepartedOrigin && motionState === "stopped" &&

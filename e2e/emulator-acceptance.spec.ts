@@ -493,17 +493,17 @@ test('stop arrival updates the real passenger timeline only after authenticated 
   await timeline.click();
   const nextStop = page.getByText('Next stop', { exact: true }).locator('..');
   const outside = await request.post(`${control}/telemetry/middle-outside`);
-  expect(outside.ok()).toBe(true); expect((await outside.json()).statuses).toEqual([202]);
+  expect(outside.ok()).toBe(true); const outsideResult = await outside.json(); expect(outsideResult.statuses).toEqual([202]);
   await expect(nextStop).toContainText('Synthetic middle');
   expect((await evidence(request)).live.currentStopIndex).toBe(1);
   const inside = await request.post(`${control}/telemetry/middle-inside`);
-  expect(inside.ok()).toBe(true); expect((await inside.json()).statuses).toEqual([202]);
+  expect(inside.ok()).toBe(true); const insideResult = await inside.json(); expect(insideResult.statuses).toEqual([202]);
   await expect(nextStop).toContainText('Synthetic end');
   const stored = await evidence(request);
   expect(stored.live.currentStopIndex).toBe(2);
   expect(stored.sessions.find((ride: { id: string }) => ride.id === 'qa_session').status).toBe('active');
   await page.screenshot({ path: testInfo.outputPath('arrival-corridor-next-stop.png'), fullPage: true });
-  await testInfo.attach('arrival-boundary', { body: JSON.stringify({ outsideMeters: 15.1, insideMeters: 14.9,
+  await testInfo.attach('arrival-boundary', { body: JSON.stringify({ outsideMeters: outsideResult.boundaryMeters, insideMeters: insideResult.boundaryMeters,
     currentStopIndex: stored.live.currentStopIndex, physicalGnss: false, providers: 'synthetic' }), contentType: 'application/json' });
   // Reuse the fixture immediately, without browser/sign-in delays masking a
   // backwards sample clock in the next journey's telemetry controller.

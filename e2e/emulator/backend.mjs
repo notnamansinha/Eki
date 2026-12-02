@@ -38,6 +38,9 @@ process.env.GOOGLE_MAPS_API_KEY = syntheticProviderKey;
 const { hashDeviceSecret, invalidateDeviceCredentialCache } = require(resolve(root, 'backend/dist/services/deviceTelemetryService.js'));
 const { publishUserAuthorization } = require(resolve(root, 'backend/dist/services/userAuthorization.js'));
 const { routeAvailability } = require(resolve(root, 'backend/dist/services/liveBusProjection.js'));
+// The production arrival corridor and terminal confirmation, so the journeys
+// below straddle and wait out the real values instead of copies of them.
+const { STOP_ARRIVAL_GEOFENCE_M, TERMINAL_ARRIVAL_CONFIRMATION_MS } = require(resolve(root, 'backend/dist/services/tripStateReducer.js'));
 const deviceSecret = 'synthetic-browser-device-only';
 const secretHash = await hashDeviceSecret(deviceSecret);
 let epoch;
@@ -176,10 +179,11 @@ const control = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && ['/telemetry/middle', '/telemetry/middle-outside', '/telemetry/middle-inside', '/telemetry/end', '/telemetry/fresh-origin', '/telemetry/moving-after-end'].includes(req.url)) {
       // Real authenticated device HTTP ingestion; no direct completion writes.
+      const boundaryMeters = STOP_ARRIVAL_GEOFENCE_M + (req.url.endsWith('outside') ? 0.1 : -0.1);
       const samples = ['/telemetry/middle-outside', '/telemetry/middle-inside'].includes(req.url)
         ? [{ seq: req.url.endsWith('outside') ? 2 : 3,
-          // Either side of the 15 m arrival corridor (STOP_ARRIVAL_GEOFENCE_M).
-          lat: 23.0018 - (req.url.endsWith('outside') ? 15.1 : 14.9) / 6371000 * 180 / Math.PI,
+          // Either side of the arrival corridor (STOP_ARRIVAL_GEOFENCE_M).
+          lat: 23.0018 - boundaryMeters / 6371000 * 180 / Math.PI,
           speed: 45, motionState: 'moving' }]
         : req.url === '/telemetry/middle'
         ? [{ seq: 2, lat: 23.0018, speed: 45, motionState: 'moving' },
@@ -191,7 +195,7 @@ const control = createServer(async (req, res) => {
       for (const sample of samples) {
         if (req.url === '/telemetry/end' && sample.seq === 5) {
           await waitForLifecycle(live => live?.terminalArrival);
-          await new Promise(resolve => setTimeout(resolve, 2100));
+          await new Promise(resolve => setTimeout(resolve, TERMINAL_ARRIVAL_CONFIRMATION_MS + 100));
         }
         if (req.url === '/telemetry/end' && sample.seq === 6) {
           // With the fixture's explicit zero dwell, the return may already
@@ -231,7 +235,8 @@ const control = createServer(async (req, res) => {
           await new Promise(resolve => setTimeout(resolve, 100));
         }
       }
-      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ statuses })); return;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ statuses, ...(req.url.startsWith('/telemetry/middle-') ? { boundaryMeters } : {}) })); return;
     }
     if (req.method === 'GET' && req.url === '/evidence') {
       const ride = (await db.collection('ride_sessions').doc('qa_session').get()).data();
