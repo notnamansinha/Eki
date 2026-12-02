@@ -57,7 +57,7 @@
         "headers": [
           {
             "key": "Cache-Control",
-            "value": "no-cache, no-store, must-revalidate"
+            "value": "no-cache"
           }
         ]
       },
@@ -71,11 +71,20 @@
         ]
       },
       {
-        "source": "/sw.js",
+        "source": "/@(404|_not-found)",
         "headers": [
           {
             "key": "Cache-Control",
             "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/sw.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
           },
           {
             "key": "Service-Worker-Allowed",

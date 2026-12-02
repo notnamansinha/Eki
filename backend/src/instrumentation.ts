@@ -1,4 +1,4 @@
-import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { SpanKind, SpanStatusCode, TraceFlags, trace } from "@opentelemetry/api";
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
 let sdk: NodeSDK | null = null;
@@ -68,19 +68,30 @@ export function recordActiveSpanException(error: unknown): void {
   span.setStatus({ code: SpanStatusCode.ERROR, message: exception.message.slice(0, 500) });
 }
 
-/** Emits a bounded error span for failures that happen outside an HTTP request. */
+/**
+ * Emits a bounded error span for failures that happen outside an HTTP request.
+ * Fire-and-forget work keeps the context of the request that started it. Under
+ * a sampled request the span stays a child in that trace, which is exported.
+ * Otherwise it starts a trace of its own, linked to the active span, so error
+ * retention sees it as a local root: the request's unsampled trace is dropped
+ * once the request answers without a 5xx.
+ */
 export function recordBackgroundFailureSpan(
   source: string,
   label: string,
   error: unknown,
 ): void {
   const exception = asError(error);
+  const active = trace.getActiveSpan()?.spanContext();
+  const activeValid = active !== undefined && trace.isSpanContextValid(active);
+  const inSampledTrace = activeValid && (active.traceFlags & TraceFlags.SAMPLED) !== 0;
   const span = trace.getTracer("eki-backend").startSpan("background.failure", {
     kind: SpanKind.INTERNAL,
     attributes: {
       "eki.failure.source": source,
       "eki.failure.label": label,
     },
+    ...(inSampledTrace ? {} : { root: true, links: activeValid ? [{ context: active }] : [] }),
   });
   span.recordException(exception);
   span.setStatus({ code: SpanStatusCode.ERROR, message: exception.message.slice(0, 500) });

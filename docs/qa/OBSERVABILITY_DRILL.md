@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-016 | 1.0 | Current | 2026-11-25 |
+| EKI-TST-016 | 1.1 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -39,7 +39,7 @@ The runner removes every inherited `OTEL_*` variable and sets:
 |---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:19318`, the receiver in the runner process |
 | `OTEL_SERVICE_NAME` | `eki-backend` |
-| `OTEL_BSP_SCHEDULE_DELAY` | `500`, so spans leave every 500 ms instead of 5 s. Metrics keep the SDK's fixed 30 s interval and logs their 2 s delay ([`backend/src/telemetrySdk.ts`](../../backend/src/telemetrySdk.ts)) |
+| `OTEL_BSP_SCHEDULE_DELAY` | `500`, so sampled spans leave every 500 ms instead of 5 s; the backend reads the `OTEL_BSP_*` variables for its own batch span processor. Metrics keep the SDK's fixed 30 s interval and logs their 2 s delay ([`backend/src/telemetrySdk.ts`](../../backend/src/telemetrySdk.ts)) |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Phase `always`: `parentbased_traceidratio` and `1`. Phase `default`: unset, so the backend applies its own default, `parentbased_traceidratio` with `0.1` |
 | `WORKER_ENABLED` | `false` |
 
@@ -87,8 +87,9 @@ Every check below must pass in each phase for the verdict `PASS`.
 | `canary-scanner`, `canary-delivery`, `redaction` | Section 3.3; `redaction` fails on any canary in any export, stdout or stderr |
 | `loopback-only` | The fixture recorded no non-loopback connection and no real provider call |
 | `backend-exit` | The backend exited 0 after its shutdown flush |
-| `default-ratio` | Phase `default`: the share of exported root traces lies in the 99.9 % binomial band around 0.1 |
-| `parent-sampled`, `parent-unsampled` | Phase `default`: sampled parents are always exported and unsampled parents never |
+| `default-ratio` | Phase `default`: the share of exported non-5xx root traces lies in the 99.9 % binomial band around 0.1. The 5xx roots are left out because error retention keeps all of them |
+| `error-traces-kept` | Phase `default`: every root 5xx trace is exported, and each one the ratio did not sample (trace flags `00`) carries `eki.trace.retained=error` |
+| `parent-sampled`, `parent-unsampled` | Phase `default`: requests with a sampled parent are always exported; requests with an unsampled parent that did not fail are not |
 | `relay` | Relay only: every payload was forwarded and the collector answered 2xx |
 
 Server spans of the fixture's control listener carry a different `User-Agent` and are not counted. The `@opentelemetry/instrumentation-http` histogram also counts them, so the metric checks use the `eki-backend` meter.
@@ -99,7 +100,7 @@ The report also lists findings that describe the product, not a harness failure:
 
 | Finding | Recorded when |
 |---|---|
-| `ERROR_TRACES_DROPPED` | The default sampler exported fewer 5xx root traces than were sent. Head sampling decides when a request starts, before its outcome is known, and the Collector configuration has no tail sampling [4] |
+| `ERROR_TRACES_DROPPED` | Fewer 5xx root traces were exported than were sent. Head sampling decides when a request starts, before its outcome is known [4], so the backend keeps failed traces itself ([`backend/src/errorTraceRetention.ts`](../../backend/src/errorTraceRetention.ts)); this finding means that retention did not work. `error-traces-kept` fails with it |
 | `NO_EXCEPTION_EVENT_ON_HANDLED_5XX` | Sampled 5xx traces have no `exception` span event. For requests, only the last-resort error handler in [`backend/src/lib/requestErrors.ts`](../../backend/src/lib/requestErrors.ts) records one; a handler that answers 5xx itself does not |
 | `SECONDS_HISTOGRAM_DEFAULT_BUCKETS` | A histogram in seconds uses the SDK's default bounds (0 to 10,000), which suit milliseconds |
 | `PROMETHEUS_FAMILY_COLLISION` | Two exported instruments translate to one Prometheus metric family |
@@ -108,7 +109,7 @@ The [evidence record](../testing/OBSERVABILITY_DRILL_LOCAL_2026_11_24.md) states
 
 | Finding | Proposed change |
 |---|---|
-| F1: error traces are not retained | Alert on metrics, which count every request, and treat the trace as a sample. If every error trace is needed, export spans at `parentbased_always_on` to a Collector built with the contrib `tail_sampling` processor that keeps every trace with an `ERROR` span and 10 % of the rest. That sends every span to the Collector, about ten times today's span export |
+| F1: error traces are not retained | Done in the backend ([`backend/src/errorTraceRetention.ts`](../../backend/src/errorTraceRetention.ts)). The sampler keeps its 10 % decision and trace flags, but spans it does not sample are still recorded. A span processor buffers each unsampled trace in memory and exports it only when its local root is a server span or a `background.failure` span and ends with status `ERROR` (a 5xx response or a background failure), with `eki.trace.retained=error` on the root; other traces are dropped. Outside a sampled trace, a `background.failure` span starts a trace of its own with a link to the active span. One recorded by fire-and-forget work that a request started is therefore a local root too, and it is kept after that request has answered without a 5xx. Under a sampled request it stays a child in that request's trace. Outgoing HTTP or gRPC calls made outside a request are local roots too, and their instrumentations mark a 4xx answer or any non-OK gRPC code `ERROR`; they are not kept and do not use the per-minute cap. Caps: 128 buffered spans per trace, 2,048 in all, a 60 s limit for a root that never ends, and 60 retained traces a minute per instance. Span export grows by a factor of 1 + 9e for an error fraction e. Collector `tail_sampling` was not used: it needs every span exported at `parentbased_always_on` (about ten times today's span export), a contrib Collector image and a stateful Collector. Alerts still belong on metrics, which count every request |
 | F2: a handled 5xx carries no exception event | Record a bounded exception (type and code, not the message, which can hold document paths with UIDs) on the active span where handlers answer 5xx |
 | F3: the p95 latency panel is wrong | Remove the custom histogram and use the instrumentation's, or give it second-scale `explicitBucketBoundaries` and a distinct name; then point panel 3 at one of them |
 | F4: two dashboard panels did not match the exported names | Done: panel 6 reads the `_milliseconds` name and panel 7 selects `source!=""` (Section 3.6). Renaming the observable counter would remove the collision itself |
@@ -165,7 +166,7 @@ Use a throwaway collector, for example a Grafana Cloud OTLP gateway stack create
 
 ### 4.4 Deployed Cloud Run revision
 
-The staging manifest sets `OTEL_SDK_DISABLED=true` and no endpoint ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md)), so the deployed service exports nothing. Enabling it is a deployment change outside this drill: an `OTEL_EXPORTER_OTLP_ENDPOINT`, the `otlp-exporter-headers` secret with a version, and `OTEL_SDK_DISABLED=false`. After that change, record the items of [Section 4.6](#46-deployed-run-record) for the named revision. On Cloud Run, requests reach the container through Google's front end, which can add a `traceparent` header; with the parent-based sampler the backend follows that decision instead of its own 10 % ratio, so record the `traceparent` flags that the backend receives.
+The staging manifest sets `OTEL_SDK_DISABLED=true` and no endpoint ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md)), so the deployed service exports nothing. Enabling it is a deployment change outside this drill: an `OTEL_EXPORTER_OTLP_ENDPOINT`, the `otlp-exporter-headers` secret with a version, and `OTEL_SDK_DISABLED=false`. After that change, record the items of [Section 4.6](#46-deployed-run-record) for the named revision. On Cloud Run, requests reach the container through Google's front end, which can add a `traceparent` header; with the parent-based sampler the backend follows that decision instead of its own 10 % ratio, so record the `traceparent` flags that the backend receives. A 5xx under an unsampled front-end parent is still exported by error retention, with trace flags `00`.
 
 ### 4.5 Alert delivery
 
@@ -182,7 +183,7 @@ Record a deployed run in a new evidence record with these items:
 | Revision | Cloud Run service and revision, image digest, `release.sourceSha` from the admin `/api/health` |
 | Configuration | `OTEL_SDK_DISABLED`, the endpoint host, the secret name and version holding the headers, and the sampler |
 | Trace | Link or screenshot of one request trace with `service.name=eki-backend`, its trace ID and timestamp; the `traceparent` flags Cloud Run passed in |
-| Error trace | Link to one 5xx trace with its status, or the reason none was sampled (F1 in Section 3.5) |
+| Error trace | Link to one 5xx trace with its status and, when the ratio did not sample it, its `eki.trace.retained=error` attribute (F1 in Section 3.5) |
 | Metric series | Query and screenshot of `http_server_request_count_total` for the revision, with the count expected from the requests sent |
 | Log line | Link to one structured log line carrying `trace_id`, and to its trace |
 | Redaction | The canary values searched in the log, trace and metric stores, and the result |
@@ -226,6 +227,7 @@ Reports carry tokens, secrets and canary values only as `[REDACTED]` or `[JWT]`;
 - The forced 5xx responses come from a provider outage. Firestore, RTDB or Auth outages take other paths; an Auth outage, for example, is answered 401 by `requireAuth`.
 - The hermetic dashboard check reads instrument declarations, not labels; the live drill and the collector replay check labels for the instruments they export.
 - Alert firing and delivery to on-call are not tested.
+- Error retention keeps only spans that end before, or within 2 s after, their local root, so fire-and-forget work that finishes later is missing from a retained trace. Its log records carry `trace_flags` `00`. A `background.failure` span that such work records under an unsampled request is kept as a separate trace, linked to the request span; the warning logged with it names the request's trace ID, not that separate trace. Above 60 failed traces a minute per instance, the rest are sampled at the ratio only.
 
 ## 8. References
 

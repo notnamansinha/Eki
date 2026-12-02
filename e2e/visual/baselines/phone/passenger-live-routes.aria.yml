@@ -7,8 +7,8 @@
   - paragraph: Select a route to view the live bus location.
   - button "Track QA route":
     - heading "QA route" [level=3]
-    - paragraph: Alpha → Beta
-    - text: /2 stops \d+ min route Track route/
+    - paragraph: Open for live status
+    - text: /2 stops \d+ min route View status/
   - button "Track QA route B":
     - heading "QA route B" [level=3]
     - paragraph: Open for live status
