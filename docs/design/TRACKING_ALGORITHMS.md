@@ -411,7 +411,7 @@ Only the next expected stop can advance the ride (`tripStateReducer.ts:547`). Th
 
 ### 7.5 Passed but not observed
 
-With continuous telemetry a bus can still miss a corridor (a detour, or a pin off the travelled road). When no GNSS gap is open and the next stop is not reached, the reducer checks the following 2 stops (`MAX_UNOBSERVED_RECOVERY_STOPS`, `tripStateReducer.ts:89`). The first one that is reached **and** travelled through in the route's direction credits every stop before it as `passed_unobserved` (`tripStateReducer.ts:517`).
+With continuous telemetry a bus can still miss a corridor (a detour, or a pin off the travelled road). When no GNSS gap is open and the next stop is not reached, the reducer checks every later stop in order (no fixed window, so any number of consecutive missed stops can be recovered). The first one that is reached **and** travelled through in the route's direction credits every stop before it as `passed_unobserved` (`tripStateReducer.ts:517`).
 
 "Travelled through" means: the previous fix is reliable and `moving`, this fix is `moving`, the bus moved at least 4 m, and the movement lies within 70 degrees of the leg arriving at or leaving that stop (`tripStateReducer.ts:440`, `tripStateReducer.ts:166`). A target within 30 m of a stop already passed (an out-and-back copy) is never credited this way. A `passed_unobserved` stop is never an arrival.
 

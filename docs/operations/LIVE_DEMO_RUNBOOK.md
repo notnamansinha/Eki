@@ -83,7 +83,7 @@ Open the deployed frontend in two signed-in sessions: one administrator (Live Op
 5. Parked at an intermediate stop, disconnect the GNSS antenna. Expected: the passenger view shows `GPS signal lost` at once. Reconnect it. Expected: the live state returns.
 6. Parked, unplug the device for more than five minutes. Expected: the passenger view shows `Updates delayed` after 12 s and `Live tracking lost` after 30 s, and Live Ops shows `Service paused`; after five minutes the ride leaves the passenger map, while Live Ops keeps the bus at its last position with `Last seen`. Restore power. Expected: the same ride and its stop progress return without any admin action.
 7. Parked, stop the backend for one minute, then start it again. Expected: the passenger view shows the same delay and loss states, then the same ride recovers. Refresh both browsers. Expected: the same ride and progress appear.
-8. In a safe dry run, drive past one intermediate stop without entering 15 m of it. Expected: after the bus reaches one of the next two stops, the missed stop shows `Passed · not confirmed`, never as an arrival.
+8. In a safe dry run, drive past one intermediate stop without entering 15 m of it. Expected: after the bus reaches a later stop, the missed stop shows `Passed · not confirmed`, never as an arrival.
 9. Stop within 15 m of the final stop for at least 2 s. Expected: the ride completes on both views and appears in History. After the 30 s turnaround wait, a stopped fix at the final stop starts the return service in the opposite direction.
 
 Repeat the full rehearsal after any change to the domain, root CA, Wi-Fi or device credentials, firmware, or route pins.
