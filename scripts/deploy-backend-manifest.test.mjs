@@ -51,9 +51,12 @@ describe("backend deploy manifest", () => {
     assert.match(manifest, /\n {2}annotations:\r?\n(?: {4}.*\r?\n)*? {4}run\.googleapis\.com\/minScale: "\$\{SERVICE_MIN_SCALE\}"/);
   });
 
-  it("caps the service at one instance and starts workers lazily (issue #591)", () => {
+  it("caps each revision at one instance, leaves the service room for the gated candidate, and starts workers lazily (issue #591)", () => {
     const service = yaml.load(manifest.replace(/^\${TRAFFIC}$/m, "    []").replace(/\$\{[A-Z_]+\}/g, "x"));
-    assert.equal(service.metadata.annotations["run.googleapis.com/maxScale"], "1");
+    // Service ceiling 2: the serving revision plus the 0 % candidate that
+    // deploy-backend-staging gates on /health; the revision ceiling keeps each at one.
+    assert.equal(service.metadata.annotations["run.googleapis.com/maxScale"], "2");
+    assert.equal(service.spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"], "1");
     const container = service.spec.template.spec.containers[0];
     const env = Object.fromEntries(container.env.map(({ name, value }) => [name, value]));
     assert.equal(env.WORKER_START_MODE, "lazy");

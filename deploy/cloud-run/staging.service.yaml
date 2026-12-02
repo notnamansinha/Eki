@@ -28,9 +28,14 @@ metadata:
     # Service-level minimum instances. The Cloud Scheduler jobs eki-workers-up and
     # eki-workers-down own it (issue #374); the deploy job copies the live value.
     run.googleapis.com/minScale: "${SERVICE_MIN_SCALE}"
-    # Service-level ceiling: one instance, so one lease owner and one set of
-    # lazily started workers (issue #591).
-    run.googleapis.com/maxScale: "1"
+    # Service-level ceiling (issue #591), replacing the live default of 20.
+    # The revision maxScale 1 below already holds each revision to one
+    # instance, since Cloud Run applies the lower of the two. Two, not one:
+    # Cloud Run shares the service-level maximum across the revisions in the
+    # traffic split, and deploy-backend-staging starts a 0 % tagged candidate
+    # beside the serving revision and gates it on /health; a ceiling of one
+    # could leave that candidate no instance while the serving one is up.
+    run.googleapis.com/maxScale: "2"
 spec:
   template:
     metadata:

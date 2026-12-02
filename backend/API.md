@@ -215,6 +215,7 @@ Each operation lists its caller, request, success response and the statuses spec
 - Caller: Cloud Scheduler with a Google-signed OIDC token (`Authorization: Bearer <token>`) whose audience is `WORKER_TICK_AUDIENCE` and whose email is `WORKER_TICK_SERVICE_ACCOUNT`.
 - Success: 204 after the background workers are started and the process holds the worker lease, or 45 s have passed.
 - Errors: 401 `{"error":"Invalid worker tick credentials."}` for any missing, invalid or unconfigured credential, before any database call.
+- Errors: 503 `{"error":"Background workers are not running."}` with `Retry-After: 60` when the workers did not start (a starter failed, or shutdown began), so Cloud Scheduler records a failure and retries.
 
 #### 3.1.3 Detailed health
 

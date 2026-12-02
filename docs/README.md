@@ -106,7 +106,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 4.3 | Current | 2026-11-30 |
-| EKI-DAT-002 | [Eki Storage Architecture](data/STORAGE_ARCHITECTURE.md) | 2.2 | Current | 2026-11-08 |
+| EKI-DAT-002 | [Eki Storage Architecture](data/STORAGE_ARCHITECTURE.md) | 2.3 | Current | 2026-12-02 |
 
 ### 4.8 Security (SEC)
 
@@ -122,7 +122,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.3 | Current | 2026-11-30 |
+| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.4 | Current | 2026-12-02 |
 
 ### 4.10 Operations (OPS)
 
@@ -172,7 +172,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.4 | Current | 2026-11-07 |
+| EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.5 | Current | 2026-12-02 |
 | EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.1 | Current | 2026-11-30 |
 | EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.1 | Current | 2026-11-07 |

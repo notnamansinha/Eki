@@ -58,6 +58,15 @@ export function ensureWorkersStarted(trigger: WorkerTrigger): boolean {
   }
 }
 
+/**
+ * True while this process has started workers that shutdown has not stopped.
+ * ensureWorkersStarted returns false both for "already running" and for a
+ * failed start, so callers that must tell them apart check this afterwards.
+ */
+export function workersRunning(): boolean {
+  return started !== null;
+}
+
 /** Resolves at `untilMs` (epoch milliseconds) or as soon as shutdown begins. */
 export async function holdUntilDeadline(untilMs: number, pollMs = 250): Promise<void> {
   while (!closed && Date.now() < untilMs) {

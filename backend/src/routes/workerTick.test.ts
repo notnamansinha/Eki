@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
-const state = vi.hoisted(() => ({ verify: vi.fn(), ensure: vi.fn(), wait: vi.fn(), hold: vi.fn() }));
+const state = vi.hoisted(() => ({ verify: vi.fn(), ensure: vi.fn(), wait: vi.fn(), hold: vi.fn(), running: vi.fn() }));
 vi.mock("../lib/workerTickAuth", () => ({ verifyWorkerTick: state.verify }));
-vi.mock("../services/workerStartup", () => ({ ensureWorkersStarted: state.ensure, waitForWorkerLeadership: state.wait, holdUntilDeadline: state.hold }));
-import { workerTickHandler, WORKER_TICK_WAIT_MS } from "./workerTick";
+vi.mock("../services/workerStartup", () => ({ ensureWorkersStarted: state.ensure, waitForWorkerLeadership: state.wait, holdUntilDeadline: state.hold, workersRunning: state.running }));
+import { workerTickHandler, WORKER_TICK_RETRY_AFTER_S, WORKER_TICK_WAIT_MS } from "./workerTick";
 
 function call() {
   const res = { set: vi.fn().mockReturnThis(), status: vi.fn().mockReturnThis(), json: vi.fn(), end: vi.fn() };
@@ -12,12 +12,15 @@ function call() {
 }
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   state.verify.mockReset().mockResolvedValue(true);
   state.ensure.mockReset().mockReturnValue(false);
   state.hold.mockReset().mockResolvedValue(undefined);
   state.wait.mockReset().mockResolvedValue(true);
+  state.running.mockReset().mockReturnValue(true);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.spyOn(console, "log").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
 describe("daily worker tick", () => {
@@ -66,5 +69,27 @@ describe("daily worker tick", () => {
     const res = await call();
     expect(res.status).toHaveBeenCalledWith(204);
     expect(console.warn).toHaveBeenCalled();
+  });
+
+  it("answers 503 at once, without waiting or logging Tick accepted, when the workers failed to start", async () => {
+    state.ensure.mockReturnValue(false);
+    state.running.mockReturnValue(false);
+    const res = await call();
+    expect(state.ensure).toHaveBeenCalledWith("tick");
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.set).toHaveBeenCalledWith("Retry-After", String(WORKER_TICK_RETRY_AFTER_S));
+    expect(res.end).not.toHaveBeenCalled();
+    expect(state.wait).not.toHaveBeenCalled();
+    expect(state.hold).not.toHaveBeenCalled();
+    expect(console.log).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it("answers 204 when the workers were already running before the tick", async () => {
+    state.ensure.mockReturnValue(false);
+    state.running.mockReturnValue(true);
+    const res = await call();
+    expect(res.status).toHaveBeenCalledWith(204);
+    expect(res.status).not.toHaveBeenCalledWith(503);
   });
 });

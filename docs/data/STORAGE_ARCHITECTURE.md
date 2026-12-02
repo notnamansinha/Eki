@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-002 | 2.2 | Current | 2026-11-08 |
+| EKI-DAT-002 | 2.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -64,7 +64,7 @@ A catch-all rule denies every collection not explicitly matched. Collections who
 
 ## 6. Retention and deletion
 
-The retention sweep runs on the worker leader when it takes the lease and every 24 h while it holds it. Production startup fails unless `RETENTION_SWEEPER_ENABLED=true`; development and tests leave it off unless set. The periods below are defaults and need approval by the university's data owner. The staging Cloud Run manifest ([`deploy/cloud-run/staging.service.yaml`](../../deploy/cloud-run/staging.service.yaml)) enables the sweep, sets the four day values to these defaults and sets `LEGACY_RTDB_RETIRED=false`.
+The retention sweep runs on the worker leader when it takes the lease and every 24 h while it holds it. A process takes part in the lease only after its workers start: at listen with `WORKER_START_MODE=eager` (the code default), or with `lazy` (the staging manifest, [issue #591](https://github.com/notnamansinha/Eki/issues/591)) on its first authenticated tracker, administrator or passenger-deletion request or the daily `POST /internal/worker-tick` at 23:30 IST, so on a day without tracker or administrator traffic the sweep runs from the tick ([worker leadership](../operations/WORKER_LEADERSHIP.md#34-single-instance-deployments)). Production startup fails unless `RETENTION_SWEEPER_ENABLED=true`; development and tests leave it off unless set. The periods below are defaults and need approval by the university's data owner. The staging Cloud Run manifest ([`deploy/cloud-run/staging.service.yaml`](../../deploy/cloud-run/staging.service.yaml)) enables the sweep, sets the four day values to these defaults and sets `LEGACY_RTDB_RETIRED=false`.
 
 | Data | Kept for | Removed by | Setting |
 |---|---|---|---|

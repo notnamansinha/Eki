@@ -4,7 +4,7 @@ const metrics = vi.hoisted(() => ({ leader: false }));
 vi.mock("../lib/metrics", () => ({ isWorkerLeader: () => metrics.leader }));
 import {
   configureWorkerStartup, ensureWorkersStarted, holdUntilDeadline, resetWorkerStartupForTests,
-  stopStartedWorkers, waitForWorkerLeadership, workerStartMode,
+  stopStartedWorkers, waitForWorkerLeadership, workerStartMode, workersRunning,
 } from "./workerStartup";
 
 const stopRoutes = vi.fn();
@@ -67,6 +67,25 @@ describe("ensureWorkersStarted", () => {
     ensureWorkersStarted("device");
     expect(startCoordinator).toHaveBeenCalledTimes(2);
     expect(console.log).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports running only after a successful start and until shutdown", async () => {
+    expect(workersRunning()).toBe(false);
+    ensureWorkersStarted("tick");
+    expect(workersRunning()).toBe(true);
+    expect(ensureWorkersStarted("tick")).toBe(false);
+    expect(workersRunning()).toBe(true);
+    await stopStartedWorkers();
+    expect(workersRunning()).toBe(false);
+  });
+
+  it("does not report running when a starter throws, so a failed start is not mistaken for an earlier one", () => {
+    startRouteWatcher.mockImplementationOnce(() => { throw new Error("boom"); });
+    expect(ensureWorkersStarted("tick")).toBe(false);
+    expect(workersRunning()).toBe(false);
+    startCoordinator.mockImplementationOnce(() => { throw new Error("boom"); });
+    expect(ensureWorkersStarted("tick")).toBe(false);
+    expect(workersRunning()).toBe(false);
   });
 
   it("does nothing before the server registers the starters", () => {
