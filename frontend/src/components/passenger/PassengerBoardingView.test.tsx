@@ -272,7 +272,7 @@ describe("passenger boarding workflow", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("tries while the bus is under a minute away, quietly waits if it is still too far, and boards when it is at the stop", async () => {
+  it("tries while the bus is under a minute away, explains calmly that it is still too far, and boards when it is at the stop", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response('{"error":"You must be near the bus to board."}', { status: 403 }))
       .mockResolvedValue(new Response('{"joined":true}'));
@@ -283,6 +283,7 @@ describe("passenger boarding workflow", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByText(/not close enough to the bus yet/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(joined).not.toHaveBeenCalled();
     arrive();

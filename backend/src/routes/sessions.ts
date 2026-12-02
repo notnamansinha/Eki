@@ -13,6 +13,7 @@ import {
 } from "../services/chatRateLimit";
 import {
   JOIN_RADIUS_M,
+  MAX_PASSENGER_ACCURACY_M,
   generateBoardingCode,
   normalizeBoardingCode,
   validateLiveBoardingProjection,
@@ -224,6 +225,17 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
     // fresh proximity check, and the transaction below rechecks membership.
     const requiresProximity = !hasPassenger(passengerManifest(data.passengers), user.uid);
     if (requiresProximity && !passengerPosition) {
+      const reported = req.body?.accuracy;
+      if (
+        typeof reported === "number" && Number.isFinite(reported) &&
+        reported > MAX_PASSENGER_ACCURACY_M &&
+        validatePassengerPosition(req.body?.lat, req.body?.lng, 0)
+      ) {
+        throw new BoardingPolicyError(
+          400,
+          `Your location is too imprecise (about ${Math.round(reported)} m). Move to open sky or turn on precise location, then try again.`,
+        );
+      }
       throw new BoardingPolicyError(400, "Location access is required to board this bus.");
     }
 
