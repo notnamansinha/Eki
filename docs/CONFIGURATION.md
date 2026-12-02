@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.8 | Current | 2026-12-02 |
+| EKI-GEN-005 | 2.10 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -95,7 +95,8 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `WORKER_INSTANCE_ID` | No | `worker` | Diagnostic label for the lease owner. The backend always appends a process UUID. Do not put credentials or personal data in it. | `services/workerCoordinator.ts` |
 | `RETENTION_SWEEPER_ENABLED` | In production | Disabled | Only `true` (trimmed, any case) enables the daily destructive retention sweep. In production any other value refuses startup. Keep it disabled locally. | `services/retentionSweeper.ts`, `server.ts` |
 | `LEGACY_RTDB_RETIRED` | No | `false` | Exactly `true` lets the retention sweep and `npm run retention:rtdb` remove the retired RTDB `users` and `messages` trees. See [RTDB retention](operations/RTDB_RETENTION.md) first. | `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |
-| `RTDB_RETENTION_DRY_RUN` | No | `false` | Boolean flag (Section 3.9). `true` makes the RTDB part of the retention sweep (superseded route geometry, and legacy trees when retired) report candidates and delete nothing; Firestore categories are unaffected. A dry-run sweep does not move the once-a-day marker. Unset keeps deletion on. | `services/retentionSweeper.ts`, `lib/booleanEnv.ts` |
+| `RTDB_RETENTION_DRY_RUN` | No | `false` | Boolean flag (Section 3.9). `true` makes the RTDB part of the retention sweep (superseded route geometry, and legacy trees when retired) report candidates and delete nothing; Firestore categories are unaffected. A dry-run sweep does not move the once-a-day marker. Unset keeps deletion on. The staging manifest sets `true` for the first deploy of the 24 h geometry period ([issue #590](https://github.com/notnamansinha/Eki/issues/590)). | `services/retentionSweeper.ts`, `lib/booleanEnv.ts` |
+| `GEOMETRY_UNREFERENCED_RETENTION_HOURS` | No | `24` | Hours after a sweep first saw a superseded `activeRouteGeometry` version unreferenced before the sweep deletes it; the current version is always kept. A whole number from `24` (the publisher's one-day freshness limit) to `4320` (180 days); any other value refuses startup. Set `4320` and redeploy to roll back without code. | `services/rtdbRetention.ts`, `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |
 | `RIDE_SESSION_RETENTION_DAYS` | No | `180` | Age, from `endTime`, after which terminal ride sessions are deleted. | `services/retentionSweeper.ts` |
 | `FEEDBACK_RETENTION_DAYS` | No | `180` | Age after which feedback records are deleted. | `services/retentionSweeper.ts` |
 | `COMPLETED_TRIP_RETENTION_DAYS` | No | `180` | Age, from `completedAt`, after which completed-trip records are deleted. | `services/retentionSweeper.ts` |

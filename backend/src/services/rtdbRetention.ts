@@ -1,8 +1,36 @@
 import { createHash } from "node:crypto";
 
-export const RTDB_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+/** Legacy `users`/`messages` records (NFR-PRV-002). */
+export const RTDB_RETENTION_MS = 180 * 24 * HOUR_MS;
 // A stalled publisher must expire before historical versions can be collected.
-export const GEOMETRY_PUBLICATION_GRACE_MS = 24 * 60 * 60 * 1000;
+export const GEOMETRY_PUBLICATION_GRACE_MS = 24 * HOUR_MS;
+/**
+ * Superseded `activeRouteGeometry` versions are deleted once they have been seen
+ * unreferenced for this long (issue #590, D1-D). The minimum is the publisher's
+ * freshness limit, so a version written but not yet pointed to cannot be deleted
+ * while the publisher may still point to it; the maximum is the 180-day limit.
+ */
+export const GEOMETRY_UNREFERENCED_RETENTION_HOURS_DEFAULT = 24;
+const GEOMETRY_UNREFERENCED_RETENTION_HOURS_MIN = GEOMETRY_PUBLICATION_GRACE_MS / HOUR_MS;
+const GEOMETRY_UNREFERENCED_RETENTION_HOURS_MAX = RTDB_RETENTION_MS / HOUR_MS;
+
+/** Unset or empty means the default; any other value must be a whole number of hours from 24 to 4,320. */
+export function readGeometryUnreferencedRetentionMs(
+  value = process.env.GEOMETRY_UNREFERENCED_RETENTION_HOURS,
+): number {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "") return GEOMETRY_UNREFERENCED_RETENTION_HOURS_DEFAULT * HOUR_MS;
+  const hours = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (!Number.isSafeInteger(hours)
+    || hours < GEOMETRY_UNREFERENCED_RETENTION_HOURS_MIN
+    || hours > GEOMETRY_UNREFERENCED_RETENTION_HOURS_MAX) {
+    throw new Error(
+      `GEOMETRY_UNREFERENCED_RETENTION_HOURS must be a whole number of hours from ${GEOMETRY_UNREFERENCED_RETENTION_HOURS_MIN} to ${GEOMETRY_UNREFERENCED_RETENTION_HOURS_MAX}.`,
+    );
+  }
+  return hours * HOUR_MS;
+}
 const MIN_TIMESTAMP = Date.UTC(2000, 0, 1);
 const TIME_FIELDS = new Set(["timestamp", "createdAt", "updatedAt", "sentAt", "endTime", "completedAt"]);
 
@@ -70,24 +98,40 @@ export interface RtdbRetentionSummary {
   changedDuringDeletion: number;
   skippedMalformed: number;
   legacyEnabled: boolean;
+  geometryRetentionHours: number;
 }
 
 /** No identifiers, geometry, coordinates, profiles or message text in results. */
 export async function runRtdbRetentionSweep(
   store: RtdbRetentionStore,
-  { now = Date.now(), dryRun = true, legacyRetired = false } = {},
+  {
+    now = Date.now(),
+    dryRun = true,
+    legacyRetired = false,
+    geometryRetentionMs = GEOMETRY_UNREFERENCED_RETENTION_HOURS_DEFAULT * HOUR_MS,
+  } = {},
 ): Promise<RtdbRetentionSummary> {
-  const result: RtdbRetentionSummary = { dryRun, scanned: 0, candidates: 0, deleted: 0, currentGeometry: 0, geometryGrace: 0, quarantined: 0, changedDuringDeletion: 0, skippedMalformed: 0, legacyEnabled: legacyRetired };
+  if (!Number.isSafeInteger(geometryRetentionMs) || geometryRetentionMs < GEOMETRY_PUBLICATION_GRACE_MS) {
+    throw new Error("Geometry retention must be at least the publisher's freshness limit.");
+  }
+  const result: RtdbRetentionSummary = { dryRun, scanned: 0, candidates: 0, deleted: 0, currentGeometry: 0, geometryGrace: 0, quarantined: 0, changedDuringDeletion: 0, skippedMalformed: 0, legacyEnabled: legacyRetired, geometryRetentionHours: geometryRetentionMs / HOUR_MS };
   const cutoff = now - RTDB_RETENTION_MS;
   const inspect = async (path: string, value: unknown, knownTime: number | null, geometry = false): Promise<void> => {
     result.scanned += 1;
     const fingerprint = retentionFingerprint(value);
-    // Undated or changed legacy data receives a full 180-day observation window.
-    const firstSeen = await store.observe(path, geometry ? `unreferenced:${fingerprint}` : fingerprint, now, dryRun);
-    const age = knownTime ?? firstSeen;
-    if (knownTime === null) result.quarantined += 1;
-    if (age >= cutoff || !Number.isSafeInteger(age) || age < MIN_TIMESTAMP) return;
-    if (geometry && now - firstSeen < GEOMETRY_PUBLICATION_GRACE_MS) { result.geometryGrace += 1; return; }
+    if (geometry) {
+      // A superseded version ages from the first sweep that saw it unreferenced,
+      // not from its createdAt: a version that was current is recorded as
+      // `referenced:`, so it starts a fresh period when it stops being current.
+      const firstSeen = await store.observe(path, `unreferenced:${fingerprint}`, now, dryRun);
+      if (!Number.isSafeInteger(firstSeen) || now - firstSeen < geometryRetentionMs) { result.geometryGrace += 1; return; }
+    } else {
+      // Undated or changed legacy data receives a full 180-day observation window.
+      const firstSeen = await store.observe(path, fingerprint, now, dryRun);
+      const age = knownTime ?? firstSeen;
+      if (knownTime === null) result.quarantined += 1;
+      if (age >= cutoff || !Number.isSafeInteger(age) || age < MIN_TIMESTAMP) return;
+    }
     result.candidates += 1;
     if (dryRun) return;
     if (await store.removeIfUnchanged(path, fingerprint)) {
@@ -107,8 +151,9 @@ export async function runRtdbRetentionSweep(
   }
   for await (const node of store.entries("activeRouteGeometry")) {
     // Only backend publishers can change pointers. They always allocate a new
-    // version and expire after one day; an aged candidate can never become a
-    // new pointer after this read. Retain the pointer regardless of ride state.
+    // version and refuse to publish it once it is one day old. A candidate was
+    // seen unreferenced at least that long ago, so it can never become a new
+    // pointer after this read. Retain the pointer regardless of ride state.
     const live = await store.read(`activeBuses/${node.key}`) as { routeVersion?: unknown } | null;
     if (!node.value || typeof node.value !== "object") continue;
     for (const [key, value] of Object.entries(node.value)) {
@@ -118,9 +163,7 @@ export async function runRtdbRetentionSweep(
         await store.observe(`activeRouteGeometry/${node.key}/${entry.key}`, `referenced:${retentionFingerprint(entry.value)}`, now, dryRun);
         continue;
       }
-      const record = entry.value as { createdAt?: unknown } | null;
-      const createdAt = timestamp(record?.createdAt) ?? timestamp(Number(entry.key));
-      await inspect(`activeRouteGeometry/${node.key}/${entry.key}`, entry.value, createdAt, true);
+      await inspect(`activeRouteGeometry/${node.key}/${entry.key}`, entry.value, null, true);
     }
   }
   await store.cleanOrphans(dryRun);
