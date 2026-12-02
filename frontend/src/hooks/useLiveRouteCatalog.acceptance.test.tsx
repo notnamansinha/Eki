@@ -43,7 +43,7 @@ describe("public route catalog acceptance", () => {
     expect(hook.result.current.catalog.A).toMatchObject({ active: 1, available: 1, availableReceipts: [Date.now()] });
   });
 
-  it.each([null, { schemaVersion: 2, ready: true }, { schemaVersion: 1, ready: false }])("keeps unavailable or incompatible projection %j visibly closed", async marker => {
+  it.each([null, { schemaVersion: 3, ready: true }, { schemaVersion: 1, ready: false }])("keeps unavailable or incompatible projection %j visibly closed", async marker => {
     const { useLiveRouteCatalog } = await import("./useLiveRouteCatalog");
     const hook = renderHook(() => useLiveRouteCatalog()); await act(flush);
     await emit(statusPath, marker);

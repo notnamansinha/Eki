@@ -4,6 +4,7 @@ import {
 } from "../services/authTokenVerifier";
 import { verifyRequestToken } from "./verifiedRequest";
 import { recordAuthAttempt } from "../lib/metrics";
+import { ensureWorkersStarted } from "../services/workerStartup";
 import { authorizationIsCurrent } from "../services/userAuthorization";
 
 const EXPECTED_AUTH_ERROR_CODES = new Set([
@@ -89,6 +90,7 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
     // Attach user info to request for downstream handlers
     req.user = decoded;
     recordAuthAttempt("success");
+    ensureWorkersStarted("admin");
     next();
   } catch (error: unknown) {
     if (error instanceof AuthVerificationCapacityError) {

@@ -1,4 +1,4 @@
-import { withFleetLock, FleetReconciliationBusy } from "../services/fleetMutationLock";
+import { withFleetLock, FleetReconciliationBusy, requestFleetReconcile } from "../services/fleetMutationLock";
 import { authorizationIsCurrent, publishUserAuthorization } from "../services/userAuthorization";
 import { assertWorkerLeadership } from "../lib/workerFence";
 import { randomUUID } from "node:crypto";
@@ -246,6 +246,8 @@ function fleetMutation(handler: FleetHandler, lock = true): FleetHandler {
         } finally {
           await operation.set({ status: !executionFailed && res.statusCode < 400 ? "completed" : "failed", statusCode: res.statusCode, completedAt: FieldValue.serverTimestamp() }, { merge: true });
         }
+        // The lock is released: reconcile now instead of waiting for the hourly run (issue #596, D7).
+        if (res.statusCode < 400 && req.path !== "/reconcile") requestFleetReconcile();
       });
     } catch (error) {
       console.error("[Fleet] Mutation/audit outcome unavailable:", error);

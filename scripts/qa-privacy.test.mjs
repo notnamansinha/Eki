@@ -48,12 +48,15 @@ test('the deletion worker deletes exactly the stores the inventory marks deleted
   assert.deepEqual(worker.groups, deleted.filter(entry => entry.match.includes('/*/')).map(entry => entry.match.split('/').at(-2)));
   assert.equal(worker.authDeleted, PASSENGER_STORES.find(entry => entry.id === 'auth').handling === 'deleted');
   assert.equal(worker.requestDeleted, PASSENGER_STORES.find(entry => entry.id === 'deletionRequest').handling === 'removed');
+  // RTDB records keyed by the UID are removed one by one; the inventory marks exactly those deleted.
+  assert.deepEqual(worker.rtdbDeleted.sort(), PASSENGER_STORES.filter(entry => entry.handling === 'deleted' && entry.store === 'rtdb').map(entry => entry.match.split('/')[0]).sort());
+  assert.deepEqual(workerDeletedCollections('for (const name of ["a"]) transaction.delete(db.collection(name).doc(uid)); await rtdb.ref(`tree/${uid}`).remove();').rtdbDeleted, ['tree']);
   assert.throws(() => workerDeletedCollections('await auth.deleteUser(uid);'), /fixed list/);
 });
 
 test('the deletion runbook names every deleted store and the retained categories', () => {
   const doc = read(DELETION_DOC);
-  for (const path of ['users/{uid}', 'feedbackCooldowns/{uid}', 'passenger_requests/{uid}', 'messageRateLimits', '_privacy_deletion_requests/{uid}']) {
+  for (const path of ['users/{uid}', 'feedbackCooldowns/{uid}', 'passenger_requests/{uid}', 'messageRateLimits', '_privacy_deletion_requests/{uid}', '_userAuthorization/{uid}']) {
     assert(doc.includes(path), `${DELETION_DOC} names ${path}`);
   }
   assert.match(doc, /Feedback, passenger ride entries and messages are retained/);
@@ -81,12 +84,13 @@ test('sweep hits are allowed only in retained and residual stores', () => {
   const hits = [
     { store: 'firestore', path: 'feedbacks/f1', categories: ['uid'] },
     { store: 'firestore', path: 'ride_sessions/s1/archivedMessages/m1', categories: ['message'] },
-    { store: 'firestore', path: '_userAuthorization/u1', categories: ['uid'] },
+    { store: 'rtdb', path: 'users/u1', categories: ['uid'] },
+    { store: 'rtdb', path: '_userAuthorization/u1', categories: ['uid'] },
     { store: 'firestore', path: 'users/u1', categories: ['email'] },
     { store: 'firestore', path: '_fleet_operations/o1', categories: ['uid'] },
     { store: 'auth', path: 'u1', categories: ['email'] },
   ];
-  assert.deepEqual(unexpectedSweepHits(hits).map(hit => hit.path), ['users/u1', '_fleet_operations/o1', 'u1']);
+  assert.deepEqual(unexpectedSweepHits(hits).map(hit => `${hit.store}:${hit.path}`), ['rtdb:_userAuthorization/u1', 'firestore:users/u1', 'firestore:_fleet_operations/o1', 'auth:u1']);
 });
 
 const present = ids => Object.fromEntries(PASSENGER_STORES.map(entry => [entry.id, ids.includes(entry.id)]));
@@ -109,11 +113,15 @@ test('a deletion that matches the inventory passes and every deviation fails', (
 });
 
 test('a recorded gap that no longer reproduces fails as stale', () => {
-  const seeded = ['auth', 'profile', 'deletionRequest', 'authorizationRecord', 'authorizationMirror'];
-  assert.equal(verdictFor(['authorizationRecord', 'authorizationMirror'], seeded).verdict, 'MATCHES_INVENTORY');
+  const seeded = ['auth', 'profile', 'deletionRequest', 'legacyRtdbUsers'];
+  assert.equal(verdictFor(['legacyRtdbUsers'], seeded).verdict, 'MATCHES_INVENTORY');
   const fixed = verdictFor([], seeded);
   assert.equal(fixed.verdict, 'STALE_FINDING');
-  assert.deepEqual(fixed.problems, ['p: authorizationRecord RESIDUAL_GONE', 'p: authorizationMirror RESIDUAL_GONE']);
+  assert.deepEqual(fixed.problems, ['p: legacyRtdbUsers RESIDUAL_GONE']);
+  // PRIV-02 is fixed: an authorization record that survives a deletion is now a failure.
+  const synced = ['auth', 'profile', 'deletionRequest', 'authorizationRecord', 'authorizationMirror'];
+  assert.equal(verdictFor([], synced).verdict, 'MATCHES_INVENTORY');
+  assert.deepEqual(verdictFor(['authorizationMirror'], synced).problems, ['p: authorizationMirror NOT_DELETED']);
   const results = evaluateAccount({ before: {}, after: { auth: false, archivedMessage: null }, seeded: [] });
   assert.equal(results.find(result => result.id === 'archivedMessage').outcome, 'NOT_CHECKED');
   assert.equal(results.find(result => result.id === 'feedback').outcome, 'NOT_CHECKED');

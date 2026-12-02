@@ -5,15 +5,25 @@ import { startTripStateEngine } from "./tripStateEngine";
 import { startLiveBusProjection } from "./liveBusProjection";
 import { startRetentionSweeper } from "./retentionSweeper";
 import { reconcileFleetAuthorization } from "../routes/fleet";
+import { setFleetReconcileKick } from "./fleetMutationLock";
 import { startPrivacyDeletionWorker } from "./privacyDeletionWorker";
 import { startAbandonedRideReconciler } from "./abandonedRideReconciler";
 import { recordWorkerRun, setWorkerLeadership } from "../lib/metrics";
-import { WorkerFence, workerTransaction, WORKER_CLOCK_SKEW_MS, WORKER_LEASE_ID } from "../lib/workerFence";
+import { WorkerFence, bindWorkerCallback, setLeaderFence, workerTransaction, WORKER_CLOCK_SKEW_MS, WORKER_LEASE_ID } from "../lib/workerFence";
 import { readBooleanEnv } from "../lib/booleanEnv";
 
 const LEASE_ID = WORKER_LEASE_ID;
 const LEASE_DURATION_MS = 45_000;
 const RENEW_INTERVAL_MS = 15_000;
+export const FLEET_RECONCILE_INTERVAL_MS = 60 * 60 * 1000;
+
+let leaseRenewedAt: number | null = null;
+/**
+ * performance.now() of this instance's last successful lease renewal, or null
+ * when it is not the leader. /health uses it as the Firestore freshness signal
+ * on the leader instead of a separate query (issue #596, D6).
+ */
+export function lastLeaseRenewalAt(): number | null { return leaseRenewedAt; }
 
 /** Coordinates singleton background work under a renewable Firestore lease. */
 export function startWorkerCoordinator(): () => Promise<void> {
@@ -44,6 +54,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
   /** Stops every leader-owned worker and waits for lifecycle cleanup. */
   const stopWork = async (): Promise<void> => {
     fence?.revoke();
+    setLeaderFence(null);
     fence = null;
     if (expiryTimer) clearTimeout(expiryTimer);
     expiryTimer = null;
@@ -52,12 +63,14 @@ export function startWorkerCoordinator(): () => Promise<void> {
       return;
     }
     active = false;
+    leaseRenewedAt = null;
     setWorkerLeadership(false);
     const stopTripEngineNow = stopTripEngine;
     const stopProjectionNow = stopProjection;
     const stopRetentionNow = stopRetention;
     const stopPrivacyDeletionNow = stopPrivacyDeletion;
     const stopRideReconciliationNow = stopRideReconciliation;
+    setFleetReconcileKick(null);
     if (fleetReconcileTimer) clearInterval(fleetReconcileTimer);
     stopTripEngine = null;
     stopProjection = null;
@@ -128,6 +141,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
         fence = new WorkerFence(ownerId, acquired.generation, deadline);
         active = true;
         setWorkerLeadership(true);
+        setLeaderFence(fence);
         const currentFence = fence;
         currentFence.run(() => {
           stopTripEngine = startTripStateEngine();
@@ -156,23 +170,31 @@ export function startWorkerCoordinator(): () => Promise<void> {
             } while (cursor);
             return !partialFailure;
           };
+          let fleetRerun = false;
           const runFleet = () => {
-            if (stopped || !active || fence !== currentFence || fleetInFlight) return;
+            if (stopped || !active || fence !== currentFence) return;
+            if (fleetInFlight) { fleetRerun = true; return; }
             const running = runFleetPages().then(
               complete => recordWorkerRun("fleet_reconciliation", complete === false ? "failure" : "success"),
               (error) => {
                 recordWorkerRun("fleet_reconciliation", "failure");
                 console.error("[Worker] Fleet reconciliation failed:", error);
               },
-            ).finally(() => { if (fleetInFlight === running) fleetInFlight = null; });
+            ).finally(() => {
+              if (fleetInFlight === running) fleetInFlight = null;
+              if (fleetRerun) { fleetRerun = false; runFleet(); }
+            });
             fleetInFlight = running;
           };
           runFleet();
-          fleetReconcileTimer = setInterval(runFleet, 10 * 60 * 1000);
+          fleetReconcileTimer = setInterval(runFleet, FLEET_RECONCILE_INTERVAL_MS);
           fleetReconcileTimer.unref();
+          // Called from HTTP handlers without a fence: bind it so the run stays inside this lease.
+          setFleetReconcileKick(bindWorkerCallback(runFleet));
         });
         console.log(`[Worker] Leadership acquired by ${ownerId}.`);
       } else fence!.extend(deadline);
+      leaseRenewedAt = performance.now();
       if (expiryTimer) clearTimeout(expiryTimer);
       expiryTimer = setTimeout(() => {
         transition += 1;

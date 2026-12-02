@@ -84,13 +84,19 @@ test("long suspension makes one debounced handshake and receives a fresh fleet s
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await page.clock.runFor(31_000);
+  // Socket stats read offline:online:fleetReads. Hidden for 30 s = exactly one
+  // goOffline (issue #584) and no goOnline while the page stays hidden.
+  await expect(page.getByLabel("Socket stats")).toContainText("1:0:");
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(page.getByLabel("Socket stats")).toHaveText(`0:0:${readsBefore}`);
   await page.clock.runFor(2000);
-  await expect(page.getByLabel("Socket stats")).toContainText("1:1:");
+  // Return = one debounced forced handshake (goOffline + goOnline): 2 offline
+  // in total (hidden timer + handshake) and 1 online. No handshake storm.
+  await expect(page.getByLabel("Socket stats")).toContainText("2:1:");
+  await page.clock.runFor(10_000);
+  await expect(page.getByLabel("Socket stats")).toContainText("2:1:");
   await expect(page.getByText("Live qa-bus", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Connection state")).toHaveText("Ready");
   expect(Number((await page.getByLabel("Socket stats").textContent())!.split(":")[2])).toBeGreaterThan(readsBefore);
