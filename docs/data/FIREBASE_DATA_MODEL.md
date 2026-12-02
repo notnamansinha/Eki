@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 5.3 | Current | 2026-12-03 |
+| EKI-DAT-001 | 5.4 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -221,7 +221,7 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 
 | Field | Type | Meaning |
 |---|---|---|
-| `values/route:{routeId}` | object | `{active, available, freshestAt, activeReceipts[], availableReceipts[]}`. Receipts are floored to 30 s; a bus counts while its receipt is at most 90 s old (`liveBusProjection.ts:81`) |
+| `values/route:{routeId}` | object | `{active, available, freshestAt, activeReceipts[], availableReceipts[]}`. Receipts are floored to 30 s; an online bus counts while its receipt is at most 90 s old (`liveBusProjection.ts:81-104`, `routeAvailability`). A paused bus, carrying `automaticServicePaused` or `automaticServiceState: "paused"`, is not counted |
 | `revisions/route:{routeId}`, `generations/route:{routeId}` | integer | Private publication lineage |
 | `_workerGeneration` | integer | Publisher generation |
 

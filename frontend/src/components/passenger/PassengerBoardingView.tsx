@@ -459,6 +459,14 @@ export default function PassengerBoardingView({
     setPicker(field);
     setExpanded(true);
   };
+  // Folding the passed stops away keeps the active option on a listed stop.
+  const togglePassed = () => {
+    if (!showPassed) { setShowPassed(true); return; }
+    setShowPassed(false);
+    if (picker !== null && activeIndex !== undefined && isBehindBus(progress?.states[activeIndex])) {
+      setActiveIndex(selectableIndices(picker).find(index => !isBehindBus(progress?.states[index])));
+    }
+  };
   const closePicker = () => {
     setPicker(null);
     setShowPassed(false);
@@ -618,8 +626,9 @@ export default function PassengerBoardingView({
     }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      if (open && activeIndex !== undefined && choices.includes(activeIndex)) choose(field, stops[activeIndex].id);
-      else openPicker(field, undefined, true);
+      if (!open) openPicker(field, undefined, true);
+      // With the passed stops folded away there may be no active option yet.
+      else if (activeIndex !== undefined && choices.includes(activeIndex)) choose(field, stops[activeIndex].id);
       return;
     }
     const offsets: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 5, PageUp: -5 };
@@ -627,7 +636,8 @@ export default function PassengerBoardingView({
       event.preventDefault();
       setKeyboardNavigation(true);
       if (!open) { openPicker(field, undefined, true); return; }
-      const position = Math.max(0, choices.indexOf(activeIndex ?? choices[0]));
+      // No active option counts as before the first choice.
+      const position = activeIndex === undefined ? -1 : Math.max(0, choices.indexOf(activeIndex));
       const target = event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1
         : Math.max(0, Math.min(choices.length - 1, position + offsets[event.key]));
       const next = choices[target];
@@ -742,7 +752,7 @@ export default function PassengerBoardingView({
           boardingIndex={boardingIndex}
           rideOrderKnown={rideOrderKnown}
           showPassed={showPassed}
-          onShowPassed={() => setShowPassed(true)}
+          onTogglePassed={togglePassed}
           onChoose={value => choose(picker, value)}
           onClose={closePicker}
         />

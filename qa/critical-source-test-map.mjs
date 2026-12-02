@@ -368,8 +368,8 @@ export const criticalSourceTestMap = [{
     'Live completion clears the joined-ride pointer.')],
 }, {
   caseId: 'PAX02',
-  scope: 'Pure passenger normalization distinguishes a powered device from an active service; complete map-preview acceptance remains separate.',
-  sourcePaths: ['frontend/src/lib/passengerLiveBus.ts', 'frontend/src/lib/passengerAvailability.ts'],
+  scope: 'Pure passenger normalization distinguishes a powered device from an active service, and the backend route catalog does not count a bus paused by either pause field; complete map-preview acceptance remains separate.',
+  sourcePaths: ['frontend/src/lib/passengerLiveBus.ts', 'frontend/src/lib/passengerAvailability.ts', 'backend/src/services/liveBusProjection.ts'],
   tests: [link('frontend/src/lib/passengerLiveBus.test.ts', 'passenger live-bus normalization > reuses a bus whose unobserved stop list arrives as an equal new array, and replaces it when the list changes',
     'An equal unobserved-stop array keeps the previous bus identity; a shorter, longer, reordered, emptied, removed or object-shaped list replaces it so stop progress is never stale.'),
   link('frontend/src/lib/passengerLiveBus.test.ts', 'passenger live-bus normalization > does not advertise a fresh powered device as passenger service',
@@ -377,7 +377,9 @@ export const criticalSourceTestMap = [{
   link('frontend/src/lib/passengerAvailability.test.ts', 'new passenger bus selections > accepts stationary fresh GPS without requiring movement or a direction',
     'A new route selection requires live online telemetry; stationary fixes remain selectable without inventing movement or direction.'),
   link('frontend/src/lib/liveBusStoreServerClock.test.ts', 'live bus store on a skewed viewer clock > keeps a future-looking bus until the offset arrives, then replays it as visible',
-    'Passenger normalization judges freshness against the server-clock offset, so a skewed device clock does not hide a fresh service.')],
+    'Passenger normalization judges freshness against the server-clock offset, so a skewed device clock does not hide a fresh service.'),
+  link('backend/src/services/liveBusProjection.test.ts', 'public live projection > does not list a sessionless bus paused only by automaticServiceState',
+    'A fresh online bus without a ride that carries the pause only as automaticServiceState "paused" counts as neither active nor available, while the other admission-blocked states stay available.')],
 }, {
   caseId: 'AUTH01',
   scope: 'Mocked Firebase modules: the per-route load policy keeps the sign-in code out of /install, the 404 shell and a signed-out landing until intent, while workspaces and probable sessions load at once; real browser/provider sign-in and protected-path guarding remain separate.',

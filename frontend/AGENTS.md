@@ -142,7 +142,8 @@ notice, a pending direction or missing data. A From → To bar
 (`PassengerBoardingView`) sits in the thumb zone above the timeline peek.
 Choosing opens the route timeline as the comboboxes' listbox
 (`StopPickerSheet`): the same rail and live ETAs, passed stops folded behind
-"N passed stops", stops that cannot be chosen kept as disabled options. With
+"N passed stops" (a toggle that folds them away again, 2026-12-02), stops
+that cannot be chosen kept as disabled options. With
 both stops set the bar shows the trip for 0.9 s, then slides into a drawer on
 the right edge with the stop and the bus ETA; ‹ pulls it back out, and
 a tap on the map or Escape tucks it away. The timeline peek names the next
@@ -168,7 +169,8 @@ direction runs backwards gets "This bus reaches X before Y" (FR-PAS-018).
 A bus whose automatic service is paused ("End ride early" until Resume) is not
 one of these: it says "Tracking paused" and offers no stops. Read the pause
 with `isAutomaticServicePaused`, since a bus without a ride carries it only as
-`automaticServiceState: "paused"` (FR-PAS-015).
+`automaticServiceState: "paused"` (FR-PAS-015). The route catalog does not
+count it either way, so Live routes never lists it as available (2026-12-02).
 
 ## Passenger ETAs (2026-11-30)
 

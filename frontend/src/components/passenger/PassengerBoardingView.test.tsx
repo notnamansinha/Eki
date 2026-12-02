@@ -92,6 +92,76 @@ describe("From → To bar and stop picker", () => {
     expect(screen.queryByText("3")).toBeNull();
   });
 
+  it("folds passed stops away again from the same toggle", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { beta: 3, gamma: 7 }, nextStopIndex: 1 }} />);
+    await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));
+    const fold = screen.getByRole("button", { name: "1 passed stop" });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    await user.click(fold);
+    expect(screen.getByRole("option", { name: "Alpha" })).toBeTruthy();
+    // The same control stays, so focus is never dropped (field ride AB N33/N67).
+    expect(fold.isConnected).toBe(true);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    await user.click(fold);
+    expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("offers to fold passed stops when the picker opens with them shown", async () => {
+    const user = userEvent.setup();
+    // The bus is past every boarding choice, so the picker opens unfolded.
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { gamma: 2 }, nextStopIndex: 2 }} />);
+    const from = screen.getByRole("combobox", { name: "Boarding stop" });
+    await user.click(from);
+    expect(screen.getByRole("option", { name: "Alpha" })).toBeTruthy();
+    const fold = screen.getByRole("button", { name: "2 passed stops" });
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    await user.click(fold);
+    expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
+    // Nothing left to point at: the combobox names no hidden option.
+    expect(from.getAttribute("aria-activedescendant")).toBeNull();
+  });
+
+  it("starts at the first choice on ArrowDown after the passed stops are folded away", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { gamma: 2 }, nextStopIndex: 2 }} />);
+    const from = screen.getByRole("combobox", { name: "Boarding stop" });
+    await user.click(from);
+    await user.click(screen.getByRole("button", { name: "2 passed stops" }));
+    expect(from.getAttribute("aria-activedescendant")).toBeNull();
+    from.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.getElementById(from.getAttribute("aria-activedescendant") ?? "")?.getAttribute("aria-label")).toBe("Alpha");
+  });
+
+  it("keeps the fold collapsed when Enter is pressed with no active option", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { gamma: 2 }, nextStopIndex: 2 }} />);
+    const from = screen.getByRole("combobox", { name: "Boarding stop" });
+    await user.click(from);
+    const fold = screen.getByRole("button", { name: "2 passed stops" });
+    await user.click(fold);
+    from.focus();
+    await user.keyboard("{Enter}");
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(from.getAttribute("aria-expanded")).toBe("true");
+    expect(hidden("boarding-stop")).toBe("");
+  });
+
+  it("moves the active option to a listed stop when passed stops are folded away", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { beta: 3, gamma: 7 }, nextStopIndex: 1 }} />);
+    const from = screen.getByRole("combobox", { name: "Boarding stop" });
+    from.focus();
+    await user.keyboard("{ArrowDown}{ArrowUp}");
+    const active = () => document.getElementById(from.getAttribute("aria-activedescendant") ?? "");
+    expect(active()?.getAttribute("aria-label")).toBe("Alpha");
+    await user.click(screen.getByRole("button", { name: "1 passed stop" }));
+    expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
+    expect(active()?.getAttribute("aria-label")).toBe("Beta");
+  });
+
   it("is fully operable from the keyboard", async () => {
     const user = userEvent.setup();
     render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" />);

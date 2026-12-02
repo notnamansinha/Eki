@@ -400,6 +400,9 @@ export default function PassengerWorkspace() {
     });
     const disposals = subscribedRoutes.map(routeId => subscribeRouteBusChanges(routeId, (change) => {
         if (!current()) return;
+        // One server-timeline sample per delivery, shared with the health clock
+        // below: a fix can be newer than the last presence tick.
+        const now = serverNow();
         const trackedRideSessionId =
           trackedRideRef.current?.sessionId ?? pendingCompletionSessionIdRef.current;
         const previousTrackedState = trackedRideSessionId
@@ -413,7 +416,7 @@ export default function PassengerWorkspace() {
           Object.entries(rawSnapshot ?? {}).forEach(([key, value]) => rawLiveBusesRef.current.set(key, value));
           const merged = Object.fromEntries(rawLiveBusesRef.current);
           activeLiveBusesRef.current = new Map(
-            passengerLiveBuses(merged, serverNow()).map((bus) => [
+            passengerLiveBuses(merged, now).map((bus) => [
               passengerLiveBusSelectionKey(bus),
               bus,
             ]),
@@ -426,7 +429,7 @@ export default function PassengerWorkspace() {
             if (typeof oldBus.sessionId === "string") {
               latestTripStatesRef.current.delete(oldBus.sessionId);
             }
-            const oldNormalized = passengerLiveBuses({ [change.key]: previous }, serverNow())[0];
+            const oldNormalized = passengerLiveBuses({ [change.key]: previous }, now)[0];
             if (oldNormalized) {
               activeLiveBusesRef.current.delete(passengerLiveBusSelectionKey(oldNormalized));
             }
@@ -435,7 +438,7 @@ export default function PassengerWorkspace() {
             rawLiveBusesRef.current.delete(change.key);
           } else {
             rawLiveBusesRef.current.set(change.key, change.value);
-            const nextBus = passengerLiveBuses({ [change.key]: change.value }, serverNow())[0];
+            const nextBus = passengerLiveBuses({ [change.key]: change.value }, now)[0];
             if (nextBus) {
               activeLiveBusesRef.current.set(passengerLiveBusSelectionKey(nextBus), nextBus);
             }
@@ -450,10 +453,11 @@ export default function PassengerWorkspace() {
             latestTripStatesRef.current.set(trackedRideSessionId, previousTrackedState);
           }
         }
+        setAvailabilityNow(now);
         setActiveBuses([...activeLiveBusesRef.current.values()]);
         setAvailableBuses(passengerBusAvailabilities(
           Object.fromEntries(rawLiveBusesRef.current),
-          serverNow(),
+          now,
         ));
         if (isAuthoritativeLiveBusDelivery(change.source)) {
           authoritative.add(routeId);
@@ -558,14 +562,25 @@ export default function PassengerWorkspace() {
   useEffect(() => () => { statusPollerRef.current?.poller.dispose(); statusPollerRef.current = null; }, []);
 
   // Presence expires without another RTDB event after power/network loss.
+  // A hidden tab's timer is throttled, so catch up as soon as it is back.
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const tick = () => {
       const now = serverNow();
       setAvailabilityNow(now);
       const next = passengerBusAvailabilities(Object.fromEntries(rawLiveBusesRef.current), now);
       setAvailableBuses(previous => reuseUnchangedAvailabilities(previous, next));
-    }, 2_000);
-    return () => window.clearInterval(timer);
+    };
+    const resume = () => { if (document.visibilityState !== "hidden") tick(); };
+    const timer = window.setInterval(tick, 2_000);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    window.addEventListener("online", resume);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("online", resume);
+    };
   }, []);
 
   const activeRoute = routes.find(route => route.id === effectiveRouteId);
