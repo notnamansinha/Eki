@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 1.5 | Current | 2026-11-30 |
+| EKI-ARC-004 | 1.6 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -498,8 +498,10 @@ The passenger map computes estimates in the browser (`frontend/src/components/ma
 distance = |stop position - bus position| along the bus's own path
            (straight line when either projection fails)
 speed    = max(bus speed, 25 km/h)
-eta      = now + distance / speed + 45 s * (stops before it) + delayMinutes
+eta      = now + distance / speed + 45 s * (stops before it)
 ```
+
+The estimate is responsive only. The delay an administrator sets in Live Ops is not added to it. Admin-set stop times appear only in the Routes tab's published schedule.
 
 | Rule | Value | Source |
 |---|---|---|
