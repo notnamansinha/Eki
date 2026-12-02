@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.11 | Current | 2026-12-02 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.14 | Current | 2026-12-02 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -71,7 +71,7 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.8 | Current | 2026-12-02 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.2 | Current | 2026-12-02 |
-| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.9 | Current | 2026-12-02 |
+| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.11 | Current | 2026-12-02 |
 | EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.7 | Current | 2026-12-02 |
 
 ### 4.4 Architecture decision records (ADR)
@@ -164,10 +164,10 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 1.2 | Current | 2026-12-01 |
+| EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 1.6 | Current | 2026-12-02 |
 | EKI-HW-002 | [Cold Power Recovery](hardware/COLD_POWER_RECOVERY.md) | 1.0 | Current | 2026-10-30 |
 | EKI-HW-003 | [DNS Cold Connect](hardware/DNS_COLD_CONNECT.md) | 1.1 | Current | 2026-11-07 |
-| EKI-HW-004 | [HTTPS Response Reuse](hardware/HTTPS_RESPONSE_REUSE.md) | 1.3 | Current | 2026-12-02 |
+| EKI-HW-004 | [HTTPS Response Reuse](hardware/HTTPS_RESPONSE_REUSE.md) | 1.7 | Current | 2026-12-02 |
 
 ### 4.12 Package and test-suite guides (PKG)
 
@@ -175,7 +175,7 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.6 | Current | 2026-12-02 |
 | EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.2 | Current | 2026-12-02 |
-| EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.3 | Current | 2026-12-02 |
+| EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.7 | Current | 2026-12-02 |
 | EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-PKG-006 | [Fleet Signing Keys](../hardware/keys/README.md) | 1.0 | Current | 2026-10-30 |
@@ -192,7 +192,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-TST-001 | [Eki Testing and Evidence Index](testing/README.md) | 1.3 | Current | 2026-11-25 |
-| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.1 | Current | 2026-12-01 |
+| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.5 | Current | 2026-12-02 |
 | EKI-TST-003 | [Eki QA Programme](../qa/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.1 | Current | 2026-11-07 |

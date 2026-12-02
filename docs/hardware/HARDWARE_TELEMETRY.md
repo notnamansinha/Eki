@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 1.2 | Current | 2026-12-01 |
+| EKI-HW-001 | 1.6 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -133,7 +133,7 @@ The backend stores the packet with `signalState` `gnss_lost` so that clients can
 
 ### 3.3 Remote diagnostics
 
-`POST <BACKEND_URL>/api/devices/<DEVICE_ID>/diagnostics` with a closed JSON object of 21 fields that fits the firmware's 1,024-byte buffer. The first report is due 30 s after boot and later reports every 5 min. The publisher sends a report only when Wi-Fi is up, the clock is trusted, no credential fault is latched, no earlier report is in flight and no fresh telemetry sample is waiting. A separate `diagnostic-http` task opens a new TLS connection for each report and closes it afterwards, so a diagnostics failure never delays or removes a telemetry sample.
+`POST <BACKEND_URL>/api/devices/<DEVICE_ID>/diagnostics` with a closed JSON object of 21 fields that fits the firmware's 1,024-byte buffer. The first report is due 30 s after boot. After that a report is due 30 min after the last accepted one while the tracker is healthy, and 5 min after it while a fault is active (issue #589 D4), so a fault that starts more than 5 min after the last report is reported at once. A fault is any of: the last telemetry attempt was not accepted (any status other than `200` or `202`, or a transport failure; no attempt yet is not a fault), a credential fault is latched, `queueOverflowDrops` or `queueStaleDrops` changed since the last accepted report, no valid fix for more than 60 s, or, in fleet builds, the latest release check or signed-image install failed (a release whose install is deferred until the bus is idle is not a fault). The fault test is `diagnosticFaultActive` in `telemetry_policy.h`. The publisher sends a report only when Wi-Fi is up, the clock is trusted, no credential fault is latched, no earlier report is in flight and no fresh telemetry sample is waiting. A separate `diagnostic-http` task opens a new TLS connection for each report and closes it afterwards, so a diagnostics failure never delays or removes a telemetry sample.
 
 | Field | Meaning |
 |---|---|
@@ -271,7 +271,7 @@ These checks establish consistency between sources, not cryptographic authentici
 | Telemetry retry | Section 2.4 |
 | Wi-Fi retry | First attempt at once, then 5, 10, 20, 40 and 60 s, repeating at 60 s |
 | Task watchdog | 25 s, panic and restart |
-| Diagnostics | First at 30 s, then every 5 min |
+| Diagnostics | First at 30 s, then every 30 min while healthy and every 5 min while a fault is active (Section 3.3) |
 | NTP cross-check | At Wi-Fi connection, then every 6 h; every 60 s while sources disagree |
 | GNSS clock correction | 1.5 s or more, at most once per minute |
 | Flash checkpoint | First captured fix after boot, then at most every 10 s |

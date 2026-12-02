@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.9 | Current | 2026-12-02 |
+| EKI-ARC-003 | 4.11 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -337,7 +337,7 @@ The firmware runs on an ESP32 with a u-blox GNSS receiver on UART. Behaviour and
 |---|---|---|---|
 | Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2266`, `main.cpp:508`, `main.cpp:108` |
 | `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2251` |
-| `diagnostic-http` | 0 | Diagnostics report 30 s after boot and every 5 min | `main.cpp:2246`, `main.cpp:120` |
+| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2309`, `main.cpp:120`, `telemetry_policy.h:428-429` |
 | `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2237` |
 
 The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:119`, `main.cpp:261`).

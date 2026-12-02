@@ -420,6 +420,58 @@ inline HttpResponseAction httpResponseAction(int responseCode) {
   return HttpResponseAction::DropSample;
 }
 
+// Issue #589 D4 C: after the first report (30 s after boot), a healthy tracker
+// reports every 30 min and a tracker with an active fault every 5 min. Each
+// report is a new TLS connection on the diagnostic worker, never the
+// telemetry socket. A fault that starts mid-interval makes a report due at
+// once when 5 min have already passed since the last accepted report.
+constexpr uint32_t REMOTE_DIAGNOSTIC_HEALTHY_INTERVAL_MS = 30UL * 60 * 1000;
+constexpr uint32_t REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS = 5UL * 60 * 1000;
+constexpr uint32_t DIAGNOSTIC_NO_FIX_FAULT_MS = 60UL * 1000;
+
+// Publisher-side inputs to the D4 fault test, read when a report may be due.
+struct DiagnosticFaultInputs {
+  // Raw HTTP status of the last telemetry request; 0 before the first one,
+  // negative for a transport failure.
+  int lastTelemetryResponseCode;
+  bool credentialFaultLatched;
+  // Queue counters now, and as carried by the last accepted report.
+  uint32_t queueOverflowDrops;
+  uint32_t queueStaleDrops;
+  uint32_t reportedQueueOverflowDrops;
+  uint32_t reportedQueueStaleDrops;
+  bool gnssFixAvailable;
+  uint32_t gnssNoFixMs;
+  // Fleet builds: the latest firmware release check did not complete.
+  bool firmwareCheckFailed;
+};
+
+// The D4 fault list: last telemetry not accepted, a credential fault latched,
+// queue overflow or stale drops grew since the last report, no GNSS fix for
+// more than 60 s, or a firmware release check failed.
+inline bool diagnosticFaultActive(const DiagnosticFaultInputs &inputs) {
+  const bool telemetryNotAccepted =
+    inputs.lastTelemetryResponseCode != 0 &&
+    httpResponseAction(inputs.lastTelemetryResponseCode) != HttpResponseAction::Accept;
+  const bool queueDropsGrew =
+    inputs.queueOverflowDrops != inputs.reportedQueueOverflowDrops ||
+    inputs.queueStaleDrops != inputs.reportedQueueStaleDrops;
+  const bool gnssFixLost =
+    !inputs.gnssFixAvailable && inputs.gnssNoFixMs > DIAGNOSTIC_NO_FIX_FAULT_MS;
+  return telemetryNotAccepted || inputs.credentialFaultLatched ||
+         queueDropsGrew || gnssFixLost || inputs.firmwareCheckFailed;
+}
+
+inline uint32_t remoteDiagnosticIntervalMs(bool faultActive) {
+  return faultActive ? REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS
+                     : REMOTE_DIAGNOSTIC_HEALTHY_INTERVAL_MS;
+}
+
+// msSinceLastReport is an unsigned millis() difference, so it is rollover safe.
+inline bool periodicDiagnosticDue(uint32_t msSinceLastReport, bool faultActive) {
+  return msSinceLastReport >= remoteDiagnosticIntervalMs(faultActive);
+}
+
 inline int classifyIngressResponse(int responseCode, const char *ngrokError) {
   // An offline tunnel is a transient transport failure, not an Eki route 404.
   // Do not reinterpret credential errors or arbitrary gateway error codes.

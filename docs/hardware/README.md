@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-003 | 1.3 | Current | 2026-12-02 |
+| EKI-PKG-003 | 1.7 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -214,7 +214,7 @@ The [telemetry contract](HARDWARE_TELEMETRY.md) is authoritative for these value
 | Telemetry retry | 250 ms to 2 s after transport errors; 1 s doubling to 30 s after server errors; 60 s after 403, 404 or 429 without `Retry-After`; 30 s after other rejections | [Response handling](HARDWARE_TELEMETRY.md#24-response-handling) |
 | Wi-Fi retry | First attempt at once, then 5 s doubling to 60 s, indefinitely | [Timing and limits](HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Task watchdog | 25 s, panic and restart | [Timing and limits](HARDWARE_TELEMETRY.md#5-timing-and-limits) |
-| Remote diagnostics | First at 30 s of uptime, then every 5 min | [Remote diagnostics](HARDWARE_TELEMETRY.md#33-remote-diagnostics) |
+| Remote diagnostics | First at 30 s of uptime, then every 30 min while healthy and every 5 min while a fault is active | [Remote diagnostics](HARDWARE_TELEMETRY.md#33-remote-diagnostics) |
 | Flash checkpoint | First captured fix after boot, then at most every 10 s | [Cold power recovery](COLD_POWER_RECOVERY.md) |
 
 ## 8. Status LED
