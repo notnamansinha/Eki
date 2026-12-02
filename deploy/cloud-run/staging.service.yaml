@@ -27,14 +27,25 @@ metadata:
     # between requests (cost plan step 02, issue #573 D3). Do not resume or
     # recreate the Cloud Scheduler jobs eki-workers-up / eki-workers-down.
     run.googleapis.com/minScale: "0"
+    # Service-level ceiling (issue #591), replacing the live default of 20.
+    # The revision maxScale 1 below already holds each revision to one
+    # instance, since Cloud Run applies the lower of the two. Two, not one:
+    # Cloud Run shares the service-level maximum across the revisions in the
+    # traffic split, and deploy-backend-staging starts a 0 % tagged candidate
+    # beside the serving revision and gates it on /health; a ceiling of one
+    # could leave that candidate no instance while the serving one is up.
+    run.googleapis.com/maxScale: "2"
 spec:
   template:
     metadata:
       labels:
         eki-source-sha: "${SOURCE_SHA}"
       annotations:
-        # The service scales to zero when idle; a request that wakes an instance
-        # makes it the worker leader until it idles again. maxScale stays 1.
+        # The service scales to zero when idle. WORKER_START_MODE=lazy (issue #591):
+        # a request that wakes an instance starts no workers; only an authenticated
+        # tracker, admin or passenger-deletion request, or the daily
+        # /internal/worker-tick call, does. Bots and 404s start nothing.
+        # Revision maxScale stays 1.
         autoscaling.knative.dev/minScale: "0"
         autoscaling.knative.dev/maxScale: "1"
         # Request-based CPU: billed only while a request or a probe runs (cost plan
@@ -76,9 +87,18 @@ spec:
               value: "90"
             - name: WORKER_ENABLED
               value: "true"
+            # Rollback: set to eager and redeploy (restores the start at listen).
+            - name: WORKER_START_MODE
+              value: lazy
+            # Cloud Scheduler job eki-worker-tick: OIDC audience and the
+            # service account that signs it (set in the console, issue #591).
+            - name: WORKER_TICK_AUDIENCE
+              value: "https://eki-backend-staging-449313371438.asia-south2.run.app/internal/worker-tick"
+            - name: WORKER_TICK_SERVICE_ACCOUNT
+              value: "eki-worker-tick@bustrack-be165.iam.gserviceaccount.com"
             # One backend copy (maxScale 1), so the per-device count lives in
             # process memory instead of costing RTDB transactions (#576 D12).
-            # Distributed mode must come back before maxScale goes above 1 or a
+            # Distributed mode must come back before the revision maxScale goes above 1 or a
             # second backend runs; see docs/operations/STAGING_RUNTIME_CONFIG.md.
             - name: HTTPS_DEVICE_RATE_LIMIT_MODE
               value: local

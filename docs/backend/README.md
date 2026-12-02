@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-001 | 1.4 | Current | 2026-11-07 |
+| EKI-PKG-001 | 1.5 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -64,7 +64,7 @@ Run each script from the repository root as `npm run <script> --workspace=backen
 2. builds the middleware chain and mounts the routers (see [API.md](API.md) for the request pipeline);
 3. starts the Firestore and RTDB readiness probes;
 4. listens on `PORT` (default `4000`) on `0.0.0.0` and logs `[Operations] Executor identity: <uuid>`, the identity that durable operation records carry;
-5. starts the route catalog watcher and the worker coordinator.
+5. with `WORKER_START_MODE=eager` (the default), starts the route catalog watcher and the worker coordinator; with `lazy` it starts them once per process, on the first authenticated tracker, administrator or passenger-deletion request or the daily `POST /internal/worker-tick`, so a request that only wakes the instance starts no workers.
 
 The worker coordinator competes for the `_worker_leases` lease (45 s lease, renewed every 15 s). The leader runs the trip state engine, the live bus projection, the retention sweeper, the privacy deletion worker, the abandoned-ride reconciler and fleet reconciliation every 10 minutes. `WORKER_ENABLED=false` keeps a process out of the election. Lease fencing and expiry rules are in [worker leadership](../operations/WORKER_LEADERSHIP.md).
 

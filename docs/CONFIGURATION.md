@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.4 | Current | 2026-12-02 |
+| EKI-GEN-005 | 2.5 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -84,6 +84,9 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | Variable | Required | Default | Effect | Read in |
 |---|---|---|---|---|
 | `WORKER_ENABLED` | No | `true` | Lets this process compete for the worker lease. `false` keeps a replica out of leader election; set it on a local backend that uses the shared staging project, whose Cloud Run service runs the workers. Boolean flag (Section 3.9). | `services/workerCoordinator.ts`, `lib/booleanEnv.ts` |
+| `WORKER_START_MODE` | No | `eager` | When the process starts the background workers (leader coordinator, route watcher). `eager` starts them when the HTTP listener starts. `lazy` starts them once per process after the first authenticated tracker request (telemetry, diagnostics, firmware check), authenticated admin request, passenger privacy-deletion request or valid daily tick; bots, 401s, 404s and other passenger calls start nothing. The Cloud Run manifest sets `lazy`; set `eager` and redeploy to roll back. Any other value refuses startup. | `services/workerStartup.ts`, `server.ts` |
+| `WORKER_TICK_AUDIENCE` | For the tick | None | The OIDC audience Cloud Scheduler signs into the token for `POST /internal/worker-tick`, normally the full tick URL. Unset means every tick call gets 401. | `lib/workerTickAuth.ts` |
+| `WORKER_TICK_SERVICE_ACCOUNT` | For the tick | None | The email of the service account that signs the tick token (`eki-worker-tick`). Unset means every tick call gets 401. | `lib/workerTickAuth.ts` |
 | `WORKER_INSTANCE_ID` | No | `worker` | Diagnostic label for the lease owner. The backend always appends a process UUID. Do not put credentials or personal data in it. | `services/workerCoordinator.ts` |
 | `RETENTION_SWEEPER_ENABLED` | In production | Disabled | Only `true` (trimmed, any case) enables the daily destructive retention sweep. In production any other value refuses startup. Keep it disabled locally. | `services/retentionSweeper.ts`, `server.ts` |
 | `LEGACY_RTDB_RETIRED` | No | `false` | Exactly `true` lets the retention sweep and `npm run retention:rtdb` remove the retired RTDB `users` and `messages` trees. See [RTDB retention](operations/RTDB_RETENTION.md) first. | `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |

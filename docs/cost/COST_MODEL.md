@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.9 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.10 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -218,7 +218,7 @@ writes/day = 7,512 + 12 * H * B + B * r_b * (10 + 3 * L)
 
 The constants add the fixed rows above with drivers equal to buses. The formulas exclude restore attempts by trackers powered without a ride, which add at most `240 * H` reads per such bus per day, and the backend route watcher, which reads every route document each time a process starts (`backend/src/services/telemetryRouteService.ts:214,231`). The web app does not call the cached route catalog API (`GET /api/routes-list`, `GET /api/v2/routes`, 5 s cache in `backend/src/services/apiReadCache.ts:35`); its `routes` listener reads every route document, up to the default listener limit of 250 documents (`frontend/src/hooks/useCollection.ts:76`).
 
-The fixed rows assume a process that runs all day. A staging instance in wake-on-traffic mode (Section 3.7) runs only while requests arrive and for up to 17 min after, so its fixed load is lower. Each process that takes the worker lease runs the fleet reconciliation, the abandoned ride reconciliation, the privacy deletion scan and the retention sweep at once and then on the intervals above (`backend/src/services/workerCoordinator.ts:133-137,170`), so each start of a scaled-to-zero instance adds one run of each.
+The fixed rows assume a process that runs all day. A staging instance in wake-on-traffic mode (Section 3.7) runs only while requests arrive and for up to 17 min after, so its fixed load is lower. Each process that takes the worker lease runs the fleet reconciliation, the abandoned ride reconciliation, the privacy deletion scan and the retention sweep at once and then on the intervals above (`backend/src/services/workerCoordinator.ts:133-137,170`), so each process that starts its workers adds one run of each. With `WORKER_START_MODE=lazy`, which the staging manifest sets ([issue #591](https://github.com/notnamansinha/Eki/issues/591)), a process starts its workers only on its first authenticated tracker, administrator or passenger-deletion request or on the daily `POST /internal/worker-tick` (23:30 IST), so a wake by a bot, a 404 or any other unauthenticated request adds none, and a day without tracker or administrator traffic adds one run, from the tick.
 
 Firestore retention defaults are 180 days for ride sessions, feedback and completed trips and 90 days for operation logs (`backend/.env.example`). The sweeper is off by default in `backend/.env.example`, but production startup refuses any value of `RETENTION_SWEEPER_ENABLED` other than `true` (`backend/src/server.ts:102-105`, `backend/src/services/retentionSweeper.ts:75-86`), and the staging manifest sets `true` (`deploy/cloud-run/staging.service.yaml:65-66`).
 
@@ -247,7 +247,7 @@ The sign-in page and the passenger shell show the transit artwork (`frontend/src
 
 The staging backend runs on the Cloud Run service `eki-backend-staging` in `asia-south2`, which the manual job `deploy-backend-staging` deploys from [`deploy/cloud-run/staging.service.yaml`](../../deploy/cloud-run/staging.service.yaml) ([CI, deployment and releases](../operations/CI_CD_AND_RELEASES.md#52-steps)). Its cost is not confirmed, because the Cloud Run unit prices were not confirmed [10]. The ngrok figures in this model price the alternative: a backend on a workstation that receives device and browser traffic through an ngrok tunnel ([ngrok tunnel runbook](../operations/NGROK_TUNNEL.md)). Every telemetry request, diagnostic and browser API call counts as one ngrok request.
 
-The service uses the container in `backend/Dockerfile` (port 8080). The process starts the HTTP server and the leader-elected workers together (`backend/src/server.ts:316-321`), and the workers hold Realtime Database listeners and renew a Firestore lease every 15 s ([worker leadership](../operations/WORKER_LEADERSHIP.md)). The manifest sets `WORKER_ENABLED=true` (`deploy/cloud-run/staging.service.yaml:77-78`), so the workers start with every instance. With request billing the CPU is throttled between requests, so this work advances only while a request or a health probe is handled and does not reliably run while an instance is idle ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D2). These manifest values set the cost:
+The service uses the container in `backend/Dockerfile` (port 8080). With `WORKER_START_MODE=lazy` (`deploy/cloud-run/staging.service.yaml:92-93`) the process starts the leader-elected workers on its first authenticated trigger, not with the HTTP server (`backend/src/server.ts:328-335`), and the workers hold Realtime Database listeners and renew a Firestore lease every 15 s ([worker leadership](../operations/WORKER_LEADERSHIP.md)). The manifest sets `WORKER_ENABLED=true` (`deploy/cloud-run/staging.service.yaml:89-90`), so the workers run on an instance once they have started. With request billing the CPU is throttled between requests, so this work advances only while a request or a health probe is handled and does not reliably run while an instance is idle ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D2). These manifest values set the cost:
 
 | Setting | Staging value | Cost effect |
 |---|---|---|

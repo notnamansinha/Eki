@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-001 | 5.3 | Current | 2026-12-02 |
+| EKI-OPS-001 | 5.4 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -207,7 +207,7 @@ The repository builds and tests a backend container (`backend/Dockerfile`: Node.
 
 The Artifact Registry cleanup policy is `deploy/artifact-registry/cleanup-policy.json`: it keeps the 5 newest image versions and deletes every other version older than 7 days, so the serving image is safe while it is among the 5 newest or younger than 7 days. The policy does not know which revision serves, so check the serving image after each deploy ([issue #578](https://github.com/notnamansinha/Eki/issues/578) section 6). No workflow applies it; the repository owner does, with `gcloud artifacts repositories set-cleanup-policies eki --project bustrack-be165 --location asia-south2 --policy deploy/artifact-registry/cleanup-policy.json --no-dry-run` (`--dry-run` previews without deleting). To roll the policy back, run `gcloud artifacts repositories delete-cleanup-policies eki --project bustrack-be165 --location asia-south2 --policynames=keep-5-newest,delete-older-than-7-days`, or re-run `set-cleanup-policies` with `--dry-run` first to preview a replacement.
 
-The manifest runs the service with `WORKER_ENABLED=true`, revision-level `minScale` 0 and `maxScale` 1 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). The service-level minimum is pinned to 0 and CPU is request-billed ([issue #573](https://github.com/notnamansinha/Eki/issues/573)), so the lease-owned workers run only while an instance is up: a request that wakes an instance makes it the worker leader until it idles ([worker leadership](WORKER_LEADERSHIP.md)). Local backends that use the same project shall run with `WORKER_ENABLED=false`, because the variable defaults to true and an idle lease goes to whichever process asks first.
+The manifest runs the service with `WORKER_ENABLED=true`, revision-level `minScale` 0 and `maxScale` 1 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)) and service-level `maxScale` 2 ([issue #591](https://github.com/notnamansinha/Eki/issues/591)). The service-level minimum is pinned to 0 and CPU is request-billed ([issue #573](https://github.com/notnamansinha/Eki/issues/573)), so the lease-owned workers run only while an instance is up: an authenticated trigger (tracker telemetry, an administrator request, a deletion request or the daily tick) starts the workers on the instance that a request woke, which then becomes the worker leader until it idles ([worker leadership](WORKER_LEADERSHIP.md)). Local backends that use the same project shall run with `WORKER_ENABLED=false`, because the variable defaults to true and an idle lease goes to whichever process asks first.
 
 The Cloud Scheduler jobs `eki-workers-up` and `eki-workers-down` are retired ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D3); do not resume or recreate them. Staging runs in wake-on-traffic mode with request billing: the workers run only while an instance is up. A bus-powered tracker's requests start an instance, and the instance stays up for 15 to 17 minutes after the last request. CPU is throttled outside requests, so worker timers and lease renewals are not guaranteed to run during that tail. A `deploy_backend` run applies the pinned manifest and stops if the candidate is not request-billed (`cpu-throttling` not `true`); traffic has not moved at that point only when a revision already serves.
 

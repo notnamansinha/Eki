@@ -11142,6 +11142,54 @@
           }
         }
       }
+    },
+    "/internal/worker-tick": {
+      "post": {
+        "operationId": "tickWorkers",
+        "tags": [
+          "Health"
+        ],
+        "summary": "Start the background workers (daily Cloud Scheduler tick)",
+        "description": "Internal. Verifies the OIDC token before any database call, starts the background workers once per process and waits up to 45 s for the worker lease. Answers 204 even when another instance holds the lease, and 503 when the workers did not start.",
+        "security": [
+          {
+            "SchedulerOidc": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Workers started; the call waited for the lease for at most 45 s."
+          },
+          "401": {
+            "description": "Missing, invalid, expired, wrong-audience or wrong-account credential, or the tick is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The background workers did not start (a starter failed, or shutdown began); Retry-After is 60 s and Cloud Scheduler retries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-auth-class": "scheduler-oidc",
+        "x-body-limit-bytes": 16384,
+        "x-rate-limit": "Exempt from browser ingress and UID quotas; called once a day by Cloud Scheduler.",
+        "x-cache-policy": "Cache-Control: no-store.",
+        "x-timeout-policy": "Waits for the worker lease for at most 45 s, then answers 204.",
+        "x-retry-policy": "Cloud Scheduler retries non-2xx answers; the call is idempotent.",
+        "x-idempotency": "Idempotent: workers start once per process."
+      }
     }
   },
   "components": {
@@ -11157,6 +11205,12 @@
         "in": "header",
         "name": "Authorization",
         "description": "Send the complete header value Device <per-device secret>. Never use Bearer or send this credential to the firmware artifact host."
+      },
+      "SchedulerOidc": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Google-signed OIDC ID token",
+        "description": "Cloud Scheduler OIDC token whose audience is WORKER_TICK_AUDIENCE and whose email is WORKER_TICK_SERVICE_ACCOUNT."
       }
     },
     "schemas": {
