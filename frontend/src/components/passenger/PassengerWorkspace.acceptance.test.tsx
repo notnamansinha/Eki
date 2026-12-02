@@ -355,6 +355,24 @@ describe("scoped passenger acceptance", () => {
     expect(fixture.status).toHaveBeenCalledTimes(3);
   });
 
+  it("keeps a slow status check in flight across the resume and reconnect re-runs instead of firing more", async () => {
+    await mountJoined(); vi.useFakeTimers();
+    let answer!: (value: { sessionId: string; busId: string; routeId: string; status: string }) => void;
+    const signals: AbortSignal[] = [];
+    fixture.status.mockImplementation((_sessionId, signal) => { if (signal) signals.push(signal); return new Promise(resolve => { answer = resolve; }); });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
+    expect(fixture.status).toHaveBeenCalledOnce();
+    // useRTDBResume bumps resumeGeneration and then connectionGeneration about 1-1.5 s after a return.
+    await act(async () => { fixture.resumeGeneration++; refresh(); await flush(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); fixture.connectionGeneration++; refresh(); await flush(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(fixture.status).toHaveBeenCalledOnce();
+    expect(signals.every(signal => !signal.aborted)).toBe(true);
+    // The kept check still delivers its answer to the current render.
+    await act(async () => { answer({ sessionId: "old", busId: "bus", routeId: "A", status: "interrupted" }); await flush(); });
+    expect(screen.getByText("Your joined ride was interrupted.")).toBeTruthy();
+  });
+
   it("retries transient failures quietly and shows a notice only after three", async () => {
     await mountJoined(); vi.useFakeTimers();
     fixture.status.mockRejectedValue(Object.assign(new Error("down"), { status: 503, code: "BACKEND_UNAVAILABLE" }));

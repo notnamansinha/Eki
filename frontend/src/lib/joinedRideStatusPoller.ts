@@ -48,15 +48,18 @@ export interface StatusPollerHandlers {
 
 /**
  * Backoff state for one joined session. It outlives effect re-runs: stop() only detaches
- * the timer and in-flight check, so the level, last-check time and absence clock survive.
- * Create a new poller to reset (bus reappeared, new ride, Retry / Check now).
+ * the timer, so the level, last-check time, absence clock and any in-flight check survive,
+ * and the next start() re-attaches to that check instead of firing another (a reconnect on
+ * return bumps the effect's deps up to twice while the return check may still be in flight).
+ * A check that answers while no effect run is attached (a readiness gate closed) is dropped
+ * and does not count as the last check. dispose() aborts the in-flight check; call it when
+ * the poller is discarded (bus reappeared, new ride, Retry / Check now, unmount).
+ * Create a new poller to reset.
  */
 export class JoinedRideStatusPoller {
   private level = 0;
   private failures = 0;
   private lastCheckAt: number | null = null;
-  /** The last check time before the running check began; restored if the check is aborted (effect re-run). */
-  private checkAtBeforeRun: number | null = null;
   private ineligibleSince: number | null = null;
   private nextDueAt: number | null = null;
   private absenceStartedAt: number | null = null;
@@ -65,30 +68,39 @@ export class JoinedRideStatusPoller {
   private active = false;
   private paused = false;
   private ended = false;
-  private generation = 0;
+  private disposed = false;
   private controller: AbortController | null = null;
   private handlers: StatusPollerHandlers | null = null;
 
   /** `firstCheckMaxMs` spreads the first check; 0 checks at once (a person tapped Check now or Retry). */
   constructor(private readonly env: StatusPollerEnv, private readonly firstCheckMaxMs = STATUS_FIRST_CHECK_MAX_MS) {}
 
-  /** An aborted check never finished, so it must not count as the last check (the return rule would skip the re-check). */
-  private abortRunning() {
-    if (this.running) this.lastCheckAt = this.checkAtBeforeRun;
-    this.running = false; this.controller?.abort();
-  }
-
-  /** Attach to a (new) effect run. Applies the return rule: check at once only if the last check is over 15 s old. */
+  /**
+   * Attach to a (new) effect run. A check still in flight from the previous run is kept and
+   * reports to these handlers. Otherwise applies the return rule: check at once only if the
+   * last check is over 15 s old.
+   */
   start(handlers: StatusPollerHandlers) {
-    this.handlers = handlers; this.active = true; this.generation += 1; this.abortRunning(); this.controller = new AbortController();
+    if (this.disposed) return;
+    this.handlers = handlers; this.active = true; this.controller ??= new AbortController();
     this.absenceStartedAt ??= this.env.now();
     if (this.ended || this.paused) return;
     if (this.lastCheckAt === null) { this.nextDueAt ??= this.env.now() + this.env.random() * this.firstCheckMaxMs; this.schedule(); return; }
     this.returned(0);
   }
 
+  /** Detach from an effect run (re-run or early return). Clears the timer but keeps an in-flight check. */
   stop() {
-    this.active = false; this.generation += 1; this.abortRunning(); this.controller = null; this.clear();
+    this.active = false; this.clear();
+  }
+
+  /** True while an effect run is attached. A check's answer is only applied while attached. */
+  get attached() { return this.active && !this.disposed; }
+
+  /** Discard the poller: abort the in-flight check and never check again. */
+  dispose() {
+    this.disposed = true; this.active = false; this.running = false; this.clear();
+    this.controller?.abort(); this.controller = null;
   }
 
   /** Tab became visible or hidden, browser went online or offline. */
@@ -128,21 +140,29 @@ export class JoinedRideStatusPoller {
 
   private async check() {
     if (!this.active || this.paused || this.ended || this.running || !this.env.isEligible() || !this.handlers || !this.controller) return;
-    this.clear(); this.running = true; this.checkAtBeforeRun = this.lastCheckAt; this.lastCheckAt = this.env.now();
-    const generation = this.generation, handlers = this.handlers, signal = this.controller.signal;
-    const stale = () => generation !== this.generation || signal.aborted;
+    const previousCheckAt = this.lastCheckAt;
+    this.clear(); this.running = true; this.lastCheckAt = this.env.now();
+    const signal = this.controller.signal;
+    // Results go to the handlers attached now, which may belong to a later effect run of the
+    // same session than the one that started the check. Only dispose() makes a check stale; an
+    // answer that arrives while detached is dropped, so the next start() checks again at once.
+    const stale = () => {
+      if (this.disposed || signal.aborted) return true;
+      if (this.active) return false;
+      this.running = false; this.lastCheckAt = previousCheckAt; return true;
+    };
     try {
-      const outcome = await handlers.run(signal);
+      const outcome = await this.handlers.run(signal);
       if (stale()) return;
-      this.running = false; this.failures = 0; handlers.onTrouble(false);
+      this.running = false; this.failures = 0; this.handlers?.onTrouble(false);
       if (outcome === "done") { this.ended = true; return; }
       this.afterCheck(undefined);
     } catch (error) {
       if (stale()) return;
       this.running = false;
-      if (!isTransientStatusError(error)) { this.ended = true; handlers.onFatal(error); return; }
+      if (!isTransientStatusError(error)) { this.ended = true; this.handlers?.onFatal(error); return; }
       this.failures += 1;
-      if (this.failures >= STATUS_TROUBLE_AFTER_FAILURES) handlers.onTrouble(true);
+      if (this.failures >= STATUS_TROUBLE_AFTER_FAILURES) this.handlers?.onTrouble(true);
       this.afterCheck(error instanceof ApiError ? error.retryAfterMs : undefined);
     }
   }

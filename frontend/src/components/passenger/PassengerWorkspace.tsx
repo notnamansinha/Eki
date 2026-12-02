@@ -443,6 +443,10 @@ export default function PassengerWorkspace() {
 
   const joinedProjectionPresent = activeBuses.some(bus => bus.sessionId === trackedSessionId);
   useEffect(() => {
+    // A poller for a ride that is no longer tracked (left, ended, replaced) is discarded with its in-flight check.
+    if (statusPollerRef.current && statusPollerRef.current.sessionId !== trackedSessionId) {
+      statusPollerRef.current.poller.dispose(); statusPollerRef.current = null;
+    }
     const ride = trackedRideRef.current;
     if (!user || !projectionReady || !catalogReady || !ride?.hasJoined || !trackedSessionId || joinedProjectionPresent || latestTripStatesRef.current.get(trackedSessionId) === "completed") return;
     // The demo ride and the tour's ride have no server session to recover.
@@ -451,7 +455,7 @@ export default function PassengerWorkspace() {
     // One poller per joined session and Retry token; effect re-runs reuse it so the backoff survives.
     let held = statusPollerRef.current;
     if (!held || held.sessionId !== trackedSessionId || held.retry !== rideStatusRetry) {
-      held?.poller.stop();
+      held?.poller.dispose();
       // Check now and Retry are a person's tap, so they check at once; a new ride keeps the 0-5 s spread.
       const tapped = held?.sessionId === trackedSessionId;
       held = { sessionId: trackedSessionId, retry: rideStatusRetry, poller: new JoinedRideStatusPoller(browserStatusPollerEnv, tapped ? 0 : undefined) };
@@ -465,6 +469,8 @@ export default function PassengerWorkspace() {
       run: async signal => {
         if (!sameRide()) return "done";
         const status = await getJoinedRideStatus(trackedSessionId, signal);
+        // Detached: a readiness gate closed while the check was in flight; the poller drops the answer.
+        if (!poller.attached) return "nonterminal";
         if (signal.aborted || !sameRide()) return "done";
         if (status.sessionId !== trackedSessionId || status.busId !== ride.busId || status.routeId !== ride.routeId) throw new FatalStatusError("Recovered ride identity did not match the joined session.");
         setRideRecoveryError(null);
@@ -483,16 +489,20 @@ export default function PassengerWorkspace() {
     });
     const onVisibility = () => poller.resume("return"), onOnline = () => poller.resume("online"), onOffline = () => poller.resume("return");
     document.addEventListener("visibilitychange", onVisibility); window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline);
+    // stop() keeps an in-flight check: a resume or reconnect re-run re-attaches to it instead of firing another.
     return () => { poller.stop(); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
   }, [projectionReady, catalogReady, trackedSessionId, joinedProjectionPresent, user, connectionGeneration, resumeGeneration, rideStatusRetry]);
 
   // The bus is back in the live data: forget the backoff so the next outage starts at 15 s again.
   useEffect(() => {
     if (!joinedProjectionPresent) return;
-    statusPollerRef.current?.poller.stop(); statusPollerRef.current = null;
+    statusPollerRef.current?.poller.dispose(); statusPollerRef.current = null;
     // A fatal status error locked the screen only while the bus was missing; its return clears it (#592 D4-B).
     queueMicrotask(() => { setRideStatusNotice(null); setRideRecoveryError(prev => prev === STATUS_RECOVERY_ERROR ? null : prev); }); // deferred: no synchronous setState in an effect
   }, [joinedProjectionPresent]);
+
+  // Unmount discards the poller and aborts its in-flight check.
+  useEffect(() => () => { statusPollerRef.current?.poller.dispose(); statusPollerRef.current = null; }, []);
 
   // Presence expires without another RTDB event after power/network loss.
   useEffect(() => {

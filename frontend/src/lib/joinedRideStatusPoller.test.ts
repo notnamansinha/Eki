@@ -18,7 +18,8 @@ function harness(opts: { random?: number[] } = {}) {
   };
   const results: Array<StatusCheckOutcome | Error> = [];
   const checks: number[] = [];
-  const run = vi.fn(async () => { checks.push(now); const next = results.shift() ?? "nonterminal"; if (next instanceof Error) throw next; return next; });
+  const signals: AbortSignal[] = [];
+  const run = vi.fn(async (signal: AbortSignal) => { checks.push(now); signals.push(signal); const next = results.shift() ?? "nonterminal"; if (next instanceof Error) throw next; return next; });
   const handlers = { run, onFatal: vi.fn(), onPaused: vi.fn(), onTrouble: vi.fn() } satisfies StatusPollerHandlers;
   const advance = async (ms: number) => {
     const end = now + ms;
@@ -29,7 +30,7 @@ function harness(opts: { random?: number[] } = {}) {
     }
     now = end; await Promise.resolve();
   };
-  return { env, handlers, checks, results, advance, poller: new JoinedRideStatusPoller(env),
+  return { env, handlers, checks, signals, results, advance, poller: new JoinedRideStatusPoller(env),
     setVisible: (v: boolean) => { visible = v; }, setOnline: (v: boolean) => { online = v; }, time: () => now };
 }
 
@@ -132,14 +133,44 @@ describe("backoff survives effect re-runs", () => {
 });
 
 describe("aborted checks, hidden time and tapped checks", () => {
-  it("an effect re-run that aborts an in-flight check checks again at once", async () => {
-    const h = harness({ random: [0] }); const t0 = h.time();
-    h.handlers.run.mockImplementationOnce(async () => new Promise<StatusCheckOutcome>(() => {}));
+  it("effect re-runs keep an in-flight check instead of aborting it or firing another", async () => {
+    const h = harness({ random: [0] });
+    let finish: (outcome: StatusCheckOutcome) => void = () => {};
+    let signal: AbortSignal | undefined;
+    h.handlers.run.mockImplementationOnce(async (s: AbortSignal) => { signal = s; return new Promise<StatusCheckOutcome>(resolve => { finish = resolve; }); });
     h.poller.start(h.handlers); await h.advance(1);
     expect(h.handlers.run).toHaveBeenCalledOnce();
-    h.poller.stop(); h.poller.start(h.handlers); await h.advance(1);
-    expect(h.handlers.run).toHaveBeenCalledTimes(2); // not up to 5 minutes later
-    expect(h.checks).toEqual([t0 + 1]);
+    const later = { run: h.handlers.run, onFatal: vi.fn(), onPaused: vi.fn(), onTrouble: vi.fn() } satisfies StatusPollerHandlers;
+    for (let i = 0; i < 3; i++) { h.poller.stop(); h.poller.start(later); await h.advance(500); }
+    expect(h.handlers.run).toHaveBeenCalledOnce();
+    expect(signal?.aborted).toBe(false);
+    finish("nonterminal"); await Promise.resolve(); await Promise.resolve();
+    expect(later.onTrouble).toHaveBeenCalledWith(false); // the result reaches the handlers attached now
+    expect(h.handlers.onTrouble).not.toHaveBeenCalled();
+    await h.advance(15_000); expect(h.handlers.run).toHaveBeenCalledTimes(2); // the backoff continues from that check
+  });
+
+  it("drops an answer that arrives while detached and checks again at once on the next start", async () => {
+    const h = harness({ random: [0] });
+    let finish: (outcome: StatusCheckOutcome) => void = () => {};
+    h.handlers.run.mockImplementationOnce(async () => new Promise<StatusCheckOutcome>(resolve => { finish = resolve; }));
+    h.poller.start(h.handlers); await h.advance(1);
+    h.poller.stop(); // a readiness gate closed: the effect returns early and does not re-attach
+    finish("done"); await Promise.resolve(); await Promise.resolve();
+    expect(h.handlers.onTrouble).not.toHaveBeenCalled();
+    h.poller.start(h.handlers); await h.advance(1);
+    expect(h.handlers.run).toHaveBeenCalledTimes(2); // "done" was dropped, and the dropped check is not the last check
+  });
+
+  it("dispose aborts the in-flight check and never checks again", async () => {
+    const h = harness({ random: [0] });
+    let signal: AbortSignal | undefined;
+    h.handlers.run.mockImplementationOnce(async (s: AbortSignal) => { signal = s; return new Promise<StatusCheckOutcome>(() => {}); });
+    h.poller.start(h.handlers); await h.advance(1);
+    h.poller.dispose();
+    expect(signal?.aborted).toBe(true);
+    h.poller.start(h.handlers); h.poller.resume("return"); await h.advance(10 * 60_000);
+    expect(h.handlers.run).toHaveBeenCalledOnce();
   });
 
   it("hidden time does not count towards the 30 minute absence limit", async () => {
