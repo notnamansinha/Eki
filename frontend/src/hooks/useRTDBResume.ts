@@ -18,6 +18,8 @@ const RECONNECT_COOLDOWN_MS = 5_000;
 export interface RTDBResumeState {
   isConnected: boolean;
   isResuming: boolean;
+  /** Waiting for the first snapshot with no disconnect seen: not an error. */
+  isLoading: boolean;
   resumeGeneration: number;
   connectionGeneration: number;
   markSnapshotReceived: () => void;
@@ -46,7 +48,7 @@ export function useRTDBResume(): RTDBResumeState {
       connected = false;
       if (!disconnected) invalidateLiveBusCache();
       disconnected = true;
-      dispatch({ type: "connection", connected: false });
+      dispatch({ type: "connection", connected: false, outage: true });
     };
     const scheduleReconnect = (afterSuspension = false) => {
       suspensionRefresh ||= afterSuspension;
@@ -130,6 +132,7 @@ export function useRTDBResume(): RTDBResumeState {
     isConnected: lifecycle.connected,
     isResuming: !lifecycle.connected || lifecycle.awaitingSnapshot,
     resumeGeneration: lifecycle.resumeGeneration,
+    isLoading: lifecycle.awaitingSnapshot && !lifecycle.outage,
     connectionGeneration: lifecycle.connectionGeneration,
     markSnapshotReceived,
   };

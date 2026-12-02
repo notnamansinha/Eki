@@ -9,23 +9,43 @@ const state = vi.hoisted(() => ({
   options: null as UseActiveBusesOptions | null,
   connected: true,
   resuming: true,
+  loading: false,
 }));
 vi.mock("@vis.gl/react-google-maps", () => ({ Map: ({ children }: { children: ReactNode }) => <div>{children}</div>, AdvancedMarker: () => null, useMap: () => null }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ role: "admin", user: { uid: "qa-admin" } }) }));
 vi.mock("@/hooks/useActiveBuses", () => ({ useActiveBuses: (options: UseActiveBusesOptions) => { state.options = options; return []; } }));
 vi.mock("@/hooks/useBusLocations", () => ({ useBusLocations: () => ({ busLocations: [], error: null, retry: () => {} }) }));
-vi.mock("@/hooks/useRTDBResume", () => ({ useRTDBResume: () => ({ isConnected: state.connected, isResuming: state.resuming, connectionGeneration: 1, resumeGeneration: 0, markSnapshotReceived: () => {} }) }));
+vi.mock("@/hooks/useRTDBResume", () => ({ useRTDBResume: () => ({ isConnected: state.connected, isResuming: state.resuming, isLoading: state.loading, connectionGeneration: 1, resumeGeneration: 0, markSnapshotReceived: () => {} }) }));
 vi.mock("@/hooks/useBuses", () => ({ useBuses: () => ({ buses: [] }) }));
 vi.mock("@/hooks/useDrivers", () => ({ useDrivers: () => ({ drivers: [], loading: false }) }));
 vi.mock("@/hooks/useRoutes", () => ({ useRoutes: () => ({ routes: [{ ...route, stops: [] }] }) }));
 vi.mock("@/components/shared/MessagingPanel", () => ({ default: () => null }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: { currentUser: null } }));
-beforeEach(() => { state.options = null; state.connected = true; state.resuming = true; });
+beforeEach(() => { state.options = null; state.connected = true; state.resuming = true; state.loading = false; });
 afterEach(() => { cleanup(); });
 
 function rtdbError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
 }
+
+describe("admin live data initial load", () => {
+  it("shows loading, not an error, before the first snapshot on a healthy connection", () => {
+    state.connected = false;
+    state.loading = true;
+    render(<DashboardPanel />);
+    expect(screen.getAllByText("Loading live data...").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Live data unavailable")).toBeNull();
+    expect(screen.queryByText("Offline / reconnecting to live data...")).toBeNull();
+  });
+
+  it("shows the unavailable state after a real disconnect", () => {
+    state.connected = false;
+    state.loading = false;
+    render(<DashboardPanel />);
+    expect(screen.getAllByText("Live data unavailable").length).toBeGreaterThan(0);
+    expect(screen.getByText("Offline / reconnecting to live data...")).toBeTruthy();
+  });
+});
 
 describe("admin live data read failures", () => {
   it("reports a permission denial as an access problem, not a reconnect", () => {
