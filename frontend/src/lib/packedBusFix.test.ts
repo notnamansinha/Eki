@@ -44,6 +44,16 @@ describe("packed bus fix reader", () => {
     expect(unpackBusFix(42)).toBeNull();
     expect(unpackBusFix(GOLDEN, {})).toBeNull();
   });
+  it("rejects more values than the groups its mask names hold", () => {
+    const top = [(10_100_000).toString(36), (20_200_000).toString(36), "1", "2", AT.toString(36), "5", "", "", "", "", "", "", "", ""];
+    const raw = ["1.5", "", "", "", "", "", "", ""];
+    expect(unpackBusFix(`2;0,${top.join(",")}`)).toMatchObject({ lat: 10.1, seq: 5 });
+    expect(unpackBusFix(`2;0,${top.join(",")},1`)).toBeNull();
+    expect(unpackBusFix(`2;1,${[...top, ...raw].join(",")}`, BASE)).toMatchObject({ rawLocation: { gpsHdop: 1.5, seq: 5 } });
+    expect(unpackBusFix(`2;1,${[...top, ...raw].join(",")},1`, BASE)).toBeNull();
+    // The golden carries both groups; as a matched-only fix (mask 2) its raw group's 8 values are too many.
+    expect(unpackBusFix(GOLDEN.replace("2;3,", "2;2,"), BASE)).toBeNull();
+  });
   it("passes a record without f through unchanged", () => {
     const record = { busId: "bus1", routeId: "route1", lat: 1, lng: 2, timestamp: AT };
     expect(expandPackedBus(record)).toBe(record);
@@ -66,6 +76,24 @@ describe("packed bus fix reader", () => {
     vi.setSystemTime(new Date("2030-01-01T00:01:01Z"));
     expect(expandPackedBus({ busId: "bus1", routeId: "route1", f: "9;0" })).toBeNull();
     expect(warn).toHaveBeenCalledTimes(2);
+    vi.useRealTimers(); warn.mockRestore();
+  });
+  it("shows a dual record from its full fields when f cannot be read, without counting a drop", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2031-01-01T00:00:00Z"));
+    vi.mocked(recordPackedBusDrop).mockClear();
+    const before = packedBusDropCount();
+    const dual = { busId: "bus1", routeId: "route1", status: "active", ...BASE, lat: 10.1, lng: 20.2, timestamp: AT, seq: 5 };
+    expect(expandPackedBus({ ...dual, f: "9;0" })).toEqual(dual);
+    expect(expandPackedBus({ ...dual, f: `${GOLDEN},1` })).toEqual(dual);
+    expect(packedBusDropCount()).toBe(before);
+    expect(recordPackedBusDrop).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    // Without a full fix beside f the bus is still dropped.
+    const noTime: Record<string, unknown> = { ...dual };
+    delete noTime.timestamp;
+    expect(expandPackedBus({ ...noTime, f: "9;0" })).toBeNull();
+    expect(packedBusDropCount()).toBe(before + 1);
     vi.useRealTimers(); warn.mockRestore();
   });
 });

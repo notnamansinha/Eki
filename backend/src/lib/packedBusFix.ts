@@ -203,8 +203,10 @@ export function unpackBusFix(f: unknown, base: PackedFixBase = {}): Fields | nul
   const separator = f.indexOf(";");
   if (separator < 0 || f.slice(0, separator) !== String(PACKED_FIX_VERSION)) return null;
   const tokens = f.slice(separator + 1).split(",");
-  if (tokens.length > 1 + PACKED_FIX_VALUE_COUNT || !/^[0-3]$/.test(tokens[0] ?? "")) return null;
+  if (!/^[0-3]$/.test(tokens[0] ?? "")) return null;
   const mask = Number(tokens[0]);
+  // Trailing empty values may be left out, but never more values than the mask's groups hold.
+  if (tokens.length > 1 + TOP.length + (mask & 1 ? RAW.length : 0) + (mask & 2 ? MATCH.length : 0)) return null;
   const body = tokens.slice(1);
   // Offsets are taken from the fix's own time, sequence and position, which decode first.
   const origin: Origin = {};
@@ -241,10 +243,15 @@ export function packPublicBus(record: Fields): Fields {
   return { ...slow, f };
 }
 
-/** The record with `f` decoded in place (a record without `f` is returned as is); null when `f` is invalid. */
+/**
+ * The record with `f` decoded in place (a record without `f` is returned as
+ * is). When `f` is invalid, a `dual` record falls back to the full fields it
+ * still carries (a fix position and sample time); otherwise null.
+ */
 export function expandPublicBus(record: Fields): Fields | null {
   if (!Object.hasOwn(record, "f")) return record;
   const { f, ...slow } = record;
   const fast = unpackBusFix(f, slow);
-  return fast ? { ...slow, ...fast } : null;
+  if (fast) return { ...slow, ...fast };
+  return typeof slow.lat === "number" && typeof slow.lng === "number" && typeof slow.timestamp === "number" ? slow : null;
 }

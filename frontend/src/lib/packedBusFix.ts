@@ -39,7 +39,6 @@ const MATCH: readonly Slot[] = [
   { key: "seq", kind: "int", same: "mapMatchSeq" }, { key: "sampledAt", kind: "delta", same: "mapMatchSampledAt" },
   { key: "routeVersion", kind: "int", same: "@routeVersion" },
 ];
-const VALUE_COUNT = TOP.length + RAW.length + MATCH.length;
 
 type Fields = Record<string, unknown>;
 type Value = number | string | undefined | null;
@@ -47,15 +46,18 @@ type Value = number | string | undefined | null;
 let dropped = 0;
 let lastWarnAt = Number.NEGATIVE_INFINITY;
 const WARN_INTERVAL_MS = 60_000;
+function warnAtMostOncePerMinute(message: () => string): void {
+  const now = Date.now();
+  if (now - lastWarnAt >= WARN_INTERVAL_MS) {
+    lastWarnAt = now;
+    console.warn(message());
+  }
+}
 /** Counts a drop, adds a telemetryTrace record and warns at most once a minute, so a drifted `f` is not silent. */
 function reportDrop(): void {
   dropped++;
   recordPackedBusDrop(dropped);
-  const now = Date.now();
-  if (now - lastWarnAt >= WARN_INTERVAL_MS) {
-    lastWarnAt = now;
-    console.warn(`[LiveBus] Dropped a bus whose packed fix could not be read (${dropped} since page load); reload the page if this persists.`);
-  }
+  warnAtMostOncePerMinute(() => `[LiveBus] Dropped a bus whose packed fix could not be read (${dropped} since page load); reload the page if this persists.`);
 }
 /** Buses dropped since page load because their `f` could not be read (unknown version, wrong value count, malformed value). */
 export function packedBusDropCount(): number { return dropped; }
@@ -116,8 +118,10 @@ export function unpackBusFix(f: unknown, base: Fields = {}): Fields | null {
   const separator = f.indexOf(";");
   if (separator < 0 || f.slice(0, separator) !== String(PACKED_FIX_VERSION)) return null;
   const tokens = f.slice(separator + 1).split(",");
-  if (tokens.length > 1 + VALUE_COUNT || !/^[0-3]$/.test(tokens[0] ?? "")) return null;
+  if (!/^[0-3]$/.test(tokens[0] ?? "")) return null;
   const mask = Number(tokens[0]);
+  // Trailing empty values may be left out, but never more values than the mask's groups hold.
+  if (tokens.length > 1 + TOP.length + (mask & 1 ? RAW.length : 0) + (mask & 2 ? MATCH.length : 0)) return null;
   const body = tokens.slice(1);
   // Offsets are taken from the fix's own time, sequence and position, which decode first.
   const origin: Origin = {};
@@ -143,15 +147,24 @@ export function unpackBusFix(f: unknown, base: Fields = {}): Fields | null {
   return out;
 }
 
+/** A `dual` record still carries the full fields beside `f`: a fix position and its sample time. */
+const hasFullFix = (record: Fields) => typeof record.lat === "number" && typeof record.lng === "number" && typeof record.timestamp === "number";
 /**
  * The record with `f` decoded in place, in the shape the app validates. A
- * record without `f` is returned as is; a record whose `f` cannot be read is
- * dropped (null), counted, traced and warned about (at most once a minute). Passenger and admin live-bus stores both use it.
+ * record without `f` is returned as is. When `f` cannot be read, a `dual`
+ * record falls back to the full fields it still carries (with a warning at
+ * most once a minute); any other record is dropped (null), counted, traced and
+ * warned about. Passenger and admin live-bus stores both use it.
  */
 export function expandPackedBus(record: Fields): Fields | null {
   if (!Object.hasOwn(record, "f")) return record;
   const { f, ...slow } = record;
   const fast = unpackBusFix(f, slow);
-  if (!fast) { reportDrop(); return null; }
-  return { ...slow, ...fast };
+  if (fast) return { ...slow, ...fast };
+  if (hasFullFix(slow)) {
+    warnAtMostOncePerMinute(() => "[LiveBus] A packed fix could not be read; showing the bus from its full fields instead.");
+    return slow;
+  }
+  reportDrop();
+  return null;
 }
