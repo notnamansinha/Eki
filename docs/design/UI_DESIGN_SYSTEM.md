@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 4.2 | Current | 2026-12-02 |
+| EKI-UIX-001 | 4.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -620,7 +620,7 @@ Layout follows the input device. On pointer-equipped `(any-pointer: fine)` windo
 | Live Ops: map | Google map with the traffic layer and bus markers; it draws no route lines, which appear only in the route editor. A top-left stack holds data-error, reconnect and "<n> devices online · <m> services" overlays. The map and Google's own controls stay light; the side column, overlays and markers use the dark scope (Section 2.8). |
 | Live Ops: side column | "Automatic service" explanation with **Resume tracking** buttons for paused buses, a five-column stats row, and the "Live Fleet" list of fleet cards. |
 | Fleet card | Header button (status tile, bus name, state, delay, motion and speed chips) that expands the card, an eye button for live details and a chat button. Expanded: speed, heading, last update and next stop; route progress with next and following stop; driver and route; delay buttons (-2, -1, +1, +2); **End ride early**; coordinates. |
-| Live details drawer | Modal dialog: trip state, signal, next stop, delay, route matching, match confidence, route context, distance to route, raw and matched location diagnostics, then **Clear Messages** and **End ride early** in their own group below a divider, 16 px apart; both are 44 px tall and never shrink when the drawer's 70vh body scrolls. |
+| Live details drawer | Modal dialog: trip state, signal, next stop, delay, route matching, match confidence, route context, distance to route and a **Show technical details** checkbox, then **Clear Messages** and **End ride early** in their own group below a divider, 16 px apart; both are 44 px tall and never shrink when the drawer's 70vh body scrolls. Route matching reads On route, Checking route, Off route, Rerouting… or On new route, and route context reads Published route or Rerouted path; the route version, source and raw state, and the raw and matched location diagnostics, appear only while the checkbox is ticked. |
 | End ride | `ConfirmModal`, warning variant: "End ride early?", **End ride** and **Keep running**. |
 | Routes | Route list with colour swatches, and an editor with a map, place search, draggable lettered stops, per-stop rename, reorder and remove buttons, and the colour picker. |
 | Fleet & People | "Fleet Vehicles" and "Driver Personnel" lists with add, edit and delete. |
