@@ -55,7 +55,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 2.3 | Current | 2026-11-08 |
 | EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 2.7 | Current | 2026-12-02 |
-| EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 2.4 | Current | 2026-12-02 |
+| EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 3.0 | Current | 2026-12-02 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
 
@@ -97,7 +97,7 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 3.7 | Current | 2026-12-02 |
 | EKI-API-002 | [HTTP Contract](api/HTTP_CONTRACT.md) | 2.3 | Current | 2026-11-07 |
-| EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 2.2 | Current | 2026-11-08 |
+| EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 3.0 | Current | 2026-12-02 |
 | EKI-API-004 | [Operation Resources](api/OPERATION_RESOURCES.md) | 1.0 | Current | 2026-10-30 |
 | EKI-API-005 | [HTTP Resource Migration](../backend/API_RESOURCE_MIGRATION.md) | 2.1 | Current | 2026-11-06 |
 

@@ -108,6 +108,7 @@ vi.mock("../lib/firebaseAdmin", () => {
 
 import polylineRouter from "../routes/polyline";
 import { RideSessionStartError, startAssignedService } from "./rideSessionStart";
+import { lockCheckRecentlyFailed, rememberFailedLockCheck, resetLockCheckNegativeCacheForTests } from "../lib/lockCheckNegativeCache";
 
 const realFetch = globalThis.fetch;
 let server: Server;
@@ -215,6 +216,17 @@ describe("route edit vs manual ride start (TOCTOU)", () => {
     const res = await edit(v2Stops, 1, "after-edit");
     expect(res.status).toBe(409);
     expectRideMatchesRoute();
+  });
+});
+
+describe("ride start and the failed lock check memory", () => {
+  it("forgets a failed lock check for the bus when a ride start creates its lock", async () => {
+    rememberFailedLockCheck("bus1", "earlier-session");
+    rememberFailedLockCheck("bus2", "other-bus-session");
+    await startAssignedService({ driverId: "driver1", busId: "bus1", routeId: "route1" }, { principalScope: "driver:driver1" });
+    expect(lockCheckRecentlyFailed("bus1", "earlier-session")).toBe(false);
+    expect(lockCheckRecentlyFailed("bus2", "other-bus-session")).toBe(true);
+    resetLockCheckNegativeCacheForTests();
   });
 });
 
