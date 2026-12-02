@@ -315,7 +315,7 @@ Declared versions come from the `package.json` files, the GitHub workflows, `bac
 
 - The staging backend depends on one Cloud Run instance without failover, and the workers run only while that instance is up (Section 5.2). Production hosting is not in place.
 - RTDB is in Singapore while the backend and Firestore are in Delhi, so every backend RTDB operation crosses between the two regions. The cutover gate in [EKI-ADR-002](RTDB_REGION_LATENCY_DECISION.md) was not run before the move.
-- The 15 m arrival corridor and the matcher's speed check are validated on synthetic tracks only ([field-ride repairs of 2026-10-29](../testing/PASSENGER_FIELD_RIDE_REPAIRS_2026_10_29.md)). Moving-bus acceptance is open.
+- The 40 m arrival corridor and the matcher's speed check are validated on synthetic tracks only ([field-ride repairs of 2026-10-29](../testing/PASSENGER_FIELD_RIDE_REPAIRS_2026_10_29.md)). Moving-bus acceptance is open.
 - Retention periods need approval by the university's data owner before production use.
 
 Open risks with closure conditions are in the [architecture risk register](../operations/ARCHITECTURE_RISK_REGISTER.md); deployment prerequisites are in the [university deployment checklist](../operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md).

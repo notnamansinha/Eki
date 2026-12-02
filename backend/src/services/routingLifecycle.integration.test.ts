@@ -165,8 +165,8 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
     await f.send(23, 0, "stopped"); await f.send(23.001, 15_000);
     await f.send(f.stops[1].lat, 30_000, "moving", 10);
     expect(f.live().currentStopIndex).toBe(1);
-    // About 33 m past the stop: only the segment from the poor fix touches it.
-    await f.send(f.stops[1].lat + 0.0003, 35_000);
+    // About 67 m past the stop: only the segment from the poor fix touches it.
+    await f.send(f.stops[1].lat + 0.0006, 35_000);
     expect(f.live().currentStopIndex).toBe(1);
     await f.send(f.stops[1].lat, 40_000);
     expect(f.live().currentStopIndex).toBe(2);

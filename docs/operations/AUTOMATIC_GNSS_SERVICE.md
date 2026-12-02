@@ -65,13 +65,13 @@ The table lists the rules an operator needs when placing stops and reading Live 
 | Direction from an endpoint | A stopped fix within 10 m of exactly one route endpoint |
 | Direction from departure | At least three fresh reliable moving fixes, 30 m of net travel along one unambiguous first leg |
 | Leaving stop 1 | 50 m from stop 1; when stop 2 is closer than 100 m, half the distance to stop 2, but at least 10 m |
-| Stop arrival | A reliable fix, or the segment between two consecutive reliable fixes, within 15 m of the stop, in route order |
+| Stop arrival | A reliable fix, or the segment between two consecutive reliable fixes, within 40 m of the stop, in route order |
 | Wrong side of a divided road | A stop more than 6 m to the right of a moving bus is not credited (traffic keeps left) |
 | Stop missed with telemetry running | Credited `passed_unobserved` (`Passed · not confirmed`) when the bus reaches one of the next two stops in its direction of travel; never an arrival |
 | GNSS gap | More than 10 s without a fix, an untrusted fix, or a segment longer than 250 m |
 | After a gap | A reliably observed later stop credits the stops in between as `skipped_gnss_gap`, if the bus could have covered the distance at 25 m/s or less |
-| Final stop | Speed of 2.5 km/h or less within 15 m, confirmed by fixes spanning 2 s (`TERMINAL_ARRIVAL_CONFIRMATION_MS`) |
-| Return service | After a 30 s wait (`AUTOMATIC_TURNAROUND_DWELL_MS`), a fresh stopped fix within 75 m of the final stop starts a new session in the opposite direction |
+| Final stop | Stopped fixes (speed of 2.5 km/h or less, HDOP 0 to 4) within 120 m of the terminal pin (`TERMINAL_COMPLETION_RADIUS_M`), or anywhere after the bus passed within 40 m of the pin moving in the route's direction, confirmed by fixes spanning 10 s (`TERMINAL_ARRIVAL_CONFIRMATION_MS`) |
+| Return service | After a 30 s wait (`AUTOMATIC_TURNAROUND_DWELL_MS`), a fresh stopped fix within 120 m of the final stop starts a new session in the opposite direction |
 
 While the bus is at a stop, the live record publishes `atStopIndex`, and passengers see `At <stop>`. A device that boots mid-route does not claim the stops before its first observation. These rules have been validated on simulated tracks only ([risk TRK-01](ARCHITECTURE_RISK_REGISTER.md#37-trk-01-stop-progress-is-validated-on-simulated-tracks-only)).
 
@@ -122,7 +122,7 @@ Resume uses the protected ride-session API with a stable retry key. It starts in
 | `Tracking paused` but no Resume button | Device offline | Power the device and wait until Live Ops shows it online |
 | Resume reports `Assign exactly one operator before resuming tracking.` | Operators assigned to the bus | Leave exactly one operator on the bus in Fleet & People, then resume |
 | `Direction Pending` for a long time | Bus started away from an endpoint, or the endpoint pin is more than 10 m from where the bus parks | Stop within 10 m of an endpoint, or drive the first leg from stop 1; move the pin if needed |
-| A stop never marks | Pin more than 15 m from the lane, or on the far side of a divided road | Move the pin to the near kerb in the Routes tab |
+| A stop never marks | Pin more than 40 m from the lane, or on the far side of a divided road | Move the pin to the near kerb in the Routes tab |
 | Fleet changes fail with a reconciliation lock error | The fleet-authorization lock is held | Follow the guarded recovery in [operation resources](../api/OPERATION_RESOURCES.md); do not delete the lock document |
 
 ## 8. Verification
