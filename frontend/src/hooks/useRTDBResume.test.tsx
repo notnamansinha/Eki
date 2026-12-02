@@ -49,8 +49,8 @@ describe("RTDB resume gate", () => {
   });
   it("debounces a long suspension before performing one refresh", async () => {
     const hook = ready(); visibility(false); await advance(30_000); visibility(true);
-    expect(sdk.offline).not.toHaveBeenCalled(); await advance(2_000);
-    expect(sdk.offline).toHaveBeenCalledOnce(); expect(sdk.online).toHaveBeenCalledOnce();
+    expect(sdk.offline).toHaveBeenCalledOnce(); expect(sdk.online).not.toHaveBeenCalled(); await advance(2_000);
+    expect(sdk.offline).toHaveBeenCalledTimes(2); expect(sdk.online).toHaveBeenCalledOnce();
     expect(hook.result.current.isResuming).toBe(true);
   });
   it("lets natural SDK recovery cancel an unnecessary forced handshake", async () => {
@@ -80,5 +80,64 @@ describe("RTDB resume gate", () => {
     expect(sdk.offline).not.toHaveBeenCalled(); expect(sdk.unsubscribe).toHaveBeenCalledOnce();
     const invalidations = sdk.invalidate.mock.calls.length;
     connection(true); connection(false); expect(sdk.invalidate).toHaveBeenCalledTimes(invalidations);
+  });
+  it("keeps the socket when the page is hidden for less than 30 seconds", async () => {
+    ready(); visibility(false); await advance(29_999); visibility(true); await advance(10_000);
+    expect(sdk.offline).not.toHaveBeenCalled(); expect(sdk.online).not.toHaveBeenCalled();
+  });
+  it("goes offline once the page has been hidden for 30 seconds and reconnects on return", async () => {
+    const hook = ready(); visibility(false); await advance(30_000);
+    expect(sdk.offline).toHaveBeenCalledOnce(); expect(sdk.online).not.toHaveBeenCalled();
+    connection(false); await advance(60_000);
+    expect(sdk.offline).toHaveBeenCalledOnce(); expect(sdk.online).not.toHaveBeenCalled();
+    visibility(true); await advance(2_000);
+    expect(sdk.offline).toHaveBeenCalledTimes(2); expect(sdk.online).toHaveBeenCalledOnce();
+    expect(hook.result.current.isResuming).toBe(true);
+    connection(true); act(() => hook.result.current.markSnapshotReceived());
+    expect(hook.result.current.isResuming).toBe(false);
+  });
+  it("does not stay offline when returning inside the reconnect cooldown", async () => {
+    ready(); visibility(false); await advance(30_000); connection(false);
+    visibility(true); await advance(2_000); expect(sdk.online).toHaveBeenCalledOnce();
+    visibility(false); await advance(30_000); connection(false);
+    visibility(true); await advance(2_000); expect(sdk.online).toHaveBeenCalledTimes(2);
+  });
+  it("reopens a hidden-offline socket even when return lands in the cooldown window", async () => {
+    ready(); visibility(false); await advance(30_000); connection(false);
+    visibility(true); await advance(2_000); expect(sdk.online).toHaveBeenCalledOnce();
+    connection(true); visibility(false); await advance(30_000); connection(false);
+    visibility(true); await advance(100);
+    window.dispatchEvent(new Event("online")); await advance(2_000);
+    expect(sdk.online).toHaveBeenCalledTimes(2);
+  });
+  it("still reconnects when the page flickers hidden and visible again while offline", async () => {
+    ready(); visibility(false); await advance(30_000); connection(false);
+    visibility(true); await advance(300); visibility(false); await advance(100);
+    visibility(true); await advance(2_000);
+    expect(sdk.online).toHaveBeenCalledOnce();
+  });
+  it("starts the hidden timer when mounted on an already hidden page and cleans up on unmount", async () => {
+    visible = false; const hook = renderHook(() => useRTDBResume()); await advance(30_000);
+    expect(sdk.offline).toHaveBeenCalledOnce(); hook.unmount();
+    expect(sdk.online).toHaveBeenCalledOnce();
+  });
+  it("cancels the hidden timer when the page returns before it fires", async () => {
+    ready(); visibility(false); await advance(20_000); visibility(true); await advance(20_000);
+    visibility(false); await advance(20_000); expect(sdk.offline).not.toHaveBeenCalled();
+  });
+  it("a second short hide does not inherit the first hide's timer", async () => {
+    // Without the cancel on return, the first hide's 30 s timer would fire
+    // 10 s into the second hide (20 + 5 + 5 s) while the page is hidden again.
+    ready(); visibility(false); await advance(20_000); visibility(true); await advance(5_000);
+    visibility(false); await advance(10_000); expect(sdk.offline).not.toHaveBeenCalled();
+  });
+  it("returns while the browser is offline, then reopens the socket on online", async () => {
+    ready(); visibility(false); await advance(30_000);
+    expect(sdk.offline).toHaveBeenCalledOnce(); connection(false);
+    online = false; act(() => window.dispatchEvent(new Event("offline")));
+    visibility(true); await advance(5_000);
+    expect(sdk.online).not.toHaveBeenCalled();
+    online = true; act(() => window.dispatchEvent(new Event("online"))); await advance(2_000);
+    expect(sdk.offline).toHaveBeenCalledTimes(2); expect(sdk.online).toHaveBeenCalledOnce();
   });
 });
