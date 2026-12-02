@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.7 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.8 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -421,6 +421,8 @@ These limits stop service instead of adding to the bill.
 1. Create a Cloud Billing budget for the project with alert thresholds, for example at 50%, 90% and 100% of the monthly figure from Section 4.3. Budgets send alerts and do not cap spending [5], [22].
 2. Firebase spend caps pause a service at its budget, but they apply only to Firebase AI Logic, App Hosting, Cloud Functions and Extensions [6]. Eki uses none of these, so no spend cap protects the Realtime Database, Firestore, Hosting, Maps or Cloud Run.
 3. When a Firebase usage alert email or console notification arrives, follow the Realtime Database FAQ steps for the limit named in it [4].
+
+The operating rules, owner and review cadence that keep these controls in place are in the [cost guardrails runbook](../operations/COST_GUARDRAILS.md).
 
 ### 6.2 API key restrictions
 
