@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-022 | 1.2 | Current | 2026-11-30 |
+| EKI-OPS-022 | 1.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -47,8 +47,8 @@ The current clients keep profiles and messages in Firestore. RTDB `users` and `m
 | Time fields | `timestamp`, `createdAt`, `updatedAt`, `sentAt`, `endTime`, `completedAt` | `backend/src/services/rtdbRetention.ts:7` |
 | Nesting and size bound | 32 levels, 100,000 nodes | `backend/src/services/rtdbRetention.ts:44` |
 | RTDB page size | 25 keys | `backend/src/services/firebaseRtdbRetention.ts:8` |
-| Sweep interval | At most one sweep per 24 h, gated by a durable marker | `backend/src/services/retentionSweepMarker.ts` |
-| `RTDB_RETENTION_DRY_RUN` | `false` by default; `true` dry-runs the RTDB sweep | `backend/src/services/retentionSweeper.ts` |
+| Sweep interval | At most one sweep per 24 h (a trigger up to 15 min early still runs), gated by a durable marker | `backend/src/services/retentionSweepMarker.ts` |
+| `RTDB_RETENTION_DRY_RUN` | `false` by default; `true` dry-runs the RTDB sweep; a value that is not a boolean spelling refuses startup | `backend/src/services/retentionSweeper.ts` |
 | `RETENTION_SWEEPER_ENABLED` | Must be `true` (trimmed, case-insensitive) in production; off by default elsewhere | `backend/src/services/retentionSweeper.ts:80` |
 | `LEGACY_RTDB_RETIRED` | `false` by default; only the exact value `true` enables legacy deletion | `backend/src/rtdbRetentionCli.ts:12`, `backend/src/services/retentionSweeper.ts:169` |
 

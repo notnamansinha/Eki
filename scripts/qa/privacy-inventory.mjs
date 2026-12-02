@@ -82,7 +82,7 @@ export const OTHER_STORES = Object.freeze({
     publicRouteBuses: 'Public vehicle projection', liveRouteCatalog: 'Route availability',
     clientProjectionStatus: 'Projection readiness', driverRouteAssignments: 'Operator assignments',
     _deviceRateLimits: 'Tracker rate limits', _deviceCredentialVersions: 'Tracker credential versions',
-    _health: 'Health probe', _retention_state: 'Last retention sweep completion time; no personal data', messages: 'Legacy tree; no current writer (rtdbRetention.ts)', '.info': 'SDK connection metadata',
+    _health: 'Health probe', messages: 'Legacy tree; no current writer (rtdbRetention.ts)', '.info': 'SDK connection metadata',
   },
 });
 

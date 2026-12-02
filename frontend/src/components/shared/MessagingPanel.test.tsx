@@ -52,7 +52,7 @@ describe("ride chat user workflows", () => {
     expect(screen.getByText("Administrator").parentElement?.textContent).toContain("Campus Team");
     expect(screen.getByText("Operator").parentElement?.textContent).toContain("Campus Driver");
   });
-  it("reads the session's latest 200 messages through the query the passenger unread badge also listens to", async () => {
+  it("reads the session's latest 200 messages, a window apart from the passenger unread badge's latest 10", async () => {
     // The same query lets Firestore serve the open panel from the badge's watch target.
     panel();
     await waitFor(() => expect(mocks.listen).toHaveBeenCalledOnce());
