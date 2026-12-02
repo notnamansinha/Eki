@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 2.1 | Current | 2026-12-03 |
+| EKI-ARC-004 | 2.2 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -289,7 +289,7 @@ stateDiagram-v2
   [*] --> armed: direction known and automatic start, turnaround, or manual start after End ride early
   [*] --> active: manual start, direction known, node not paused
   pending --> active: direction resolved, then departure
-  pending --> armed: start repeated after the direction is resolved, before departure
+  pending --> armed: direction resolved by telemetry, or start repeated after it, before departure
   armed --> active: departure from origin
   active --> completed: terminal arrival confirmed
   pending --> interrupted: End ride early or abandoned

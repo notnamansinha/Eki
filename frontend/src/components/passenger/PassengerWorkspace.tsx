@@ -11,7 +11,7 @@ import { DEMO_ROUTE_ID, demoRoute, isDemoRideEnabled, isDemoRouteId, restartDemo
 import { chooseTourRide, isTourRouteId, startTourRide, TOUR_ROUTE_ID, tourRouteCandidates, type TourRide } from "@/lib/tourRide";
 import { markTourSeen, shouldAutoStartTour } from "@/lib/firstRunTour";
 import type { TourStepId } from "@/components/passenger/AppTour";
-import type { TripStops } from "@/components/passenger/PassengerBoardingView";
+import type { BoardingAttempts, TripStops } from "@/components/passenger/PassengerBoardingView";
 import { useLiveRouteCatalog } from "@/hooks/useLiveRouteCatalog";
 import { getJoinedRideStatus } from "@/lib/joinedRideStatus";
 import { clearJoinedRidePointer, readJoinedRidePointer, saveJoinedRidePointer } from "@/lib/joinedRidePointer";
@@ -244,6 +244,17 @@ export default function PassengerWorkspace() {
   const [selectedRouteId, setSelectedRouteId] = useState("");
   const [selectedDestinationStopId, setSelectedDestinationStopId] = useState("");
   const [selectedBoardingStopId, setSelectedBoardingStopId] = useState("");
+  // The From → To chosen on each real route, so opening a route again (after
+  // Back, another route, Profile or the app tour) brings its trip back. The
+  // tour's and the demo's simulated routes keep none.
+  const tripByRoute = useRef(new Map<string, { boardingStopId: string; destinationStopId: string }>());
+  useEffect(() => {
+    if (!selectedRouteId || isSimulatedRouteId(selectedRouteId)) return;
+    tripByRoute.current.set(selectedRouteId, { boardingStopId: selectedBoardingStopId, destinationStopId: selectedDestinationStopId });
+  }, [selectedRouteId, selectedBoardingStopId, selectedDestinationStopId]);
+  // What the From → To bar already tried on each ride, by session: the bar is
+  // mounted again when its route is, and must not repeat a stage (FR-PAS-052).
+  const [boardingAttempts, setBoardingAttempts] = useState<Readonly<Record<string, BoardingAttempts>>>({});
   const tourCheckedUid = useRef<string | null>(null);
   const [mapEstimates, setMapEstimates] = useState<PassengerStopEstimates>();
   const updateStopEstimates = useCallback((next: PassengerStopEstimates) => {
@@ -534,7 +545,7 @@ export default function PassengerWorkspace() {
         if (status.status === "completed") { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); setRideStatusNotice(null); return "done"; }
         if (status.status === "interrupted" || status.status === "failed") {
           setRideRecoveryNotice(status.status === "interrupted" ? "Your joined ride was interrupted." : "Your joined ride ended without completion.");
-          trackedRideRef.current = null; setTrackedSessionId(""); setJoinedRouteId(""); setRideStatusNotice(null);
+          trackedRideRef.current = null; setTrackedSessionId(""); setJoinedRouteId(""); setRideStatusNotice(null); setRestoredBoarding(null);
           if (user) clearJoinedRidePointer(user.uid); // the ride is over, so the next cold open has nothing to restore
           return "done";
         }
@@ -759,9 +770,12 @@ export default function PassengerWorkspace() {
         const rideToComplete = action.ride;
         pendingCompletionSessionIdRef.current = rideToComplete.sessionId;
         trackedRideRef.current = null;
+        // The next ride on this route starts with no stops.
+        tripByRoute.current.delete(rideToComplete.routeId);
         queueMicrotask(() => {
           setTrackedSessionId("");
           setJoinedRouteId("");
+          setRestoredBoarding(null);
           setCompletedRide(rideToComplete);
         });
         break;
@@ -821,10 +835,11 @@ export default function PassengerWorkspace() {
   };
 
   function openRoute(routeId: string) {
+    const trip = isSimulatedRouteId(routeId) ? undefined : tripByRoute.current.get(routeId);
     setSelectedRouteId(routeId);
     setHomeSheetChoice(true);
-    setSelectedDestinationStopId("");
-    setSelectedBoardingStopId("");
+    setSelectedDestinationStopId(trip?.destinationStopId ?? "");
+    setSelectedBoardingStopId(trip?.boardingStopId ?? "");
     setSelectedLiveBusKey("");
     setSelectedBusId("");
     setIsMessagingOpen(false);
@@ -923,9 +938,11 @@ export default function PassengerWorkspace() {
     setTourTrip(undefined);
     setTourOpenRoute(0);
     if (isTourRouteId(trackedRideRef.current?.routeId)) {
+      const tourSessionId = trackedRideRef.current?.sessionId;
       trackedRideRef.current = null;
       setTrackedSessionId("");
       setJoinedRouteId("");
+      setRestoredBoarding(previous => previous?.sessionId === tourSessionId ? null : previous);
     }
     setSelectedRouteId(routeId => isTourRouteId(routeId) ? "" : routeId);
   }, []);
@@ -1291,6 +1308,12 @@ export default function PassengerWorkspace() {
                     initialBoardingStopId={mapRoute.stops?.some(stop => stop.id === selectedBoardingStopId) ? selectedBoardingStopId : undefined}
                     rideOrderKnown={!preview}
                     restoredBoarding={restoredBoarding && restoredBoarding.uid === user?.uid && restoredBoarding.sessionId === activeBusOnRoute.sessionId ? restoredBoarding : undefined}
+                    attempts={hasSessionId(activeBusOnRoute) ? boardingAttempts[activeBusOnRoute.sessionId] : undefined}
+                    onAttemptsChange={change => {
+                      if (!hasSessionId(activeBusOnRoute)) return;
+                      const sessionId = activeBusOnRoute.sessionId;
+                      setBoardingAttempts(previous => ({ ...previous, [sessionId]: { ...previous[sessionId], ...change } }));
+                    }}
                     onDestinationStopChange={stopId => {
                       setSelectedDestinationStopId(stopId);
                       if (tourStep === "stops") tourTripChosen(selectedBoardingStopId, stopId);
@@ -1299,10 +1322,15 @@ export default function PassengerWorkspace() {
                       setSelectedBoardingStopId(stopId);
                       if (tourStep === "stops") tourTripChosen(stopId, selectedDestinationStopId);
                     }}
-                    onJoined={() => {
+                    onJoined={trip => {
                       // Only a ride with a session can be joined.
                       if (!hasSessionId(activeBusOnRoute)) return;
                       boardingRevisionRef.current++;
+                      // "On board" belongs to the ride: a view mounted for it later (after
+                      // another route, say) shows the confirmed trip, as after a reload.
+                      if (user && typeof trip?.boardingStopId === "string") {
+                        setRestoredBoarding({ uid: user.uid, sessionId: activeBusOnRoute.sessionId, boardingStopId: trip.boardingStopId, alightingStopId: trip.alightingStopId });
+                      }
                       // A simulated ride has no server session to restore after a reload.
                       if (user?.role === "passenger" && !trackingSimulated) saveJoinedRidePointer(user.uid, activeBusOnRoute.sessionId);
                       trackedRideRef.current = recordSuccessfulJoin(

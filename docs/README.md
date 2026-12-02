@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 6.1 | Current | 2026-12-03 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 6.2 | Current | 2026-12-03 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -72,7 +72,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.9 | Current | 2026-12-02 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.2 | Current | 2026-12-02 |
 | EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.11 | Current | 2026-12-02 |
-| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 2.0 | Current | 2026-12-03 |
+| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 2.1 | Current | 2026-12-03 |
 
 ### 4.4 Architecture decision records (ADR)
 
@@ -88,7 +88,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 4.4 | Current | 2026-12-02 |
+| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 4.5 | Current | 2026-12-03 |
 | EKI-UIX-002 | [Transit Artwork Delivery](context-docs/TRANSIT_ARTWORK.md) | 2.1 | Current | 2026-11-08 |
 
 ### 4.6 Interfaces (API)
@@ -97,7 +97,7 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 4.2 | Current | 2026-12-03 |
 | EKI-API-002 | [HTTP Contract](api/HTTP_CONTRACT.md) | 2.3 | Current | 2026-11-07 |
-| EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 3.1 | Current | 2026-12-03 |
+| EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 3.2 | Current | 2026-12-03 |
 | EKI-API-004 | [Operation Resources](api/OPERATION_RESOURCES.md) | 1.0 | Current | 2026-10-30 |
 | EKI-API-005 | [HTTP Resource Migration](../backend/API_RESOURCE_MIGRATION.md) | 2.1 | Current | 2026-11-06 |
 

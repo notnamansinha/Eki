@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 3.1 | Current | 2026-12-03 |
+| EKI-API-003 | 3.2 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -39,7 +39,7 @@ stateDiagram-v2
     [*] --> armed: direction known, not yet in service
     [*] --> active: manual start at a route endpoint
     pending --> active: direction resolved and bus departed
-    pending --> armed: resumed before departure
+    pending --> armed: direction resolved before departure, or resumed
     armed --> active: bus departed the origin
     active --> completed: final stop confirmed
     pending --> interrupted: End ride or inactivity
@@ -58,8 +58,8 @@ The events in Figure 1:
 | Event | Source | Result |
 |---|---|---|
 | Automatic start | A qualified fix from an enabled, assigned device | New session, `pending` or `armed` |
-| Manual start | `POST /api/shifts/start` or `POST /api/v2/ride-sessions` | New session, or the operator's live session resumed. A fresh fix at a route endpoint gives the direction; the session then starts `active` at stop 0, or `armed` if automatic service was paused for the bus. Without a direction it starts `pending`. |
-| Direction resolved | Telemetry at an endpoint, or departure evidence on the first leg | Direction written to the session and active bus lock; never chosen by a client |
+| Manual start | `POST /api/shifts/start` or `POST /api/v2/ride-sessions` | New session, or the operator's live session resumed. A fresh fix at a route endpoint gives the direction; the session then starts `active` at stop 0, or `armed` if automatic service was paused for the bus. Without a direction it starts `pending`. An `armed` session that has no `active_rides` record yet (telemetry armed it before the worker wrote one) resumes as a `pending` one does. |
+| Direction resolved | Telemetry at an endpoint, or departure evidence on the first leg | Direction written to the session and active bus lock; never chosen by a client. A `pending` session becomes `armed`, so passengers at the origin can board and the operator can chat before departure; only Departure makes it `active` |
 | Departure | Telemetry leaves the origin | `active`, `startTime` set |
 | Completion | Telemetry confirms the stopped arrival at the final stop | `completed` |
 | Turnaround | A fresh stopped fix at the destination at least `AUTOMATIC_TURNAROUND_DWELL_MS` (default 30 s) after completion; up to 30 min later, or later still while the bus is back within 75 m of the destination | New `armed` session in the opposite direction (the same direction on a loop route, whose first and last stops are within 30 m) with `automaticTurnaround: true` and `previousSessionId` |

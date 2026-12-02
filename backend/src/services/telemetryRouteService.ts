@@ -442,7 +442,13 @@ async function persistResolvedSessionDirection(
       return false;
     }
     const lockData = lock.data();
+    // A known direction before departure is `armed` (RIDE_SESSION_CONTRACT §3),
+    // so origin passengers can board and the operator can chat while the bus
+    // waits. Only the trip state engine makes a ride `active`, on departure,
+    // where it records startTime and activatedAt.
+    const arm = sessionData?.status === "pending";
     const alreadySynchronized =
+      !arm &&
       sessionDirection === direction &&
       sessionData?.directionState === "resolved" &&
       sessionData?.directionEndpointVersion === route.endpointVersion &&
@@ -451,6 +457,7 @@ async function persistResolvedSessionDirection(
       lockData?.direction === direction;
     if (alreadySynchronized) return true;
     transaction.set(sessionRef, {
+      ...(arm ? { status: "armed" } : {}),
       direction,
       directionState: "resolved",
       directionEndpointVersion: route.endpointVersion,
