@@ -59,6 +59,21 @@ describe("versioned live route catalog", () => {
     state.route = {}; state.watcher!(snapshot("removed")); publish(2, "bus", stops[0]); await drainTelemetryRouteProcessing();
     expect(state.values.get(`activeBuses/bus_${id}`)?.direction).toBeNull(); expect(state.reads).toBe(0);
   });
+  it("skips the 5-minute freshness read while the shared route listener is current", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stop = startTelemetryRouteWatcher(); state.watcher!(snapshot()); publish(); await drainTelemetryRouteProcessing();
+    const now = performance.now(); vi.spyOn(performance, "now").mockReturnValue(now + 60 * 60_000);
+    publish(2); await drainTelemetryRouteProcessing(); expect(state.reads).toBe(0);
+    state.error!(Error("disconnect")); publish(3); await drainTelemetryRouteProcessing(); expect(state.reads).toBe(1);
+  });
+  it("returns to 5-minute freshness reads after the shared route listener fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stop = startTelemetryRouteWatcher(); state.watcher!(snapshot()); state.error!(Error("disconnect"));
+    publish(); await drainTelemetryRouteProcessing(); expect(state.reads).toBe(1);
+    publish(2); await drainTelemetryRouteProcessing(); expect(state.reads).toBe(1);
+    const now = performance.now(); vi.spyOn(performance, "now").mockReturnValue(now + 5 * 60_000 + 1);
+    publish(3); await drainTelemetryRouteProcessing(); expect(state.reads).toBe(2);
+  });
   it("coalesces concurrent pending-direction freshness reads", async () => {
     let release!: () => void; state.gate = new Promise<void>(done => { release = done; });
     for (let index = 0; index < 8; index++) publish(1, `bus_${index}`);

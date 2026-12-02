@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.17 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.18 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -201,7 +201,7 @@ Usage that scales with the fleet and with passengers:
 | Source | Formula (estimate) | Code |
 |---|---|---|
 | Device credential cache fills: 3 reads per device per 60 s while sending | `180 * H * B` reads per day | `backend/src/services/deviceTelemetryService.ts:49,462,480-483` |
-| Telemetry route cache: 1 read per route in use per 5 min while fixes arrive | Up to `12 * H * R` reads per day | `backend/src/services/telemetryRouteService.ts:54,173-180` |
+| Telemetry route cache: 1 read per route in use per 5 min while fixes arrive and the shared route listener is not current; none while it is ([issue #596](https://github.com/notnamansinha/Eki/issues/596)) | Up to `12 * H * R` reads per day (upper bound: the listener down all day) | `backend/src/services/telemetryRouteService.ts:67,186-208` |
 | Tracker diagnostics: the latest report replaces one `_device_diagnostics` document every 5 min | `12 * H * B` writes per day | `backend/src/services/deviceDiagnostics.ts:120` |
 | Tracker powered without a ride: restore attempt (a blocked setup waits 30 s; an error waits 2 s, doubling to 60 s, and resets on success) | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
 | Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1132-1176` |
@@ -220,7 +220,7 @@ reads/day  = 13,056 + 144 * (5 + 4 * B) + 180 * H * B + 12 * H * R + B * r_b * (
 writes/day = 7,512 + 12 * H * B + B * r_b * (10 + 3 * L)
 ```
 
-The constants add the fixed rows above with drivers equal to buses. The formulas exclude restore attempts by trackers powered without a ride, which add at most `240 * H` reads per such bus per day, and the backend route watcher, which reads every route document each time a process starts (`backend/src/services/telemetryRouteService.ts:214,231`). The web app does not call the cached route catalog API (`GET /api/routes-list`, `GET /api/v2/routes`, 5 s cache in `backend/src/services/apiReadCache.ts:35`); its `routes` listener reads every route document, up to the default listener limit of 250 documents (`frontend/src/hooks/useCollection.ts:76`).
+The constants add the fixed rows above with drivers equal to buses. The formulas exclude restore attempts by trackers powered without a ride, which add at most `240 * H` reads per such bus per day, and the backend route watcher, which reads every route document each time a process starts its workers and each time its listener reconnects. The route catalog and the leader's trip-state engine share that one listener, so a leader reads the collection once, not twice (`backend/src/services/routeCatalogWatcher.ts:102`). The web app does not call the cached route catalog API (`GET /api/routes-list`, `GET /api/v2/routes`, 5 s cache in `backend/src/services/apiReadCache.ts:35`); its `routes` listener reads every route document, up to the default listener limit of 250 documents (`frontend/src/hooks/useCollection.ts:76`).
 
 The fixed rows assume a process that runs all day. A staging instance in wake-on-traffic mode (Section 3.7) runs only while requests arrive and for up to 17 min after, so its fixed load is lower. Each process that takes the worker lease runs the fleet reconciliation, the abandoned ride reconciliation, the privacy deletion scan and the retention sweep at once and then on the intervals above (`backend/src/services/workerCoordinator.ts:133-137,170`), so each process that starts its workers adds one run of each. With `WORKER_START_MODE=lazy`, which the staging manifest sets ([issue #591](https://github.com/notnamansinha/Eki/issues/591)), a process starts its workers only on its first authenticated tracker, administrator or passenger-deletion request or on the daily `POST /internal/worker-tick` (23:30 IST), so a wake by a bot, a 404 or any other unauthenticated request adds none, and a day without tracker or administrator traffic adds one run, from the tick.
 
@@ -454,7 +454,7 @@ Google documents a lower per-day quota as the way to put a hard cap on a Maps AP
 | Departure route preview | Reused for 5 min | One Routes call per ride when departure follows within 5 min | `backend/src/services/telemetryRouteService.ts:54,875-876` |
 | Route catalog API | 5 s | Reduces Firestore reads for API clients under bursts; the web app reads the `routes` collection through a listener instead | `backend/src/services/apiReadCache.ts:35` |
 | Route geometry document | 60 s | At most one Firestore read per route per minute | `backend/src/services/routeGeometryReads.ts:22-24` |
-| Telemetry route data | 5 min | One Firestore read per route in use per 5 min | `backend/src/services/telemetryRouteService.ts:54,173-180` |
+| Telemetry route data | Kept while the shared route listener is current; otherwise 5 min | No Firestore read while the listener is current; otherwise one per route in use per 5 min | `backend/src/services/telemetryRouteService.ts:67,190` |
 | Device credentials | 60 s | 3 Firestore reads per device per minute | `backend/src/services/deviceTelemetryService.ts:49` |
 | Static assets | One year, immutable | Returning devices fetch HTML only | `firebase.json:77-81` |
 | Images, including the transit artwork | 30 days, then 1 day stale-while-revalidate | A returning device fetches the artwork at most once per 30 days | `firebase.json:86-90` |
