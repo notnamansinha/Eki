@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 1.1 | Current | 2026-11-07 |
+| EKI-HW-001 | 1.2 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -217,7 +217,7 @@ A rejected fix produces no sample and the serial line `[GNSS] Ignoring implausib
 
 ### 4.3 Capture cadence and motion state
 
-The loop task evaluates the latest fix every 1 s. It captures the fix when the fix is valid, the clock is trusted, the fix is plausible, and at least 1 s has passed since the last capture. A change of at least 5 m, 15° or 5 km/h, or of motion state, also triggers a capture. The heartbeat is 1 s in both motion states, so in practice every evaluation with a valid fix produces a sample. The 1 s stopped heartbeat keeps a parked bus inside the backend's 60 s freshness requirement for endpoint arrival and automatic turnaround.
+The loop task evaluates the latest fix every 1 s. It captures the fix when the fix is valid, the clock is trusted, the fix is plausible, and at least 1 s has passed since the last capture. A change of at least 5 m, 15° or 5 km/h, or of motion state, also triggers a capture. The moving heartbeat is 1 s, so a moving bus produces a sample at every evaluation with a valid fix. The stopped heartbeat is 3 s, a fixed firmware constant (`STOPPED_HEARTBEAT_MS`), which still keeps a parked bus far inside the backend's 60 s freshness requirement for endpoint arrival and automatic turnaround. Two rules keep departure and arrival as fast as at 1 Hz: the first 3 s of every stop (`STOPPED_SETTLE_MS`) keep the 1 s cadence, and a raw speed reading of at least 2.5 km/h is captured at once when the last captured state was stopped, without waiting for the three readings that confirm the motion state. The 2.5 / 1.5 km/h thresholds and the three-reading confirmation are unchanged.
 
 The motion state changes to `moving` after three consecutive evaluations at 2.5 km/h or more, and to `stopped` after three consecutive evaluations at 1.5 km/h or less. A reading between the two thresholds resets a pending change, so isolated noisy readings cannot complete one.
 
@@ -252,7 +252,7 @@ These checks establish consistency between sources, not cryptographic authentici
 | Parameter | Value |
 |---|---|
 | Fix evaluation | Every 1 s |
-| Moving and stopped heartbeat | 1 s and 1 s |
+| Moving and stopped heartbeat | 1 s and 3 s (first 3 s of a stop at 1 s) |
 | Motion thresholds | Moving at 2.5 km/h or more, stopped at 1.5 km/h or less, 3 consecutive evaluations |
 | Material change | 5 m, 15°, 5 km/h |
 | Receiver silence limit | 2 s |
@@ -315,7 +315,7 @@ Development builds print traces by default; fleet builds print them only when bu
 
 ### 7.2 Gap classification
 
-Treat a gap in live updates as intentional only when the `[Telemetry] Evidence` line shows `captureSeen=1`, a `captureAgeMs` within the 1 s heartbeat, and no queue or retry delay. A `captureAgeMs` above the heartbeat points to GNSS capture or fix quality. A current capture with a growing `acceptedAgeMs`, a non-zero queue, a retry delay, stale drops, transport errors or rejections points to delivery.
+Treat a gap in live updates as intentional only when the `[Telemetry] Evidence` line shows `captureSeen=1`, a `captureAgeMs` within the heartbeat (1 s moving or settling, 3 s stopped), and no queue or retry delay. A `captureAgeMs` above the heartbeat points to GNSS capture or fix quality. A current capture with a growing `acceptedAgeMs`, a non-zero queue, a retry delay, stale drops, transport errors or rejections points to delivery.
 
 ### 7.3 Backend latency metrics
 
