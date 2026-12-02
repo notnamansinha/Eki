@@ -372,7 +372,7 @@ export default function MessagingPanel({
             disabled={Boolean(unavailableMessage)}
             maxLength={MAX_MESSAGE_LENGTH}
             placeholder={unavailableMessage ? "Waiting for ride session…" : "Message…"}
-            className="flex-1 h-11 rounded-xl px-4 text-[14px] font-medium focus:outline-none transition-all"
+            className="flex-1 h-11 rounded-xl px-4 text-[16px] font-medium focus:outline-none transition-all"
             style={{
               background: "var(--surface-3)",
               border: "1px solid var(--border-subtle)",

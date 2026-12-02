@@ -8,8 +8,8 @@ import type { ActiveBusEntry } from "@/lib/activeBusEntries";
 import type { RouteData } from "@/hooks/useRoutes";
 import type { BusLocationData } from "@/hooks/useBusLocations";
 import { fixtureBus, route } from "../../../../e2e/fixtures/state";
-const state = vi.hoisted(() => ({ entries: [] as ActiveBusEntry[], routes: [] as RouteData[], resuming: false, driversLoading: false, busLocations: [] as BusLocationData[], busLocationsError: null as string | null, retryBusLocations: vi.fn() }));
-vi.mock("@vis.gl/react-google-maps", () => ({ Map: ({children}: {children: ReactNode}) => <div>{children}</div>, AdvancedMarker: ({ children, position, anchorLeft, anchorTop }: { children: ReactNode; position: unknown; anchorLeft?: string; anchorTop?: string }) => <div data-marker={JSON.stringify(position)} data-anchor={JSON.stringify([anchorLeft, anchorTop])}>{children}</div>, useMap: () => null }));
+const state = vi.hoisted(() => ({ entries: [] as ActiveBusEntry[], routes: [] as RouteData[], resuming: false, driversLoading: false, busLocations: [] as BusLocationData[], busLocationsError: null as string | null, retryBusLocations: vi.fn(), map: null as null | { panTo: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; getZoom: () => number } }));
+vi.mock("@vis.gl/react-google-maps", () => ({ Map: ({children}: {children: ReactNode}) => <div>{children}</div>, AdvancedMarker: ({ children, position, anchorLeft, anchorTop }: { children: ReactNode; position: unknown; anchorLeft?: string; anchorTop?: string }) => <div data-marker={JSON.stringify(position)} data-anchor={JSON.stringify([anchorLeft, anchorTop])}>{children}</div>, useMap: () => state.map }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ role: "admin", user: {uid: "qa-admin"} }) }));
 vi.mock("@/hooks/useActiveBuses", () => ({ useActiveBuses: () => state.entries }));
 vi.mock("@/hooks/useBusLocations", () => ({ useBusLocations: () => ({ busLocations: state.busLocations, error: state.busLocationsError, retry: state.retryBusLocations }) }));
@@ -22,7 +22,7 @@ vi.mock("@/components/maps/DirectionsRoute", () => ({ default: () => <div data-t
 vi.mock("@/components/shared/MessagingPanel", () => ({ default: ({ sessionId }: { sessionId: string }) => <p>Chat session {sessionId}</p> }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: {currentUser: {getIdToken: async () => "synthetic-token"}} }));
 vi.mock("@/components/ui/CustomSelect", () => ({default: ({ariaLabel, value, options, onChange, disabled}: {ariaLabel: string; value: string; options: {value: string; label: string}[]; onChange: (value: string) => void; disabled?: boolean}) => <select aria-label={ariaLabel} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>}));
-beforeEach(() => { state.entries = []; state.busLocations = []; state.busLocationsError = null; state.retryBusLocations.mockReset(); state.resuming = false; state.driversLoading = false; state.routes = [{ ...route, stops: [] }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://api.example.test"); });
+beforeEach(() => { state.map = null; state.entries = []; state.busLocations = []; state.busLocationsError = null; state.retryBusLocations.mockReset(); state.resuming = false; state.driversLoading = false; state.routes = [{ ...route, stops: [] }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://api.example.test"); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const cssColour = (hex: string) => { const probe = document.createElement("div"); probe.style.background = hex; return probe.style.background; };
 const markerColour = (busId: string) => (screen.getByTitle(new RegExp(`^${busId} —`)).firstElementChild as HTMLElement).style.background;
@@ -376,6 +376,22 @@ describe("admin service creation", () => {
     await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "End ride early?" })).toBeNull());
     expect(screen.getByText("Ride qa-session already ended; nothing was interrupted.")).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("pans to a selected bus without zooming out a closer admin view (#685)", () => {
+    let zoom = 17;
+    vi.stubGlobal("google", { maps: { TrafficLayer: class { setMap() {} } } });
+    state.map = { panTo: vi.fn(), setZoom: vi.fn(), getZoom: () => zoom };
+    const bus = fixtureBus("forward");
+    state.entries = [{ ...bus } as ActiveBusEntry];
+    const { container } = render(<DashboardPanel />);
+    const select = container.querySelector<HTMLButtonElement>("[data-fleet-card] button[aria-expanded]")!;
+    fireEvent.click(select);
+    expect(state.map.panTo).toHaveBeenLastCalledWith({ lat: bus.lat, lng: bus.lng });
+    expect(state.map.setZoom).not.toHaveBeenCalled();
+    zoom = 12;
+    fireEvent.click(select);
+    expect(state.map.panTo).toHaveBeenCalledTimes(2);
+    expect(state.map.setZoom).toHaveBeenCalledWith(15);
   });
   it("never lets the desktop fleet list squash a card and clip its End ride row", () => {
     state.entries = [{ ...fixtureBus("forward") } as ActiveBusEntry, { ...fixtureBus("reverse", "qa-session-2", "qa-bus-2") } as ActiveBusEntry];
