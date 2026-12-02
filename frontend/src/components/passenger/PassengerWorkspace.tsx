@@ -245,6 +245,9 @@ export default function PassengerWorkspace() {
   const [selectedDestinationStopId, setSelectedDestinationStopId] = useState("");
   const [selectedBoardingStopId, setSelectedBoardingStopId] = useState("");
   const tourCheckedUid = useRef<string | null>(null);
+  // The passenger's own route and From/To, set aside while the tour borrows the
+  // selection state, and put back when it ends (Replay app tour must not wipe it).
+  const tourSavedSelection = useRef<{ routeId: string; boardingStopId: string; destinationStopId: string } | null>(null);
   const [mapEstimates, setMapEstimates] = useState<PassengerStopEstimates>();
   const updateStopEstimates = useCallback((next: PassengerStopEstimates) => {
     setMapEstimates(current => current?.context === next.context && current.nextStopIndex === next.nextStopIndex &&
@@ -889,6 +892,7 @@ export default function PassengerWorkspace() {
     // save the pointer, and the restore may finish mid-tour.
     const realRideJoined = (Boolean(trackedSessionId) && !isSimulatedRouteId(joinedRouteId)) ||
       Boolean(user && readJoinedRidePointer(user.uid));
+    tourSavedSelection.current = { routeId: selectedRouteId, boardingStopId: selectedBoardingStopId, destinationStopId: selectedDestinationStopId };
     const ride = liveDataLoaded && !realRideJoined ? chooseTourRide(configuredRoutes, publishedRouteIds) : null;
     if (ride) startTourRide(ride.script);
     const steps: TourStepId[] = ride
@@ -912,7 +916,13 @@ export default function PassengerWorkspace() {
       setTrackedSessionId("");
       setJoinedRouteId("");
     }
-    setSelectedRouteId(routeId => isTourRouteId(routeId) ? "" : routeId);
+    const saved = tourSavedSelection.current;
+    tourSavedSelection.current = null;
+    setSelectedRouteId(routeId => isTourRouteId(routeId) ? saved?.routeId ?? "" : routeId);
+    if (saved) {
+      setSelectedBoardingStopId(saved.boardingStopId);
+      setSelectedDestinationStopId(saved.destinationStopId);
+    }
   }, []);
   function endTour(section: PassengerSection = "home") {
     // A keyboard user lands on Live routes (the control that started the tour
