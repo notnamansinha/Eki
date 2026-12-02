@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-002 | 2.2 | Current | 2026-11-08 |
+| EKI-DAT-002 | 2.3 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -81,7 +81,7 @@ Two deletions are requested by people:
 
 | Request | Effect | Procedure |
 |---|---|---|
-| Account deletion by a passenger | The worker deletes `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, the account's `messageRateLimits` entries and the Firebase Authentication account. Feedback, ride manifests and messages stay until retention removes them | [Privacy deletion](../operations/PRIVACY_DELETION.md) |
+| Account deletion by a passenger | The worker deletes `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, `_userAuthorization/{uid}` in Firestore and RTDB, the account's `messageRateLimits` entries and the Firebase Authentication account. Feedback, ride manifests and messages stay until retention removes them | [Privacy deletion](../operations/PRIVACY_DELETION.md) |
 | Ride history deletion by an administrator | Deletes a terminal session with its subcollections and every `completed_trips` record with its `sessionId`; an ongoing ride is refused; `_ride_history_deletion_jobs` keeps the deletion resumable | [API reference](../../backend/API.md) |
 
 ## 7. Tracker storage

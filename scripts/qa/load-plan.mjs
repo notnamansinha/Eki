@@ -456,17 +456,52 @@ export function healthCounters(body) {
     revision: canonicalId(body?.release?.revision), sourceSha: canonicalId(body?.release?.sourceSha) };
 }
 
-/** Reads where a counter or the probe time went backwards, and the revisions seen. */
-export function detectProcessChanges(reads) {
+const ATTEMPT_OUTCOME = /^(?:[1-5]\d\d|network-error)$/;
+
+/**
+ * Counts health read attempts by outcome: 'answered' for a read the check kept,
+ * otherwise the HTTP status or 'network-error'. Refused reads are otherwise
+ * invisible, and a stress run's 429s can leave the check with few reads.
+ */
+export function summarizeHealthAttempts(outcomes) {
+  const refusedByStatus = {};
+  let answered = 0;
+  for (const outcome of outcomes) {
+    if (outcome === 'answered') { answered++; continue; }
+    const key = ATTEMPT_OUTCOME.test(String(outcome)) ? String(outcome) : 'other';
+    refusedByStatus[key] = (refusedByStatus[key] ?? 0) + 1;
+  }
+  return { attempted: outcomes.length, answered, refusedByStatus };
+}
+
+/**
+ * Reads where a counter or the probe time went backwards, and the revisions and
+ * source commits seen. A restart shows only as a counter going backwards, which
+ * needs a counter above 0 in the read before it. The check is `blind` when no
+ * pair of reads had one: every counter read 0 until the last read (a flat but
+ * non-zero counter still shows a reset to 0).
+ */
+export function detectProcessChanges(reads, attempts = null) {
   const changes = [];
+  let watched = false;
   for (let index = 1; index < reads.length; index++) {
     const previous = reads[index - 1];
     const current = reads[index];
     const decreased = Object.entries(current.counters).filter(([key, value]) => key in previous.counters && value < previous.counters[key]).map(([key]) => key);
     const probeRewound = previous.checkedAtMs !== null && current.checkedAtMs !== null && current.checkedAtMs < previous.checkedAtMs;
     if (decreased.length || probeRewound) changes.push({ at: current.at, decreased, probeRewound });
+    watched ||= probeRewound || Object.entries(previous.counters).some(([key, value]) => value > 0 && key in current.counters);
   }
-  return { reads: reads.length, changes, revisions: [...new Set(reads.map(read => read.revision))] };
+  return { reads: reads.length, changes, revisions: [...new Set(reads.map(read => read.revision))],
+    sourceShas: [...new Set(reads.map(read => read.sourceSha))], blind: !watched,
+    ...(attempts ? { attempts: summarizeHealthAttempts(attempts) } : {}) };
+}
+
+/** Whether the health reads saw a revision or source commit other than the one read before the run. */
+function releaseChangedMidRun(release, health) {
+  const seen = values => [...new Set((values ?? []).filter(value => value !== null && value !== undefined))];
+  const differs = (values, before) => values.length > 1 || (before != null && values.some(value => value !== before));
+  return differs(seen(health?.revisions), release.before?.revision) || differs(seen(health?.sourceShas), release.before?.sourceSha);
 }
 
 function series(samples, key) {
@@ -530,6 +565,9 @@ export function verdictFor(report) {
   if (report.dryRun) return 'DRY_RUN';
   if (report.release && report.release.after && (report.release.after.revision !== report.release.before?.revision
     || report.release.after.sourceSha !== report.release.before?.sourceSha)) return 'REVISION_CHANGED';
+  // Equal reads before and after do not rule out a traffic split or a deploy and
+  // rollback in between; the health reads during the run would show either.
+  if (report.release && releaseChangedMidRun(report.release, report.process?.health)) return 'REVISION_CHANGED';
   // The run measures one process. A counter that went backwards more often than
   // the planned restarts explain means a restart or a second instance served it.
   if ((report.process?.health?.changes.length ?? 0) > (report.process?.expectedChanges ?? 0)) return 'PROCESS_CHANGED';
@@ -609,7 +647,18 @@ export function renderMarkdown(report) {
     const p = report.process;
     lines.push('', `Backend processes started by the runner: ${p.started}; unexpected exits: ${p.unexpectedExits ?? 'not observable'}; `
       + `process changes seen through /api/health: ${p.health?.changes.length ?? 'not read'} in ${p.health?.reads ?? 0} reads`
-      + ` (${p.expectedChanges} expected from planned restarts); revisions seen: ${p.health?.revisions.map(value => value ?? 'none').join(', ') || '-'}.`);
+      + ` (${p.expectedChanges} expected from planned restarts); revisions seen: ${p.health?.revisions.map(value => value ?? 'none').join(', ') || '-'}; `
+      + `source commits seen: ${p.health?.sourceShas?.map(value => value ?? 'none').join(', ') || '-'}.`);
+    const attempts = p.health?.attempts;
+    if (attempts) {
+      lines.push('', `Health reads: ${attempts.attempted} attempted, ${attempts.answered} answered; refused: `
+        + `${Object.entries(attempts.refusedByStatus).map(([key, value]) => `${key}: ${value}`).join(', ') || 'none'}.`);
+    }
+    if (p.health?.blind) {
+      // Locally the runner also sees its own backend exit; a deployed run has only Cloud Monitoring.
+      lines.push('', 'Process check blind: every process-local counter read 0 until the last health read, so a restart, which starts them at 0 again, would not have shown.'
+        + (report.release ? ' Take restarts and the instance count for the run window from Cloud Monitoring.' : ''));
+    }
   }
   return lines.join('\n') + '\n';
 }
