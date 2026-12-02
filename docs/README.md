@@ -284,7 +284,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-EVD-066 | [Privacy verification: 24 November 2026](testing/PRIVACY_VERIFICATION_2026_11_24.md) | 1.0 | Historical | 2026-11-25 |
 | EKI-EVD-067 | [Visual baseline review: 24 November 2026](testing/VISUAL_BASELINE_REVIEW_2026_11_24.md) | 1.0 | Historical | 2026-11-24 |
 | EKI-EVD-068 | [Live projection leaf writes: 21 November 2026](testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md) | 1.0 | Historical | 2026-11-25 |
-| EKI-EVD-070 | [Cost Plan Owner Preflight: 2 December 2026](testing/COST_PLAN_OWNER_PREFLIGHT_2026_12_02.md) | 1.0 | Historical | 2026-12-02 |
+| EKI-EVD-069 | [Cost plan owner preflight: 2 December 2026](testing/COST_PLAN_OWNER_PREFLIGHT_2026_12_02.md) | 1.0 | Historical | 2026-12-02 |
 
 <!-- register:end -->
 
