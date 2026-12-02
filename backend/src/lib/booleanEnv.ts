@@ -14,6 +14,7 @@ export const STARTUP_BOOLEAN_FLAGS = [
   { name: "WORKER_ENABLED", defaultValue: true },
   { name: "LIVE_DEPARTURE_ROUTES_ENABLED", defaultValue: true },
   { name: "RTDB_RETENTION_DRY_RUN", defaultValue: false },
+  { name: "LIVE_PROJECTION_INLINE_PUBLISH", defaultValue: false },
 ] as const;
 
 /**
