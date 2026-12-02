@@ -1,10 +1,10 @@
 import {beforeEach,expect,it,vi} from "vitest";
 const state=vi.hoisted(()=>({run:vi.fn(),start:vi.fn(),failure:vi.fn(),
-  location:{} as Record<string,unknown>,consumed:{} as Record<string,unknown>,blocked:[] as unknown[]}));
+  location:{} as Record<string,unknown>,consumed:{} as Record<string,unknown>,blocked:[] as unknown[],stops:[] as unknown[]}));
 vi.mock("../lib/boundedKeyedExecutor",()=>({BoundedKeyedExecutor:class {run(...args:unknown[]){return state.run(...args);}}}));
 vi.mock("../lib/firebaseAdmin",()=>({db:{collection:(name:string)=>({
   where:()=>({limit:()=>({get:async()=>({size:1,docs:[{id:"driver"}]})})}),
-  doc:()=>({get:async()=>({data:()=>name==="bus_locations"?state.location:name==="ride_sessions"?state.consumed:{stops:[]}})}),
+  doc:()=>({get:async()=>({data:()=>name==="bus_locations"?state.location:name==="ride_sessions"?state.consumed:{stops:state.stops}})}),
 }),runTransaction:async(work:(transaction:unknown)=>Promise<unknown>)=>work({
   get:async()=>({data:()=>state.location}),
   set:(_ref:unknown,data:Record<string,unknown>)=>{
@@ -20,7 +20,7 @@ vi.mock("./rideSessionStart",()=>({startAssignedService:state.start,RideSessionS
 vi.mock("../lib/backgroundFailureTracker",()=>({recordBackgroundFailure:state.failure}));
 const assignment={busId:"bus",routeId:"route",deviceId:"device",assignmentRevision:1};
 const sample=()=>({lat:23,lng:72,speed:0,heading:0,gpsHdop:1,motionState:"stopped" as const,seq:1,timestamp:Date.now(),deviceSentAt:Date.now()});
-beforeEach(()=>{vi.resetModules();vi.clearAllMocks();state.location={};state.consumed={};state.blocked=[];state.run.mockReset();state.start.mockReset();});
+beforeEach(()=>{vi.resetModules();vi.clearAllMocks();state.location={};state.consumed={};state.blocked=[];state.stops=[];state.run.mockReset();state.start.mockReset();});
 async function admitOnce(){
   state.run.mockImplementation((_key:string,work:()=>Promise<void>)=>work());
   const {scheduleAutomaticServiceAdmission,drainAutomaticServiceAdmission}=await import("./automaticServiceAdmission");
@@ -98,4 +98,57 @@ it("keeps the 30 s blocked retry and does not escalate it",async()=>{
   }
   vi.restoreAllMocks();
   expect(state.blocked).toHaveLength(3);
+});
+const intent=(overrides:Record<string,unknown>={})=>({busId:"bus",routeId:"route",driverId:"driver",sessionId:"evening_ride",
+  direction:"forward",directionEndpointVersion:"route-version",completedAt:Date.now()-60_000,turnaroundEligibleAt:Date.now()-30_000,
+  consumedBy:null,...overrides});
+it("keeps waiting for the return while an unconsumed intent is inside its window",async()=>{
+  const {run}=await admitOnce();
+  state.location={terminalJourney:intent()};
+  state.start.mockResolvedValue(undefined);
+  await run();
+  expect(state.start).not.toHaveBeenCalled();
+  expect(state.blocked).toEqual([expect.objectContaining({automaticServiceState:"awaiting_return"})]);
+});
+it("starts automatic service in a new generation once an unconsumed return intent's window has passed",async()=>{
+  const {run}=await admitOnce();
+  const completedAt=Date.now()-22*60*60*1000;
+  state.location={automaticServiceEpoch:4,terminalJourney:intent({completedAt,turnaroundEligibleAt:completedAt+30_000})};
+  state.start.mockResolvedValue(undefined);
+  await run();
+  expect(state.location).toEqual({automaticServiceEpoch:5});
+  expect(state.start).toHaveBeenCalledOnce();
+  expect(state.start.mock.calls[0][1].principalScope).toBe("device:device:1:5");
+  expect(state.blocked).toEqual([]);
+});
+it("releases an unconsumed return intent that can no longer arm after the route's stops changed",async()=>{
+  const {run}=await admitOnce();
+  state.location={terminalJourney:intent({directionEndpointVersion:"stops-before-the-pin-moved"})};
+  state.start.mockResolvedValue(undefined);
+  await run();
+  expect(state.location).toEqual({automaticServiceEpoch:1});
+  expect(state.start).toHaveBeenCalledOnce();
+});
+it("releases an unconsumed return intent left by another operator or on another route",async()=>{
+  const {run}=await admitOnce();
+  state.start.mockResolvedValue(undefined);
+  state.location={terminalJourney:intent({driverId:"previous_driver"})};
+  await run();
+  state.location={...state.location,terminalJourney:intent({routeId:"previous_route"})};
+  await run();
+  expect(state.location).toEqual({automaticServiceEpoch:2});
+  expect(state.start).toHaveBeenCalledTimes(2);
+  expect(state.blocked).toEqual([]);
+});
+it("keeps holding an expired return intent while the bus is back at the completed destination",async()=>{
+  const {run}=await admitOnce();
+  // The sample is at 23,72: the final stop of the forward ride.
+  state.stops=[{id:"origin",lat:23.1,lng:72.1},{id:"destination",lat:23,lng:72}];
+  const completedAt=Date.now()-22*60*60*1000;
+  state.location={automaticServiceEpoch:4,terminalJourney:intent({completedAt,turnaroundEligibleAt:completedAt+30_000})};
+  state.start.mockResolvedValue(undefined);
+  await run();
+  expect(state.start).not.toHaveBeenCalled();
+  expect(state.location).toMatchObject({automaticServiceEpoch:4,terminalJourney:expect.objectContaining({sessionId:"evening_ride"})});
+  expect(state.blocked).toEqual([expect.objectContaining({automaticServiceState:"awaiting_return"})]);
 });

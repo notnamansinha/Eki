@@ -11,13 +11,16 @@ import type { Reference } from "firebase-admin/database";
 import { LruCache } from "../lib/lruCache";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import {
+  automaticTurnaroundDirection,
   automaticTurnaroundIsReady,
-  oppositeRideDirection,
 } from "../lib/automaticRideDirection";
 import { withoutLiveRouteContext } from "../lib/liveRouteContext";
 import { SerializedChangeWriter } from "./serializedChangeWriter";
 import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { restoreDurableRide } from "./durableRideRecovery";
+import { returnIntentHolds } from "./durableRideRecoveryPolicy";
+import { reconcileSilentRide } from "./abandonedRideReconciler";
+import { rideSilenceSince } from "./abandonedRideReconciliationLogic";
 import { lifecycleIntakeFingerprint } from "./lifecycleIntake";
 import { reduceTripState, visitedStopIndex, type TerminalArrivalEvidence } from "./tripStateReducer";
 import { missingStopHistory } from "./rideProgressHistory";
@@ -169,17 +172,19 @@ function normalizedDelayMinutes(value: unknown): number {
 }
 
 /**
- * Claims and arms the opposite ride after a completed bus has dwelled stopped
- * at the endpoint. RTDB supplies the cross-replica claim; Firestore supplies
+ * Claims and arms the next ride after a completed bus has dwelled stopped at
+ * the endpoint: the opposite direction, or the same one for a loop route. RTDB supplies the cross-replica claim; Firestore supplies
  * the durable unique-bus lock. A crash after the durable commit is recovered
  * on the leader's completed-node snapshot or the next accepted telemetry fix,
  * reusing the lock-owned return session rather than creating another claim.
+ * Returns "void" when the durable check refused because the return can never
+ * arm (another operator, route assignment or stops), so the caller releases it.
  */
 async function maybeArmAutomaticTurnaround(
   data: Record<string, unknown>,
   naturalStops: RouteStop[],
   nodeRef: Reference,
-): Promise<boolean> {
+): Promise<boolean | "void"> {
   const previousDirection = lifecycleDirection(data);
   if (!previousDirection) return false;
   const completedStops = stopsInRideDirection(naturalStops, previousDirection);
@@ -209,7 +214,7 @@ async function maybeArmAutomaticTurnaround(
     return false;
   }
 
-  const direction = oppositeRideDirection(previousDirection);
+  const direction = automaticTurnaroundDirection(naturalStops, previousDirection);
   const stops = stopsInRideDirection(naturalStops, direction);
   const origin = stops[0];
   const destination = stops.at(-1)!;
@@ -253,8 +258,10 @@ async function maybeArmAutomaticTurnaround(
   const driverRef = db.collection("drivers").doc(driverId);
   const busRef = db.collection("buses").doc(busId);
   let durableCreated = false;
+  let returnVoid = false;
   try {
     durableCreated = await workerTransaction(db, async (transaction) => {
+      returnVoid = false;
       const [lock, completedSession, driver, bus, fleet] = await Promise.all([
         transaction.get(lockRef),
         transaction.get(completedSessionRef),
@@ -268,6 +275,16 @@ async function maybeArmAutomaticTurnaround(
         : typeof bus.data()?.assignedRouteId === "string"
           ? [bus.data()?.assignedRouteId]
           : [];
+      // These never change back by themselves; waiting on them only holds the
+      // bus. A held lock or a missing intent is the durable restore's to settle.
+      const journey = fleet.data()?.terminalJourney;
+      returnVoid = !lock.exists && (
+        (journey?.sessionId === previousSessionId && journey?.consumedBy === null &&
+          journey?.directionEndpointVersion !== endpointSnapshotVersion(naturalStops)) ||
+        !driver.exists ||
+        driver.data()?.assignedBusId !== busId ||
+        !bus.exists ||
+        !assignedRoutes.includes(routeId));
       if (
         lock.exists ||
         !completedSession.exists ||
@@ -346,7 +363,7 @@ async function maybeArmAutomaticTurnaround(
       }, { merge: true });
       return true;
     });
-    if (!durableCreated) return false;
+    if (!durableCreated) return returnVoid ? "void" : false;
     clearFailedLockChecks(busId);
 
     const activated = await workerRtdbTransaction(nodeRef, (current) => {
@@ -405,6 +422,91 @@ async function maybeArmAutomaticTurnaround(
       });
     }
   }
+}
+
+/** Ride fields a completed node drops when its return window passes; lastCompleted* stay for passenger feedback. */
+const EXPIRED_COMPLETION_FIELDS = [
+  "sessionId", "driverId", "direction", "directionState", "directionEndpointVersion", "directionFirestoreSynced",
+  "originStopId", "destinationStopId", "tripState", "currentStopIndex", "hasDepartedOrigin", "terminalArrival",
+  "terminalArrivalConfirmedAt", "gnssGap", "atStop", "unobservedStops", "delayMinutes", "delayUpdatedAt",
+  "automaticTurnaround", "previousSessionId", "completedAt", "turnaroundEligibleAt", "turnaroundSampledAt",
+  "turnaroundClaimId", "turnaroundClaimedAt",
+] as const;
+
+/**
+ * Returns a completed bus whose return can no longer arm to device presence,
+ * so the next accepted fix goes through automatic admission, which voids the
+ * durable intent, instead of the node holding the old session indefinitely.
+ * The return can no longer arm once its window passed with the bus away from
+ * the completed destination, at once when the route's stops changed, and when
+ * the turnaround's durable check found another operator or route assignment
+ * (`returnVoid`).
+ */
+async function retireExpiredCompletion(
+  data: Record<string, unknown>,
+  naturalStops: RouteStop[],
+  nodeRef: Reference,
+  returnVoid = false,
+): Promise<boolean> {
+  const direction = lifecycleDirection(data);
+  const destination = direction ? stopsInRideDirection(naturalStops, direction).at(-1) : undefined;
+  const endpointVersion = endpointSnapshotVersion(naturalStops);
+  // An unreadable route (no version) says nothing about the stops.
+  const stopsChanged = (live: Record<string, unknown>) => endpointVersion !== null &&
+    typeof live.directionEndpointVersion === "string" && live.directionEndpointVersion !== endpointVersion;
+  const holds = (live: Record<string, unknown>, now: number) =>
+    !returnVoid && !stopsChanged(live) && returnIntentHolds(live, now, live, destination);
+  if (!destination || holds(data, Date.now())) return false;
+  const retired = await workerRtdbTransaction(nodeRef, (current) => {
+    const live = current as Record<string, unknown> | null;
+    const now = Date.now();
+    const claimedAt = Number(live?.turnaroundClaimedAt);
+    if (
+      !live ||
+      live.sessionId !== data.sessionId ||
+      live.tripState !== "completed" ||
+      holds(live, now) ||
+      (typeof live.turnaroundClaimId === "string" && Number.isFinite(claimedAt) && now - claimedAt < TURNAROUND_CLAIM_STALE_MS)
+    ) {
+      return;
+    }
+    const next = withoutLiveRouteContext(live);
+    for (const field of EXPIRED_COMPLETION_FIELDS) delete next[field];
+    return { ...next, status: "offline", lifecycleUpdatedAt: { ".sv": "timestamp" } };
+  });
+  if (retired.committed) {
+    console.info("[TripState] Return can no longer arm; bus back to automatic service", {
+      busId: data.busId, routeId: data.routeId, sessionId: data.sessionId,
+    });
+  }
+  return retired.committed;
+}
+
+/**
+ * Settles a ride whose tracker came back after a silence beyond the
+ * abandoned-ride threshold (ingest marks that fix with `rideSilence`). Under
+ * wake-on-traffic the waking fix reaches the ride before any reconciler pass,
+ * and would otherwise refresh its activity so it is never closed. The
+ * reconciler decides from the time the silence began: an abandoned ride is
+ * interrupted and its live node removed, so the next fix goes to automatic
+ * admission; any other ride drops the marker and carries on.
+ */
+async function settleSilentRide(data: Record<string, unknown>, nodeRef: Reference): Promise<void> {
+  const sessionId = String(data.sessionId);
+  const since = rideSilenceSince(data);
+  if (await reconcileSilentRide(sessionId) === "interrupted") {
+    console.info("[TripState] Ride silent beyond the abandoned-ride threshold closed on its tracker's return", {
+      busId: data.busId, routeId: data.routeId, sessionId,
+    });
+    return;
+  }
+  await workerRtdbTransaction(nodeRef, (current) => {
+    const live = current as Record<string, unknown> | null;
+    if (!live || live.sessionId !== sessionId || rideSilenceSince(live) !== since) return;
+    const next = { ...live };
+    delete next.rideSilence;
+    return next;
+  });
 }
 
 /** Tracks non-blocking lifecycle work so shutdown can still flush it. */
@@ -585,7 +687,12 @@ async function ensureRouteLoaded(routeId: string): Promise<RouteStop[]> {
       return routeStopsCache.get(routeId) ?? [];
     } catch (err) {
       console.error(`[TripState] Failed to load route ${routeId}:`, err);
-      return [];
+      // An unreadable route is not an empty one: reducing against no stops
+      // rewinds progress. Use what the watcher delivered meanwhile, or fail
+      // the sample so the per-node queue retries it through replay.
+      const delivered = routeStopsCache.get(routeId);
+      if (delivered) return delivered;
+      throw err;
     } finally {
       routeLoadPromises.delete(routeId);
     }
@@ -732,8 +839,10 @@ function persistActiveRideLifecycle(
         const durableRevision = delayRevision(activeRide.data()?.delayUpdatedAt);
         const durable = activeRide.data();
         const sameSession = durable?.sessionId === sessionId;
+        // Bound the durable index by the itinerary only when it is known, so a
+        // same-session checkpoint is never discarded for an unreadable route.
         const durableIndex = sameSession && Number.isSafeInteger(durable?.currentStopIndex) &&
-          durable.currentStopIndex >= 0 && durable.currentStopIndex < stops.length
+          durable.currentStopIndex >= 0 && (stops.length === 0 || durable.currentStopIndex < stops.length)
           ? Number(durable.currentStopIndex) : 0;
         const checkpoint: RideCheckpoint = {
           tripState: sameSession && durable?.tripState === "in_service" ? "in_service" : tripState,
@@ -915,7 +1024,7 @@ export function startTripStateEngine(): () => Promise<void> {
                 snapshot.ref,
               )
             : false;
-        if (!armed) {
+        if (armed !== true && !(await retireExpiredCompletion(data, naturalStops, snapshot.ref, armed === "void"))) {
           await persistOfflineFleetState(data, new Date().toISOString());
         }
       } catch (error) {
@@ -925,6 +1034,12 @@ export function startTripStateEngine(): () => Promise<void> {
           error,
         );
       }
+      return;
+    }
+    // Decide whether a ride waking from a long silence was abandoned before
+    // this fix can move it or refresh its activity.
+    if (rideSilenceSince(data) !== null) {
+      await settleSilentRide(data, snapshot.ref);
       return;
     }
     if (!Number.isFinite(data.lat) || !Number.isFinite(data.lng)) return;
@@ -937,6 +1052,12 @@ export function startTripStateEngine(): () => Promise<void> {
       return;
     }
     const stops = stopsInRideDirection(naturalStops, direction);
+    // A missing or all-invalid route says nothing about position. Keep fleet
+    // visibility but never reduce, checkpoint or publish progress against it.
+    if (stops.length === 0) {
+      persistFleetState(data, new Date().toISOString());
+      return;
+    }
 
     const telemetryTimestamp = Number(data.timestamp);
     const cachedTelemetry = processedTelemetry.get(nodeKey);

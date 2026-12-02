@@ -230,3 +230,32 @@ describe("GNSS-loss packet and the plausibility anchor (break-it review, 29 Oct 
     expect(current.lng).toBeCloseTo(72.00332, 7);
   });
 });
+
+describe("open ride waking after a silence beyond the abandoned-ride threshold", () => {
+  const hour = 60 * 60 * 1000;
+  const ride = (timestamp: number, extra: Record<string, unknown> = {}) => ({ ...initial(), timestamp, lat: 23, lng: 72,
+    sessionId: "evening", tripState: "in_service", status: "active", deviceState: "offline", ...extra });
+  const wake = (current: Record<string, unknown>, at: number) =>
+    nextTelemetryValue(current, assignment, fix(at, 72, 99, { speed: 0, motionState: "stationary" }), at)!;
+
+  it("marks the waking fix with the last fix before a silence longer than the threshold, and keeps the mark", () => {
+    const last = 1_800_000_000_000;
+    const woken = wake(ride(last), last + 13 * hour);
+    expect(woken.rideSilence).toEqual({ sessionId: "evening", since: last });
+    expect(woken.timestamp).toBe(last + 13 * hour);
+    expect(wake(woken, last + 13 * hour + 1000).rideSilence).toEqual({ sessionId: "evening", since: last });
+  });
+
+  it("does not mark an overnight gap under the threshold, a ride-less node or a completed ride", () => {
+    const last = 1_800_000_000_000;
+    expect(wake(ride(last), last + 10 * hour)).not.toHaveProperty("rideSilence");
+    expect(wake(ride(last, { sessionId: undefined, tripState: undefined }), last + 13 * hour)).not.toHaveProperty("rideSilence");
+    expect(wake(ride(last, { tripState: "completed" }), last + 13 * hour)).not.toHaveProperty("rideSilence");
+  });
+
+  it("drops a mark left by an earlier session", () => {
+    const last = 1_800_000_000_000;
+    const reused = ride(last + 13 * hour, { sessionId: "next", rideSilence: { sessionId: "evening", since: last } });
+    expect(wake(reused, last + 13 * hour + 1000)).not.toHaveProperty("rideSilence");
+  });
+});

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.24 | Current | 2026-12-03 |
+| EKI-REQ-001 | 5.25 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -505,7 +505,7 @@ These operations have no screen in the admin workspace.
 |---|---|---|---|---|
 | FR-SYS-060 | One worker, holding the lease `_worker_leases/trip-state-worker` (45 s, renewed every 15 s), shall run the trip state engine, passenger projection, retention, privacy deletion, abandoned-ride reconciliation and an hourly fleet authorization check (also run 30 s after the last administrator fleet change); its writes shall be fenced by lease generation in both stores. | `backend/src/services/workerCoordinator.ts:14-16,89-187`, `backend/src/lib/workerFence.ts:5-6,43-96` | T | Implemented |
 | FR-SYS-061 | Every second the worker shall find live records silent for `BUS_STALE_MS` (default 300 s, minimum 90 s); it shall mark a record with an active ride `offline` with signal `lost`, and delete a record without a ride. | `backend/src/services/tripStateEngine.ts:110,1353-1368`, `backend/src/services/staleBusSweeper.ts:4-93` | T | Implemented |
-| FR-SYS-062 | Every hour the worker shall mark sessions inactive for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h, minimum 1 h) `interrupted` and remove their stale recovery record, lock and live record, and shall close an unused turnaround session after 24 h. | `backend/src/services/abandonedRideReconciler.ts:18-211`, `backend/src/services/abandonedRideReconciliationLogic.ts:1-152` | T | Implemented |
+| FR-SYS-062 | Every hour the worker shall mark sessions inactive for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h, minimum 1 h) `interrupted` and remove their stale recovery record, lock and live record, and shall close an unused turnaround session after 24 h. | `backend/src/services/abandonedRideReconciler.ts:18-285`, `backend/src/services/abandonedRideReconciliationLogic.ts:1-176` | T | Implemented |
 | FR-SYS-063 | `GET /api/devices/{deviceId}/firmware` shall return the single configured release manifest, the same for every device, only when its sequence is greater than the device's and the bus has no active ride or lock; it shall return 503 for an incomplete or invalid release configuration and 204 otherwise. | `backend/src/routes/devices.ts:168-228`, `backend/src/services/firmwareRelease.ts:1-95` | T | Implemented |
 | FR-SYS-064 | `POST /api/devices/{deviceId}/firmware/installation` shall acquire and release a firmware reservation that shares the bus lock with ride start, returning 409 "Bus is busy" on conflict. The reservation has no expiry. | `backend/src/routes/devices.ts:230-275` | T | Implemented |
 

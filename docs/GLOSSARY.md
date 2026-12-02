@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-006 | 3.2 | Current | 2026-12-02 |
+| EKI-GEN-006 | 3.3 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -106,7 +106,7 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | Terminal arrival confirmation | The rule that a ride completes only after reliable stopped fixes at the final stop span `TERMINAL_ARRIVAL_CONFIRMATION_MS`. |
 | Transit artwork | The painted portrait and landscape backgrounds behind the landing page and the passenger workspace. `frontend/src/components/shared/TransitArtwork.tsx` offers six WebP files in `frontend/public/images/`, three widths for each orientation, and the browser picks one by orientation and pixel density. `scripts/optimize-transit-artwork.mjs` derives them from the PNG sources in `docs/design/transit-artwork/`; see [transit artwork delivery](context-docs/TRANSIT_ARTWORK.md). |
 | Trip state | The lifecycle field `tripState` on a live record: `pre_departure`, `in_service` or `completed`. |
-| Turnaround | The start of the return trip after a completed ride. After `AUTOMATIC_TURNAROUND_DWELL_MS`, a fresh stopped fix within 120 m of the terminal arms a session in the opposite direction, marked `automaticTurnaround: true`. |
+| Turnaround | The start of the return trip after a completed ride. After `AUTOMATIC_TURNAROUND_DWELL_MS`, a fresh stopped fix within 120 m of the terminal arms a session in the opposite direction (the same direction on a loop route), marked `automaticTurnaround: true`. The return can arm for 30 min, or later while the bus is back at the terminal; after that the bus returns to normal automatic service. |
 | Wake-on-traffic | The way the staging backend runs while it has no minimum instance: the first request after an idle period, normally the first telemetry from a tracker, starts an instance, and that instance runs the workers until it idles and closes. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts). |
 | Worker | The background work that runs in the one backend process holding the lease: the trip state engine, the passenger projection, stale-bus sweeping, abandoned-ride cleanup, fleet authorization reconciliation, retention and privacy deletion. |
 | Worker window | Retired. It was the 06:00 to 22:00 IST period in which two Cloud Scheduler jobs kept one staging instance up. The jobs are retired and the service minimum is pinned to 0; the service runs wake-on-traffic, request-billed. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts) and [issue #573](https://github.com/notnamansinha/Eki/issues/573). |

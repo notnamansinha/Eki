@@ -20,6 +20,7 @@ import { ExecutionDeadline, TelemetryExecutionFailure, currentExecutionDeadline 
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONAL_ANCHOR_CONFIRM_MS, TELEMETRY_REACQUIRE_AFTER_MS } from "../lib/telemetryMotion";
 import { restoreDurableRide } from "./durableRideRecovery";
+import { abandonedRideThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -730,6 +731,23 @@ export function previousTelemetryGpsHdop(
     : null;
 }
 
+/**
+ * Marks the first fix after an open ride was silent longer than the
+ * abandoned-ride threshold with the last fix before that silence. The marker
+ * is sticky for the session, so the leader decides whether the ride was
+ * abandoned from the time the silence began rather than from the waking fix.
+ */
+function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: number): Record<string, unknown> | null {
+  const sessionId = current?.sessionId;
+  if (typeof sessionId !== "string" || !sessionId) return null;
+  if (rideSilenceSince(current) !== null) return current!.rideSilence as Record<string, unknown>;
+  const last = Number(current!.timestamp);
+  return (current!.tripState === "pre_departure" || current!.tripState === "in_service") &&
+    Number.isFinite(last) && receivedAt - last > abandonedRideThresholdMs()
+    ? { sessionId, since: last }
+    : null;
+}
+
 export function nextTelemetryValue(
   current: Record<string, unknown> | null,
   assignment: DeviceAssignment,
@@ -833,6 +851,9 @@ export function nextTelemetryValue(
     delete currentState.routeMatchHistory;
     delete currentState.matchedLocation;
   }
+  const rideSilence = rideSilenceMarker(current, backendReceivedAt);
+  if (rideSilence) currentState.rideSilence = rideSilence;
+  else delete currentState.rideSilence; // Belongs to an earlier session.
 
   return {
     // Device presence is not a ride. Lifecycle fields are introduced only by
@@ -881,7 +902,7 @@ async function persistTelemetry(
   assignment: DeviceAssignment,
   sample: TelemetryPayload,
   backendReceivedAt: number,
-): Promise<{ committed: boolean; hasSession: boolean; needsServiceSetup: boolean; allowAutomaticAdmission: boolean; claimId: string | null; recoverTerminal: boolean }> {
+): Promise<{ committed: boolean; hasSession: boolean; silenced: boolean; needsServiceSetup: boolean; allowAutomaticAdmission: boolean; claimId: string | null; recoverTerminal: boolean }> {
   const deadline = currentExecutionDeadline();
   deadline?.markWriteDispatched();
   const writeStartedAt = Date.now();
@@ -908,6 +929,9 @@ async function persistTelemetry(
     hasSession:
       value?.status === "active" && typeof value.sessionId === "string" && value.sessionId.length > 0 &&
       (value.tripState === "pre_departure" || value.tripState === "in_service"),
+    // A ride waking from a silence beyond the abandoned-ride threshold is the
+    // leader's to settle: no restore, map matching, direction or reroute first.
+    silenced: rideSilenceSince(value) !== null,
     claimId: typeof value?.turnaroundClaimId === "string" ? value.turnaroundClaimId : null,
     recoverTerminal: typeof value?.sessionId !== "string" || !value.sessionId,
   };
@@ -964,7 +988,7 @@ async function executeDeviceTelemetry(
     // A restore already found no ride before this setup started; repeating its
     // Firestore reads on every fix would only lead back to the same admission.
     scheduleAutomaticServiceAdmission({ ...assignment, deviceId }, sample);
-  } else if (!persisted.hasSession || persisted.needsServiceSetup) {
+  } else if (!persisted.silenced && (!persisted.hasSession || persisted.needsServiceSetup)) {
     // RTDB already contains the accepted fix at this point. Recover the
     // durable lifecycle immediately in the background so the hardware response
     // is not delayed by an additional Firestore read.
@@ -976,8 +1000,11 @@ async function executeDeviceTelemetry(
     recordServerIngressGap(deviceId, serverReceivedAt);
     // Flag off (default), not the confirmed leader or already late: this
     // schedules the background matcher exactly as before and returns null.
-    const inline = tryInlinePublish(assignment, sample, serverReceivedAt);
-    if (inline) await inline;
+    // A fix that ended a long ride silence drives no route processing (LC-03).
+    if (!persisted.silenced) {
+      const inline = tryInlinePublish(assignment, sample, serverReceivedAt);
+      if (inline) await inline;
+    }
   }
   recordSample(processingLatencySamples, Date.now() - processingStartedAt);
   recordSample(deviceQueueLatencySamples, sample.deviceSentAt - sample.timestamp);

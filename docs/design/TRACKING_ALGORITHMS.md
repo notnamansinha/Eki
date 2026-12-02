@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 1.11 | Current | 2026-12-03 |
+| EKI-ARC-004 | 1.12 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -327,7 +327,7 @@ A committed fix on a node that has no session and is not paused, or that has `se
 | Fix | At most 60 s old, at most 10 s in the future, HDOP 0 to 4, not `uncertain` | `automaticServiceAdmission.ts:127` |
 | Driver | Exactly one driver has `assignedBusId` equal to the bus | `automaticServiceAdmission.ts:68` |
 | Pause | `bus_locations.automaticServicePaused` is not `true` | `automaticServiceAdmission.ts:71` |
-| Terminal journey | No `terminalJourney` checkpoint on `bus_locations` (a completed ride awaiting its automatic return blocks with `awaiting_return`). If the return session that consumed it ended `failed` or `interrupted` without an operator pause, the epoch is incremented, the checkpoint deleted and admission retried, at most 2 times | `automaticServiceAdmission.ts:72`, `automaticServiceAdmission.ts:47` |
+| Terminal journey | No `terminalJourney` checkpoint on `bus_locations` (a completed ride awaiting its automatic return blocks with `awaiting_return`). If the return session that consumed it ended `failed` or `interrupted` without an operator pause, the epoch is incremented, the checkpoint deleted and admission retried, at most 2 times. An unconsumed checkpoint is released the same way (compare-and-swap on its session, epoch incremented) when its return can no longer arm: another operator, route or stop pins than at completion, or the return window of Section 6.5 has passed and the fix is more than 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) from the completed destination | `automaticServiceAdmission.ts:47`, `automaticServiceAdmission.ts:72` |
 | Transaction checks | Device enabled with the same assignment revision; bus not inactive, assigned the route and without `automaticServiceEnabled: false`; driver not disabled; route endpoints and epoch unchanged | `automaticServiceAdmission.ts:87` |
 
 The start uses idempotency key `automatic-service-v1` scoped to the device, assignment revision and epoch, so one epoch creates at most one ride. An automatic ride starts in `pre_departure` even when its direction is known. A blocked attempt publishes `automaticServiceState` (`assignment_required`, `paused`, `awaiting_return` or `setup_pending`) on the node and backs off 30 s (`automaticServiceAdmission.ts:138`). The operating procedure is in [automatic GNSS service](../operations/AUTOMATIC_GNSS_SERVICE.md).
@@ -354,7 +354,7 @@ A resolved direction on a session-bound node is written to the session and lock 
 
 ### 6.5 Automatic turnaround
 
-After completion (Section 7.7) the engine arms the opposite direction when `automaticTurnaroundIsReady` holds (`backend/src/lib/automaticRideDirection.ts:104`, `backend/src/services/tripStateEngine.ts:174`):
+After completion (Section 7.7) the engine arms the opposite direction (the same direction on a loop route) when `automaticTurnaroundIsReady` holds (`backend/src/lib/automaticRideDirection.ts:104`, `backend/src/services/tripStateEngine.ts:174`):
 
 | Rule | Value | Source |
 |---|---|---|
@@ -363,6 +363,10 @@ After completion (Section 7.7) the engine arms the opposite direction when `auto
 | Position | Within 120 m of the completed destination (never below `TERMINAL_COMPLETION_RADIUS_M`) | `automaticRideDirection.ts:14` |
 | Cross-replica claim | `turnaroundClaimId` on the node; a claim older than 60 s is ignored | `tripStateEngine.ts:116` |
 | Durable checks | No bus lock, completed predecessor with `terminalArrivalConfirmedAt`, unconsumed `terminalJourney` for the same endpoints, driver and bus still assigned | `tripStateEngine.ts:267` |
+| Loop route | First and last stop within 30 m (`LOOP_ENDPOINT_M`, the reducer's shared-stop distance): the next lap keeps the completed direction instead of driving the loop backwards | `automaticRideDirection.ts`, `automaticTurnaroundDirection` |
+| Return window | `AUTOMATIC_RETURN_WINDOW_MS`, a code constant (not an environment setting) of 30 min after the dwell ends. Past it the return still arms while the bus is within 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) of the completed destination (for example after a night parked there); otherwise the completed node is returned to device presence (`lastCompleted*` kept), the durable restore no longer recreates it, and the next qualified fix goes through automatic start (Section 6.3) | `durableRideRecoveryPolicy.ts`, `returnIntentHolds`; `tripStateEngine.ts`, `retireExpiredCompletion` |
+| Return no longer possible | The node is retired the same way, inside the window or at the destination: at once when its `directionEndpointVersion` differs from the route's current stops, and when the durable checks above refuse for another driver, bus or route assignment or another endpoint version while no bus lock is held. A node without a session releases the intent through admission (Section 6.3) | `tripStateEngine.ts`, `maybeArmAutomaticTurnaround`, `retireExpiredCompletion` |
+| Loop limit | A loop bus that completes a lap and drives on without the dwell keeps the completed node for the window, and again while it passes within 120 m of the depot inside it, so that lap is not tracked | `tripStateEngine.ts`, `retireExpiredCompletion` |
 
 The new session is created `armed` with `automaticTurnaround: true` and `previousSessionId`, and the node is reset to `pre_departure` at stop 0.
 
@@ -371,7 +375,7 @@ The new session is created `armed` with `automaticTurnaround: true` and `previou
 | Cause | Trigger | Effect | Source |
 |---|---|---|---|
 | End ride early | `POST /api/shifts/stop` by the assigned driver, or by an administrator with current authority (`role: admin`, `admin: true`, and an `authorizationVersion` matching `_userAuthorization` in both Firestore and RTDB) even if the operator was reassigned | Session `interrupted`, `interruptionReason: manual_end_early`, `interruptedBy`; lock and `active_rides` removed; `automaticServicePaused: true`; node retired to `status: offline` without lifecycle fields | `backend/src/routes/shifts.ts:276`, `shifts.ts:290`, `shifts.ts:23`, `backend/src/middleware/adminAuthority.ts:13` |
-| Abandoned ride | Hourly scan finds a `pending`, `armed` or `active` session with no activity for 12 h (`ABANDONED_RIDE_THRESHOLD_HOURS`); an unused automatic return gets 24 h. An engine restart that replays a swept-offline receiver's old fix does not count as activity | Session `interrupted`, `interruptionReason: abandoned_session_timeout` | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciler.ts:18`, `backend/src/services/tripStateEngine.ts:991-999` |
+| Abandoned ride | Hourly scan finds a `pending`, `armed` or `active` session with no activity for 12 h (`ABANDONED_RIDE_THRESHOLD_HOURS`); an unused automatic return gets 24 h. An engine restart that replays a swept-offline receiver's old fix does not count as activity, and neither does the first fix after a longer silence: ingest marks it `rideSilence`, and the leader decides on that session at once from the time the silence began. While the marker is set, ingest schedules no durable restore and no route processing, and direction resolution refuses the node, so no direction write refreshes the session first | Session `interrupted`, `interruptionReason: abandoned_session_timeout` | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciler.ts:18`, `backend/src/services/tripStateEngine.ts:465`, `backend/src/services/tripStateEngine.ts:1094` |
 | Start conflict | Another session won the live claim | Session `failed`, `failureReason: shift_conflict` | `rideSessionStart.ts:557` |
 
 A completed session is never interrupted; the stop endpoint reports `alreadyCompleted`. Resuming automatic service after an early end needs a manual start (Section 6.2).
@@ -387,6 +391,8 @@ The trip-state engine handles live-node events one at a time per node (`tripStat
 3. writes `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGap`, `atStop` and `unobservedStops` to the node in a transaction guarded by session and direction (`tripStateEngine.ts:1026`).
 
 `currentStopIndex` is the next stop expected while in service and the terminal stop once completed.
+
+The stops come from the engine's route cache, filled by a watcher on `routes` or, before its first snapshot, a direct read. A failed read is not an empty route: the event fails before any write and is retried through lifecycle replay, unless the watcher delivered the route meanwhile. A route that is missing or has no valid stop only refreshes the fleet projection; the engine does not reduce, checkpoint or publish progress against it, so the index, GNSS gap, current stop and unobserved stops are kept.
 
 ### 7.2 Arrival corridor and offside gate
 
@@ -587,7 +593,7 @@ The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`f
 
 ### 9.5 Backend staleness
 
-The leader's stale sweep reads one page of 25 nodes ordered by `timestamp` each second until it has covered every node older than the cutoff, then waits `BUS_STALE_MS` before the next pass (`tripStateEngine.ts:1361`, `staleBusSweeper.ts:4`, `staleBusSweeper.ts:79`). A node silent for longer than `BUS_STALE_MS` (default 300 s, minimum 90 s, `tripStateEngine.ts:110`) is marked `deviceState: offline`, `signalState: lost` when it carries an active ride, and removed otherwise. The browser thresholds of Section 9.1 do not depend on this sweep.
+The leader's stale sweep reads one page of 25 nodes ordered by `timestamp` each second until it has covered every node older than the cutoff, then waits `BUS_STALE_MS` or 60 s, whichever is shorter, before the next pass (`STALE_SWEEP_MAX_INTERVAL_MS`). A cycle fixes its cutoff when it starts, so a bus that falls silent just after a cutoff is marked offline within `BUS_STALE_MS` plus 60 s (`tripStateEngine.ts:1361`, `staleBusSweeper.ts:4`, `staleBusSweeper.ts:79`). A node silent for longer than `BUS_STALE_MS` (default 300 s, minimum 90 s, `tripStateEngine.ts:110`) is marked `deviceState: offline`, `signalState: lost` when it carries an active ride, and removed otherwise. The browser thresholds of Section 9.1 do not depend on this sweep.
 
 When the stale sweep marks a ride's node offline, or a ride's node is removed, the engine writes the last raw fix to the session as `lastKnownLocation` and records the loss once per fix: `lastSignalLostAt` and a `connectionEvents.lost_<sampledAt>_<seq>` entry of type `signal_lost` (`<seq>` is 0 when the fix has none). An engine restart replays every live node; a replayed fix whose entry already exists keeps its original loss time, and so does the later removal of a node already marked offline (`tripStateEngine.ts:433`). The replay of an offline node whose fix is more than 60 s from the server clock also skips the durable lifecycle write to `active_rides` and the session, so the replay does not count as activity for the abandoned-ride timeout of Section 6.6 (`tripStateEngine.ts:997`).
 

@@ -17,6 +17,7 @@ import {
   stopsInRideDirection,
 } from "../lib/rideDirection";
 import { inferRideDirectionFromTelemetry } from "../lib/automaticRideDirection";
+import { rideSilenceSince } from "./abandonedRideReconciliationLogic";
 import { haversineMeters } from "../lib/geo";
 import { departureSamples, inferDepartureDirection } from "./departureDirection";
 import {
@@ -383,7 +384,10 @@ function directionResolutionIsEligible(
     live.busId !== assignment.busId ||
     live.routeId !== assignment.routeId ||
     live.tripState === "completed" ||
-    (typeof live.sessionId === "string" && resolvedDirection(live.direction))
+    (typeof live.sessionId === "string" && resolvedDirection(live.direction)) ||
+    // The leader first decides whether a ride waking from a long silence was
+    // abandoned; a direction write would refresh its session activity.
+    rideSilenceSince(live) !== null
   ) {
     return false;
   }
@@ -1097,6 +1101,9 @@ async function processTelemetryRoute(
   const initialLive = snapshot.val() as Record<string, unknown> | null;
   if (!telemetryIsCurrent(initialLive, sample)) return;
   if (initialLive?.tripState === "completed") return;
+  // A ride waking from a silence beyond the abandoned-ride threshold is not
+  // matched, rerouted or given a direction until the leader settles it.
+  if (rideSilenceSince(initialLive) !== null) return;
   // Pending and resolved directions share the watcher-versioned catalog.
   const route = await loadStoredRoute(assignment.routeId);
   if (
