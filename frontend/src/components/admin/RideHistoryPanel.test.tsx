@@ -295,6 +295,21 @@ describe("ride-history controls", () => {
       expect(screen.getByText(/^Signal lost: .* · Not recorded$/)).toBeTruthy();
     } finally { state.sessions = original; }
   });
+  it("hides GNSS and signal-loss times from before the journey started", () => {
+    const original = state.sessions;
+    try {
+      state.sessions = [{ ...original[0], status: "active", endTime: undefined,
+        firstKnownLocation: { lat: 23.0, lng: 72.5, sampledAt: 1_750_000_001_000 },
+        lastKnownLocation: { lat: 23.1, lng: 72.6, sampledAt: 1_749_999_900_000 },
+        connectionEvents: { stale: { type: "signal_lost", observedAt: 1_749_999_950_000 }, live: { type: "signal_lost", observedAt: 1_750_000_050_000 } },
+      }] as unknown as typeof original;
+      render(<RideHistoryPanel />);
+      fireEvent.click(screen.getByRole("button", { expanded: false }));
+      expect(screen.getByText(/^First received GNSS:/)).toBeTruthy();
+      expect(screen.queryByText(/^Last received GNSS:/)).toBeNull();
+      expect(screen.getAllByText(/^Signal lost:/)).toHaveLength(1);
+    } finally { state.sessions = original; }
+  });
   it("exposes a read failure and retries both bounded history queries", async () => {
     state.error = "History unavailable"; render(<RideHistoryPanel />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));

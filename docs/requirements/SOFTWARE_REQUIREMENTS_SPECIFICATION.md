@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.19 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.20 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -371,7 +371,7 @@ Each row has an ID, the requirement, its source, a verification method from Sect
 |---|---|---|---|---|
 | FR-ADM-050 | History shall list rides newest first, 100 per page with "Load older rides", in the time zone `NEXT_PUBLIC_SERVICE_TIME_ZONE` (default `Asia/Kolkata`). | `frontend/src/components/admin/RideHistoryPanel.tsx:69-70,196-226,575-581`, `frontend/src/lib/rideHistory.ts:120-136` | T | Implemented |
 | FR-ADM-051 | Each ride shall show its status ("Not started", "Ready", "In progress", "Completed", "Failed", "Ended early") and the interruption reason. | `frontend/src/components/admin/RideHistoryPanel.tsx:72-90` | T | Implemented |
-| FR-ADM-052 | Ride details shall show when service was armed and started, first and last GNSS receipt, signal-loss events and the passenger manifest with boarding and arrival stops. | `frontend/src/components/admin/RideHistoryPanel.tsx:438-508` | T | Implemented |
+| FR-ADM-052 | Ride details shall show when service was armed and started, first and last GNSS receipt, signal-loss events and the passenger manifest with boarding and arrival stops. A last GNSS receipt or signal-loss event dated before the journey started (left over from the armed period) shall be hidden, so an in-progress ride shows current values or none (#684). | `frontend/src/components/admin/RideHistoryPanel.tsx:123-133, 545-557` | T | Implemented |
 | FR-ADM-053 | The route log shall label each stop by its evidence: "Skipped (GNSS gap)", "Passed (not observed at stop)", "Recovered {t}", "Not observed {t}" or the arrival time. | `frontend/src/components/admin/RideHistoryPanel.tsx:119-126`, `frontend/src/lib/rideHistory.ts:28-34` | T | Implemented |
 | FR-ADM-054 | Ride details shall show live and archived chat, 100 messages per page. | `frontend/src/components/admin/RideHistoryPanel.tsx:170-193` | T | Implemented |
 | FR-ADM-055 | The administrator shall permanently delete the history of a completed, interrupted or failed ride after confirmation; the backend shall delete the session and its completed trip and return 409 for a ride that has not ended. | `frontend/src/components/admin/RideHistoryPanel.tsx:542-566`, `backend/src/routes/shifts.ts:450-467,554`, `backend/src/services/rideHistoryDeletion.ts:8-85` | T | Implemented |
