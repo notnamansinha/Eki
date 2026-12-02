@@ -29,10 +29,11 @@ COPY --from=builder /app/backend/dist ./dist
 COPY --from=builder /app/backend/package.json ./package.json
 
 # The pinned base still ships OpenSSL 3.5.9-r0 (CVE-2026-107494, CVE-2026-124709,
-# QUIC denial of service); Alpine publishes the fix in 3.5.10-r0. Upgrade only
-# these two packages until the pinned node base image ships the fix, then drop
-# this line.
-RUN apk upgrade --no-cache libcrypto3 libssl3
+# QUIC denial of service) and BusyBox 1.37.0-r30 (CVE-2026-140044, information
+# disclosure); Alpine publishes the fixes in 3.5.10-r0 and 1.37.0-r31. Upgrade
+# only these packages until the pinned node base image ships the fixes, then
+# drop this line.
+RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh
 
 # The server starts with node directly. Exclude the base image's bundled npm
 # toolchain from the runtime image; it is unused there and adds vulnerable
