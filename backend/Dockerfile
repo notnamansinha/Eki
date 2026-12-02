@@ -33,6 +33,12 @@ COPY --from=builder /app/backend/package.json ./package.json
 # transitive packages that are not part of the application dependency tree.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
+# The pinned base image predates Alpine's fixes for busybox/ssl_client
+# (CVE-2026-140044, fixed in 1.37.0-r31) and OpenSSL libcrypto3/libssl3
+# (CVE-2026-107494, CVE-2026-124709, fixed in 3.5.10-r0). Take the patched
+# packages until a rebuilt node:26.13.1-alpine3.23 digest replaces the pin.
+RUN apk upgrade --no-cache busybox ssl_client libcrypto3 libssl3
+
 # Run with no root privileges and no writable application source directory.
 RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001 -G nodejs
 USER nodejs
