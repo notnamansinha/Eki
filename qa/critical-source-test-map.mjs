@@ -94,8 +94,8 @@ export const criticalSourceTestMap = [{
     'The awaitable match settles only once the shared matcher has processed the fix.')],
 }, {
   caseId: 'TRIP25',
-  scope: 'Mocked Firestore transactions order a route edit against a manual ride start, a ride start clears the failed lock check memory of its bus, and ending a ride retires its live node or reports it uncleared; deployed multi-replica acceptance remains separate.',
-  sourcePaths: ['backend/src/services/rideSessionStart.ts', 'backend/src/lib/rideLifecycleRetirement.ts'],
+  scope: 'Mocked Firestore transactions order a route edit against a manual ride start, a ride start clears the failed lock check memory of its bus, and ending a ride retires its live node or reports it uncleared; the projection prunes catalog entries of deleted routes on its schedule and registers a pruned route afresh; deployed multi-replica acceptance remains separate.',
+  sourcePaths: ['backend/src/services/rideSessionStart.ts', 'backend/src/lib/rideLifecycleRetirement.ts', 'backend/src/services/liveBusProjection.ts', 'backend/src/services/liveBusProjectionWriter.ts', 'backend/src/services/routeCatalogPrune.ts'],
   tests: [link('backend/src/services/routeEditRideStart.test.ts', 'ride start and the failed lock check memory > forgets a failed lock check for the bus when a ride start creates its lock',
     'A ride start clears the remembered failed lock check for its own bus only.'),
   link('backend/src/services/routeEditRideStart.test.ts', 'route edit vs manual ride start (TOCTOU) > fails the start when an edit commits after the ride read the route but before it claimed the bus',
@@ -109,7 +109,11 @@ export const criticalSourceTestMap = [{
   link('backend/src/lib/rideLifecycleRetirement.test.ts', 'retireRideLifecycle > pauses automatic service when an operator ended the ride',
     'The End ride early retirement marks the live node paused.'),
   link('backend/src/lib/rideLifecycleRetirement.test.ts', 'retireRideLifecycle > leaves the pause fields as they were for a cleanup retirement',
-    'A retirement without an operator pause neither adds nor clears a pause.')],
+    'A retirement without an operator pause neither adds nor clears a pause.'),
+  link('backend/src/services/liveBusProjection.test.ts', 'route catalog prune (issue #577, D6) > prunes a deleted route five minutes after start and then hourly, keeping routes that exist or still run a bus',
+    'The first prune runs 5 min after the projection starts and the next on the hourly timer; a route with no Firestore document is removed from values, revisions, generations and publicRouteBuses, while an existing route and a deleted route with an activeBuses node stay.'),
+  link('backend/src/services/liveBusProjection.test.ts', 'route catalog prune (issue #577, D6) > registers a pruned route afresh when a route with the same ID gets a bus again',
+    'After a prune the projection forgets the route, so a route created again under the same ID is listed in the catalog even when its first bus has the same (empty) availability as the last one published.')],
 }, {
   caseId: 'TRIP14',
   scope: 'Mocked RTDB and Firestore: the hourly stale live node pass retires a node whose session ended (after the 10 min grace) without touching running sessions, pauses only an operator-ended ride, counts only real retirements, rotates through more candidates than its cap and runs even when an abandoned-session page fails; the trip engine skips a failed lock check for 30 s per bus and session. Emulator and replica acceptance remain separate.',
