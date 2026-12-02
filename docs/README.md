@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.8 | Current | 2026-12-02 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.9 | Current | 2026-12-02 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -95,7 +95,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 3.7 | Current | 2026-12-02 |
+| EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 3.8 | Current | 2026-12-02 |
 | EKI-API-002 | [HTTP Contract](api/HTTP_CONTRACT.md) | 2.3 | Current | 2026-11-07 |
 | EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 3.0 | Current | 2026-12-02 |
 | EKI-API-004 | [Operation Resources](api/OPERATION_RESOURCES.md) | 1.0 | Current | 2026-10-30 |
