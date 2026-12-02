@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.16 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.17 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -180,7 +180,7 @@ Because each publication carries only one bus's changed fields, both listener te
 
 A page hidden for 30 s goes offline: `frontend/src/hooks/useRTDBResume.ts:108-113,119,135` calls `goOffline` once the timer ends (`useRTDBResume.ts:18`), which closes the Realtime Database socket and stops the downloads. Returning to visible before then cancels the timer. A page that went offline reconnects on return, bypassing the 5 s cooldown (`useRTDBResume.ts:62,126`), which adds a TLS handshake and a fresh route snapshot. A page hidden for less than 30 s keeps its connection and listeners.
 
-Stored data stays small: `activeBuses` holds one node per bus, and the retention job removes unreferenced `activeRouteGeometry` versions after 180 days (`backend/src/services/rtdbRetention.ts:3-5`). See [RTDB retention](../operations/RTDB_RETENTION.md).
+Stored data stays small: `activeBuses` holds one node per bus, and the retention job removes an `activeRouteGeometry` version 24 h after a sweep first sees it unreferenced (`GEOMETRY_UNREFERENCED_RETENTION_HOURS`, `backend/src/services/rtdbRetention.ts:3-33`), so the node holds about one or two days of reroutes instead of 180 days ([issue #590](https://github.com/notnamansinha/Eki/issues/590)). With lazy worker start the limit is that period plus the time to the next worker start. See [RTDB retention](../operations/RTDB_RETENTION.md).
 
 ### 3.4 Cloud Firestore
 
@@ -194,7 +194,7 @@ Firestore bills one read per document returned, with a minimum of one read per q
 | Privacy deletion queue scan: cursor, pending-request query, lease; also run at once when a deletion request is created; the cursor is written only when it changes | Every 15 min | 288 | About 96 | `backend/src/services/privacyDeletionWorker.ts:92-95,112-114,126` |
 | Fleet authorization reconciliation: cursor, fleet lock, driver page, then driver, authorization and bus documents per driver; also run once after each administrator fleet change | Hourly | `24 * (5 + 4 * drivers)` (estimate) | 48, plus 24 deletes | `backend/src/services/workerCoordinator.ts:139-155,171`, `backend/src/routes/fleet.ts:27,82,181`, `backend/src/services/userAuthorization.ts:24-27`, `backend/src/services/fleetMutationLock.ts:18-29` |
 | Abandoned ride reconciliation: cursor, ride page, lease | Hourly | 96 or more | 24 or more | `backend/src/services/abandonedRideReconciler.ts:18,232-240,249` |
-| Retention sweep | At lease takeover, then daily, only with `RETENTION_SWEEPER_ENABLED=true` | Varies | Deletes | `backend/src/services/retentionSweeper.ts:184-191`, `backend/.env.example` |
+| Retention sweep | At lease takeover, then daily, only with `RETENTION_SWEEPER_ENABLED=true` | Varies | Deletes | `backend/src/services/retentionSweeper.ts:187-195`, `backend/.env.example` |
 
 Usage that scales with the fleet and with passengers:
 
