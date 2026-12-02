@@ -28,13 +28,12 @@ function stopProjectionKey(stop: EtaStopPoint): string {
 }
 
 /** Nearest road position for `point` that is not before `from` metres, or null. */
-function positionAtOrAfter(point: LatLng, index: PolylineDistanceIndex, from: number): number | null {
+function positionAtOrAfter(point: LatLng, index: PolylineDistanceIndex, from: number, maxDistanceM: number): number | null {
   const { path, cumulative } = index;
   let best: { position: number; distanceM: number } | undefined;
   for (let segment = 0; segment < path.length - 1; segment++) {
     if (cumulative[segment + 1] < from - 0.01) continue;
-    // Same 50 m snap tolerance as positionAlongPolyline.
-    const snap = snapToPolyline(point, [path[segment], path[segment + 1]]);
+    const snap = snapToPolyline(point, [path[segment], path[segment + 1]], { maxDistanceM });
     if (!snap.snapped) continue;
     const position = cumulative[segment] + snap.segmentFraction * (cumulative[segment + 1] - cumulative[segment]);
     if (position < from - 0.01) continue;
@@ -86,7 +85,8 @@ export class StopProjectionCache {
           positions.set(stopProjectionKey(stop), positionAlongPolyline(stop, index));
           return;
         }
-        const position = positionAtOrAfter(stop, index, cursor);
+        // Leg cutting's 100 m stop tolerance, so a stop it accepts is placed here too.
+        const position = positionAtOrAfter(stop, index, cursor, 100);
         positions.set(stopProjectionKey(stop), position);
         if (position !== null) cursor = position;
       });
@@ -106,7 +106,12 @@ export class StopProjectionCache {
     const legIndex = Math.max(1, nextStopIndex);
     const leg = entry.legs.get(legIndex);
     const position = positionAlongPolyline(point, preparePolylineDistanceIndex(leg ?? entry.path), { headingDegrees: heading });
-    return position === null ? null : position + (leg ? entry.offsets.get(legIndex)! : 0);
+    if (!leg) return position;
+    if (position !== null) return position + entry.offsets.get(legIndex)!;
+    // The bus ran past the next stop before currentStopIndex moved on (#667):
+    // place it on the rest of the path, never before the active leg, instead
+    // of dropping every ETA to "Calculating".
+    return positionAtOrAfter(point, preparePolylineDistanceIndex(entry.path), entry.offsets.get(legIndex)!, 50);
   }
 
   clear(): void { this.entries.clear(); }

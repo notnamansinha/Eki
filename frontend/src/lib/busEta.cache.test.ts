@@ -77,6 +77,18 @@ describe("route scoped stop projections", () => {
     expect(cache.size).toBe(0);
   });
 
+  it("places a bus that ran past its next stop on the rest of the path instead of dropping every ETA (#667)", () => {
+    const cache = new StopProjectionCache();
+    const positions = cache.positions("route:v1", path, stops);
+    const past = { lat: 23.015, lng: 72 };
+    // currentStopIndex still names b, but the bus is 556 m beyond it, off b's leg.
+    const busPathPosition = cache.busPosition("route:v1", past, 0, 1);
+    expect(busPathPosition).toBeCloseTo(getDistanceMeters(path[0], past), 0);
+    const arrivals = busStopArrivalTimestamps({ ...base, busPoint: past, remainingStops: stops.slice(1), stopPositions: positions, busPathPosition });
+    expect(arrivals.b).toBe(base.now);
+    expect(arrivals.c).toBeCloseTo(base.now + (getDistanceMeters(past, stops[2]) / (30 / 3.6) + 45) * 1000, -2);
+  });
+
   it("bounds entries across many reroutes", () => {
     const cache = new StopProjectionCache();
     for (let version = 0; version < 40; version += 1) cache.positions(`route:v${version}`, path, stops);

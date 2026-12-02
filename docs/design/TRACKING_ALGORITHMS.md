@@ -492,7 +492,7 @@ reduce(fix, previous, ride):
 
 ## 8. Arrival time estimates
 
-The passenger map computes estimates in the browser (`frontend/src/components/maps/PassengerMap.tsx:456`, `frontend/src/lib/busEta.ts:129`). For each bus whose health is `live` or `delayed` (Section 9), and for each stop from `currentStopIndex` onward:
+The passenger map computes estimates in the browser (`frontend/src/components/maps/PassengerMap.tsx:456`, `frontend/src/lib/busEta.ts:134`). For each bus whose health is `live` or `delayed` (Section 9), and for each stop from `currentStopIndex` onward:
 
 ```text
 distance = max(0, stop position - bus position) along the bus's own path
@@ -501,14 +501,14 @@ eta      = now + distance / speed + 45 s * (stops before it)
 eta      = max(eta, previous published stop's eta + 45 s)
 ```
 
-Stop positions come from the same ordered itinerary as the route line. When the path cannot be cut into one leg per stop (a stop more than 100 m off the road, or two stops on one point), each stop is still placed at or after the previous stop, so a loop or return road never prices a later stop on an earlier visit. A stop behind or beside the bus is 0 m away, never the size of the gap behind it, and the estimates never fall along the stop list. There is no straight-line fallback: when the bus cannot be placed on its path every stop shows "Calculating", and a stop that cannot be placed shows "Calculating" on its own (#667).
+Stop positions come from the same ordered itinerary as the route line. When the path cannot be cut into one leg per stop (a stop more than 100 m off the road, or two stops on one point), each stop is still placed at or after the previous stop, so a loop or return road never prices a later stop on an earlier visit. A stop behind or beside the bus is 0 m away, never the size of the gap behind it, and the estimates never fall along the stop list. The bus is placed on the leg to its next stop; when it has run past that stop before `currentStopIndex` moves on, it is placed on the rest of the path, never before that leg. There is no straight-line fallback: when the bus cannot be placed on its path every stop shows "Calculating", and a stop that cannot be placed shows "Calculating" on its own (#667).
 
 The estimate is responsive only. The delay an administrator sets in Live Ops is not added to it. Admin-set stop times appear only in the Routes tab's published schedule.
 
 | Rule | Value | Source |
 |---|---|---|
 | Speed floor | 25 km/h | `frontend/src/lib/etaConstants.ts:1` |
-| Dwell per intermediate stop | 45 s | `busEta.ts:149` |
+| Dwell per intermediate stop | 45 s | `busEta.ts:154` |
 | Several buses | Earliest estimate per stop | `PassengerMap.tsx:527` |
 | Display | Whole minutes, rounded up | `PassengerMap.tsx:538` |
 | Recalculation | On each new snapshot, every 15 s, and when a bus becomes or stops being trackable | `PassengerMap.tsx:438`, `PassengerMap.tsx:559` |
