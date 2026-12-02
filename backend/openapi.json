@@ -656,7 +656,7 @@
           "Devices"
         ],
         "summary": "Ingest an authenticated ordered GNSS fix",
-        "description": "202 only after the ordered live-node RTDB transaction commits; 200 acknowledges a duplicate/older sample safely ignored. Registry assignment is server-derived. Route matching and durable lifecycle repair are background work.",
+        "description": "202 only after the ordered live-node RTDB transaction commits; 200 acknowledges a duplicate/older sample safely ignored. Registry assignment is server-derived. Route matching and durable lifecycle repair are background work, except that with LIVE_PROJECTION_INLINE_PUBLISH=true on the worker leader the request first waits, up to LIVE_PROJECTION_INLINE_CAP_MS, for the route match of the fix and one publication to the public projection.",
         "security": [
           {
             "DeviceCredential": []
@@ -11598,7 +11598,7 @@
                   "publicProjection": {
                     "type": "object",
                     "additionalProperties": true,
-                    "description": "Public live-bus projection status: scheduler counters (scheduled, processed, coalesced, failed, rejected), publication counters (routeClaims, leafWriteAttempts, leafWrites, leafWriteDenials, leafWriteFallbacks, leafWriteDrifts, publicBytes) and writeMode (leaf, transaction or transaction-fallback)."
+                    "description": "Public live-bus projection status: scheduler counters (scheduled, processed, coalesced, failed, rejected), publication counters (routeClaims, leafWriteAttempts, leafWrites, leafWriteDenials, leafWriteFallbacks, leafWriteDrifts, publicBytes), the packed-format gate counters (gateHeld, gateReleasedByMatch, gateReleasedByNewer, gateReleasedByChange, gateTimeouts), writeMode (leaf, transaction or transaction-fallback), publicFormat (full, dual or packed) and gateMs, and inlinePublish (enabled, capMs, skipAfterMs and the counters inlineAttempts, inlinePublished, inlineTimeouts, inlineDenied, inlineFailed, inlineSkippedNoLease, inlineSkippedLate, with inlineLatencyMs p50 and p95) for LIVE_PROJECTION_INLINE_PUBLISH."
                   }
                 }
               },
