@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.14 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.15 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -332,7 +332,7 @@ Each row has an ID, the requirement, its source, a verification method from Sect
 | FR-ADM-016 | The Live Details drawer shall show trip state, signal, next stop, delay, route matching state, match confidence, route context, distance to route and raw and matched diagnostics; it shall be a bottom sheet on phones and centred from 640 px. | `frontend/src/components/admin/DashboardPanel.tsx:133-312,470-478` | T | Implemented |
 | FR-ADM-017 | "Clear Messages" in the drawer shall, after confirmation, call `DELETE /api/shifts/{sessionId}/messages`, which moves chat to `archivedMessages` in pages of 200. | `frontend/src/components/admin/DashboardPanel.tsx:171-189,287-309`, `backend/src/routes/shifts.ts:415-448,553` | T | Implemented |
 | FR-ADM-018 | The Chat action shall appear only while the device is online, and the chat overlay shall close when the device goes offline or the session is replaced. | `frontend/src/components/admin/DashboardPanel.tsx:479-491,772-784` | T | Implemented |
-| FR-ADM-019 | "End ride early" shall be available on the expanded card at every width and in the Live Details drawer for rides with a session in `direction_pending`, `pre_departure` or `in_service`; expanded cards shall not shrink, so the action stays reachable by scrolling on desktop. | `frontend/src/components/admin/DashboardPanel.tsx:290-295,421-426,441,573-584` | T | Implemented |
+| FR-ADM-019 | "End ride early" shall be available on the expanded card at every width and in the Live Details drawer for rides with a session in `direction_pending`, `pre_departure` or `in_service`; expanded cards shall not shrink, so the action stays reachable by scrolling on desktop. In the drawer, "Clear Messages" and "End ride early" shall stay at least 44 px tall in a group separated from the details above it, and on the card "End ride early" shall sit below a divider, apart from the delay buttons. | `frontend/src/components/admin/DashboardPanel.tsx:290-295,421-426,441,573-584` | T | Implemented |
 | FR-ADM-020 | Confirming "End ride early?" shall send `POST /api/shifts/stop` with bus, route, optional operator and session, and report "Ride {id} ended early and was saved to history." or that it had already completed. | `frontend/src/components/admin/DashboardPanel.tsx:729-759` | T | Implemented |
 | FR-ADM-021 | The confirmation dialog shall close with "Ride {id} already ended; nothing was interrupted." once that ride is no longer endable. | `frontend/src/components/admin/DashboardPanel.tsx:762-770` | T | Implemented |
 | FR-ADM-022 | A current administrator shall be able to end a ride by its session, bus and route even after the operator was reassigned; the backend shall set the session `interrupted` with reason `manual_end_early`, delete the recovery record and bus lock, pause automatic service and mark the live record offline. | `backend/src/routes/shifts.ts:268-413` | T | Implemented |

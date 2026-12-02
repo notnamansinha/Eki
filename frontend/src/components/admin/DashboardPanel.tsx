@@ -286,7 +286,7 @@ function LiveDetailsDrawer({
             or rerouting states fall back to the raw fix. Stop progress remains
             independent of route geometry changes.
           </p>
-          <div data-testid="live-details-destructive-actions" className="flex flex-col gap-3 border-t border-ui-line pt-4">
+          <div data-testid="live-details-destructive-actions" className="flex flex-col gap-4 border-t border-ui-line pt-4">
           <button disabled={!entry.sessionId} title={entry.sessionId ? undefined : "Messages are available after service starts"} onClick={() => setShowWipeConfirm(true)} className="h-11 shrink-0 flex items-center justify-center gap-1.5 rounded-xl border border-ui-warning/30 bg-ui-warning/10 text-ui-warning text-xs font-bold hover:bg-ui-warning/20 transition-colors">
             <MessageCircle className="w-3.5 h-3.5" /> Clear Messages
           </button>
