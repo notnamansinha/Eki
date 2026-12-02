@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.21 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.22 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -323,7 +323,7 @@ Each row has an ID, the requirement, its source, a verification method from Sect
 
 | ID | Requirement | Source | Method | Status |
 |---|---|---|---|---|
-| FR-ADM-010 | The Live Ops map shall show a traffic layer and bus markers and shall draw no route lines; clicking a marker shall centre the map at zoom 15. | `frontend/src/components/admin/DashboardPanel.tsx:124-129,790-808` | T | Implemented |
+| FR-ADM-010 | The Live Ops map shall show a traffic layer and bus markers and shall draw no route lines; selecting a bus (its marker or fleet card) shall centre the map on it and zoom in to 15 if the map is further out, never zooming out. | `frontend/src/components/admin/DashboardPanel.tsx:124-129,790-808` | T | Implemented |
 | FR-ADM-011 | Markers shall stay at the last known location however old. They shall be `#34D399` in live service and moving, `#FBBF24` in live service and not moving, `#FB923C` when the ride is paused (its receiver is offline or silent for more than 30 s), offline, unknown or motion uncertain, and `#94949C` otherwise, with a dashed border for an approximate position. | `frontend/src/components/admin/DashboardPanel.tsx:66-79,323-327,355` | T | Implemented |
 | FR-ADM-012 | The stats row shall count In Service, Awaiting Start, Direction Pending, Devices Online and Offline / Unknown, counting service only for online buses without lost signal and each session once. | `frontend/src/components/admin/DashboardPanel.tsx:648-663,874-888` | T | Implemented |
 | FR-ADM-013 | Each fleet card shall show the ride status ("Tracking paused", "Assignment required", "Awaiting return service", "Offline", "Service paused", "Service setup pending", "Direction Pending", "Awaiting Stop 1", "In Service", "Completed") and badges for delayed updates or last seen time, motion, speed and delay. | `frontend/src/components/admin/DashboardPanel.tsx:54-91,459-465` | T | Implemented |
