@@ -517,7 +517,9 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
     expect(f.live()).toMatchObject({ direction: "reverse", tripState: "pre_departure", previousSessionId: f.sessionId });
     const returns = [...state.docs.values()].filter(value => value.previousSessionId === f.sessionId && value.id);
     expect(returns).toHaveLength(1);
-    expect(publicLiveBus(f.live())).toMatchObject({ direction: "reverse", tripState: "pre_departure" });
+    // The return after a ride is admin-only: live for admins, absent from the passenger view.
+    expect(f.live()).toMatchObject({ adminOnlyReturn: true });
+    expect(publicLiveBus(f.live())).toBeNull();
     await f.send(23.004, 57_000 + gap + 45 * 60_000, "stopped");
     expect(f.live().tripState).toBe("pre_departure");
     expect(state.docs.get(`ride_sessions/${returns[0].id}`)?.status).toBe("armed");

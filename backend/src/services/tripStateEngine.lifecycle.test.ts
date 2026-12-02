@@ -113,7 +113,7 @@ vi.mock("./tripStateReducer", () => ({
 }));
 vi.mock("./durableRideRecovery", () => ({ restoreDurableRide: vi.fn(async () => false) }));
 
-import { getTripStateQueueStatus, lifecycleDirection, readIntervalMs, startTripStateEngine } from "./tripStateEngine";
+import { adminOnlyReturnTrip, getTripStateQueueStatus, lifecycleDirection, readIntervalMs, startTripStateEngine } from "./tripStateEngine";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { WorkerFence } from "../lib/workerFence";
@@ -879,6 +879,7 @@ describe("trip-state engine lifecycle", () => {
         originStopId: originId,
         destinationStopId: destinationId,
         automaticTurnaround: true,
+        adminOnlyReturn: true,
         previousSessionId: "session-1",
       }),
     );
@@ -898,6 +899,7 @@ describe("trip-state engine lifecycle", () => {
       originStopId: originId,
       destinationStopId: destinationId,
       automaticTurnaround: true,
+      adminOnlyReturn: true,
     });
     expect(store.nodeValue()).not.toHaveProperty("activeRouteId");
     expect(store.nodeValue()).not.toHaveProperty("activeRoutePolyline");
@@ -1428,5 +1430,16 @@ describe("trip-state direction boundary", () => {
     expect(readIntervalMs("0", 30_000, 0)).toBe(0);
     expect(readIntervalMs("4500.9", 30_000, 0)).toBe(4_500);
     expect(readIntervalMs("-1", 30_000, 0)).toBe(30_000);
+  });
+});
+
+describe("adminOnlyReturnTrip", () => {
+  it("makes the return after a ride admin-only unless the route opts in", () => {
+    expect(adminOnlyReturnTrip(false, {})).toBe(true);
+    expect(adminOnlyReturnTrip(false, undefined)).toBe(true);
+    expect(adminOnlyReturnTrip(false, { returnTripPassengerVisible: true })).toBe(false);
+  });
+  it("makes the service after an admin-only return a normal passenger-visible ride", () => {
+    expect(adminOnlyReturnTrip(true, {})).toBe(false);
   });
 });

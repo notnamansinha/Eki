@@ -169,6 +169,16 @@ function normalizedDelayMinutes(value: unknown): number {
 }
 
 /**
+ * The return after a completed ride is admin-only (not passenger-visible, not
+ * boardable) unless the route opts in with `returnTripPassengerVisible: true`
+ * (a morning pickup route). The ride that follows an admin-only return is the
+ * next normal service from the first stop, so it is never admin-only.
+ */
+export function adminOnlyReturnTrip(completedWasAdminOnly: boolean, route: Record<string, unknown> | undefined): boolean {
+  return !completedWasAdminOnly && route?.returnTripPassengerVisible !== true;
+}
+
+/**
  * Claims and arms the opposite ride after a completed bus has dwelled stopped
  * at the endpoint. RTDB supplies the cross-replica claim; Firestore supplies
  * the durable unique-bus lock. A crash after the durable commit is recovered
@@ -253,14 +263,16 @@ async function maybeArmAutomaticTurnaround(
   const driverRef = db.collection("drivers").doc(driverId);
   const busRef = db.collection("buses").doc(busId);
   let durableCreated = false;
+  let adminOnlyReturn = false;
   try {
     durableCreated = await workerTransaction(db, async (transaction) => {
-      const [lock, completedSession, driver, bus, fleet] = await Promise.all([
+      const [lock, completedSession, driver, bus, fleet, routeDoc] = await Promise.all([
         transaction.get(lockRef),
         transaction.get(completedSessionRef),
         transaction.get(driverRef),
         transaction.get(busRef),
         transaction.get(db.collection("bus_locations").doc(busId)),
+        transaction.get(db.collection("routes").doc(routeId)),
       ]);
       const completed = completedSession.data();
       const assignedRoutes = Array.isArray(bus.data()?.assignedRoutes)
@@ -288,11 +300,13 @@ async function maybeArmAutomaticTurnaround(
       ) {
         return false;
       }
+      adminOnlyReturn = adminOnlyReturnTrip(completed?.adminOnlyReturn === true, routeDoc.data());
       transaction.create(sessionRef, {
         id: sessionRef.id,
         busId,
         driverId,
         routeId,
+        adminOnlyReturn,
         direction,
         originStopId: origin.id,
         destinationStopId: destination.id,
@@ -317,6 +331,7 @@ async function maybeArmAutomaticTurnaround(
         directionEndpointVersion: endpointSnapshotVersion(naturalStops),
         directionFirestoreSynced: true,
         automaticTurnaround: true,
+        adminOnlyReturn,
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -338,6 +353,7 @@ async function maybeArmAutomaticTurnaround(
         directionEndpointVersion: endpointSnapshotVersion(naturalStops),
         directionFirestoreSynced: true,
         automaticTurnaround: true,
+        adminOnlyReturn,
         previousSessionId,
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -379,6 +395,7 @@ async function maybeArmAutomaticTurnaround(
         directionEndpointVersion: endpointSnapshotVersion(naturalStops),
         directionFirestoreSynced: true,
         automaticTurnaround: true,
+        adminOnlyReturn,
         previousSessionId,
         completedAt: null,
         turnaroundEligibleAt: null,
@@ -936,7 +953,11 @@ export function startTripStateEngine(): () => Promise<void> {
       persistFleetState(data, new Date().toISOString());
       return;
     }
-    const stops = stopsInRideDirection(naturalStops, direction);
+    const directionStops = stopsInRideDirection(naturalStops, direction);
+    // An admin-only return drives straight from the last stop to the first one.
+    const stops = data.adminOnlyReturn === true && directionStops.length > 2
+      ? [directionStops[0], directionStops[directionStops.length - 1]]
+      : directionStops;
 
     const telemetryTimestamp = Number(data.timestamp);
     const cachedTelemetry = processedTelemetry.get(nodeKey);

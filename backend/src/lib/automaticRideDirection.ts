@@ -10,8 +10,13 @@ interface Coordinate {
 export const ENDPOINT_GEOFENCE_M = 10;
 /** @deprecated Use ENDPOINT_GEOFENCE_M for new direction inference. */
 export const DIRECTION_INFERENCE_RADIUS_M = ENDPOINT_GEOFENCE_M;
-/** Parked return readiness after confirmed completion; never marks a stop arrived. */
-export const TURNAROUND_ARRIVAL_RADIUS_M = 75;
+/**
+ * Parked return readiness after confirmed completion; never marks a stop arrived.
+ * Must stay >= the terminal completion radius (120 m, "stopped within 120 m for
+ * 10 s" in tripStateReducer), or a ride completed at the edge of that radius
+ * could never turn around.
+ */
+export const TURNAROUND_ARRIVAL_RADIUS_M = 150;
 export const TURNAROUND_TELEMETRY_MAX_AGE_MS = 60_000;
 export const DIRECTION_INFERENCE_MAX_HDOP = 4;
 export const DIRECTION_INFERENCE_MAX_FUTURE_MS = 10_000;

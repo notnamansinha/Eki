@@ -104,3 +104,11 @@ it("allows a return trip on the first stopped sample when no dwell is configured
     eligibleAt: 200000, motionState: "stopped", gpsHdop: 1, position: { lat: 23.1, lng: 72.1 },
     destination: { lat: 23.1, lng: 72.1 } })).toBe(true);
 });
+
+it("keeps the turnaround radius at or above the 120 m terminal completion radius", async () => {
+  const { TURNAROUND_ARRIVAL_RADIUS_M } = await import("./automaticRideDirection");
+  expect(TURNAROUND_ARRIVAL_RADIUS_M).toBeGreaterThanOrEqual(120);
+  // About 0.0011 degrees of latitude is 122 m: a ride that completed there can still turn around.
+  expect(automaticTurnaroundIsReady({ now: 200000, telemetryTimestamp: 200000, eligibleAt: 200000, motionState: "stopped",
+    gpsHdop: 1, position: { lat: 23.1011, lng: 72.1 }, destination: { lat: 23.1, lng: 72.1 } })).toBe(true);
+});

@@ -76,6 +76,7 @@ export function durableLifecycle(
     destinationStopId:
       typeof value.destinationStopId === "string" ? value.destinationStopId : null,
     automaticTurnaround: value.automaticTurnaround === true,
+    adminOnlyReturn: value.adminOnlyReturn === true,
     directionState: "resolved",
     directionEndpointVersion: typeof value.directionEndpointVersion === "string" ? value.directionEndpointVersion : null,
     directionFirestoreSynced: value.directionFirestoreSynced === true,
