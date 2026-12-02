@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.7 | Current | 2026-12-02 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.8 | Current | 2026-12-02 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -71,8 +71,8 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.8 | Current | 2026-12-02 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.2 | Current | 2026-12-02 |
-| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.6 | Current | 2026-12-02 |
-| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.6 | Current | 2026-12-01 |
+| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.7 | Current | 2026-12-02 |
+| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.7 | Current | 2026-12-02 |
 
 ### 4.4 Architecture decision records (ADR)
 
@@ -122,7 +122,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.13 | Current | 2026-12-02 |
+| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.14 | Current | 2026-12-02 |
 
 ### 4.10 Operations (OPS)
 
@@ -148,7 +148,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-018 | [Live Reroute Retry Policy](operations/REROUTE_RETRY_POLICY.md) | 1.1 | Current | 2026-11-30 |
 | EKI-OPS-019 | [Telemetry Route Catalog](operations/ROUTE_CATALOG.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-020 | [Route Geometry Reads and Repair](operations/ROUTE_GEOMETRY_READS.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-021 | [Browser Reconnect and Access Recovery](operations/RTDB_RECONNECT_RECOVERY.md) | 2.1 | Current | 2026-11-07 |
+| EKI-OPS-021 | [Browser Reconnect and Access Recovery](operations/RTDB_RECONNECT_RECOVERY.md) | 2.2 | Current | 2026-12-02 |
 | EKI-OPS-022 | [RTDB Retention](operations/RTDB_RETENTION.md) | 1.2 | Current | 2026-12-02 |
 | EKI-OPS-023 | [Telemetry Execution Deadlines](operations/TELEMETRY_DEADLINES.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-024 | [Telemetry Ingestion Load Test](operations/TELEMETRY_INGESTION_LOAD_TEST.md) | 1.3 | Current | 2026-12-02 |
