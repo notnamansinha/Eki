@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.8 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.9 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -32,6 +32,7 @@ Every quantity in Sections 3 and 4 is an estimate. Each one is derived from the 
 - Prices are in US dollars (USD) as listed by the vendor. Indian rupee (INR) amounts use the Reserve Bank of India reference rate of INR 95.3688 per USD, published by FBIL for 2026-10-29 at 13:00 and retrieved 2026-10-30 [25].
 - KB, MB and GB are decimal (1 GB = 10^9 bytes). The Firebase pricing pages do not define the unit.
 - A month is 30 days.
+- Tax (not legal or tax advice). The USD and INR figures in this model are list prices with no GST added; only the component prices in Section 3.10 include GST, where the listing says so. The [cost plan](https://github.com/notnamansinha/Eki/issues/571) assumes 18% GST on every Google line, a rate not yet checked against a real invoice; at that rate the cash paid to Google is 1.18 times the Google figures here (for example, USD 59.39 of GST on the Campus subtotal of USD 329.96 in Section 4.3). The plan's INR totals include that GST plus a SIM whose retail price already includes GST; this model leaves the cellular plan out. Who pays each Google bill, and whether that payer can recover the GST as input tax credit, is not yet known ([issue #599](https://github.com/notnamansinha/Eki/issues/599)); nothing is claimed until the payer's chartered accountant confirms it in writing. Only with a full credit does the net cost equal the figures here, about 15.3% (0.18 / 1.18) below the GST-inclusive bill; a partial credit saves less.
 
 ## 2. Pricing basis
 
