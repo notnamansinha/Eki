@@ -85,8 +85,7 @@ const SAME_PIN_M = 2.5;
 export const ORIGIN_DEPARTURE_M = 50;
 const MIN_ORIGIN_DEPARTURE_M = 10;
 // A stop missed with continuous telemetry is credited as unobserved only when
-// one of the next few stops is reached in the route's direction of travel.
-export const MAX_UNOBSERVED_RECOVERY_STOPS = 2;
+// any later stop is reached in the route's direction of travel.
 const MIN_DIRECTION_EVIDENCE_M = 3;
 const MAX_RECOVERY_HEADING_DIFFERENCE_DEG = 70;
 // Crediting a stop the bus was not expected at next needs real movement, not
@@ -511,16 +510,21 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     }
     // With continuous reliable telemetry a stop can still be missed (a detour,
     // or a stop pinned off the travelled road). Driving through one of the
-    // next few stops in the route's direction then credits the stops before
+    // later stops in the route's direction then credits the stops before
     // it as passed but unobserved, instead of stranding every later stop. A
     // target sharing a passed stop's location (out-and-back copy, loop
     // terminal) is ambiguous with the passed copy and is never credited here.
+    // The scan has no fixed window, so the same holds for a target sharing
+    // the location of a stop it would skip: a bus on an out-and-back's return
+    // copy that never passed the outbound copy at the same place may just be
+    // driving the road the wrong way, and must not drop the outbound leg.
     let unobservedStopIndices: number[] | undefined;
     if (gnssGap === undefined && nextIndex > 0 && !reachedStop(nextIndex)) {
-      const lastTarget = Math.min(nextIndex + MAX_UNOBSERVED_RECOVERY_STOPS, leavingOrigin ? lastIndex - 1 : lastIndex);
+      const lastTarget = leavingOrigin ? lastIndex - 1 : lastIndex;
       for (let index = nextIndex + 1; index <= lastTarget; index += 1) {
         if (!reachedStop(index) || !travelledThrough(index)) continue;
-        if (atPassedStopLocation(stops[index])) break;
+        if (atPassedStopLocation(stops[index]) || stops.slice(nextIndex, index)
+          .some(skipped => haversineMeters(skipped, stops[index]) <= SHARED_STOP_LOCATION_M)) break;
         unobservedStopIndices = Array.from({ length: index - nextIndex }, (_, offset) => nextIndex + offset);
         nextIndex = index;
         break;

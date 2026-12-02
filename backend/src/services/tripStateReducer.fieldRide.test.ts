@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_UNOBSERVED_RECOVERY_STOPS,
   ORIGIN_DEPARTURE_M,
   STOP_ARRIVAL_GEOFENCE_M,
   reduceTripState,
@@ -113,13 +112,43 @@ describe("field ride: a missed stop no longer strands the ride", () => {
     expect(atC.skipped).toEqual([]);
   });
 
-  it("is bounded: a stop further ahead than the recovery window never advances the ride", () => {
-    expect(MAX_UNOBSERVED_RECOVERY_STOPS).toBe(2);
-    const far = reduceTripState({ ...at(1200, 3), previousPosition: { ...at(1190, 3), timestamp: 999, motionState: "moving", gpsHdop: 1 },
-      motionState: "moving", gpsHdop: 1, speed: 30, timestamp: 1000, now: 1000, stops,
+  it("credits every missed stop when the bus drives through a stop far beyond the next two (#657)", () => {
+    const long = [at(0), at(300), at(600), at(900), at(1200), at(1500), at(1800)];
+    const drove = (north: number, from: number, east = 3) => reduceTripState({ ...at(north, east),
+      previousPosition: { ...at(from, east), timestamp: 999, motionState: "moving", gpsHdop: 1 },
+      motionState: "moving", gpsHdop: 1, speed: 30, timestamp: 1000, now: 1000, stops: long,
       currentTripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
-    expect(far.currentStopIndex).toBe(1);
-    expect(far.unobservedStopIndices).toBeUndefined();
+    const far = drove(1200, 1190);
+    expect(far).toMatchObject({ tripState: "in_service", currentStopIndex: 5, unobservedStopIndices: [1, 2, 3] });
+    expect(far.skippedStopIndices).toBeUndefined();
+    // Never from the far carriageway (the stop 12 m to the bus's offside), a
+    // parallel road outside the arrival corridor, nor against the route.
+    expect(drove(1200, 1190, -12).currentStopIndex).toBe(1);
+    expect(drove(1200, 1190, STOP_ARRIVAL_GEOFENCE_M + 10).currentStopIndex).toBe(1);
+    expect(drove(1190, 1210).currentStopIndex).toBe(1);
+  });
+
+  it("never skips the outbound leg of a long out-and-back from a return copy far ahead (#657)", () => {
+    // A B C D E(turn) D' C' B' A': return copies on the other kerb, 18 m east.
+    const outAndBack = [at(0), at(300), at(600), at(900), at(1200), at(900, 18), at(600, 18), at(300, 18), at(0, 18)];
+    const pass = (from: { lat: number; lng: number }, to: { lat: number; lng: number }, currentStopIndex: number) =>
+      reduceTripState({ ...to, previousPosition: { ...from, timestamp: 999, motionState: "moving", gpsHdop: 1 },
+        motionState: "moving", gpsHdop: 1, speed: 30, timestamp: 1000, now: 1000, stops: outAndBack,
+        currentTripState: "in_service", currentStopIndex, hasDepartedOrigin: true });
+    // B missed; the bus drives south past C' (return direction) before ever passing C.
+    const wrongWay = pass(at(610, 18), at(598, 18), 1);
+    expect(wrongWay.currentStopIndex).toBe(1);
+    expect(wrongWay.unobservedStopIndices).toBeUndefined();
+    // Driving the outbound leg instead credits C, the first stop it reaches.
+    expect(pass(at(590, 3), at(602, 3), 1)).toMatchObject({ currentStopIndex: 3, unobservedStopIndices: [1] });
+  });
+
+  it("does not complete the ride by jumping to a far terminal", () => {
+    const long = [at(0), at(300), at(600), at(900), at(1200)];
+    const jumped = reduceTripState({ ...at(1200, 3), previousPosition: { ...at(1190, 3), timestamp: 999, motionState: "moving", gpsHdop: 1 },
+      motionState: "moving", gpsHdop: 1, speed: 30, timestamp: 1000, now: 1000, stops: long,
+      currentTripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
+    expect(jumped).toMatchObject({ tripState: "in_service", currentStopIndex: 4 });
   });
 
   it("needs direction evidence: a single fix sitting at a later stop is not enough", () => {
