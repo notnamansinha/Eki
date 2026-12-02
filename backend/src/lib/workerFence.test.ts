@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Firestore } from "firebase-admin/firestore";
 import type { Reference } from "firebase-admin/database";
-import { assertWorkerLeadership, bindWorkerCallback, bindWorkerContext, isRtdbPermissionDenied, WorkerFence, WorkerLeadershipExpired, workerRtdbFencedUpdate, workerTransaction, workerRtdbTransaction, workerWrite } from "./workerFence";
+import { assertWorkerLeadership, bindWorkerCallback, bindWorkerContext, currentWorkerFence, isRtdbPermissionDenied, setLeaderFence, WorkerFence, WorkerLeadershipExpired, workerRtdbFencedUpdate, workerTransaction, workerRtdbTransaction, workerWrite } from "./workerFence";
 
 function store(lease: () => any) {
   const writes = vi.fn();
@@ -98,5 +98,17 @@ describe("worker destination fencing", () => {
     expect(await fence().run(() => workerRtdbTransaction(ref, mutation))).toBeUndefined();
     expect(mutation).not.toHaveBeenCalled();
     expect(await workerRtdbTransaction(ref, mutation)).toEqual({ state: "old" });
+  });
+});
+
+describe("the leader's fence for request code", () => {
+  afterEach(() => setLeaderFence(null));
+  it("is available only while leadership is confirmed and its lease deadline has not passed", () => {
+    expect(currentWorkerFence()).toBeNull();
+    const held = new WorkerFence("owner", 5, performance.now() + 10_000);
+    setLeaderFence(held); expect(currentWorkerFence()).toBe(held);
+    held.revoke(); expect(currentWorkerFence()).toBeNull();
+    setLeaderFence(new WorkerFence("owner", 6, performance.now() - 1)); expect(currentWorkerFence()).toBeNull();
+    setLeaderFence(null); expect(currentWorkerFence()).toBeNull();
   });
 });

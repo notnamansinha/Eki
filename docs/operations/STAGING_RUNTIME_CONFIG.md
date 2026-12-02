@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-029 | 1.6 | Current | 2026-11-11 |
+| EKI-OPS-029 | 1.11 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -22,7 +22,7 @@ These values were read from the live project on 2026-10-31 and the Cloud Run ser
 | Hosting origins | `https://bustrack-be165.web.app` and `https://bustrack-be165.firebaseapp.com` | `firebase hosting:sites:list`, Firebase default domains |
 | Runtime service account | `eki-backend-runtime@bustrack-be165.iam.gserviceaccount.com` | `gcloud iam service-accounts list` |
 | Cloud Run service | `eki-backend-staging`, region `asia-south2`, URL `https://eki-backend-staging-449313371438.asia-south2.run.app` | `deploy-backend-staging` run 41334365954, revision 00001 |
-| Scaling | Revision `minScale` 0 and `maxScale` 1. The live service also carries a service-level maximum of 20 instances (`run.googleapis.com/maxScale`), which the manifest does not set; Cloud Run applies the lower of the service and revision maximums to each revision, so each revision runs at most one instance: one instance outside a deploy, and two while `deploy-backend-staging` gates a candidate revision beside the serving one ([worker leadership](WORKER_LEADERSHIP.md#34-single-instance-deployments)). The Cloud Scheduler jobs `eki-workers-up` (`0 6-21 * * *`, Asia/Kolkata) and `eki-workers-down` (`0 22 * * *`) set the service-level minimum instances to 1 and to 0 through the Cloud Run Admin API, so one instance is held from 06:00 to 22:00 IST. Both jobs are paused and the service has no minimum, so it runs in wake-on-traffic mode: the tracker is powered by the bus ignition, its first telemetry starts an instance, and the instance closes 15 to 17 minutes after the last request (measured on 2026-11-03). Resume the jobs only if a fixed window is wanted. | `deploy/cloud-run/staging.service.yaml`, `gcloud scheduler jobs list --location asia-south2`, `gcloud run services describe` |
+| Scaling | Revision `minScale` 0 and `maxScale` 1. The manifest also sets the service-level maximum `run.googleapis.com/maxScale: "2"` (issue #591), replacing the live default of 20. Cloud Run applies the lower of the service and revision maximums to each revision, so each revision runs at most one instance: one instance outside a deploy, and two while `deploy-backend-staging` gates a candidate revision beside the serving one ([worker leadership](WORKER_LEADERSHIP.md#34-single-instance-deployments)). The service maximum is 2, not 1, because Cloud Run shares it across the revisions in the traffic split ([maximum instances](https://cloud.google.com/run/docs/configuring/max-instances)); a ceiling of 1 could leave the 0 % tagged candidate no instance while the serving one runs, and the `/health` gate would time out. The service-level minimum is pinned to 0, so the service runs in wake-on-traffic mode: the tracker is powered by the bus ignition, its first telemetry starts an instance, and the instance closes 15 to 17 minutes after the last request (measured on 2026-11-03). The Cloud Scheduler jobs `eki-workers-up` and `eki-workers-down` are retired ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D3); do not resume or recreate them. | `deploy/cloud-run/staging.service.yaml`, `gcloud run services describe` |
 | Serving revision | `eki-backend-staging-00009-7sh`, created on 2026-11-03 with `gcloud` from a user account, not by `deploy-backend-staging`. Its environment variables, including `WORKER_ENABLED=true`, equal those in the manifest on `main`. | `gcloud run services describe`, `gcloud run revisions list` |
 | Ingress and invocation | Ingress `all`. `allUsers` holds `roles/run.invoker` on the service, so the backend's own authentication decides access. `deploy-backend-staging` grants that binding on every run. Without it, Cloud Run answers every public request with HTTP 403, so neither the Hosting app nor a tracker reaches the backend. | `gcloud run services describe`, `gcloud run services get-iam-policy`, `.github/workflows/deploy.yml` |
 
@@ -41,8 +41,15 @@ These values were read from the live project on 2026-10-31 and the Cloud Run ser
 | `LEGACY_RTDB_RETIRED` | `false` | Keep `false` until every legacy consumer is retired. |
 | `RIDE_SESSION_RETENTION_DAYS`, `FEEDBACK_RETENTION_DAYS`, `COMPLETED_TRIP_RETENTION_DAYS` | `180` | The `.env.example` values. Deletion starts as soon as the sweeper runs. |
 | `OPERATION_LOG_RETENTION_DAYS` | `90` | The `.env.example` value. |
-| `WORKER_ENABLED` | `true` | The serving revision `eki-backend-staging-00009-7sh` runs `true`, so the workers run while an instance is up and the instance takes the worker lease within about 5 s of starting (measured on 2026-11-03). The handoff was rehearsed on 2026-11-02 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). `false` keeps an instance out of leader election; it does not stop the HTTP server. Set `WORKER_ENABLED=false` before starting a local backend against this project to keep it out of the election ([worker leadership](WORKER_LEADERSHIP.md)). |
-| `HTTPS_DEVICE_RATE_LIMIT_MODE` | `distributed` | `local` also requires `RATE_LIMIT_SHARD_FACTOR=1`. |
+| `WORKER_ENABLED` | `true` | The serving revision `eki-backend-staging-00009-7sh` runs `true`, so the workers run while an instance is up and the instance takes the worker lease within about 5 s of the workers starting (measured on 2026-11-03, before lazy start; with `lazy` the workers start on the first authenticated trigger). The handoff was rehearsed on 2026-11-02 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). `false` keeps an instance out of leader election; it does not stop the HTTP server. Set `WORKER_ENABLED=false` before starting a local backend against this project to keep it out of the election ([worker leadership](WORKER_LEADERSHIP.md)). |
+| `WORKER_START_MODE` | `lazy` | Workers start on the first authenticated tracker, admin or passenger-deletion request, or the daily tick, not on every wake. Rollback: set `eager` in the manifest and redeploy ([Section 9](#9-daily-worker-tick)). |
+| `WORKER_TICK_AUDIENCE`, `WORKER_TICK_SERVICE_ACCOUNT` | The tick URL and `eki-worker-tick@bustrack-be165.iam.gserviceaccount.com` | OIDC audience and signer accepted by `POST /internal/worker-tick`. |
+| `LIVE_PROJECTION_INLINE_PUBLISH` | `false` | When `true`, an accepted tracker fix on the worker leader waits for its route match and one publication before the 202 ([worker leadership](WORKER_LEADERSHIP.md#35-inline-publication-of-a-committed-fix)). Enable it only after #616 is deployed and through the manifest. |
+| `LIVE_PROJECTION_INLINE_CAP_MS` | `400` | How long that request waits; at most 1000. |
+| `LIVE_PROJECTION_INLINE_SKIP_AFTER_MS` | `900` | The step is skipped once the request is this old; at most 1500. |
+| `HTTPS_DEVICE_RATE_LIMIT_MODE` | `local` | The per-device count stays in process memory, which saves RTDB transactions while the service runs as one copy (`maxScale` 1). `local` also requires `RATE_LIMIT_SHARD_FACTOR=1`. **Distributed mode must come back before the revision `maxScale` goes above 1 or a second backend runs** (the service-level maximum of 2 only leaves room for the gated candidate) (issue #576 D12). A restart resets the counts. |
+| `HTTPS_INGRESS_DEVICES_PER_IP` | `3` | `ceil(1.5 x senders sharing one public IP)`; one tracker plus one replay sender gives 3. Raise it before adding trackers and for load tests (issue #576 D2). |
+| `DEVICE_CREDENTIAL_FAILURE_WINDOW_MS`, `DEVICE_CREDENTIAL_FAILURES_PER_IP`, `DEVICE_CREDENTIAL_FAILURES_PER_DEVICE` | `900000`, `20`, `10` | The code defaults (15 min, 20 per IP, 10 per device), written out so a rollback is a manifest edit; `0` turns a budget off (issue #576 D3). A refused unverified check gets HTTP 429 with `Retry-After: 10`; a pair that verified is never refused. `/api/health` reports the counters under `credentialGuard`, and the backend logs at most one refusal summary a minute. |
 | `RATE_LIMIT_SHARD_FACTOR` | `1` with a maximum of one instance | Set it to the maximum instance count if that count grows. |
 | `TRUST_PROXY` | Unset | Unset means one trusted hop in production. Section 7 describes the open question. |
 | `OTEL_SDK_DISABLED` | `true` | The manifest sets no OTLP endpoint either. Tracing starts only when an endpoint is configured and this flag is not `true`. |
@@ -58,9 +65,10 @@ Do not set `FIREBASE_SERVICE_ACCOUNT` or any `*_EMULATOR_HOST` variable in the c
 |---|---|---|
 | `run.googleapis.com/ingress` | `all` | Browsers and trackers call the service URL directly. |
 | Revision `autoscaling.knative.dev/minScale` and `maxScale` | `0` and `1` | One instance at most, so `RATE_LIMIT_SHARD_FACTOR=1` holds. |
-| Service `run.googleapis.com/minScale` | The live value | The deploy job copies the current service-level minimum into the manifest, so a deploy does not override the value that Cloud Scheduler sets. |
+| Service `run.googleapis.com/maxScale` | `2` | Room for the serving revision and the gated candidate; the revision `maxScale` 1 keeps each revision to one instance. |
+| Service `run.googleapis.com/minScale` | `0` | Pinned so nothing holds an instance between requests. The Cloud Scheduler jobs that used to set it are retired ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D3); do not resume or recreate them. |
 | Revision label `eki-source-sha` | The commit the image was built from | Lets the release evidence map the serving revision to its source ([CI, deployment and releases](CI_CD_AND_RELEASES.md#11-release-evidence)). The same commit is baked into the image as `EKI_SOURCE_SHA`. |
-| `run.googleapis.com/cpu-throttling` | `false` | The process runs worker and probe timers outside requests. |
+| `run.googleapis.com/cpu-throttling` | `true` | Request-based billing: CPU is billed only while a request or a probe runs. Instance billing costs about Rs1,058 a month more; `scripts/deploy-backend-manifest.test.mjs` and the deploy job fail if the value changes ([issue #573](https://github.com/notnamansinha/Eki/issues/573)). |
 | `run.googleapis.com/startup-cpu-boost` | `true` | Shortens the cold start. |
 | `containerConcurrency` | `80` | Requests per instance. |
 | `timeoutSeconds` | `60` | Request timeout. |
@@ -115,7 +123,7 @@ Measure again before changing `TRUST_PROXY` or putting a proxy in front of the s
 
 ## 8. Verification
 
-After deployment, `GET /live` returns 200. `GET /health` returns 503 until the first Firestore and RTDB probes both succeed. The probes run concurrently with a 5 s timeout each and repeat every 30 s, so the first 200 can take more than one cycle. `/health` returns 503 again when a later probe fails or no probe has succeeded in the last 65 s. A startup refusal in the logs names the variable that failed.
+After deployment, `GET /live` returns 200. `GET /health` returns 503 until the first Firestore and RTDB probes both succeed. The probes run concurrently with a 5 s timeout each (RTDB every 30 s, Firestore every 60 s, or from the last lease renewal on the leader), so the first 200 can take more than one cycle. `/health` returns 503 again when a later probe fails or no probe has succeeded in the last 75 s. A startup refusal in the logs names the variable that failed.
 
 Whenever the service has no minimum instance, the first request after an idle period starts an instance. On 2026-11-03 a cold start took about 4.5 s until the container was ready, and a client with the tracker's 1.5 s request timeout and 1 s retry got its first real answer about 5.7 s after the first request; its first two attempts timed out. On 2026-11-01 a cold instance answered `/health` with 503 for about 2 s. Before it promotes a new revision, `deploy-backend-staging` polls the candidate's `/health` for up to 180 s until it reports `status: ok`. When a Deploy dispatch also deploys the backend, the release check then retries `/health` for up to 90 s while it answers 502, 503 or 504; a staging release that deploys only the frontend does not probe the backend ([CI, deployment and releases](CI_CD_AND_RELEASES.md#52-steps)).
 
@@ -124,3 +132,15 @@ Whenever the service has no minimum instance, the first request after an idle pe
 - [Configuration reference](../CONFIGURATION.md)
 - [RTDB retention](RTDB_RETENTION.md)
 - [Worker leadership and fencing](WORKER_LEADERSHIP.md)
+
+## 9. Daily worker tick
+
+With `WORKER_START_MODE=lazy` a quiet day starts no workers, so retention, ride reconciliation and privacy deletion need a daily call. `POST /internal/worker-tick` starts the workers and waits up to 45 s for the lease. The owner creates the job; the repository creates no Scheduler job or service account.
+
+1. After the code is deployed, open Console > IAM > Service accounts and create `eki-worker-tick` with no project roles.
+2. Cloud Scheduler > `asia-south2` > Create job `eki-worker-tick`: frequency `30 23 * * *`, time zone `Asia/Kolkata`, target HTTP, method POST, URL `https://eki-backend-staging-449313371438.asia-south2.run.app/internal/worker-tick`, auth header "Add OIDC token" with service account `eki-worker-tick@bustrack-be165.iam.gserviceaccount.com` and audience equal to that URL.
+3. Delete the two paused jobs `eki-workers-up` and `eki-workers-down` (`eki-workers-*`), so the tick is the only job.
+4. Force-run the job once. Expect one `[Worker] Tick accepted` log line and a 204; a call without a valid token gets 401 and starts nothing. A 503 with `[Worker] Tick could not start the background workers` means the workers failed to start; Cloud Scheduler retries it.
+5. Rollback: pause or delete `eki-worker-tick` (the endpoint stays harmless), and set `WORKER_START_MODE: eager` in the manifest.
+
+An alert on a missing daily `[Worker] Tick accepted` log line catches a misconfigured token or workers that failed to start. Key it on that line, not on `trigger: tick`: the tick logs `Tick accepted` on every authenticated call that finds the workers running, but `Background workers started (trigger: tick)` only when the tick itself started them, so a day on which a tracker or admin request started them first would look like a missed tick. The tracker warm-up `GET /live` at boot is firmware work for #588 and #589.

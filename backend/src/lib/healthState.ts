@@ -18,7 +18,14 @@ export interface HealthSnapshot {
 }
 
 export interface HealthState {
-  probe: (firestoreProbe: () => Promise<unknown>, rtdbProbe: () => Promise<unknown>) => Promise<void>;
+  /** A null Firestore probe leaves the Firestore signal as it is (issue #596, D6). */
+  probe: (firestoreProbe: (() => Promise<unknown>) | null, rtdbProbe: () => Promise<unknown>) => Promise<void>;
+  /**
+   * Records Firestore as reachable as of `at` (same clock as `now`) without a
+   * query, e.g. from the worker's last successful lease renewal. Never moves
+   * the signal backwards, so a stale renewal ages out after `freshnessMs`.
+   */
+  noteFirestoreFresh: (at: number) => void;
   snapshot: () => HealthSnapshot;
 }
 
@@ -37,7 +44,8 @@ export function createHealthState(options: {
   now?: () => number;
 } = {}): HealthState {
   const timeoutMs = options.timeoutMs ?? 5_000;
-  const freshnessMs = options.freshnessMs ?? 65_000;
+  // Above the slowest Firestore signal (a 60 s query plus its 5 s deadline).
+  const freshnessMs = options.freshnessMs ?? 75_000;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || !Number.isFinite(freshnessMs) || freshnessMs <= 0) {
     throw new Error("Health probe budgets must be positive finite milliseconds.");
   }
@@ -78,13 +86,17 @@ export function createHealthState(options: {
     probe(firestoreProbe, rtdbProbe) {
       if (cycle) return cycle;
       cycle = Promise.all([
-        check(firestore, firestoreProbe, () => true),
+        firestoreProbe ? check(firestore, firestoreProbe, () => true) : Promise.resolve(),
         check(rtdb, rtdbProbe, value => {
           const snapshot = value as { val?: () => unknown } | null;
           return typeof snapshot?.val === "function" && snapshot.val() === true;
         }),
       ]).then(() => { checkedAt = new Date().toISOString(); }).finally(() => { cycle = null; });
       return cycle;
+    },
+    noteFirestoreFresh(at) {
+      if (!Number.isFinite(at) || at > now() || (firestore.completedAt !== null && at <= firestore.completedAt)) return;
+      firestore.ready = true; firestore.completedAt = at;
     },
     snapshot() {
       const firestoreReady = connected(firestore);

@@ -62,6 +62,30 @@ describe("bounded credential fills", () => {
     await expect(Promise.all([first, other])).resolves.toEqual([false, true]);
     await expect(loader.run("a:1", "a", async current => current())).resolves.toBe(true);
   });
+  it("names the labelled caller in deadline and capacity errors", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const loader = createBoundedSingleFlight<number>({ maxFills: 1, maxWaitersPerFill: 1, responseMs: 100, label: "Route geometry read" });
+    const stalled = loader.run("a", "a", () => new Promise<number>(() => {}));
+    const late = expect(stalled).rejects.toThrow("Route geometry read response deadline exceeded.");
+    await expect(loader.run("b", "b", async () => 2)).rejects.toThrow("Route geometry read capacity is temporarily exhausted.");
+    await expect(loader.run("a", "a", async () => 2)).rejects.toThrow("Route geometry read capacity is temporarily exhausted.");
+    await vi.advanceTimersByTimeAsync(100);
+    await late;
+    await expect(stalled).rejects.toBeInstanceOf(SingleFlightDeadlineError);
+    await expect(loader.run("a", "a", async () => 2)).rejects.toThrow("Route geometry read response deadline exceeded.");
+    await expect(loader.run("b", "b", async () => 2)).rejects.toBeInstanceOf(SingleFlightCapacityError);
+  });
+  it("keeps the credential verification text for unlabelled fills and direct throws", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const loader = createBoundedSingleFlight<number>({ maxFills: 1, maxWaitersPerFill: 1, responseMs: 100 });
+    const stalled = loader.run("a", "a", () => new Promise<number>(() => {}));
+    const late = expect(stalled).rejects.toThrow("Credential verification response deadline exceeded.");
+    await expect(loader.run("b", "b", async () => 2)).rejects.toThrow("Credential verification capacity is temporarily exhausted.");
+    await vi.advanceTimersByTimeAsync(100);
+    await late;
+    expect(new SingleFlightDeadlineError().message).toBe("Credential verification response deadline exceeded.");
+    expect(new SingleFlightCapacityError().message).toBe("Credential verification capacity is temporarily exhausted.");
+  });
   it("clears failed fills so a later request can recover", async () => {
     const loader = createBoundedSingleFlight<number>(options);
     await expect(loader.run("a", "a", async () => { throw new Error("DB unavailable"); })).rejects.toThrow("DB unavailable");

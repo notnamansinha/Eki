@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 1.6 | Current | 2026-12-01 |
+| EKI-ARC-004 | 1.7 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -571,7 +571,7 @@ Age is measured on the server timeline: `serverNow()` is the device clock correc
 | New boarding (bus selectable) | Allowed | Allowed | Withheld | Withheld | `frontend/src/lib/passengerAvailability.ts:10` |
 | Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:452` |
 
-Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:131`), and after a live read error (`PassengerWorkspace.tsx:435`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:574`). Stop progress from `currentStopIndex` stays visible in every state.
+Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:159`), and after a live read error (`PassengerWorkspace.tsx:435`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:574`). Stop progress from `currentStopIndex` stays visible in every state.
 
 ### 9.4 What the administrator interface withholds
 

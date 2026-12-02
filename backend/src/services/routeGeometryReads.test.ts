@@ -29,7 +29,8 @@ it("caps distinct raw reads at sixteen even after caller deadlines", async () =>
   await vi.waitFor(() => expect(state.reads).toBe(16));
   await expect(readRouteGeometryDocument("extra")).rejects.toThrow("capacity");
   const now = performance.now(); vi.spyOn(performance, "now").mockReturnValue(now + 3_001);
-  await expect(readRouteGeometryDocument("route-0")).rejects.toThrow("deadline");
+  await expect(readRouteGeometryDocument("route-0")).rejects.toThrow("Route geometry read response deadline exceeded.");
+  await expect(readRouteGeometryDocument("extra")).rejects.toThrow("Route geometry read capacity is temporarily exhausted.");
   expect(routeGeometryReadStatus().activeFills).toBe(16);
   release(); expect((await settled).every(row => row.status === "rejected")).toBe(true);
   expect(routeGeometryReadStatus().cached).toBe(0); expect(routeGeometryReadStatus().activeFills).toBe(0);
