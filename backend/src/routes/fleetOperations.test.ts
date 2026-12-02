@@ -140,7 +140,7 @@ vi.mock("../lib/firebaseAdmin", () => {
   };
 });
 
-import fleetRouter, { fleetReconciliationJobsRouter, reconcileFleetAuthorization, FleetReconciliationBusy, drainFleetMutations } from "./fleet";
+import fleetRouter, { fleetReconciliationJobsRouter, reconcileFleetAuthorization, FleetReconciliationBusy, drainFleetMutations, FLEET_MUTATION_LOCK_WAIT_MS, setFleetMutationLockSleepForTests, withFleetMutationLock } from "./fleet";
 import { syncRoleClaimsChunk } from "../syncRoleClaims";
 import { drainHttpOperations } from "../services/httpOperations";
 
@@ -155,8 +155,13 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${address.port}`;
 });
 afterAll(async () => { await drainFleetMutations(false); await drainHttpOperations(); await new Promise<void>(resolve => server.close(() => resolve())); });
+// Record the busy-lock waits instead of sleeping through them.
+let lockWaits: number[] = [];
+let onLockWait: (() => void) | null = null;
 beforeEach(async () => {
   await drainFleetMutations(false);
+  lockWaits = []; onLockWait = null;
+  setFleetMutationLockSleepForTests(async ms => { lockWaits.push(ms); onLockWait?.(); });
   state.authorizations = {};
   state.mirrorRemovalGate = null; state.mirrorRemovalStarted = false; state.failMirrorRemoval = "";
   state.authorizationWriteGate = null; state.authorizationWriteStarted = false; state.failProfileRead = "";
@@ -495,6 +500,36 @@ describe("fleet operation resources", () => {
       complete = reply.headers.get("x-reconciliation-complete") === "true"; cursor = reply.headers.get("x-next-cursor") ?? "";
     } while (!complete);
     expect(checked).toBe(201);
+  });
+  it("waits for a reconciliation that releases the lock before applying an admin change once", async () => {
+    state.docs.delete("drivers/driver_1"); state.docs.delete("buses/bus_1");
+    state.docs.set("_fleet_reconciliation_locks/singleton", { owner: "leader_reconcile" });
+    onLockWait = () => { state.docs.delete("_fleet_reconciliation_locks/singleton"); };
+    const response = await contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "New bus", assignedRoutes: [] }) });
+    expect(response.status).toBe(200); expect(lockWaits).toEqual([250]);
+    expect(state.docs.get("buses/bus_1")).toEqual({ id: "bus_1", name: "New bus", assignedRoutes: [] });
+    const audits = [...state.docs.entries()].filter(([path]) => path.startsWith("_fleet_operations/"));
+    expect(audits).toHaveLength(1); expect(audits[0][1]).toMatchObject({ status: "completed", statusCode: 200 });
+    expect(state.docs.has("_fleet_reconciliation_locks/singleton")).toBe(false);
+  });
+  it("answers 409 without running the change when the lock stays busy for the whole wait", async () => {
+    state.docs.delete("drivers/driver_1"); state.docs.delete("buses/bus_1");
+    state.docs.set("_fleet_reconciliation_locks/singleton", { owner: "leader_reconcile" });
+    const response = await contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "New bus", assignedRoutes: [] }) });
+    expect(response.status).toBe(409); expect(response.headers.get("retry-after")).toBe("1");
+    expect(await response.json()).toEqual({ error: "Fleet authorization is running or awaiting recovery." });
+    expect(lockWaits).toEqual([250, 500, 1_000, 1_000, 1_000, 1_000, 250]);
+    expect(lockWaits.reduce((total, ms) => total + ms, 0)).toBe(FLEET_MUTATION_LOCK_WAIT_MS);
+    expect(state.docs.has("buses/bus_1")).toBe(false);
+    const audits = [...state.docs.entries()].filter(([path]) => path.startsWith("_fleet_operations/"));
+    expect(audits).toHaveLength(1); expect(audits[0][1]).toMatchObject({ status: "failed", statusCode: 409 });
+    expect(state.docs.get("_fleet_reconciliation_locks/singleton")).toEqual({ owner: "leader_reconcile" });
+  });
+  it("never repeats an admin change whose handler started before reporting the lock busy", async () => {
+    const work = vi.fn(async () => { throw new FleetReconciliationBusy(); });
+    await expect(withFleetMutationLock(work, "audit_started")).rejects.toBeInstanceOf(FleetReconciliationBusy);
+    expect(work).toHaveBeenCalledTimes(1); expect(lockWaits).toEqual([]);
+    expect(state.docs.has("_fleet_reconciliation_locks/singleton")).toBe(false);
   });
   it("blocks admin reassignment while a reconciliation page retains the Auth lock", async () => {
     let release!: () => void; state.gate = new Promise<void>(done => { release = done; });

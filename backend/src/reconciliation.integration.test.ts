@@ -23,7 +23,7 @@ vi.mock("./lib/firebaseAdmin", () => ({
 import { syncRoleClaimsChunk } from "./syncRoleClaims";
 import { runAbandonedRideReconciliation } from "./services/abandonedRideReconciler";
 vi.mock("./middleware/requireAdmin", () => ({ requireAdmin: (_req: unknown, _res: unknown, next: () => void) => next() }));
-import fleetRouter, { reconcileFleetAuthorization, drainFleetMutations } from "./routes/fleet";
+import fleetRouter, { reconcileFleetAuthorization, drainFleetMutations, setFleetMutationLockSleepForTests } from "./routes/fleet";
 const integration = process.env.FIREBASE_RULES_TEST === "1" ? describe : describe.skip;
 integration("bounded reconciliation against actual Firebase emulators", () => {
   let app: App; let server: Server; let base: string;
@@ -104,11 +104,13 @@ integration("bounded reconciliation against actual Firebase emulators", () => {
     let release!: () => void;
     state.authGate = new Promise<void>(done => { release = done; });
     const publication = syncRoleClaimsChunk(["auth_uid"]);
+    // The admin route waits up to 5 s for a held lock; skip the waits so the held lock is still refused within this test.
+    setFleetMutationLockSleepForTests(async () => {});
     try {
       await vi.waitFor(() => expect(state.active).toBe(1));
       expect((await fetch(`${base}/api/fleet/drivers/driver`, { method: "DELETE" })).status).toBe(409);
       await expect(syncRoleClaimsChunk(["auth_uid"])).rejects.toThrow("Fleet authorization");
-    } finally { release(); await publication; state.authGate = null; }
+    } finally { release(); await publication; state.authGate = null; setFleetMutationLockSleepForTests(null); }
     expect((await fetch(`${base}/api/fleet/drivers/driver`, { method: "DELETE" })).status).toBe(200);
     // HTTP responses may precede the fleet wrapper's lock/audit cleanup.
     await drainFleetMutations(false);
