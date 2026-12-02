@@ -15,6 +15,9 @@ assertEmulatorBrowserLaunch(process.env);
 // Arrival evidence stays real; omit only the post-completion wait in browser
 // journeys. The HTTP emulator suite separately exercises the default 30s wait.
 process.env.AUTOMATIC_TURNAROUND_DWELL_MS = '0';
+// Terminal confirmation: 2 s here (production default 10 s); the journey reads the
+// effective TERMINAL_ARRIVAL_CONFIRMATION_MS from the backend build below.
+process.env.TERMINAL_ARRIVAL_CONFIRMATION_MS = '2000';
 if (!globalThis.__ekiQaNetworkGuard?.enabled) throw new Error('Browser backend needs the preloaded loopback guard');
 const require = createRequire(resolve(root, 'backend/package.json'));
 const { initializeApp, applicationDefault } = require('firebase-admin/app');
