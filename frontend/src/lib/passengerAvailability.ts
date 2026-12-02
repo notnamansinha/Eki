@@ -3,6 +3,17 @@ import { isLiveBusSignalLost, liveBusFreshnessTimestamp } from "./liveBusFreshne
 import { liveBusGnssLost } from "./liveBusHealth";
 
 /**
+ * Automatic service is paused (an operator's "End ride early" until Resume): the
+ * tracker still reports, but no ride starts. A bus without a ride carries this
+ * in the live feed only as `automaticServiceState: "paused"` (1 Dec 2026: Bus01
+ * read "Bus online · service not started" to passengers while Live Ops said
+ * "Tracking paused"), so both are read.
+ */
+export function isAutomaticServicePaused(bus: { automaticServicePaused?: unknown; automaticServiceState?: unknown } | undefined): boolean {
+  return bus?.automaticServicePaused === true || bus?.automaticServiceState === "paused";
+}
+
+/**
  * New passenger selections require live telemetry with a trustworthy fix, not
  * just a durable ride: the backend boarding check rejects uncertain motion,
  * so the passenger UI must not offer what the server will refuse.
@@ -14,7 +25,8 @@ export function isPassengerBusSelectable(bus: {
   timestamp?: unknown;
   backendReceivedAt?: unknown;
   automaticServicePaused?: unknown;
+  automaticServiceState?: unknown;
 } | undefined, now = serverNow()): boolean {
-  return Boolean(bus && bus.deviceState === "online" && bus.automaticServicePaused !== true &&
+  return Boolean(bus && bus.deviceState === "online" && !isAutomaticServicePaused(bus) &&
     !liveBusGnssLost(bus) && !isLiveBusSignalLost(liveBusFreshnessTimestamp(bus), now));
 }

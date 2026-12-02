@@ -25,7 +25,7 @@ import { getDistanceMeters } from "./mapUtils";
 
 const path = [{ lat: 23, lng: 72 }, { lat: 23.01, lng: 72 }, { lat: 23.02, lng: 72 }];
 const stops = [{ id: "a", lat: 23, lng: 72 }, { id: "b", lat: 23.01, lng: 72 }, { id: "c", lat: 23.02, lng: 72 }];
-const base = { busPoint: { lat: 23.005, lng: 72 }, heading: 0, speedKmh: 30, delayMinutes: 0, path, remainingStops: stops, now: 1000 };
+const base = { busPoint: { lat: 23.005, lng: 72 }, heading: 0, speedKmh: 30, path, remainingStops: stops, now: 1000 };
 
 beforeEach(() => { counter.projections = 0; counter.itineraries = 0; });
 
