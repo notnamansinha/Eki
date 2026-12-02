@@ -72,7 +72,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.9 | Current | 2026-12-02 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.2 | Current | 2026-12-02 |
 | EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.11 | Current | 2026-12-02 |
-| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.9 | Current | 2026-12-02 |
+| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.10 | Current | 2026-12-02 |
 
 ### 4.4 Architecture decision records (ADR)
 

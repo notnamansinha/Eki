@@ -2,8 +2,9 @@ import type { LatLng } from "./polyline";
 import {
   positionAlongPolyline,
   preparePolylineDistanceIndex,
+  type PolylineDistanceIndex,
 } from "./polylineDistance";
-import { getDistanceMeters } from "./mapUtils";
+import { snapToPolyline } from "./snapToPolyline";
 import { ETA_SPEED_FLOOR_KMH } from "./etaConstants";
 import { routeLegPaths } from "./routeLegPaths";
 
@@ -24,6 +25,21 @@ interface StopProjectionEntry {
 
 function stopProjectionKey(stop: EtaStopPoint): string {
   return JSON.stringify([stop.id, stop.lat, stop.lng]);
+}
+
+/** Nearest road position for `point` that is not before `from` metres, or null. */
+function positionAtOrAfter(point: LatLng, index: PolylineDistanceIndex, from: number, maxDistanceM: number): number | null {
+  const { path, cumulative } = index;
+  let best: { position: number; distanceM: number } | undefined;
+  for (let segment = 0; segment < path.length - 1; segment++) {
+    if (cumulative[segment + 1] < from - 0.01) continue;
+    const snap = snapToPolyline(point, [path[segment], path[segment + 1]], { maxDistanceM });
+    if (!snap.snapped) continue;
+    const position = cumulative[segment] + snap.segmentFraction * (cumulative[segment + 1] - cumulative[segment]);
+    if (position < from - 0.01) continue;
+    if (!best || snap.distanceM < best.distanceM) best = { position, distanceM: snap.distanceM };
+  }
+  return best?.position ?? null;
 }
 
 /** Owned by one map instance; route switches and unmount discard its entries. */
@@ -56,8 +72,24 @@ export class StopProjectionCache {
         positions.set(stopProjectionKey(stops[stopIndex]), distance);
       }
     } else {
+      // The path cannot be cut into exact legs (a stop is off the road, or two
+      // stops share a point). Still keep itinerary order: each required stop
+      // is placed at or after the previous one, so a return road or loop never
+      // prices a later stop on an earlier visit. Without this the list flipped
+      // between this model and the ordered one on every reroute (#667).
       const index = preparePolylineDistanceIndex(path);
-      stops.forEach(stop => positions.set(stopProjectionKey(stop), positionAlongPolyline(stop, index)));
+      let cursor = 0;
+      stops.forEach((stop, stopIndex) => {
+        if (stopIndex < firstStopIndex) {
+          // Outside this path's itinerary: keep the independent projection.
+          positions.set(stopProjectionKey(stop), positionAlongPolyline(stop, index));
+          return;
+        }
+        // Leg cutting's 100 m stop tolerance, so a stop it accepts is placed here too.
+        const position = positionAtOrAfter(stop, index, cursor, 100);
+        positions.set(stopProjectionKey(stop), position);
+        if (position !== null) cursor = position;
+      });
     }
     this.entries.delete(routeKey);
     this.entries.set(routeKey, { path, stopsKey, firstStopIndex, positions, legs, offsets });
@@ -74,7 +106,12 @@ export class StopProjectionCache {
     const legIndex = Math.max(1, nextStopIndex);
     const leg = entry.legs.get(legIndex);
     const position = positionAlongPolyline(point, preparePolylineDistanceIndex(leg ?? entry.path), { headingDegrees: heading });
-    return position === null ? null : position + (leg ? entry.offsets.get(legIndex)! : 0);
+    if (!leg) return position;
+    if (position !== null) return position + entry.offsets.get(legIndex)!;
+    // The bus ran past the next stop before currentStopIndex moved on (#667):
+    // place it on the rest of the path, never before the active leg, instead
+    // of dropping every ETA to "Calculating".
+    return positionAtOrAfter(point, preparePolylineDistanceIndex(entry.path), entry.offsets.get(legIndex)!, 50);
   }
 
   clear(): void { this.entries.clear(); }
@@ -114,6 +151,12 @@ export function busStopArrivalTimestamps(params: {
   );
   const speedMs = speedKmh / 3.6;
   const arrivals: Record<string, number> = {};
+  const DWELL_SECONDS = 45;
+  // The bus has no usable position on its path (for example the projection is
+  // still unknown). Mixing straight-line distances with path distances gave
+  // non-monotonic lists, so publish nothing and let the UI show "Calculating".
+  if (busPathPosition === null) return arrivals;
+  let previousArrival = Number.NEGATIVE_INFINITY;
 
   for (let i = 0; i < params.remainingStops.length; i += 1) {
     const stop = params.remainingStops[i];
@@ -121,13 +164,16 @@ export function busStopArrivalTimestamps(params: {
     const stopPathPosition = params.stopPositions?.has(projectionKey)
       ? params.stopPositions.get(projectionKey) ?? null
       : positionAlongPolyline(stop, index);
-    const accumDistMeters =
-      busPathPosition !== null && stopPathPosition !== null
-        ? Math.abs(stopPathPosition - busPathPosition)
-        : getDistanceMeters(params.busPoint, stop);
+    if (stopPathPosition === null) continue;
+    // Signed distance: a stop behind or beside the bus is zero metres away, not
+    // |behind| metres, so it can never look closer than a stop that is ahead.
+    const accumDistMeters = Math.max(0, stopPathPosition - busPathPosition);
     let totalSeconds = accumDistMeters / speedMs;
-    if (i > 0) totalSeconds += i * 45;
-    arrivals[stop.id] = params.now + totalSeconds * 1000;
+    if (i > 0) totalSeconds += i * DWELL_SECONDS;
+    // Each stop arrives at least one dwell after the previous published stop.
+    const arrival = Math.max(params.now + totalSeconds * 1000, previousArrival + DWELL_SECONDS * 1000);
+    arrivals[stop.id] = arrival;
+    previousArrival = arrival;
   }
 
   return arrivals;
