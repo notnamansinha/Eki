@@ -3,8 +3,10 @@ import { FieldValue } from "firebase-admin/firestore";
 import rateLimit from "express-rate-limit";
 import { requireAdmin } from "../middleware/requireAdmin";
 import { ipKeyGenerator } from "../lib/rateLimitIdentity";
+import { CREDENTIAL_THROTTLE_RETRY_AFTER_MS, DeviceCredentialThrottledError } from "../lib/deviceCredentialGuard";
 import { readRateLimitShardFactor, shardedLimit } from "../lib/rateLimitShard";
 import { db } from "../lib/firebaseAdmin";
+import { ensureWorkersStarted } from "../services/workerStartup";
 import { singleRouteParam } from "../lib/requestParams";
 import { TelemetryExecutionFailure } from "../lib/executionDeadline";
 import {
@@ -28,6 +30,11 @@ import {
 
 const router = Router();
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** A refused unverified credential check: 429 so firmware waits and retries instead of latching a 401. */
+function sendCredentialThrottled(res: Response, retryAfterMs: number): void {
+  res.set("Retry-After", String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+  res.status(429).json({ error: "Too many failed device credential checks.", retryAfterMs });
+}
 // This is the pre-auth DoS limit, so it must not trust a deviceId or Device
 // header supplied by the caller. ingestDeviceTelemetry keeps the authoritative
 // per-device budget after credential verification.
@@ -41,7 +48,7 @@ export function createTelemetryIngressLimiter(requestsPerWindow = 6_000, windowM
     windowMs,
     // Fleet ingress budget; authenticated per-device limits remain authoritative.
     limit: shardedLimit(requestsPerWindow, RATE_LIMIT_SHARD_FACTOR),
-    standardHeaders: true,
+    standardHeaders: false, // trackers discard ratelimit-* (issue #589); Retry-After is set below
     legacyHeaders: false,
     keyGenerator: ipKeyGenerator,
     handler: (_req, res, _next, options) => {
@@ -127,6 +134,7 @@ router.post(
         secret,
         parsed.value,
         serverReceivedAt,
+        { clientIp: ipKeyGenerator(req) },
       );
       if (!result.ok) {
         recordDiagnosticRejection(result.reason);
@@ -154,6 +162,8 @@ router.post(
         accepted: true,
         duplicate: result.duplicate,
       });
+      // After the response: the credential was accepted, and the start never slows the 202.
+      ensureWorkersStarted("device");
     } catch (error) {
       recordTelemetryRejection();
       recordDiagnosticRejection("dependency");
@@ -187,12 +197,14 @@ router.get(
         deviceId,
         secret,
         Date.now(),
+        { clientIp: ipKeyGenerator(req) },
       );
       if (credential.status !== "assigned") {
         res.status(credential.status === "unassigned" ? 403 : 401).json({ error: credential.status === "unassigned" ? "Device assignment is unavailable." : "Invalid device credentials." });
         return;
       }
       const assignment = credential.assignment;
+      ensureWorkersStarted("device");
 
       const configuration = readFirmwareRelease();
       if (configuration.state === "invalid") {
@@ -221,6 +233,7 @@ router.get(
 
       res.json(configuration.release);
     } catch (error) {
+      if (error instanceof DeviceCredentialThrottledError) { sendCredentialThrottled(res, error.retryAfterMs); return; }
       console.error("[Firmware] Release lookup failed:", error);
       res.status(503).json({ error: "Firmware service unavailable." });
     }
@@ -242,7 +255,7 @@ router.post(
       return;
     }
     try {
-      const credential = await checkDeviceCredentials(deviceId, secret, Date.now());
+      const credential = await checkDeviceCredentials(deviceId, secret, Date.now(), { clientIp: ipKeyGenerator(req) });
       if (credential.status !== "assigned") { res.status(credential.status === "unassigned" ? 403 : 401).json({ error: credential.status === "unassigned" ? "Device assignment is unavailable." : "Invalid device credentials." }); return; }
       const assignment = credential.assignment;
       const lockRef = db.collection("_active_bus_locks").doc(assignment.busId);
@@ -268,6 +281,7 @@ router.post(
       if (!allowed) { res.status(409).json({ error: "Bus is busy." }); return; }
       res.json({ acknowledged: true });
     } catch (error) {
+      if (error instanceof DeviceCredentialThrottledError) { sendCredentialThrottled(res, error.retryAfterMs); return; }
       console.error("[Firmware] Maintenance reservation failed:", error);
       res.status(503).json({ error: "Firmware service unavailable." });
     }
@@ -295,12 +309,16 @@ router.post(
         deviceId,
         secret,
         parsed.value,
+        Date.now(),
+        { clientIp: ipKeyGenerator(req) },
       );
+      if (accepted === "throttled") { sendCredentialThrottled(res, CREDENTIAL_THROTTLE_RETRY_AFTER_MS); return; }
       if (accepted !== "accepted") {
         res.status(accepted === "unassigned" ? 403 : 401).json({ error: accepted === "unassigned" ? "Device assignment is unavailable." : "Invalid device credentials." });
         return;
       }
       res.status(202).json({ accepted: true });
+      ensureWorkersStarted("device");
     } catch (error) {
       console.error("[Devices] Diagnostics ingestion failed:", error);
       res.status(503).json({ error: "Diagnostics service unavailable." });

@@ -12,6 +12,10 @@ import {
 } from "./rtdbResumeState";
 
 const MIN_SUSPENSION_MS = 30_000;
+// A page hidden this long drops its RTDB socket (cost control, issue #584).
+// Equal to MIN_SUSPENSION_MS so every offline page already owes a forced
+// reconnect on return and the return path is unchanged.
+const HIDDEN_OFFLINE_MS = MIN_SUSPENSION_MS;
 const RECONNECT_DEBOUNCE_MS = 500;
 const RECONNECT_COOLDOWN_MS = 5_000;
 
@@ -36,6 +40,8 @@ export function useRTDBResume(): RTDBResumeState {
     let suspensionRefresh = false;
     let reconnectTimer: number | undefined;
     let cooldownTimer: number | undefined;
+    let hiddenTimer: number | undefined;
+    let offlineWhileHidden = false;
     let lastReconnectAt = Number.NEGATIVE_INFINITY;
     const available = () => document.visibilityState !== "hidden" && navigator.onLine;
     const cancelReconnect = () => {
@@ -51,7 +57,9 @@ export function useRTDBResume(): RTDBResumeState {
     const scheduleReconnect = (afterSuspension = false) => {
       suspensionRefresh ||= afterSuspension;
       if (!available() || (!suspensionRefresh && !disconnected)) return;
-      if (performance.now() - lastReconnectAt < RECONNECT_COOLDOWN_MS) return;
+      // The cooldown suppresses duplicate handshakes, but a socket we closed
+      // ourselves while hidden must always be reopened on return.
+      if (!offlineWhileHidden && performance.now() - lastReconnectAt < RECONNECT_COOLDOWN_MS) return;
       // Wait for a stable visible/online window. SDK reconnection may win this
       // race; a confirmed connection cancels a redundant manual handshake.
       cancelReconnect();
@@ -59,6 +67,7 @@ export function useRTDBResume(): RTDBResumeState {
         reconnectTimer = undefined;
         if (!active || !available() || (!suspensionRefresh && !disconnected)) return;
         suspensionRefresh = false;
+        offlineWhileHidden = false;
         lastReconnectAt = performance.now();
         connected = false;
         disconnected = true;
@@ -92,15 +101,29 @@ export function useRTDBResume(): RTDBResumeState {
       }
     });
 
+    const cancelHiddenTimer = () => {
+      if (hiddenTimer !== undefined) window.clearTimeout(hiddenTimer);
+      hiddenTimer = undefined;
+    };
+    const goOfflineWhileHidden = () => {
+      hiddenTimer = undefined;
+      if (!active || document.visibilityState !== "hidden") return;
+      offlineWhileHidden = true;
+      goOffline(rtdb);
+    };
     const handleVisibility = () => {
       if (document.visibilityState === "hidden") {
         hiddenSince ??= performance.now();
         cancelReconnect();
+        if (hiddenTimer === undefined && !offlineWhileHidden) {
+          hiddenTimer = window.setTimeout(goOfflineWhileHidden, HIDDEN_OFFLINE_MS);
+        }
         return;
       }
+      cancelHiddenTimer();
       const elapsed = hiddenSince === null ? 0 : performance.now() - hiddenSince;
       hiddenSince = null;
-      scheduleReconnect(elapsed >= MIN_SUSPENSION_MS);
+      scheduleReconnect(offlineWhileHidden || elapsed >= MIN_SUSPENSION_MS);
     };
     const handleOffline = () => {
       cancelReconnect();
@@ -108,6 +131,9 @@ export function useRTDBResume(): RTDBResumeState {
     };
     const handleOnline = () => scheduleReconnect();
 
+    if (document.visibilityState === "hidden") {
+      hiddenTimer = window.setTimeout(goOfflineWhileHidden, HIDDEN_OFFLINE_MS);
+    }
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("offline", handleOffline);
     window.addEventListener("online", handleOnline);
@@ -115,6 +141,8 @@ export function useRTDBResume(): RTDBResumeState {
       active = false;
       unsubscribe();
       cancelReconnect();
+      cancelHiddenTimer();
+      if (offlineWhileHidden) goOnline(rtdb);
       if (cooldownTimer !== undefined) window.clearTimeout(cooldownTimer);
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("offline", handleOffline);

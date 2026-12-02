@@ -116,6 +116,7 @@ vi.mock("./durableRideRecovery", () => ({ restoreDurableRide: vi.fn(async () => 
 import { getTripStateQueueStatus, lifecycleDirection, readIntervalMs, startTripStateEngine } from "./tripStateEngine";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { WorkerFence } from "../lib/workerFence";
+import { LOCK_CHECK_NEGATIVE_TTL_MS, resetLockCheckNegativeCacheForTests } from "../lib/lockCheckNegativeCache";
 import { endpointSnapshotVersion } from "../lib/endpointSnapshotVersion";
 
 async function flushMicrotasks(turns = 20): Promise<void> {
@@ -1042,6 +1043,36 @@ describe("trip-state engine lifecycle", () => {
     await stop();
   });
 
+  it("writes bus_locations on a moving/stopped flip only when the signal is lost or regained", async () => {
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 0, hasDepartedOrigin: true });
+    mocks.transactionGet.mockImplementation(async (ref: { collectionName?: string }) => (
+      ref.collectionName === "_active_bus_locks" || ref.collectionName === "active_rides"
+        ? { exists: true, data: () => ({ sessionId: "session-1" }) } : { exists: false, data: () => undefined }));
+    const stop = startTripStateEngine();
+    armRoute();
+    const emit = async (motionState: string) => {
+      mocks.rtdbHandlers.get("child_changed")!({
+        key: "bus_48d_route_2",
+        val: () => ({ busId: "bus_1", routeId: "route_2", driverId: "driver-1", sessionId: "session-1",
+          status: "active", deviceState: "online", tripState: "in_service", currentStopIndex: 0,
+          hasDepartedOrigin: true, motionState, lat: 23.1, lng: 72.1, timestamp: 1 }),
+        ref: { update: vi.fn(async () => undefined), transaction: vi.fn(async () => undefined) },
+      });
+      await flushMicrotasks();
+    };
+    const locationWrites = () => mocks.transactionSet.mock.calls
+      .filter(([ref]) => ref.collectionName === "bus_locations").map(([, data]) => data.motionState);
+    await emit("moving");
+    expect(locationWrites()).toEqual(["moving"]);
+    await emit("stopped"); await emit("moving"); await emit("stopped");
+    expect(locationWrites()).toEqual(["moving"]);
+    await emit("uncertain");
+    expect(locationWrites()).toEqual(["moving", "uncertain"]);
+    await emit("moving");
+    expect(locationWrites()).toEqual(["moving", "uncertain", "moving"]);
+    await stop();
+  });
+
   const queuedSnapshot = (store: ReturnType<typeof makeNodeRef>, nodeKey: string) => ({
     key: nodeKey,
     val: () => ({
@@ -1287,6 +1318,73 @@ describe("trip-state engine lifecycle", () => {
 
     expect(store.nodeValue().tripState).toBe("in_service");
     expect(store.nodeValue().currentStopIndex).toBe(1);
+    await stop();
+  });
+});
+
+describe("trip-state failed lock check cache", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    vi.mocked(restoreDurableRide).mockResolvedValue(false);
+    mocks.transactionSet.mockReset();
+    mocks.transactionDelete.mockReset();
+    mocks.routeListeners.length = 0;
+    mocks.rtdbHandlers.clear();
+    mocks.replayNodes.clear();
+    mocks.routeDocumentGet.mockResolvedValue({ exists: false, data: () => undefined });
+    mocks.transactionGet.mockResolvedValue({ exists: false, data: () => undefined });
+    mocks.replayRead.mockResolvedValue({ forEach: vi.fn() });
+    mocks.fleetRead.mockResolvedValue({ docs: [], size: 0 });
+    mocks.sweepRead.mockResolvedValue({ forEach: vi.fn() });
+    mocks.busesRef.once.mockResolvedValue({ forEach: vi.fn() });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const lockReads = () => mocks.transactionGet.mock.calls.filter(([ref]: any) => ref.collectionName === "_active_bus_locks").length;
+  async function fix(index: number, sessionId = "stuck-session") {
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: index, hasDepartedOrigin: true });
+    mocks.rtdbHandlers.get("child_changed")!({
+      key: "bus_1_route_2",
+      val: () => ({ busId: "bus_1", routeId: "route_2", driverId: "driver-1", sessionId, direction: "forward",
+        status: "active", tripState: "in_service", currentStopIndex: index, lat: 23.05 + index / 1000, lng: 72.05, timestamp: 1_000 + index }),
+      ref: { update: vi.fn(), transaction: vi.fn() },
+    });
+    await vi.advanceTimersByTimeAsync(10); await flushMicrotasks(80);
+  }
+  async function engineWithRoute() {
+    resetLockCheckNegativeCacheForTests();
+    const stop = startTripStateEngine();
+    mocks.routeListeners[0].next({ docChanges: () => [{ type: "added", doc: { id: "route_2", data: () => ({ stops: [
+      { id: "origin", name: "Origin", lat: 23, lng: 72 }, { id: "destination", name: "Destination", lat: 23.1, lng: 72.1 }] }) } }] });
+    return stop;
+  }
+
+  it("does not repeat a failed lock check on every fix for 30 seconds", async () => {
+    const stop = await engineWithRoute();
+    await fix(0);
+    const afterFirst = lockReads();
+    expect(afterFirst).toBeGreaterThan(0);
+    for (let index = 1; index <= 5; index++) await fix(index);
+    expect(lockReads()).toBe(afterFirst);
+    await stop();
+  });
+
+  it("checks the lock again once the 30 second memory expires", async () => {
+    const stop = await engineWithRoute();
+    await fix(0);
+    const afterFirst = lockReads();
+    await vi.advanceTimersByTimeAsync(LOCK_CHECK_NEGATIVE_TTL_MS + 1);
+    await fix(1);
+    expect(lockReads()).toBeGreaterThan(afterFirst);
+    await stop();
+  });
+
+  it("still checks the lock for a different session on the same bus", async () => {
+    const stop = await engineWithRoute();
+    await fix(0);
+    const afterFirst = lockReads();
+    await fix(1, "new-session");
+    expect(lockReads()).toBeGreaterThan(afterFirst);
     await stop();
   });
 });

@@ -107,3 +107,31 @@ describe("cached dependency readiness", () => {
     expect(health.snapshot().ready).toBe(false);
   });
 });
+
+describe("Firestore freshness without a query (issue #596, D6)", () => {
+  it("treats a recent lease renewal as Firestore reachable and ages it out", () => {
+    let clock = 1_000_000;
+    const health = createHealthState({ now: () => clock });
+    health.noteFirestoreFresh(clock);
+    expect(health.snapshot().firestore).toBe("connected");
+    clock += 74_000; expect(health.snapshot().firestore).toBe("connected");
+    clock += 2_000; expect(health.snapshot().firestore).toBe("disconnected");
+  });
+  it("skips the Firestore query when given none and never moves the signal backwards", async () => {
+    let clock = 1_000_000;
+    const health = createHealthState({ now: () => clock });
+    const query = vi.fn(async () => undefined);
+    health.noteFirestoreFresh(clock);
+    await health.probe(null, connected);
+    expect(query).not.toHaveBeenCalled();
+    expect(health.snapshot()).toMatchObject({ ready: true, firestore: "connected", rtdb: "connected" });
+    health.noteFirestoreFresh(clock - 50_000); clock += 74_000;
+    expect(health.snapshot().firestore).toBe("connected");
+    clock += 2_000; expect(health.snapshot().firestore).toBe("disconnected");
+  });
+  it("ignores a future or non-finite timestamp", () => {
+    const health = createHealthState({ now: () => 10 });
+    health.noteFirestoreFresh(11); health.noteFirestoreFresh(Number.NaN);
+    expect(health.snapshot().firestore).toBe("disconnected");
+  });
+});

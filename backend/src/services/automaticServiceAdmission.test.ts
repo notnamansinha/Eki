@@ -71,3 +71,31 @@ it("contains a synchronous capacity rejection while rescheduling the retained la
   expect(state.run).toHaveBeenCalledTimes(2);
   expect(state.failure).toHaveBeenCalledWith("devices.automaticService","Automatic service setup",expect.any(String),exhausted);
 });
+it("backs error retries off 2, 4, 8 ... 60 s and resets after a success",async()=>{
+  let now=1_000_000;vi.spyOn(performance,"now").mockImplementation(()=>now);
+  const {run}=await admitOnce();
+  let starts=0;
+  const fail=async()=>{state.start.mockRejectedValueOnce(new Error("firestore down"));await run();starts+=1;};
+  for(const wait of [2_000,4_000,8_000,16_000,32_000,60_000,60_000]){
+    await fail();
+    expect(state.start).toHaveBeenCalledTimes(starts);
+    now+=wait-1;await run();expect(state.start).toHaveBeenCalledTimes(starts);
+    now+=1;
+  }
+  state.start.mockResolvedValueOnce(undefined);await run();starts+=1;
+  await fail();now+=1_999;await run();expect(state.start).toHaveBeenCalledTimes(starts);
+  now+=1;state.start.mockRejectedValueOnce(new Error("again"));await run();expect(state.start).toHaveBeenCalledTimes(starts+1);
+  vi.restoreAllMocks();
+});
+it("keeps the 30 s blocked retry and does not escalate it",async()=>{
+  let now=2_000_000;vi.spyOn(performance,"now").mockImplementation(()=>now);
+  const {run}=await admitOnce();
+  state.location={automaticServicePaused:true};
+  state.start.mockResolvedValue(undefined);
+  for(let i=0;i<3;i+=1){
+    await run();
+    now+=29_999;await run();now+=1;
+  }
+  vi.restoreAllMocks();
+  expect(state.blocked).toHaveLength(3);
+});
