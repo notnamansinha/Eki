@@ -49,10 +49,14 @@ constexpr uint32_t TELEMETRY_EVALUATION_INTERVAL_MS = 1000;
 constexpr uint32_t MIN_PUBLISH_INTERVAL_MS = 1000;
 constexpr uint32_t MOVING_HEARTBEAT_MS = 1000;
 // Endpoint arrival and automatic turnaround require fresh stopped telemetry.
-// Keep this comfortably below the backend's 60-second freshness window so a
-// stationary, connected bus cannot become stale at the exact moment its
-// direction needs to change.
-constexpr uint32_t STOPPED_HEARTBEAT_MS = 1000;
+// A confirmed-stopped bus sends an unchanged fix every 3 seconds, far inside
+// the backend's 60-second freshness window, so a stationary, connected bus
+// cannot become stale at the exact moment its direction needs to change.
+// Moving stays at 1 Hz. Fixed in firmware on purpose (no server-set value).
+constexpr uint32_t STOPPED_HEARTBEAT_MS = 3000;
+// The first seconds of every stop keep the 1 Hz cadence so terminal arrival
+// (two stopped fixes at least 2 seconds apart) is confirmed as fast as before.
+constexpr uint32_t STOPPED_SETTLE_MS = 3000;
 constexpr uint8_t MOTION_CONFIRMATION_READINGS = 3;
 constexpr uint32_t HTTP_REQUEST_TIMEOUT_MS = 1500;
 constexpr uint32_t HTTP_CONNECT_TIMEOUT_MS = 1000;
@@ -416,6 +420,58 @@ inline HttpResponseAction httpResponseAction(int responseCode) {
   return HttpResponseAction::DropSample;
 }
 
+// Issue #589 D4 C: after the first report (30 s after boot), a healthy tracker
+// reports every 30 min and a tracker with an active fault every 5 min. Each
+// report is a new TLS connection on the diagnostic worker, never the
+// telemetry socket. A fault that starts mid-interval makes a report due at
+// once when 5 min have already passed since the last accepted report.
+constexpr uint32_t REMOTE_DIAGNOSTIC_HEALTHY_INTERVAL_MS = 30UL * 60 * 1000;
+constexpr uint32_t REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS = 5UL * 60 * 1000;
+constexpr uint32_t DIAGNOSTIC_NO_FIX_FAULT_MS = 60UL * 1000;
+
+// Publisher-side inputs to the D4 fault test, read when a report may be due.
+struct DiagnosticFaultInputs {
+  // Raw HTTP status of the last telemetry request; 0 before the first one,
+  // negative for a transport failure.
+  int lastTelemetryResponseCode;
+  bool credentialFaultLatched;
+  // Queue counters now, and as carried by the last accepted report.
+  uint32_t queueOverflowDrops;
+  uint32_t queueStaleDrops;
+  uint32_t reportedQueueOverflowDrops;
+  uint32_t reportedQueueStaleDrops;
+  bool gnssFixAvailable;
+  uint32_t gnssNoFixMs;
+  // Fleet builds: the latest firmware release check did not complete.
+  bool firmwareCheckFailed;
+};
+
+// The D4 fault list: last telemetry not accepted, a credential fault latched,
+// queue overflow or stale drops grew since the last report, no GNSS fix for
+// more than 60 s, or a firmware release check failed.
+inline bool diagnosticFaultActive(const DiagnosticFaultInputs &inputs) {
+  const bool telemetryNotAccepted =
+    inputs.lastTelemetryResponseCode != 0 &&
+    httpResponseAction(inputs.lastTelemetryResponseCode) != HttpResponseAction::Accept;
+  const bool queueDropsGrew =
+    inputs.queueOverflowDrops != inputs.reportedQueueOverflowDrops ||
+    inputs.queueStaleDrops != inputs.reportedQueueStaleDrops;
+  const bool gnssFixLost =
+    !inputs.gnssFixAvailable && inputs.gnssNoFixMs > DIAGNOSTIC_NO_FIX_FAULT_MS;
+  return telemetryNotAccepted || inputs.credentialFaultLatched ||
+         queueDropsGrew || gnssFixLost || inputs.firmwareCheckFailed;
+}
+
+inline uint32_t remoteDiagnosticIntervalMs(bool faultActive) {
+  return faultActive ? REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS
+                     : REMOTE_DIAGNOSTIC_HEALTHY_INTERVAL_MS;
+}
+
+// msSinceLastReport is an unsigned millis() difference, so it is rollover safe.
+inline bool periodicDiagnosticDue(uint32_t msSinceLastReport, bool faultActive) {
+  return msSinceLastReport >= remoteDiagnosticIntervalMs(faultActive);
+}
+
 inline int classifyIngressResponse(int responseCode, const char *ngrokError) {
   // An offline tunnel is a transient transport failure, not an Eki route 404.
   // Do not reinterpret credential errors or arbitrary gateway error codes.
@@ -494,7 +550,8 @@ inline bool shouldPublishFix(
   double speed,
   double lastSpeed,
   double heading,
-  double lastHeading
+  double lastHeading,
+  uint32_t msSinceStopStarted
 ) {
   if (!valid) return false;
   if (!hasPublishedLocation) return true;
@@ -508,10 +565,18 @@ inline bool shouldPublishFix(
     haversineMeters(lastLat, lastLng, lat, lng) >= DISTANCE_THRESHOLD_M ||
     headingDelta(heading, lastHeading) >= HEADING_THRESHOLD_DEG ||
     std::fabs(speed - lastSpeed) >= SPEED_THRESHOLD_KMH;
-  const uint32_t heartbeat = moving
+  // The motion tracker needs 3 readings to confirm a departure, so a raw
+  // reading at or above the moving threshold, after a stopped fix was sent,
+  // goes out at once instead of waiting for the slower stopped heartbeat.
+  const bool departing =
+    lastMotionState != nullptr &&
+    std::strcmp(lastMotionState, "stopped") == 0 &&
+    speed >= MOVING_SPEED_KMH;
+  const bool settling = !moving && msSinceStopStarted < STOPPED_SETTLE_MS;
+  const uint32_t heartbeat = (moving || settling)
     ? MOVING_HEARTBEAT_MS
     : STOPPED_HEARTBEAT_MS;
-  return materiallyChanged || elapsedSincePublish >= heartbeat;
+  return materiallyChanged || departing || elapsedSincePublish >= heartbeat;
 }
 
 } // namespace telemetry
