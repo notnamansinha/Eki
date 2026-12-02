@@ -20,18 +20,34 @@ describe("post-ride feedback eligibility", () => {
   const joined = recordSuccessfulJoin(null, ride());
   const trackedOnly = observeRide(null, ride());
 
-  it.each([
-    // hasJoined, outcome, expected prompt
-    [true, "completed", "ride"],
-    [true, "interrupted", "ride"],
-    [true, undefined, null],
-    [false, "completed", "light"],
-    [false, "interrupted", "light"],
-    [false, undefined, null],
-  ] as const)("hasJoined=%s outcome=%s -> %s", (hasJoined, outcome, expected) => {
-    const tracked = hasJoined ? joined : trackedOnly;
-    expect(postRideFeedbackPrompt(tracked, outcome)).toBe(expected);
-    expect(isPostRideFeedbackEligible(tracked, outcome)).toBe(expected !== null);
+  it("hasJoined=true outcome=completed -> ride", () => {
+    expect(postRideFeedbackPrompt(joined, "completed")).toBe("ride");
+    expect(isPostRideFeedbackEligible(joined, "completed")).toBe(true);
+  });
+
+  it("hasJoined=true outcome=interrupted -> ride", () => {
+    expect(postRideFeedbackPrompt(joined, "interrupted")).toBe("ride");
+    expect(isPostRideFeedbackEligible(joined, "interrupted")).toBe(true);
+  });
+
+  it("hasJoined=true outcome=undefined -> null", () => {
+    expect(postRideFeedbackPrompt(joined, undefined)).toBe(null);
+    expect(isPostRideFeedbackEligible(joined, undefined)).toBe(false);
+  });
+
+  it("hasJoined=false outcome=completed -> light", () => {
+    expect(postRideFeedbackPrompt(trackedOnly, "completed")).toBe("light");
+    expect(isPostRideFeedbackEligible(trackedOnly, "completed")).toBe(true);
+  });
+
+  it("hasJoined=false outcome=interrupted -> light", () => {
+    expect(postRideFeedbackPrompt(trackedOnly, "interrupted")).toBe("light");
+    expect(isPostRideFeedbackEligible(trackedOnly, "interrupted")).toBe(true);
+  });
+
+  it("hasJoined=false outcome=undefined -> null", () => {
+    expect(postRideFeedbackPrompt(trackedOnly, undefined)).toBe(null);
+    expect(isPostRideFeedbackEligible(trackedOnly, undefined)).toBe(false);
   });
 });
 
