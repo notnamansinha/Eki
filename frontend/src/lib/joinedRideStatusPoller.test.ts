@@ -131,6 +131,35 @@ describe("backoff survives effect re-runs", () => {
   });
 });
 
+describe("aborted checks, hidden time and tapped checks", () => {
+  it("an effect re-run that aborts an in-flight check checks again at once", async () => {
+    const h = harness({ random: [0] }); const t0 = h.time();
+    h.handlers.run.mockImplementationOnce(async () => new Promise<StatusCheckOutcome>(() => {}));
+    h.poller.start(h.handlers); await h.advance(1);
+    expect(h.handlers.run).toHaveBeenCalledOnce();
+    h.poller.stop(); h.poller.start(h.handlers); await h.advance(1);
+    expect(h.handlers.run).toHaveBeenCalledTimes(2); // not up to 5 minutes later
+    expect(h.checks).toEqual([t0 + 1]);
+  });
+
+  it("hidden time does not count towards the 30 minute absence limit", async () => {
+    const h = harness({ random: [0] });
+    h.poller.start(h.handlers); await h.advance(20 * 60_000);
+    h.setVisible(false); h.poller.resume("return"); await h.advance(60 * 60_000);
+    h.setVisible(true); h.poller.resume("return"); await h.advance(5 * 60_000);
+    expect(h.handlers.onPaused).not.toHaveBeenCalled();
+    await h.advance(15 * 60_000);
+    expect(h.handlers.onPaused).toHaveBeenCalledWith(true);
+  });
+
+  it("a poller made for a tap checks at once, not after 0-5 s", async () => {
+    const h = harness({ random: [0.99] }); const t0 = h.time();
+    const tapped = new JoinedRideStatusPoller(h.env, 0);
+    tapped.start(h.handlers); await h.advance(1);
+    expect(h.checks).toEqual([t0]);
+  });
+});
+
 describe("errors", () => {
   const transient = [
     new ApiError("x", "NETWORK_TIMEOUT", null), new ApiError("x", "BACKEND_UNAVAILABLE", 503), new ApiError("x", "HTTP_ERROR", 408),

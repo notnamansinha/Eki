@@ -26,14 +26,13 @@ describe("busStopArrivalTimestamps", () => {
     const at = (stop: typeof origin) => positions.get(JSON.stringify([stop.id, stop.lat, stop.lng]))!;
     expect(at(revisit)).toBeGreaterThan(at(turn)!);
     const arrivals = busStopArrivalTimestamps({ busPoint: { lat: 23.0015, lng: 72 }, heading: 0,
-      speedKmh: 18, delayMinutes: 0, path, remainingStops: [turn, revisit, destination], now: 0, stopPositions: positions });
+      speedKmh: 18, path, remainingStops: [turn, revisit, destination], now: 0, stopPositions: positions });
     expect(arrivals.return - arrivals.turn).toBeGreaterThan(60_000);
   });
   const base = {
     busPoint: { lat: 23, lng: 72 },
     heading: 90,
     speedKmh: 30,
-    delayMinutes: 0,
     now: 0,
   };
 
@@ -61,24 +60,5 @@ describe("busStopArrivalTimestamps", () => {
     // the rerouted bus must have a later arrival than the bus on the straight
     // path. This proves the ETA is keyed to the bus that owns the geometry.
     expect(onDetour.z).toBeGreaterThan(onDirect.z);
-  });
-
-  it("shifts every matching arrival by exactly the configured delay", () => {
-    const delayed = busStopArrivalTimestamps({
-      ...base,
-      delayMinutes: 2,
-      path: directPath,
-      remainingStops: [B, Z],
-    });
-    const undelayed = busStopArrivalTimestamps({
-      ...base,
-      delayMinutes: 0,
-      path: directPath,
-      remainingStops: [B, Z],
-    });
-    // Identical stops and path: delayMinutes must shift each matching stop by
-    // exactly 120_000 ms, independent of distance or intermediate dwell time.
-    expect(delayed.b).toBe(undelayed.b + 120_000);
-    expect(delayed.z).toBe(undelayed.z + 120_000);
   });
 });

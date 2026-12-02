@@ -50,7 +50,10 @@ vi.mock("@/lib/liveBusStore", () => ({
 vi.mock("next/dynamic", () => ({ default: (loader: () => unknown) => {
   const source = loader.toString();
   if (source.includes("RouteCarousel")) return function FixtureRouteCarousel(props: { onClick: (id: string) => void; getDirectionState: (id: string) => unknown; getAvailableBusesCount: (id: string) => number }) { fixture.carousel = props; return <><button onClick={() => props.onClick("A")}>Track A</button><button onClick={() => props.onClick("B")}>Track B</button></>; };
-  if (source.includes("PassengerBoardingView")) return function FixtureBoarding({ sessionId, onJoined }: { sessionId: string; onJoined: () => void }) { return <button onClick={onJoined}>Join {sessionId}</button>; };
+  // Like the real bar, it cannot join while boarding is held.
+  if (source.includes("PassengerBoardingView")) return function FixtureBoarding({ sessionId, boardingBlockedReason, onJoined }: { sessionId?: string; boardingBlockedReason?: string; onJoined: () => void }) {
+    return boardingBlockedReason ? <p>Held for {sessionId ?? "no session"}: {boardingBlockedReason}</p> : <button onClick={onJoined}>Join {sessionId}</button>;
+  };
   if (source.includes("FeedbackModal")) return function FixtureFeedback({ sessionId }: { sessionId: string }) { return <div>Feedback {sessionId}</div>; };
   return function FixturePanel() { return <div>Fixture map or panel</div>; };
 } }));
@@ -148,10 +151,28 @@ describe("scoped passenger acceptance", () => {
     act(() => emit("A", { bus_A: { ...bus(), direction: null, directionState: "pending" } }));
     await user.click(screen.getByRole("button", { name: "Track A" }));
     expect(screen.queryByRole("button", { name: "Join old" })).toBeNull();
+    expect(screen.getByText("Held for old: Boarding opens once this bus's direction is known.")).toBeTruthy();
     act(() => emit("A", { bus_A: { busId: "bus", routeId: "A", lat: 23, lng: 72, deviceState: "online", timestamp: Date.now() } }));
     expect(screen.queryByRole("button", { name: /Join / })).toBeNull();
+    expect(screen.getByText("Held for no session: Boarding opens when this bus starts its ride.")).toBeTruthy();
     act(() => emit("A", { bus_A: bus("new") }));
     expect(screen.getByRole("button", { name: "Join new" })).toBeTruthy();
+  });
+
+  // Bus01, 1 Dec 2026: its automatic service was paused by "End ride early", and the live
+  // feed carried that only as the state, so passengers read "service not started".
+  it("says tracking is paused for a bus whose automatic service is paused, with no stop choice or chat", async () => {
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    act(() => emit("A", { bus_A: { busId: "bus", routeId: "A", lat: 23, lng: 72, deviceState: "online", status: "offline",
+      timestamp: Date.now(), backendReceivedAt: Date.now(), motionState: "moving", directionState: "pending", automaticServiceState: "paused" } }));
+    await user.click(screen.getByRole("button", { name: "Track A" }));
+    expect(screen.getByText("Tracking paused", { selector: ".pp-status-title" })).toBeTruthy();
+    expect(screen.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toBeTruthy();
+    expect(screen.queryByText("Bus online · service not started")).toBeNull();
+    expect(screen.queryByText(/^Held for /)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Join / })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
   });
 
   it("completes the joined old session from its authoritative marker across automatic turnaround", async () => {
@@ -359,6 +380,30 @@ describe("scoped passenger acceptance", () => {
     expect(screen.getByRole("alert")).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
     expect(fixture.status).toHaveBeenCalledOnce();
+  });
+
+  it("lifts the fatal status banner once the bus is back in the live data (#592 D4-B)", async () => {
+    await mountJoined(); vi.useFakeTimers();
+    const { ApiError } = await import("@/lib/apiClient");
+    fixture.status.mockRejectedValue(new ApiError("denied", "FORBIDDEN", 403));
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await act(async () => { emit("A", { bus_A: bus() }); await flush(); }); await act(flush);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops the quiet status line and the pointer once the oracle says the ride was interrupted", async () => {
+    await mountJoined(); vi.useFakeTimers();
+    const { ApiError } = await import("@/lib/apiClient");
+    fixture.status.mockRejectedValue(new ApiError("down", "BACKEND_UNAVAILABLE", 503));
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
+    await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
+    expect(screen.getByText(/Having trouble checking your ride status/)).toBeTruthy();
+    fixture.status.mockResolvedValue({ sessionId: "old", busId: "bus", routeId: "A", status: "interrupted" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.getByText("Your joined ride was interrupted.")).toBeTruthy();
+    expect(screen.queryByText(/Having trouble|Status checks paused/)).toBeNull();
+    expect(localStorage.getItem("eki:joinedRide:passenger")).toBeNull();
   });
 
   it("pauses after 30 minutes with a quiet line and Check now resumes from 15 s", async () => {

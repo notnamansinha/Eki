@@ -55,6 +55,9 @@ export class JoinedRideStatusPoller {
   private level = 0;
   private failures = 0;
   private lastCheckAt: number | null = null;
+  /** The last check time before the running check began; restored if the check is aborted (effect re-run). */
+  private checkAtBeforeRun: number | null = null;
+  private ineligibleSince: number | null = null;
   private nextDueAt: number | null = null;
   private absenceStartedAt: number | null = null;
   private timer: unknown;
@@ -66,25 +69,37 @@ export class JoinedRideStatusPoller {
   private controller: AbortController | null = null;
   private handlers: StatusPollerHandlers | null = null;
 
-  constructor(private readonly env: StatusPollerEnv) {}
+  /** `firstCheckMaxMs` spreads the first check; 0 checks at once (a person tapped Check now or Retry). */
+  constructor(private readonly env: StatusPollerEnv, private readonly firstCheckMaxMs = STATUS_FIRST_CHECK_MAX_MS) {}
+
+  /** An aborted check never finished, so it must not count as the last check (the return rule would skip the re-check). */
+  private abortRunning() {
+    if (this.running) this.lastCheckAt = this.checkAtBeforeRun;
+    this.running = false; this.controller?.abort();
+  }
 
   /** Attach to a (new) effect run. Applies the return rule: check at once only if the last check is over 15 s old. */
   start(handlers: StatusPollerHandlers) {
-    this.handlers = handlers; this.active = true; this.generation += 1; this.controller?.abort(); this.controller = new AbortController();
-    this.running = false;
+    this.handlers = handlers; this.active = true; this.generation += 1; this.abortRunning(); this.controller = new AbortController();
     this.absenceStartedAt ??= this.env.now();
     if (this.ended || this.paused) return;
-    if (this.lastCheckAt === null) { this.nextDueAt ??= this.env.now() + this.env.random() * STATUS_FIRST_CHECK_MAX_MS; this.schedule(); return; }
+    if (this.lastCheckAt === null) { this.nextDueAt ??= this.env.now() + this.env.random() * this.firstCheckMaxMs; this.schedule(); return; }
     this.returned(0);
   }
 
   stop() {
-    this.active = false; this.generation += 1; this.running = false; this.controller?.abort(); this.controller = null; this.clear();
+    this.active = false; this.generation += 1; this.abortRunning(); this.controller = null; this.clear();
   }
 
   /** Tab became visible or hidden, browser went online or offline. */
   resume(kind: "return" | "online" = "return") {
     if (!this.active || this.ended) return;
+    // Time spent hidden or offline is not time the passenger waited: keep it out of the absence clock.
+    if (!this.env.isEligible()) this.ineligibleSince ??= this.env.now();
+    else if (this.ineligibleSince !== null) {
+      if (this.absenceStartedAt !== null) this.absenceStartedAt += this.env.now() - this.ineligibleSince;
+      this.ineligibleSince = null;
+    }
     if (this.paused) {
       if (!this.env.isEligible()) return;
       this.paused = false; this.absenceStartedAt = this.env.now(); this.handlers?.onPaused(false);
@@ -113,7 +128,7 @@ export class JoinedRideStatusPoller {
 
   private async check() {
     if (!this.active || this.paused || this.ended || this.running || !this.env.isEligible() || !this.handlers || !this.controller) return;
-    this.clear(); this.running = true; this.lastCheckAt = this.env.now();
+    this.clear(); this.running = true; this.checkAtBeforeRun = this.lastCheckAt; this.lastCheckAt = this.env.now();
     const generation = this.generation, handlers = this.handlers, signal = this.controller.signal;
     const stale = () => generation !== this.generation || signal.aborted;
     try {
