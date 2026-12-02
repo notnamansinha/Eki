@@ -23,7 +23,7 @@ stateDiagram-v2
     Completed --> Pending: turnaround wait, then stopped fix at the final stop (return service)
     InService --> Paused: End ride early
     Pending --> Paused: End ride early
-    Paused --> Pending: Resume tracking
+    Paused --> Pending: Resume tracking, or the bus reports from the first stop
 ```
 
 Figure 1. Service lifecycle. `NoSession` is `Service setup pending`, `Blocked` is `Assignment required` or `Awaiting return service`, and `Pending` covers `Direction Pending` and `Awaiting Stop 1`.
@@ -38,7 +38,7 @@ Figure 1. Service lifecycle. `NoSession` is `Service setup pending`, `Blocked` i
 | `Service paused` | A session exists but no location update arrived for 30 s, or the device is offline (Section 5) |
 | `Completed` | The bus confirmed its stop at the final stop |
 | `Awaiting return service` | The outbound ride completed; the return service has not started yet |
-| `Tracking paused` | An administrator ended the ride early; no new service starts until `Resume tracking` |
+| `Tracking paused` | An administrator ended the ride early; no new service starts until the bus next reports from within 100 m of the route's first stop (after it has left it), or `Resume tracking` |
 | `Offline` | No session and no fresh location from the device |
 
 ## 3. Admission conditions
@@ -101,7 +101,7 @@ Stop progress, the stale sweep and the abandoned-ride reconciler run only in the
 1. In Live Ops, open the bus card or its live-details drawer and select `End ride early`. Expected: a confirmation dialog `End ride early?` appears.
 2. Select `End ride`. Expected: the ride appears in History as `Ended early`, the bus leaves the passenger views, and the card shows `Tracking paused`.
 
-A current administrator can end the ride even if the operator was reassigned; otherwise the caller must match the ride's current operator assignment. It releases only the lock that this session holds, and it pauses automatic starts only if that session still owns the bus, so retrying an old stop cannot pause a newer ride. Further fixes show the device online but do not restart the ended ride.
+A current administrator can end the ride even if the operator was reassigned; otherwise the caller must match the ride's current operator assignment. It releases only the lock that this session holds, and it pauses automatic starts only if that session still owns the bus, so retrying an old stop cannot pause a newer ride. Further fixes show the device online but do not restart the ended ride. Only that ride is paused: the pause (`automaticPauseReason: manual_end_early`) is released automatically when the bus next reports a fresh, good fix within 100 m of the route's first stop after having been farther away (`MANUAL_PAUSE_RELEASE_RADIUS_M`). A bus that ended the ride at the first stop is released after 10 minutes there (`MANUAL_PAUSE_MAX_HOLD_MS`). The next fix then starts a new service as usual. `Resume tracking` remains a manual override and is not needed in normal operation.
 
 A ride that ends without this action (closed by the abandoned-ride reconciler, or a failed return) does not pause the bus: the next qualified fix starts a new service.
 

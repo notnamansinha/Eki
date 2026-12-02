@@ -136,7 +136,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `turnaroundClaimId`, `turnaroundClaimedAt` | string, epoch ms | Cross-replica turnaround claim; stale after 60 s |
 | `automaticTurnaround`, `previousSessionId` | boolean, string | Set on an automatically armed return ride |
 | `serviceSetupPending` | boolean | Automatic start is still writing its projections |
-| `automaticServicePaused` | boolean | Set by End ride early |
+| `automaticServicePaused` | boolean | Set by End ride early; released automatically when the bus reports from within 100 m of the first stop (`automaticPauseReason`, `automaticPauseDeparted`, `automaticPausedAt` track this) |
 | `automaticServiceState` | `assignment_required`, `paused`, `awaiting_return`, `setup_pending`, null | Why automatic start is blocked |
 | `lifecycleUpdatedAt` | RTDB server time | Last lifecycle change |
 | `_workerGeneration` | integer | Lease generation of the last leader write; a lower generation cannot overwrite it |
