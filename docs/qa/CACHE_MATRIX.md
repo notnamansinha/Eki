@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-017 | 1.0 | Current | 2026-11-25 |
+| EKI-TST-017 | 1.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -33,10 +33,10 @@ A run requests one or more paths of each class. Documents come from the `page.ts
 
 | Class | Paths | Header rule in `firebase.json` today | Requirement independent of `firebase.json` |
 |---|---|---|---|
-| `document` | Every page route; today `/`, `/admin`, `/feedback`, `/install` and `/passenger` | `/{,admin,feedback,install,passenger}` | `no-store`: the HTML names the chunks of one build |
+| `document` | Every page route; today `/`, `/admin`, `/feedback`, `/install` and `/passenger` | `/{,admin,feedback,install,passenger}` | `no-cache`: the HTML names the chunks of one build, so the browser revalidates it on every use (a 304 costs about 0.5 KB) |
 | `next-static` | The first JavaScript, CSS and `.woff2` file that `/` references | `/_next/static/**` | `public`, `immutable`, `max-age` of at least one year |
 | `image` | One file per extension: those `/` references, then `frontend/public`. The class also covers `.gif` and `.avif`, which the rule omits, so such a file gets the Hosting default and is reported | `**/*.@(png\|jpg\|jpeg\|webp\|svg\|ico)` | `public` and a positive `max-age` |
-| `service-worker` | `/sw.js` | `/sw.js` | `no-store` and `Service-Worker-Allowed: /` |
+| `service-worker` | `/sw.js` | `/sw.js` | `no-cache` and `Service-Worker-Allowed: /` |
 | `manifest`, `robots`, `sitemap` | `/manifest.webmanifest`, `/robots.txt`, `/sitemap.xml` | None: the Hosting default of one hour [1] | None |
 | `rsc-payload` | `/index.txt`, the flight data that client navigation fetches | None: the Hosting default | None: the Next.js router performs a full page load when a payload names another build ID (`next/dist/client/components/router-reducer/fetch-server-response.js`) |
 | `internal-document` | `/404` and `/_not-found`, which the export also serves with status 200 | None: the Hosting default | `no-store`, reported as a finding |
@@ -50,7 +50,7 @@ A run requests one or more paths of each class. Documents come from the `page.ts
 3. A path with no `Cache-Control` rule gets the Hosting default `max-age=3600` [1].
 4. Routing follows the Hosting priority order: reserved `/__/` paths, redirects, exact static files (with `cleanUrls` and `trailingSlash`), rewrites, the custom 404 page [1].
 
-`export-coverage` (local only) applies these rules to every file of the export, not only to the sampled paths. It fails when a page or `sw.js` misses its requirement, so a new page added without a `no-store` rule fails; every other miss is a finding. [`scripts/qa-cache-matrix.test.mjs`](../../scripts/qa-cache-matrix.test.mjs) runs the same check for the page routes and sample assets in `npm test`, without a build.
+`export-coverage` (local only) applies these rules to every file of the export, not only to the sampled paths. It fails when a page or `sw.js` misses its requirement, so a new page added without a `no-cache` rule fails; every other miss is a finding. [`scripts/qa-cache-matrix.test.mjs`](../../scripts/qa-cache-matrix.test.mjs) runs the same check for the page routes and sample assets in `npm test`, without a build.
 
 ### 3.3 Checks
 
@@ -63,10 +63,10 @@ A run requests one or more paths of each class. Documents come from the `page.ts
 | `no-set-cookie` | Yes | Yes | No storable response (without `no-store` or `private`) sets a cookie |
 | `auth-invariance` | Yes | Yes | Section 3.4 |
 | `build-consistency` | Yes | Yes | Every document response carries the build ID of `/` |
-| `conditional` | No (`LIVE_ONLY`) | Yes | `If-None-Match` and `If-Modified-Since` return 304 wherever a storable response serves an `ETag` or `Last-Modified`. A 200 for a `no-store` response is a finding: a browser does not store that response, so it never revalidates it [3] |
+| `conditional` | No (`LIVE_ONLY`) | Yes | `If-None-Match` and `If-Modified-Since` return 304 wherever a storable response serves an `ETag` or `Last-Modified`. A 200 for a `no-store` response (such as the 404) is a finding, because a browser does not store that response and never sends a conditional request for it [3]; a 200 for a page or `sw.js`, which are `no-cache`, is a failure, because the browser stores them and does send the request, so a 200 costs the whole body instead of about 0.5 KB. The plan sends both conditional requests to `/`, every other document, `/sw.js`, one chunk and one image |
 | `range` | No (`LIVE_ONLY`) | Yes | `Range: bytes=0-99` on a JavaScript chunk returns 206, 100 bytes and `Content-Range: bytes 0-99/<size>` |
 | `compression` | No (`LIVE_ONLY`) | Yes | `Accept-Encoding: br` and `gzip` each return that `Content-Encoding`, `Vary` names `Accept-Encoding`, and the decoded body equals the uncompressed one (for `/` and a chunk) |
-| `cdn-cache` | No (`LIVE_ONLY`) | Yes | No document, 404 or `sw.js` response shows `X-Cache: HIT` or a positive `Age`, on the first or the repeated request. Hits on repeated requests for cacheable classes are counted |
+| `cdn-cache` | No (`LIVE_ONLY`) | Yes | No 404 response, and no page or `sw.js` response that is `no-store`, shows `X-Cache: HIT` or a positive `Age`, on the first or the repeated request. Hits on repeated requests for cacheable classes are counted |
 | `alias` | No (`LIVE_ONLY`) | Yes | The `firebaseapp.com` alias returns the same status and `Cache-Control` as the primary host for `/`, `/sw.js`, a chunk and the 404, and the same body for each 200 |
 | `export-coverage` | Yes | No (`LOCAL_ONLY`) | Section 3.2 |
 
@@ -80,7 +80,7 @@ The claim is that the CDN cannot serve one user's HTML to another user, because 
 2. Hosting runs no code for static content and removes every cookie except `__session`, which only reaches backend rewrites [2]. The check requests every document with and without a dummy `Authorization: Bearer` header and a dummy `__session` cookie, on both hosts, and compares the decoded bodies byte for byte.
 3. No document response sets a cookie or names `Cookie` or `Authorization` in `Vary`.
 
-Personal data reaches the browser only through the Firebase SDKs and the backend API on its own origin, never through these paths. If all three premises hold, a cache entry keyed on a document URL holds the same bytes for every user, so sharing it discloses nothing. Separately, `cdn-cache` shows that the CDN does not hold documents at all. A future rewrite of a page to a backend, or a page that reads `__session`, breaks premise 1 or 2 and fails the check.
+Personal data reaches the browser only through the Firebase SDKs and the backend API on its own origin, never through these paths. If all three premises hold, a cache entry keyed on a document URL holds the same bytes for every user, so sharing it discloses nothing. Separately, a `no-cache` page may sit in the CDN, because every use revalidates it, so the HTTP caches (browser and CDN) never serve another build's HTML after a release. This covers HTTP-cache revalidation only. The service worker keeps its own cache: its network-first navigation falls back to cached or precached HTML when Hosting has not answered within 2.5 s (`NAVIGATION_NETWORK_BUDGET_MS` in `frontend/src/sw.js`), so on a slow link a client still running an older worker can show the previous build for that navigation. `cdn-cache` fails a `no-store` response that comes from the CDN cache. A future rewrite of a page to a backend, or a page that reads `__session`, breaks premise 1 or 2 and fails the check.
 
 ## 4. Procedure
 
@@ -122,7 +122,7 @@ The live mode is the only part that leaves the machine. It does not run through 
 | Bound | Value |
 |---|---|
 | Origins | `https://bustrack-be165.web.app` and `https://bustrack-be165.firebaseapp.com` only (`LIVE_ORIGINS`); `--origin` may pick which is primary |
-| Requests | GET only, at most 80 a run (63 with the current export), at least 300 ms apart, 15 s timeout each |
+| Requests | GET only, at most 80 a run (73 with the current export), at least 300 ms apart, 15 s timeout each |
 | Identity | `User-Agent: Eki-QA-cache-matrix/1.0 (read-only GET; issue 520)`. No real credential: the only `Authorization` and cookie values are the dummies in `DUMMY_CREDENTIALS` |
 | Cache busting | None: no query strings. Each content path is requested twice, the second time after the other probes |
 

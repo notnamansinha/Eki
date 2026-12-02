@@ -143,9 +143,9 @@ const storable = value => {
  * problem fails the run; a `warn` problem is reported as a finding.
  */
 export const CLASS_POLICY = Object.freeze({
-  document: { severity: 'fail', needs: ['no-store'], why: 'the HTML names the chunks of one build' },
+  document: { severity: 'fail', needs: ['no-cache'], why: 'the HTML names the chunks of one build; the browser must revalidate it on every use' },
   'not-found': { severity: 'fail', needs: ['no-store'], status: 404, why: 'a cached 404 hides a page the next release adds' },
-  'service-worker': { severity: 'fail', needs: ['no-store'], headers: { 'service-worker-allowed': '/' },
+  'service-worker': { severity: 'fail', needs: ['no-cache'], headers: { 'service-worker-allowed': '/' },
     why: 'the browser must see a new worker after each release' },
   'next-static': { severity: 'fail', needs: ['public', 'immutable'], minMaxAge: 31_536_000,
     why: 'fingerprinted files never change under one URL' },
@@ -272,7 +272,9 @@ export function buildPlan({ hosting, documents, html, publicImages = [], live = 
     ...documents.map(path => ({ origin: 'primary', variant: 'credentials', path })),
   ];
   if (live) {
-    for (const path of ['/', assets.js, paths.find(entry => entry.class === 'image')?.path].filter(Boolean)) {
+    // Every document and sw.js are no-cache: each must answer a conditional request with 304, or Hosting saves nothing.
+    const conditionalTargets = [...new Set(['/', ...documents, '/sw.js', assets.js, paths.find(entry => entry.class === 'image')?.path].filter(Boolean))];
+    for (const path of conditionalTargets) {
       probes.push({ origin: 'primary', variant: 'if-none-match', path }, { origin: 'primary', variant: 'if-modified-since', path });
     }
     if (assets.js) probes.push({ origin: 'primary', variant: 'range', path: assets.js });
@@ -545,13 +547,18 @@ function liveChecks(rows, observations, find) {
   }
   checks.push(check('compression', compressionFailures, `${observations.filter(item => ['br', 'gzip'].includes(item.variant)).length} compressed responses`));
 
-  // A no-store response must never come from the CDN cache.
-  const noStore = rows.filter(row => ['document', 'not-found', 'service-worker'].includes(row.class));
-  const cdnFailures = noStore.flatMap(row => ['plain', 'repeat'].map(variant => find('primary', variant, row.path))
-    .filter(hit).map(entry => `${entry.path} (${entry.variant}): X-Cache "${entry.headers['x-cache']}", Age ${entry.headers.age}`));
+  // A no-store response must never come from the CDN cache. A no-cache page
+  // or sw.js may be held there, because every use is revalidated first. Each
+  // response is judged by its own Cache-Control, so a repeat that turns
+  // no-store is still checked when the first answer was no-cache.
+  const noStore = rows.filter(row => ['document', 'not-found', 'service-worker'].includes(row.class))
+    .flatMap(row => ['plain', 'repeat'].map(variant => find('primary', variant, row.path)))
+    .filter(entry => entry && cacheDirectives(entry.headers['cache-control']).has('no-store'));
+  const cdnFailures = noStore.filter(hit)
+    .map(entry => `${entry.path} (${entry.variant}): X-Cache "${entry.headers['x-cache']}", Age ${entry.headers.age}`);
   const cacheable = rows.filter(row => ['next-static', 'image'].includes(row.class));
   const hits = cacheable.filter(row => hit(find('primary', 'repeat', row.path))).length;
-  checks.push(check('cdn-cache', cdnFailures, `no-store classes: ${noStore.length} paths never served from cache; cacheable classes: ${hits} of ${cacheable.length} repeats were hits`));
+  checks.push(check('cdn-cache', cdnFailures, `no-store responses: ${noStore.length} never served from cache; cacheable classes: ${hits} of ${cacheable.length} repeats were hits`));
 
   const aliasFailures = [];
   for (const entry of observations.filter(item => item.origin === 'alias' && item.variant === 'plain')) {
