@@ -162,6 +162,8 @@ The backend constant comes from the loopback emulator run in the [R14 live proje
 | Catalog size per route | 81 bytes | 811 bytes for 10 routes |
 | TLS handshake per new connection | 3.5 KB | Firebase billing guide [2] |
 
+The backend constant is decoded application JSON from a loopback emulator, so it leaves out protocol framing and TLS, which Firebase bills. The leaf-write backend is expected to download about 13 KB per ping on staging (inferred from the 2026-11-24 replay, not measured; #580). Issue #583 measures it on an on-route, armed ride, and this row and the Backend formula below are replaced from that measurement.
+
 Because each publication carries only one bus's changed fields, both listener terms are linear in the number of buses. With whole-route transactions the same listener received `0.21 + 2.75 * n_r` KB per fix and the backend about 8 KB more per fix for each bus on the route (EVD-068), so the passenger term grew with `n_r^2`.
 
 | Download | Formula, KB per day (estimate) |
