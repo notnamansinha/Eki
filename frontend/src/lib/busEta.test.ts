@@ -61,4 +61,46 @@ describe("busStopArrivalTimestamps", () => {
     // path. This proves the ETA is keyed to the bus that owns the geometry.
     expect(onDetour.z).toBeGreaterThan(onDirect.z);
   });
+
+  describe("stops behind, beside or off the bus path", () => {
+    const stops = ["s0", "s1", "s2", "s3"].map((id, n) => ({ id, lat: 23 + n * 0.01, lng: 72 }));
+    const path = stops.map(({ lat, lng }) => ({ lat, lng }));
+    const key = (stop: { id: string; lat: number; lng: number }) => JSON.stringify([stop.id, stop.lat, stop.lng]);
+    const metres = (lat: number) => (lat - 23) * 111_195;
+    const stopPositions = new Map(stops.map((stop) => [key(stop), metres(stop.lat)] as const));
+    const run = (busPathPosition: number | null, positions = stopPositions) => busStopArrivalTimestamps({
+      busPoint: { lat: 23.015, lng: 72 }, heading: 0, speedKmh: 36, path, remainingStops: stops,
+      now: 0, stopPositions: positions, busPathPosition,
+    });
+
+    it("never gives a stop behind the bus an ETA smaller than a stop ahead", () => {
+      const arrivals = run(metres(23.015));
+      const times = stops.map((stop) => arrivals[stop.id]);
+      for (let i = 1; i < times.length; i += 1) expect(times[i]).toBeGreaterThanOrEqual(times[i - 1] + 45_000);
+      // s1 is behind the bus: it must not be priced as |behind| metres away.
+      expect(arrivals.s1).toBeLessThan(arrivals.s2);
+      expect(arrivals.s0).toBe(0);
+    });
+
+    it("keeps ETAs monotonic when positions are out of order", () => {
+      const scrambled = new Map(stopPositions);
+      scrambled.set(key(stops[3]), metres(23.016));
+      scrambled.set(key(stops[2]), metres(23.03));
+      const arrivals = run(0, scrambled);
+      expect(arrivals.s3).toBeGreaterThan(arrivals.s2);
+      expect(arrivals.s2).toBeGreaterThan(arrivals.s1);
+    });
+
+    it("omits every stop when the bus has no projection instead of mixing straight-line distances", () => {
+      expect(run(null)).toEqual({});
+    });
+
+    it("omits a stop that cannot be placed on the path", () => {
+      const partial = new Map(stopPositions);
+      partial.set(key(stops[2]), null);
+      const arrivals = run(0, partial);
+      expect(arrivals).not.toHaveProperty("s2");
+      expect(arrivals.s3).toBeGreaterThan(arrivals.s1);
+    });
+  });
 });

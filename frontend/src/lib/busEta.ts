@@ -3,7 +3,6 @@ import {
   positionAlongPolyline,
   preparePolylineDistanceIndex,
 } from "./polylineDistance";
-import { getDistanceMeters } from "./mapUtils";
 import { ETA_SPEED_FLOOR_KMH } from "./etaConstants";
 import { routeLegPaths } from "./routeLegPaths";
 
@@ -114,6 +113,12 @@ export function busStopArrivalTimestamps(params: {
   );
   const speedMs = speedKmh / 3.6;
   const arrivals: Record<string, number> = {};
+  const DWELL_SECONDS = 45;
+  // The bus has no usable position on its path (for example the projection is
+  // still unknown). Mixing straight-line distances with path distances gave
+  // non-monotonic lists, so publish nothing and let the UI show "Calculating".
+  if (busPathPosition === null) return arrivals;
+  let previousArrival = Number.NEGATIVE_INFINITY;
 
   for (let i = 0; i < params.remainingStops.length; i += 1) {
     const stop = params.remainingStops[i];
@@ -121,13 +126,16 @@ export function busStopArrivalTimestamps(params: {
     const stopPathPosition = params.stopPositions?.has(projectionKey)
       ? params.stopPositions.get(projectionKey) ?? null
       : positionAlongPolyline(stop, index);
-    const accumDistMeters =
-      busPathPosition !== null && stopPathPosition !== null
-        ? Math.abs(stopPathPosition - busPathPosition)
-        : getDistanceMeters(params.busPoint, stop);
+    if (stopPathPosition === null) continue;
+    // Signed distance: a stop behind or beside the bus is zero metres away, not
+    // |behind| metres, so it can never look closer than a stop that is ahead.
+    const accumDistMeters = Math.max(0, stopPathPosition - busPathPosition);
     let totalSeconds = accumDistMeters / speedMs;
-    if (i > 0) totalSeconds += i * 45;
-    arrivals[stop.id] = params.now + totalSeconds * 1000;
+    if (i > 0) totalSeconds += i * DWELL_SECONDS;
+    // Each stop arrives at least one dwell after the previous published stop.
+    const arrival = Math.max(params.now + totalSeconds * 1000, previousArrival + DWELL_SECONDS * 1000);
+    arrivals[stop.id] = arrival;
+    previousArrival = arrival;
   }
 
   return arrivals;

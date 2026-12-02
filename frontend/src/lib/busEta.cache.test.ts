@@ -104,14 +104,14 @@ describe("route scoped stop projections", () => {
     for (const id of Object.keys(expected)) expect(actual[id]).toBeCloseTo(expected[id], 5);
   });
 
-  it("preserves Haversine fallback when the bus cannot snap to the road", () => {
+  it("publishes no ETA (Calculating) when the bus cannot snap to the road", () => {
     const params = { ...base, busPoint: { lat: 24, lng: 73 } };
     const legacy = busStopArrivalTimestamps(params);
     const cache = new StopProjectionCache();
     const positions = cache.positions("route:v1", path, stops);
     const busPathPosition = positionAlongPolyline(params.busPoint, preparePolylineDistanceIndex(path), { headingDegrees: params.heading });
     expect(busPathPosition).toBeNull();
-    expect(busStopArrivalTimestamps({ ...params, stopPositions: positions, busPathPosition })).toEqual(legacy);
-    expect(legacy.a).toBe(params.now + getDistanceMeters(params.busPoint, stops[0]) / (30 / 3.6) * 1000);
+    expect(busStopArrivalTimestamps({ ...params, stopPositions: positions, busPathPosition })).toEqual({});
+    expect(legacy).toEqual({});
   });
 });
