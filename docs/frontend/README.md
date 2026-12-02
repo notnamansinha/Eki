@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-002 | 5.1 | Current | 2026-12-02 |
+| EKI-PKG-002 | 5.1 | Current | 2026-11-30 |
 
 ## 1. Purpose
 
