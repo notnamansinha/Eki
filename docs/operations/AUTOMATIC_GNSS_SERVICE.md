@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 1.5 | Current | 2026-12-03 |
+| EKI-OPS-009 | 1.6 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -68,10 +68,10 @@ The table lists the rules an operator needs when placing stops and reading Live 
 | Direction from departure | At least three fresh reliable moving fixes, 30 m of net travel along one unambiguous first leg |
 | Leaving stop 1 | 50 m from stop 1; when stop 2 is closer than 100 m, half the distance to stop 2, but at least 10 m |
 | Stop arrival | A reliable fix, or the segment between two consecutive reliable fixes, within 40 m of the stop, in route order |
-| Wrong side of a divided road | A stop more than 6 m to the right of a moving bus is not credited (traffic keeps left) |
+| Wrong side of a divided road | On a forward ride, a stop more than 6 m to the right of a moving bus is not credited (traffic keeps left). A reverse ride passes the same pins from the other side and is not gated |
 | Stop missed with telemetry running | Credited `passed_unobserved` (`Passed · not confirmed`) when the bus reaches any later stop in its direction of travel; never an arrival |
 | GNSS gap | More than 10 s without a fix, an untrusted fix, or a segment longer than 250 m |
-| After a gap | A reliably observed later stop credits the stops in between as `skipped_gnss_gap`, if the bus could have covered the distance at 25 m/s or less |
+| After a gap | A reliably observed later stop credits the stops in between, if the bus could have covered the distance at 25 m/s or less. Stops the outage could have hidden are `skipped_gnss_gap`; stops beyond its reach are `passed_unobserved`, however long the gap stays open and on loop and out-and-back routes too. If the outage could not have hidden any stop ahead, the gap closes as soon as fixes are continuous again. After a backend restart the outage is unknown, so every stop the gap credits is `skipped_gnss_gap` |
 | Final stop | Stopped fixes (speed of 2.5 km/h or less, HDOP 0 to 4) within 120 m of the terminal pin (`TERMINAL_COMPLETION_RADIUS_M`), or anywhere after the bus passed within 40 m of the pin moving in the route's direction, confirmed by fixes spanning 10 s (`TERMINAL_ARRIVAL_CONFIRMATION_MS`) |
 | Return service | After a 30 s wait (`AUTOMATIC_TURNAROUND_DWELL_MS`), a fresh stopped fix within 120 m of the final stop starts a new session in the opposite direction. On a loop route (first and last stop within 30 m) the new session keeps the direction of the completed lap |
 | Return window | The return may still start 30 min after the wait ends, or at any later time while the bus is back within 120 m of the final stop (for example after a night parked there). Once the window has passed and the bus is elsewhere, the return is dropped and normal automatic service resumes with the next qualified fix. The 30 min is a code constant (`AUTOMATIC_RETURN_WINDOW_MS`), not a setting. The return is also dropped when it can no longer start: at once when a stop pin of the route moved since the ride completed; for another operator or route assignment, at once for a bus showing `Awaiting return service`, and for a bus still showing `Completed` when its return is next attempted at the final stop or when the window passes |
@@ -126,7 +126,7 @@ Resume uses the protected ride-session API with a stable retry key. It starts in
 | `Tracking paused` but no Resume button | Device offline | Power the device and wait until Live Ops shows it online |
 | Resume reports `Assign exactly one operator before resuming tracking.` | Operators assigned to the bus | Leave exactly one operator on the bus in Fleet & People, then resume |
 | `Direction Pending` for a long time | Bus started away from an endpoint, or the endpoint pin is more than 10 m from where the bus parks | Stop within 10 m of an endpoint, or drive the first leg from stop 1; move the pin if needed |
-| A stop never marks | Pin more than 40 m from the lane, or on the far side of a divided road | Move the pin to the near kerb in the Routes tab |
+| A stop never marks | Pin more than 40 m from the lane, or on the far side of a divided road for the forward direction | Move the pin to the forward bus's near kerb in the Routes tab |
 | `Completed` or `Awaiting return service` after the bus left the final stop | Time since completion; distance from the final stop pin | Wait for the 30 min return window (Section 4); the next qualified fix then starts a normal service. A return needs a stopped fix within 120 m of the final stop pin, so move the pin if the bus parks further away |
 | Fleet changes fail with a reconciliation lock error | The fleet-authorization lock is held | Follow the guarded recovery in [operation resources](../api/OPERATION_RESOURCES.md); do not delete the lock document |
 

@@ -1305,6 +1305,49 @@ describe("trip-state engine lifecycle", () => {
     await stop();
   });
 
+  it("carries when telemetry resumed after this session's GNSS gap and persists it with the gap", async () => {
+    allowCompletion("session-1");
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true,
+      gnssGapSince: 5, gnssGapUntil: 9 });
+    const stop = startTripStateEngine(); gapRoute();
+    const live = { sessionId: "session-1", direction: "forward", status: "active", deviceState: "online", tripState: "in_service",
+      currentStopIndex: 1, hasDepartedOrigin: true, gnssGap: { sessionId: "session-1", since: 5, until: 6 } };
+    const store = makeNodeRef(live);
+    mocks.rtdbHandlers.get("child_changed")!({ ...queuedSnapshot(store, "bus_gap_route_2"), val: () => ({ ...queuedSnapshot(store, "bus_gap_route_2").val(), ...live }) });
+    await flushMicrotasks(50);
+    expect(mocks.reduceTripState).toHaveBeenCalledWith(expect.objectContaining({ gnssGapSince: 5, gnssGapUntil: 6 }));
+    expect(store.nodeValue()).toMatchObject({ gnssGap: { sessionId: "session-1", since: 5, until: 9 } });
+    await stop();
+  });
+
+  it("ignores a resume time from before the gap opened and writes none the reducer did not return", async () => {
+    allowCompletion("session-1");
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true, gnssGapSince: 5 });
+    const stop = startTripStateEngine(); gapRoute();
+    const live = { sessionId: "session-1", direction: "forward", status: "active", deviceState: "online", tripState: "in_service",
+      currentStopIndex: 1, hasDepartedOrigin: true, gnssGap: { sessionId: "session-1", since: 5, until: 4 } };
+    const store = makeNodeRef(live);
+    mocks.rtdbHandlers.get("child_changed")!({ ...queuedSnapshot(store, "bus_gap_route_2"), val: () => ({ ...queuedSnapshot(store, "bus_gap_route_2").val(), ...live }) });
+    await flushMicrotasks(50);
+    // A resume time before the gap opened is not this gap's.
+    expect(mocks.reduceTripState).toHaveBeenCalledWith(expect.objectContaining({ gnssGapSince: 5, gnssGapUntil: null }));
+    expect(store.nodeValue().gnssGap).toEqual({ sessionId: "session-1", since: 5 });
+    await stop();
+  });
+
+  it.each(["forward", "reverse"] as const)("tells the reducer the ride runs %s, so the offside gate protects forward rides only", async direction => {
+    allowCompletion("session-1");
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
+    const stop = startTripStateEngine(); gapRoute();
+    const live = { sessionId: "session-1", direction, status: "active", deviceState: "online", tripState: "in_service",
+      currentStopIndex: 1, hasDepartedOrigin: true };
+    const store = makeNodeRef(live);
+    mocks.rtdbHandlers.get("child_changed")!({ ...queuedSnapshot(store, "bus_dir_route_2"), val: () => ({ ...queuedSnapshot(store, "bus_dir_route_2").val(), ...live }) });
+    await flushMicrotasks(50);
+    expect(mocks.reduceTripState).toHaveBeenCalledWith(expect.objectContaining({ rideDirection: direction }));
+    await stop();
+  });
+
   it("treats an in-service ride as gapped only until the engine has seen an earlier fix", async () => {
     allowCompletion("session-1");
     mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 5.2 | Current | 2026-12-03 |
+| EKI-DAT-001 | 5.3 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -126,7 +126,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `currentStopIndex` | integer | Next expected stop; the terminal once completed |
 | `hasDepartedOrigin` | boolean | Origin left |
 | `terminalArrival` | object or null | `{startedAt, lastSampledAt}` terminal arrival evidence |
-| `gnssGap` | object or null | `{sessionId, since}` open GNSS gap |
+| `gnssGap` | object or null | `{sessionId, since, until?, hiddenThrough?}` open GNSS gap; `until` is the sample time from which telemetry has been continuous again, and `hiddenThrough` the highest stop index the outage could have hidden |
 | `atStop` | object or null | `{sessionId, index}` stop the bus is at now; published as `atStopIndex` |
 | `unobservedStops` | object or null | `{sessionId, indices}` stops credited `skipped_gnss_gap` or `passed_unobserved`; published as `unobservedStopIndices` |
 | `delayMinutes`, `delayUpdatedAt` | integer, epoch ms | Driver delay of 0 to 1440 min and its monotonic revision |

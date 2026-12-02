@@ -744,6 +744,19 @@ function liveGnssGapSince(data: Record<string, unknown>): number | null {
     typeof gap.since === "number" && Number.isFinite(gap.since) ? gap.since : null;
 }
 
+/** When telemetry became continuous again after this session's open gap, if it has. */
+function liveGnssGapUntil(data: Record<string, unknown>): number | null {
+  const since = liveGnssGapSince(data);
+  const until = (data.gnssGap as { until?: unknown } | null | undefined)?.until;
+  return since !== null && typeof until === "number" && Number.isFinite(until) && until >= since ? until : null;
+}
+
+/** The highest stop index that gap's outage could have hidden, once telemetry resumed. */
+function liveGnssGapHiddenThrough(data: Record<string, unknown>): number | null {
+  const through = (data.gnssGap as { hiddenThrough?: unknown } | null | undefined)?.hiddenThrough;
+  return liveGnssGapUntil(data) !== null && Number.isSafeInteger(through) ? through as number : null;
+}
+
 /**
  * Stops this session passed without observing them (GNSS gap or outside the
  * arrival corridor). Bounded by the itinerary; never carried into another ride.
@@ -1082,6 +1095,9 @@ export function startTripStateEngine(): () => Promise<void> {
       // handoff or a restored live record), stops may have passed unobserved.
       gnssGapSince: liveGnssGapSince(data) ??
         (!previousTelemetry && data.tripState === "in_service" ? telemetryTimestamp : null),
+      gnssGapUntil: liveGnssGapUntil(data),
+      gnssGapHiddenThrough: liveGnssGapHiddenThrough(data),
+      rideDirection: direction,
       timestamp: telemetryTimestamp,
       now: Date.now(),
       gpsHdop: data.gpsHdop,
@@ -1094,11 +1110,17 @@ export function startTripStateEngine(): () => Promise<void> {
           hasDepartedOrigin: data.hasDepartedOrigin === true,
           terminalArrival: data.terminalArrival ?? null,
           gnssGapSince: liveGnssGapSince(data) ?? undefined,
+          gnssGapUntil: liveGnssGapUntil(data) ?? undefined,
+          gnssGapHiddenThrough: liveGnssGapHiddenThrough(data) ?? undefined,
           skippedStopIndices: undefined,
           unobservedStopIndices: undefined,
         };
     let { tripState, currentStopIndex, hasDepartedOrigin, terminalArrival } = reduced;
     const gnssGapSince = reduced.gnssGapSince ?? null;
+    const gnssGapUntil = gnssGapSince !== null && typeof reduced.gnssGapUntil === "number" &&
+      reduced.gnssGapUntil >= gnssGapSince ? reduced.gnssGapUntil : null;
+    const gnssGapHiddenThrough = gnssGapUntil !== null && Number.isSafeInteger(reduced.gnssGapHiddenThrough)
+      ? reduced.gnssGapHiddenThrough! : null;
     const freshFix = Number.isFinite(telemetryTimestamp) && Math.abs(Date.now() - telemetryTimestamp) <= 60_000;
     // Replaying a swept-offline receiver's old fix (engine restart, leader
     // handoff) cannot move the ride. Persisting it would refresh
@@ -1125,7 +1147,8 @@ export function startTripStateEngine(): () => Promise<void> {
     const liveStateChanged = tripState !== data.tripState || currentStopIndex !== data.currentStopIndex ||
       hasDepartedOrigin !== (data.hasDepartedOrigin === true) ||
       JSON.stringify(terminalArrival ?? null) !== JSON.stringify(data.terminalArrival ?? null) ||
-      gnssGapSince !== liveGnssGapSince(data) || atStopIndex !== liveAtStopIndex(data) ||
+      gnssGapSince !== liveGnssGapSince(data) || gnssGapUntil !== liveGnssGapUntil(data) ||
+      gnssGapHiddenThrough !== liveGnssGapHiddenThrough(data) || atStopIndex !== liveAtStopIndex(data) ||
       unobservedStops.join(",") !== liveUnobservedStops(data, stops.length).join(",");
     if (liveStateChanged && tripState !== "completed") {
       try {
@@ -1157,7 +1180,8 @@ export function startTripStateEngine(): () => Promise<void> {
             hasDepartedOrigin,
             terminalArrival: terminalArrival ?? null,
             gnssGap: gnssGapSince !== null && typeof data.sessionId === "string"
-              ? { sessionId: data.sessionId, since: gnssGapSince } : null,
+              ? { sessionId: data.sessionId, since: gnssGapSince, ...(gnssGapUntil !== null ? { until: gnssGapUntil,
+                ...(gnssGapHiddenThrough !== null ? { hiddenThrough: gnssGapHiddenThrough } : {}) } : {}) } : null,
             atStop: atStopIndex !== null && typeof data.sessionId === "string"
               ? { sessionId: data.sessionId, index: atStopIndex } : null,
             unobservedStops: unobservedStops.length > 0 && typeof data.sessionId === "string"

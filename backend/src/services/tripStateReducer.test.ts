@@ -525,6 +525,110 @@ describe("stops missed during a GNSS gap", () => {
   });
 });
 
+describe("GNSS gap once telemetry is continuous again (stops-gap-evidence-label)", () => {
+  const at = (meters: number, east = 0) => ({
+    lat: 23 + meters / 6_371_000 * 180 / Math.PI,
+    lng: 72 + east / (6_371_000 * Math.cos(23 * Math.PI / 180)) * 180 / Math.PI,
+  });
+  // A straight road with a stop every 300 m; the bus lane is 3 m from the pins.
+  const closeStops = Array.from({ length: 10 }, (_, i) => at(i * 300));
+  type Fix = { north: number; east?: number; motion?: "moving" | "stopped" | "uncertain"; hdop?: number; dt?: number };
+  type Ride = Pick<TripStateResult, "tripState" | "currentStopIndex" | "hasDepartedOrigin" | "terminalArrival" | "gnssGapSince" |
+    "gnssGapUntil" | "gnssGapHiddenThrough">;
+  /** Carries reducer state like the engine; returns each stop's evidence and the gap after every fix. */
+  function drive(fixes: Fix[], start: Ride = { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true },
+    stops = closeStops) {
+    let ride = start;
+    let t = 1_000_000;
+    let previous: { lat: number; lng: number; timestamp: number; motionState: "moving" | "stopped" | "uncertain"; gpsHdop: number } | undefined;
+    const evidence: Record<number, "skipped" | "unobserved" | "observed"> = {};
+    const gaps: (number | undefined)[] = [];
+    for (const fix of fixes) {
+      t += fix.dt ?? 1000;
+      const position = at(fix.north, fix.east ?? 3);
+      const motionState = fix.motion ?? "moving";
+      const result = reduceTripState({ ...position, previousPosition: previous, motionState, gpsHdop: fix.hdop ?? 1,
+        speed: motionState === "moving" ? 30 : 0, timestamp: t, now: t, stops, currentTripState: ride.tripState as "in_service",
+        currentStopIndex: ride.currentStopIndex, hasDepartedOrigin: ride.hasDepartedOrigin, terminalArrival: ride.terminalArrival,
+        gnssGapSince: ride.gnssGapSince, gnssGapUntil: ride.gnssGapUntil, gnssGapHiddenThrough: ride.gnssGapHiddenThrough });
+      for (let index = ride.currentStopIndex; index < result.currentStopIndex; index += 1) {
+        evidence[index] = result.skippedStopIndices?.includes(index) ? "skipped"
+          : result.unobservedStopIndices?.includes(index) ? "unobserved" : "observed";
+      }
+      ride = result;
+      gaps.push(result.gnssGapSince);
+      previous = { ...position, timestamp: t, motionState, gpsHdop: fix.hdop ?? 1 };
+    }
+    return { ride, evidence, gaps };
+  }
+  /** 1 Hz fixes every 8 m; within 80 m of each `missed` stop the bus is 40 m off its pin (a stop pinned off the road). */
+  const road = (from: number, to: number, missed: number[] = []): Fix[] => {
+    const out: Fix[] = [];
+    for (let n = from; n <= to; n += 8) out.push({ north: n, east: missed.some(i => Math.abs(n - i * 300) <= 80) ? 40 : 3 });
+    return out;
+  };
+
+  it("closes a gap opened by one HDOP 6 fix as soon as telemetry is continuous, so later misses are unobserved", () => {
+    // B observed; one bad fix 10 m later; C and D (pinned off the road) missed with perfect fixes; E observed.
+    const fixes = road(220, 1300, [2, 3]);
+    const bad = fixes.findIndex(fix => fix.north >= 310);
+    fixes[bad] = { ...fixes[bad], hdop: 6 };
+    const { ride, evidence, gaps } = drive(fixes);
+    expect(gaps[bad]).toBeDefined();
+    expect(gaps[bad + 2]).toBeUndefined();
+    expect(evidence).toMatchObject({ 1: "observed", 2: "unobserved", 3: "unobserved", 4: "observed" });
+    expect(ride.currentStopIndex).toBeGreaterThanOrEqual(5);
+  });
+
+  it("still credits a stop a real 30 s outage hid as skipped", () => {
+    const fixes = [...road(420, 560), { north: 800, dt: 30_000 }, ...road(808, 1000)];
+    const { evidence } = drive(fixes, { tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true });
+    expect(evidence).toMatchObject({ 2: "skipped", 3: "observed" });
+  });
+
+  it("labels as skipped only the stops the outage of a held fix could have hidden; later misses are unobserved (replay variant)", () => {
+    // B (pinned off the road) was missed before the outage. Near C the receiver's fixes are held as
+    // implausible for 15 s (the position stays put), then telemetry is continuous for minutes. C, D and E
+    // are all pinned off the road; F is the first stop the bus drives through.
+    const held: Fix[] = Array.from({ length: 15 }, () => ({ north: 456, motion: "uncertain" }));
+    const fixes = [...road(100, 456, [1, 2, 3, 4]), ...held, ...road(576, 1600, [1, 2, 3, 4])];
+    const { ride, evidence, gaps } = drive(fixes);
+    const resumed = fixes.findIndex((fix, i) => i > 0 && fixes[i - 1].motion === "uncertain" && fix.motion !== "uncertain");
+    // The 16 s outage could have hidden B and C (within 415 m of the first fix after it and along the
+    // route), so the gap stays open until F is observed. D and E lie beyond its reach.
+    expect(gaps[resumed + 1]).toBeDefined();
+    expect(gaps.at(-1)).toBeUndefined();
+    expect(evidence).toMatchObject({ 1: "skipped", 2: "skipped", 3: "unobserved", 4: "unobserved", 5: "observed" });
+    expect(ride.currentStopIndex).toBeGreaterThanOrEqual(6);
+  });
+
+  it("still credits a stop a real 30 s outage hid as skipped when the next stop is reached minutes later", () => {
+    // route_02 spacing: stops 1 km apart. The outage hides C (2000 m); D is reached about 2 minutes later.
+    const kmStops = Array.from({ length: 6 }, (_, i) => at(i * 1000));
+    const fixes = [...road(1800, 1896), { north: 2140, dt: 30_000 }, ...road(2148, 3100)];
+    const { evidence } = drive(fixes, { tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true }, kmStops);
+    expect(evidence).toMatchObject({ 2: "skipped", 3: "observed" });
+  });
+
+  it("still credits a stop a real 30 s outage hid as skipped after a 70 s red light before the next stop", () => {
+    const light: Fix[] = Array.from({ length: 70 }, () => ({ north: 830, motion: "stopped" }));
+    const fixes = [...road(420, 560), { north: 800, dt: 30_000 }, ...road(808, 830), ...light, ...road(838, 1000)];
+    const { evidence } = drive(fixes, { tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true });
+    expect(evidence).toMatchObject({ 2: "skipped", 3: "observed" });
+  });
+
+  it("keeps a restart's gap, whose outage is unknown, open until a stop is observed and labels what it credits skipped", () => {
+    const restarted = { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true, gnssGapSince: 1_001_000 } as const;
+    // B (300 m) is observed on fix 21, which closes the gap as before.
+    expect(drive(road(120, 1000), restarted).gaps.slice(0, 21).every(gap => gap === 1_001_000)).toBe(true);
+    // With B and C pinned off the road nothing is observed until D (fix 97). How long the backend was
+    // down is unknown, so either may have been passed then.
+    const offRoad = drive(road(120, 1000, [1, 2]), restarted);
+    expect(offRoad.gaps[62]).toBe(1_001_000);
+    expect(offRoad.evidence).toMatchObject({ 1: "skipped", 2: "skipped", 3: "observed" });
+  });
+});
+
 describe("GNSS gap on routes that revisit a stop location", () => {
   const north = (meters: number, east = 0) => ({
     lat: 23 + meters / 6_371_000 * 180 / Math.PI,
@@ -577,7 +681,9 @@ describe("GNSS gap on routes that revisit a stop location", () => {
     const next = reduceTripState({ ...afterB, ...north(250), motionState: "moving", gpsHdop: 1, speed: 20,
       gnssGapSince: 5_000_000, previousPosition: { ...north(350), timestamp: 5_009_000 },
       timestamp: 5_010_000, now: 5_010_000 });
-    expect(next).toEqual({ tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true, gnssGapSince: 5_000_000 });
+    // Telemetry is continuous again from 5_009_000. A 9 s outage before C cannot have hidden the drive
+    // through C and back to the return copy of B, so it hid nothing and the gap ends.
+    expect(next).toEqual({ tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true });
   });
 
   it("still credits stops skipped during a gap once the bus is observed at a unique later stop", () => {
@@ -593,8 +699,8 @@ describe("GNSS gap that really hid a drive round to a revisited stop location", 
     lat: 23 + north / 6_371_000 * 180 / Math.PI,
     lng: 72 + east / (6_371_000 * Math.cos(23 * Math.PI / 180)) * 180 / Math.PI,
   });
-  type Ride = Pick<TripStateResult, "tripState" | "currentStopIndex" | "hasDepartedOrigin" | "terminalArrival" | "gnssGapSince"> &
-    { skipped: number[] };
+  type Ride = Pick<TripStateResult, "tripState" | "currentStopIndex" | "hasDepartedOrigin" | "terminalArrival" | "gnssGapSince" |
+    "gnssGapUntil" | "gnssGapHiddenThrough"> & { skipped: number[] };
   type Fix = { p: { lat: number; lng: number }; t: number; motion?: "moving" | "stopped" | "uncertain"; hdop?: number; speed?: number };
   /** Feeds fixes the way the trip engine carries reducer state forward. */
   function drive(stops: { lat: number; lng: number }[], ride: Ride, previous: Fix | undefined, fixes: Fix[]) {
@@ -605,6 +711,7 @@ describe("GNSS gap that really hid a drive round to a revisited stop location", 
         speed: fix.speed ?? (motion === "moving" ? 20 : 0), timestamp: fix.t, now: fix.t, stops,
         currentTripState: ride.tripState as "in_service", currentStopIndex: ride.currentStopIndex,
         hasDepartedOrigin: ride.hasDepartedOrigin, terminalArrival: ride.terminalArrival, gnssGapSince: ride.gnssGapSince,
+        gnssGapUntil: ride.gnssGapUntil, gnssGapHiddenThrough: ride.gnssGapHiddenThrough,
         previousPosition: previous && { ...previous.p, motionState: previous.motion ?? "stopped",
           gpsHdop: previous.hdop ?? 1, timestamp: previous.t } });
       ride = { ...result, skipped: [...ride.skipped, ...(result.skippedStopIndices ?? [])] };
