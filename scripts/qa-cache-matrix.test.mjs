@@ -18,14 +18,15 @@ const appRoutes = routesFromPageFiles(readdirSync(new URL('../frontend/src/app',
 
 const STATIC = 'public, max-age=31536000, immutable';
 const NO_STORE = 'no-cache, no-store, must-revalidate';
+const NO_CACHE = 'no-cache';
 const IMAGE = 'public, max-age=2592000, stale-while-revalidate=86400';
 const fixtureHosting = hostingConfig({ hosting: {
   public: 'out', cleanUrls: true, trailingSlash: false,
   headers: [
     { source: '**', headers: [{ key: 'X-Frame-Options', value: 'DENY' }, { key: 'Strict-Transport-Security', value: 'max-age=31536000' }] },
-    { source: '/{,admin}', headers: [{ key: 'Cache-Control', value: NO_STORE }] },
+    { source: '/{,admin}', headers: [{ key: 'Cache-Control', value: NO_CACHE }] },
     { source: '/404.html', headers: [{ key: 'Cache-Control', value: NO_STORE }] },
-    { source: '/sw.js', headers: [{ key: 'Cache-Control', value: NO_STORE }, { key: 'Service-Worker-Allowed', value: '/' }] },
+    { source: '/sw.js', headers: [{ key: 'Cache-Control', value: NO_CACHE }, { key: 'Service-Worker-Allowed', value: '/' }] },
     { source: '/_next/static/**', headers: [{ key: 'Cache-Control', value: STATIC }] },
     { source: '**/*.@(png|svg)', headers: [{ key: 'Cache-Control', value: IMAGE }] },
     { regex: '^/legacy/.*\\.json$', headers: [{ key: 'Cache-Control', value: 'max-age=60' }] },
@@ -46,7 +47,7 @@ const html = (build = BUILD) => `<!DOCTYPE html><html><head><link rel="manifest"
 
 test('the real firebase.json gives every class the policy it needs', () => {
   assert.ok(appRoutes.includes('/') && appRoutes.length >= 5, appRoutes.join(', '));
-  // A page added without a no-store rule falls back to Hosting's one-hour default and fails here.
+  // A page added without a no-cache rule falls back to Hosting's one-hour default and fails here.
   for (const route of appRoutes) assert.deepEqual(policyProblems('document', expectedHeaders(realHosting, route).cacheControl), [], route);
   const sw = expectedHeaders(realHosting, '/sw.js');
   assert.deepEqual(policyProblems('service-worker', sw.cacheControl, Object.fromEntries(sw.headers)), []);
@@ -64,7 +65,7 @@ test('the real firebase.json gives every class the policy it needs', () => {
 });
 
 test('header rules apply in file order, and the 404 page merges 404.html with the requested path', () => {
-  assert.equal(expectedHeaders(fixtureHosting, '/').cacheControl, NO_STORE);
+  assert.equal(expectedHeaders(fixtureHosting, '/').cacheControl, NO_CACHE);
   assert.equal(expectedHeaders(fixtureHosting, '/admin/x').cacheControl, HOSTING_DEFAULT_CACHE_CONTROL);
   // Both /_next/static/** and the image rule match; the later image rule wins.
   assert.equal(expectedHeaders(fixtureHosting, '/_next/static/media/icon.png').cacheControl, IMAGE);
@@ -188,9 +189,9 @@ const failures = (result, name) => result.checks.find(entry => entry.name === na
 test('a Hosting that follows firebase.json fails no check, and its findings make the verdict WARN', () => {
   const { result } = run();
   assert.equal(result.verdict, 'WARN', JSON.stringify(result.checks.filter(entry => entry.status === 'FAIL'), null, 1));
-  assert.deepEqual(result.checks.filter(entry => entry.status === 'WARN').map(entry => entry.name), ['cache-policy-by-class', 'conditional']);
+  assert.deepEqual(result.checks.filter(entry => entry.status === 'WARN').map(entry => entry.name), ['cache-policy-by-class']);
   assert.match(result.checks[0].warnings.join('\n'), /^\/404: Cache-Control lacks no-store/m, '/404 with the one-hour default is a finding');
-  assert.equal(status(result, 'conditional'), 'WARN', 'the no-store document answers 200 and is only a finding');
+  assert.equal(status(result, 'conditional'), 'PASS', 'the no-cache documents and sw.js answer a conditional request with 304');
   assert.equal(result.identity.buildId, BUILD);
   assert.deepEqual(result.identity.pops, ['cache-bom-1-BOM']);
   assert.equal(result.rows.find(row => row.path === NOT_FOUND_PATH).status, 404);
@@ -207,7 +208,11 @@ test('each deviation fails its own check', () => {
     ['range', (probe, response) => { if (probe.variant === 'range') response.status = 200; }, /status 200, expected 206/],
     ['compression', (probe, response) => { if (probe.variant === 'br') response.headers.vary = 'x-fh-requested-host'; }, /lacks Accept-Encoding/],
     ['compression', (probe, response) => { if (probe.variant === 'gzip') { response.body = response.body.subarray(0, 0); delete response.headers['content-encoding']; } }, /Content-Encoding "none"/],
-    ['cdn-cache', (probe, response) => { if (probe.variant === 'repeat' && probe.path === '/admin') response.headers['x-cache'] = 'HIT'; }, /\/admin \(repeat\): X-Cache "HIT"/],
+    ['cdn-cache', (probe, response) => { if (probe.variant === 'repeat' && probe.path === NOT_FOUND_PATH) response.headers['x-cache'] = 'HIT'; }, /\(repeat\): X-Cache "HIT"/],
+    ['conditional', (probe, response) => { if (probe.variant === 'if-none-match' && probe.path === '/sw.js') response.status = 200; }, /^\/sw\.js: if-none-match answered 200, not 304$/m],
+    ['conditional', (probe, response) => { if (probe.variant === 'if-modified-since' && probe.path === '/admin') response.status = 200; }, /^\/admin: if-modified-since answered 200, not 304$/m],
+    // A no-cache page that answers 200 to a conditional request saves nothing: this is the preview-channel revert rule.
+    ['conditional', (probe, response) => { if (probe.variant === 'if-none-match' && probe.path === '/') response.status = 200; }, /\/: if-none-match answered 200, not 304$/m],
     ['configured-headers', (probe, response) => { if (probe.path === '/') delete response.headers['x-frame-options']; }, /x-frame-options missing/],
     ['build-consistency', (probe, response) => { if (probe.path === '/admin') response.body = Buffer.from(html(NEXT_BUILD)); }, /build IDs/],
     ['alias', (probe, response) => { if (probe.origin === 'alias' && probe.path === '/sw.js') response.body = Buffer.from('old worker'); }, /alias body differs/],
@@ -219,6 +224,14 @@ test('each deviation fails its own check', () => {
     assert.match(failures(result, name), pattern, name);
     assert.equal(result.verdict, 'FAIL');
   }
+  const pageHit = run({ change: (probe, response) => { if (probe.variant === 'repeat' && probe.path === '/admin') response.headers['x-cache'] = 'HIT'; } }).result;
+  assert.equal(status(pageHit, 'cdn-cache'), 'PASS', 'a no-cache page may be held by the CDN, because every use is revalidated');
+  // Each response is judged by its own Cache-Control: a no-cache first answer must not exempt a no-store repeat.
+  const repeatNoStore = run({ change: (probe, response) => {
+    if (probe.variant === 'repeat' && probe.path === '/admin') Object.assign(response.headers, { 'cache-control': NO_STORE, 'x-cache': 'HIT' });
+  } }).result;
+  assert.equal(status(repeatNoStore, 'cdn-cache'), 'FAIL', 'a no-store repeat served from the CDN fails even when the first answer was no-cache');
+  assert.match(failures(repeatNoStore, 'cdn-cache'), /^\/admin \(repeat\): X-Cache "HIT"/m);
   const hsts = run({ change: (probe, response) => { response.headers['strict-transport-security'] = 'max-age=31556926; includeSubDomains; preload'; } }).result;
   assert.equal(status(hsts, 'configured-headers'), 'WARN', 'a replaced header value is a finding, not a failure');
   assert.equal(hsts.verdict, 'WARN');
