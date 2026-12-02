@@ -126,7 +126,10 @@ async function requestAdmin<T>(path: string, init: ApiRequestOptions): Promise<T
 function MapCenter({ center }: { center: { lat: number; lng: number } | null }) {
   const map = useMap();
   useEffect(() => {
-    if (center && map) { map.panTo(center); map.setZoom(15); }
+    if (center && map) {
+      map.panTo(center);
+      if ((map.getZoom() ?? 0) < 15) map.setZoom(15);
+    }
   }, [center, map]);
   return null;
 }

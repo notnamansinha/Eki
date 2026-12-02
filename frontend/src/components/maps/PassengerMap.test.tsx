@@ -85,6 +85,29 @@ describe("published passenger stop progress", () => {
     render(<PassengerMap route={routeInRideDirection(route,"forward")} targetStop={route.stops[1]} preview />);
     expect(state.fitBounds).toHaveBeenLastCalledWith(expect.any(Object),expect.objectContaining({bottom:224}));
   });
+  it("does not refit the overview when the header height changes (chat button toggling)", () => {
+    state.snapshot = {};
+    const observers: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { observers.push(cb); } observe() {} disconnect() {} });
+    try {
+      const shell = document.createElement("div");
+      shell.setAttribute("data-passenger-tracking", "");
+      const header = document.createElement("div");
+      header.setAttribute("data-tracking-controls", "");
+      let headerBottom = 60;
+      header.getBoundingClientRect = () => ({ top: 0, bottom: headerBottom, left: 0, right: 360, width: 360, height: headerBottom, x: 0, y: 0, toJSON: () => ({}) });
+      const host = document.createElement("div");
+      shell.append(header, host);
+      document.body.append(shell);
+      render(<PassengerMap route={routeInRideDirection(route, "forward")} targetStop={route.stops[1]} preview />, { container: host });
+      const fitted = state.fitBounds.mock.calls.length;
+      expect(fitted).toBeGreaterThan(0);
+      headerBottom = 4;
+      act(() => observers.forEach(cb => cb()));
+      expect(state.fitBounds).toHaveBeenCalledTimes(fitted);
+      shell.remove();
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("reveals an ordinary stop label on selection rather than crowding the overview", async () => {
     const dense={...route,stops:[route.stops[0],{id:"middle",name:"Middle district",shortName:"Middle district",lat:23.005,lng:72.005},route.stops[1]]};
     const view=render(<PassengerMap route={routeInRideDirection(dense,"forward")} targetStop={dense.stops[2]} />);

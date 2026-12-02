@@ -167,6 +167,10 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
     return () => { observer?.disconnect(); sheet?.removeEventListener("transitionend", measure); };
   }, [map]);
   const fittedStage = useRef<string | null>(null);
+  // Insets only pad the fit; changing them (e.g. the chat button toggling the
+  // header height) must not trigger a refit, so read them through a ref.
+  const insetsRef = useRef({ topInset, bottomInset });
+  useEffect(() => { insetsRef.current = { topInset, bottomInset }; }, [topInset, bottomInset]);
   // Content identity, not array identity: a rebuilt but identical path must not
   // refit over a manual drag, while an edited route path must refit.
   const geometryKey = useMemo(() => {
@@ -181,7 +185,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
     if (previewPoints) {
       // Fit once for the route, and once when its first GPS fix arrives.
       // Subsequent fixes must not repeatedly zoom or override a manual drag.
-      const stage = `${geometryKey}:${hasBus ? "bus" : "route"}:${topInset}:${bottomInset}`;
+      const stage = `${geometryKey}:${hasBus ? "bus" : "route"}`;
       if (fittedStage.current === stage) return;
       const points = [...previewPoints, ...(hasBus && target ? [target] : [])]
         .filter(point => Number.isFinite(point.lat) && Number.isFinite(point.lng));
@@ -190,7 +194,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
         north: Math.max(result.north, point.lat), south: Math.min(result.south, point.lat),
         east: Math.max(result.east, point.lng), west: Math.min(result.west, point.lng),
       }), { north: -Infinity, south: Infinity, east: -Infinity, west: Infinity });
-      map.fitBounds(bounds, { top: topInset, bottom: bottomInset, left: 32, right: 32 });
+      map.fitBounds(bounds, { top: insetsRef.current.topInset, bottom: insetsRef.current.bottomInset, left: 32, right: 32 });
       fittedStage.current = stage;
       return;
     }
@@ -199,7 +203,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
       if (fittedStage.current !== "follow") map.setZoom(16);
       fittedStage.current = "follow";
     }
-  }, [isCentered, target, map, previewPoints, geometryKey, hasBus, topInset, bottomInset]);
+  }, [isCentered, target, map, previewPoints, geometryKey, hasBus]);
   return null;
 }
 
