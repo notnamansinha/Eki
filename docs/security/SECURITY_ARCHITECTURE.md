@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.2 | Current | 2026-11-30 |
+| EKI-SEC-002 | 5.6 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -311,7 +311,7 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
 | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(self), payment=(), usb=()` |
 
-The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache, no-store, must-revalidate`, and so is the `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`); `/sw.js` also carries `Service-Worker-Allowed: /`. `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
+The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache, no-store, must-revalidate`, and so is the `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`), as are `/404` and `/_not-found`, at which the export serves the same page with status 200 (the `/@(404|_not-found)` rule); `/sw.js` also carries `Service-Worker-Allowed: /`. `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
 
 `firebase.json` defines no rewrites. Hosting serves only the static export, and the browser calls the backend at the origin in `NEXT_PUBLIC_BACKEND_URL` (Section 6.4). `npm run verify:hosting-rewrites` (`scripts/verify-hosting-rewrites.mjs`) is a read-only check for a future rewrite to the backend; the [HTTP contract](../api/HTTP_CONTRACT.md#34-hosting-rewrite-check) records why rewrites are not used.
 
@@ -338,7 +338,7 @@ Scripts allow RTDB hosts only at `/.lp`, the long-polling transport, because the
 
 ### 6.4 Backend API headers and CORS
 
-Helmet sets its default headers and a CSP of `default-src 'none'; script-src 'none'; object-src 'none'` for the JSON API. Before CORS and every limiter, the backend sets `Cache-Control: no-store` on every `/api` response, so authentication failures, rate-limit rejections, body-parser errors, unknown paths and CORS preflights also carry it (`backend/src/server.http.test.ts`); no route sets a policy that allows storage. CORS allows only the comma-separated origins in `CORS_ORIGIN` (plus `http://localhost:3000` outside production) with `credentials: false`. Besides the CORS-safelisted response headers, it exposes only `Location`, `Retry-After`, `X-Reconciliation-Complete` and `X-Next-Cursor` to scripts. Browser credentials travel only in the `Authorization` header, so cross-site request forgery through cookies does not apply.
+Helmet sets its default headers and a CSP of `default-src 'none'; script-src 'none'; object-src 'none'` for the JSON API. The four device-credential routes (`isDeviceIngressPath`) are the exception: they skip Helmet's extra headers and CORS to save tracker SIM data and keep `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` ([browser API security](BROWSER_API_SECURITY.md), issue #589). Before CORS and every limiter, the backend sets `Cache-Control: no-store` on every `/api` response, so authentication failures, rate-limit rejections, body-parser errors, unknown paths and CORS preflights also carry it (`backend/src/server.http.test.ts`); no route sets a policy that allows storage. CORS allows only the comma-separated origins in `CORS_ORIGIN` (plus `http://localhost:3000` outside production) with `credentials: false`. Besides the CORS-safelisted response headers, it exposes only `Location`, `Retry-After`, `X-Reconciliation-Complete` and `X-Next-Cursor` to scripts. Browser credentials travel only in the `Authorization` header, so cross-site request forgery through cookies does not apply.
 
 ## 7. Rate limiting and abuse controls
 
@@ -351,7 +351,8 @@ Every HTTP limiter keeps its counters in process memory and divides its budget b
 | Route computation | Non-GET on `/api/routes` and `/api/v2/route-geometry-previews`, and `PUT` on `/api/v2/routes`; UID | 10 per 60 s | `backend/src/lib/routeComputeLimiter.ts` |
 | Route planning | `/api/plan` and route segment reads; UID | 30 per 60 s | `backend/src/server.ts` |
 | Place search | `/api/places/search` (administrator); UID | 20 per 60 s | `backend/src/routes/places.ts` |
-| Tracker ingress | Tracker paths, before authentication; client IP | Per 10 s: telemetry 15, diagnostics and firmware 2 each, multiplied by `HTTPS_INGRESS_DEVICES_PER_IP` (default 100) | `backend/src/routes/devices.ts` |
+| Tracker ingress | Tracker paths, before authentication; client IP | Per 10 s: telemetry 15, diagnostics and firmware 2 each, multiplied by `HTTPS_INGRESS_DEVICES_PER_IP` (default 100; the staging manifest sets 3, `ceil(1.5 x` the senders that share one public IP`)`) | `backend/src/routes/devices.ts` |
+| Failed credential budget | Unverified device credential checks; client IP and device ID | 20 failures per IP and 10 per device ID per 15 min (`DEVICE_CREDENTIAL_FAILURE_WINDOW_MS`, `DEVICE_CREDENTIAL_FAILURES_PER_IP`, `DEVICE_CREDENTIAL_FAILURES_PER_DEVICE`; `0` turns a budget off), in memory and divided by `RATE_LIMIT_SHARD_FACTOR`. The device ID budget applies only while that device has a verified pair. Further checks get HTTP 429 with `Retry-After: 10` before any Firestore read or scrypt run, never 401, because the firmware latches on 401. A pair that already verified is never refused. An unknown device ID is remembered for 60 s (5 s while the RTDB invalidation listener is disconnected) | `backend/src/lib/deviceCredentialGuard.ts` |
 | Tracker budget | After authentication; device ID | `HTTPS_DEVICE_RATE_PER_MINUTE` (default 90); shared across replicas through RTDB `_deviceRateLimits` token leases unless `HTTPS_DEVICE_RATE_LIMIT_MODE=local` | `backend/src/services/deviceRateLimiter.ts` |
 | Ride chat | Per user per ride session | 3 s between messages, 10 per minute, 60 per rolling hour; text normalized, formatting controls removed, a fixed profanity list masked | `backend/src/services/chatRateLimit.ts` |
 | Feedback | Per user | One submission per 24 h, enforced by rules | `firestore.rules` |
@@ -360,7 +361,7 @@ Every HTTP limiter keeps its counters in process memory and divides its budget b
 | Request bodies | Per request | Telemetry 512 B, diagnostics 1 KB, route save `PUT` 64 KiB, other routes 16 KB | `backend/src/server.ts` |
 | Connections | HTTP server | 15 s request timeout, 100 requests per socket | `backend/src/server.ts` |
 
-Every 429 from the backend carries `Retry-After`. The browser, route, place and tracker ingress limiters add `RateLimit-*` headers, and tracker ingress and budget rejections, the chat limits and the `POST /api/feedback` cooldown add `retryAfterMs` to the body. [Work admission](../operations/WORK_ADMISSION.md) describes the bounded internal queues.
+Every 429 from the backend carries `Retry-After`. The browser, route and place limiters add `RateLimit-*` headers (the four device-credential routes do not, issue #589), and tracker ingress and budget rejections, the chat limits and the `POST /api/feedback` cooldown add `retryAfterMs` to the body. [Work admission](../operations/WORK_ADMISSION.md) describes the bounded internal queues.
 
 ## 8. Secrets management
 
@@ -401,7 +402,7 @@ The retention sweeper in `backend/src/services/retentionSweeper.ts` deletes reco
 
 ### 9.3 Deletion
 
-A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, the user's message rate-limit documents and the queue record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
+A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, `_userAuthorization/{uid}` in Firestore and RTDB, the user's message rate-limit documents and the queue record. Removing the authorization record grants nothing, because the rules deny a token whose `authorizationVersion` has no matching record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
 
 ### 9.4 Logs and metrics
 

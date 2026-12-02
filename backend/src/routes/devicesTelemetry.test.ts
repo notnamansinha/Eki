@@ -10,7 +10,7 @@ type IngestResult =
 
 const harness = vi.hoisted(() => ({
   result: { ok: true, duplicate: false } as IngestResult,
-  diagnosticsAccepted: "accepted" as "accepted" | "credentials" | "unassigned",
+  diagnosticsAccepted: "accepted" as "accepted" | "credentials" | "unassigned" | "throttled",
   failure: undefined as Error | undefined,
   realParser: false,
 }));
@@ -59,6 +59,7 @@ vi.mock("../services/deviceDiagnostics", async (importOriginal) => {
   };
 });
 
+import { configureWorkerStartup, resetWorkerStartupForTests } from "../services/workerStartup";
 import devicesRouter, { createTelemetryIngressLimiter } from "./devices";
 import { ExecutionDeadlineError } from "../lib/executionDeadline";
 
@@ -85,7 +86,12 @@ afterAll(async () => {
   });
 });
 
+const starts = { coordinator: vi.fn(async () => undefined), watcher: vi.fn(() => () => undefined) };
+
 beforeEach(() => {
+  resetWorkerStartupForTests();
+  starts.coordinator.mockClear(); starts.watcher.mockClear();
+  configureWorkerStartup({ startCoordinator: () => starts.coordinator, startRouteWatcher: starts.watcher });
   harness.result = { ok: true, duplicate: false };
   harness.diagnosticsAccepted = "accepted";
   harness.failure = undefined;
@@ -133,6 +139,35 @@ function sendDiagnostics(extra = {}) {
     }),
   });
 }
+
+describe("worker start triggers on device requests", () => {
+  it("starts the workers once after an accepted telemetry sample", async () => {
+    expect((await sendTelemetry()).status).toBe(202);
+    expect((await sendTelemetry()).status).toBe(202);
+    expect(starts.watcher).toHaveBeenCalledTimes(1);
+  });
+  it("starts the workers after accepted diagnostics", async () => {
+    expect((await sendDiagnostics()).status).toBe(202);
+    expect(starts.watcher).toHaveBeenCalledTimes(1);
+  });
+  it("starts nothing on 401, 403, 429, 400 and 503 telemetry or diagnostics", async () => {
+    harness.result = { ok: false, reason: "credentials" };
+    expect((await sendTelemetry()).status).toBe(401);
+    harness.result = { ok: false, reason: "unassigned" };
+    expect((await sendTelemetry()).status).toBe(403);
+    harness.result = { ok: false, reason: "rate_limit", retryAfterMs: 1_000 };
+    expect((await sendTelemetry()).status).toBe(429);
+    harness.result = { ok: true, duplicate: false };
+    harness.failure = new Error("store down");
+    expect((await sendTelemetry()).status).toBe(503);
+    harness.failure = undefined;
+    harness.diagnosticsAccepted = "credentials";
+    expect((await sendDiagnostics()).status).toBe(401);
+    const noSecret = await fetch(`${baseUrl}/api/devices/device_1/telemetry`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(noSecret.status).toBe(401);
+    expect(starts.watcher).not.toHaveBeenCalled();
+  });
+});
 
 describe("device telemetry HTTP responses", () => {
   it("accepts the complete diagnostic extension through the documented HTTP contract", async () => {
@@ -208,6 +243,14 @@ describe("device telemetry HTTP responses", () => {
 
     harness.diagnosticsAccepted = "credentials";
     expect((await sendDiagnostics()).status).toBe(401);
+  });
+
+  it("answers a refused diagnostics credential check with 429 and a 10 s Retry-After, not a latching 401", async () => {
+    harness.diagnosticsAccepted = "throttled";
+    const response = await sendDiagnostics();
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("10");
+    await expect(response.json()).resolves.toEqual({ error: "Too many failed device credential checks.", retryAfterMs: 10_000 });
   });
 
   it("keeps authenticated but unassigned devices retryable on both ingress paths", async () => {

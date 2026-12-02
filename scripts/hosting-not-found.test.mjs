@@ -41,6 +41,13 @@ describe("Hosting 404 response", () => {
     }
   });
 
+  it("keeps /404 and /_not-found, which the export serves with status 200, out of caches", () => {
+    for (const requestPath of ["/404", "/_not-found"]) {
+      const cacheControl = matching(requestPath).flatMap((rule) => rule.headers).findLast((header) => header.key === "Cache-Control")?.value;
+      assert.ok(directives(cacheControl).includes("no-store"), `${requestPath}: Cache-Control is "${cacheControl}"`);
+    }
+  });
+
   it("keeps the security headers on the 404 page", () => {
     const headers = notFoundHeaders("/eki-no-such-page");
     for (const key of ["content-security-policy", "x-frame-options", "x-content-type-options", "strict-transport-security"]) {
