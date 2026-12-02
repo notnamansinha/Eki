@@ -111,6 +111,15 @@ async function admit(assignment:DeviceAssignment,rearms=MAX_REARMS):Promise<void
   }
 }
 
+/** Exponential error backoff 2 s -> 60 s per key (issue #596, D8); reset on success and on invalidation. The 30 s blocked retry is separate. */
+const errorFailures=new Map<string,number>();
+export function errorBackoffMs(key:string):number {
+  const failures=errorFailures.get(key)??0;
+  if (errorFailures.size>=1000 && !errorFailures.has(key)) errorFailures.delete(errorFailures.keys().next().value!);
+  errorFailures.set(key,failures+1);
+  return Math.min(60_000,2_000*2**failures);
+}
+
 function admissionKey(assignment:DeviceAssignment):string {
   return `${assignment.busId}/${assignment.routeId}/${assignment.deviceId}/${assignment.assignmentRevision??0}`;
 }
@@ -133,7 +142,7 @@ export function scheduleAutomaticServiceAdmission(assignment:DeviceAssignment,sa
   let admitted:Promise<void>;
   try {
     admitted=executor.run(assignment.busId,async()=>{
-      try { await admit(assignment); retryAt.delete(key); }
+      try { await admit(assignment); retryAt.delete(key); errorFailures.delete(key); }
       catch(error) {
         if (!invalidated.has(key)) retryAt.set(key,performance.now()+30000);
         if (error instanceof SessionCreationConflict) {
@@ -150,12 +159,12 @@ export function scheduleAutomaticServiceAdmission(assignment:DeviceAssignment,sa
       }
     });
   } catch(error) {
-    retryAt.set(key,performance.now()+2000);
+    retryAt.set(key,performance.now()+errorBackoffMs(key));
     recordBackgroundFailure("devices.automaticService","Automatic service setup","[Devices] Automatic service admission rejected:",error);
     return;
   }
   const work=admitted.catch(error=>{
-    retryAt.set(key,performance.now()+2000);
+    retryAt.set(key,performance.now()+errorBackoffMs(key));
     recordBackgroundFailure("devices.automaticService","Automatic service setup","[Devices] Automatic service setup failed:",error);
   }).finally(()=>{
     if(pending.get(key)===work)pending.delete(key);
@@ -173,5 +182,6 @@ export async function drainAutomaticServiceAdmission():Promise<void> {
 /** Registry invalidation also releases a blocked setup retry after configuration repair. */
 export function invalidateAutomaticServiceAdmission(deviceId:string):void {
   for(const key of retryAt.keys()) if(key.split("/")[2]===deviceId) retryAt.delete(key);
+  for(const key of errorFailures.keys()) if(key.split("/")[2]===deviceId) errorFailures.delete(key);
   for(const key of pending.keys()) if(key.split("/")[2]===deviceId) invalidated.add(key);
 }

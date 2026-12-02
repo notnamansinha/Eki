@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.3 | Current | 2026-11-30 |
+| EKI-CST-001 | 3.11 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -32,6 +32,7 @@ Every quantity in Sections 3 and 4 is an estimate. Each one is derived from the 
 - Prices are in US dollars (USD) as listed by the vendor. Indian rupee (INR) amounts use the Reserve Bank of India reference rate of INR 95.3688 per USD, published by FBIL for 2026-10-29 at 13:00 and retrieved 2026-10-30 [25].
 - KB, MB and GB are decimal (1 GB = 10^9 bytes). The Firebase pricing pages do not define the unit.
 - A month is 30 days.
+- Tax (not legal or tax advice). The USD and INR figures in this model are list prices with no GST added; only the component prices in Section 3.10 include GST, where the listing says so. The [cost plan](https://github.com/notnamansinha/Eki/issues/571) assumes 18% GST on every Google line, a rate not yet checked against a real invoice; at that rate the cash paid to Google is 1.18 times the Google figures here (for example, USD 59.39 of GST on the Campus subtotal of USD 329.96 in Section 4.3). The plan's INR totals include that GST plus a SIM whose retail price already includes GST; this model leaves the cellular plan out. Who pays each Google bill, and whether that payer can recover the GST as input tax credit, is not yet known ([issue #599](https://github.com/notnamansinha/Eki/issues/599)); nothing is claimed until the payer's chartered accountant confirms it in writing. Only with a full credit does the net cost equal the figures here, about 15.3% (0.18 / 1.18) below the GST-inclusive bill; a partial credit saves less.
 
 ## 2. Pricing basis
 
@@ -81,7 +82,6 @@ Sources: [15], [16]. The SKU depends on the request:
 | ngrok Hobbyist | Monthly plan | 100,000 requests, 5 GB | USD 10 per month; endpoints stop when the usage credit is spent | [23] |
 | ngrok Pay-as-you-go | Monthly plan | 100,000 requests, 5 GB | USD 20 per month, then USD 1 per 100,000 requests and USD 0.10 per GB | [23] |
 | Cloud Run | Request-based billing free tier | 2,000,000 requests, 180,000 vCPU-seconds, 360,000 GB-seconds and 1 GB of outbound data transfer from North America per month per billing account | Not confirmed | [9], [10] |
-| Cloud Run | Instance-based billing | None stated | Not confirmed | [10], [12] |
 | Cloud Run | Region pricing tier | `asia-south1` (Mumbai) is Tier 1; `asia-south2` (Delhi) is Tier 2 | Not confirmed | [11] |
 | Cloud Logging | Request logs that Cloud Run writes for a service | Not confirmed | Not confirmed | [36], [37] |
 | GitHub Actions | Standard GitHub-hosted runners | Free in public repositories | Linux 2-core USD 0.006 per minute in private repositories | [24] |
@@ -163,6 +163,8 @@ The backend constant comes from the loopback emulator run in the [R14 live proje
 | Catalog size per route | 81 bytes | 811 bytes for 10 routes |
 | TLS handshake per new connection | 3.5 KB | Firebase billing guide [2] |
 
+The backend constant is decoded application JSON from a loopback emulator, so it leaves out protocol framing and TLS, which Firebase bills. The leaf-write backend is expected to download about 13 KB per ping on staging (inferred from the 2026-11-24 replay, not measured; #580). Issue #583 measures it on an on-route, armed ride, and this row and the Backend formula below are replaced from that measurement.
+
 Because each publication carries only one bus's changed fields, both listener terms are linear in the number of buses. With whole-route transactions the same listener received `0.21 + 2.75 * n_r` KB per fix and the backend about 8 KB more per fix for each bus on the route (EVD-068), so the passenger term grew with `n_r^2`.
 
 | Download | Formula, KB per day (estimate) |
@@ -184,9 +186,9 @@ Firestore bills one read per document returned, with a minimum of one read per q
 |---|---|---|---|---|
 | Worker lease renewal (leader) | Every 15 s | 5,760 | 5,760 | `backend/src/services/workerCoordinator.ts:15-16,96,109,199` |
 | Worker lease attempt (each other replica) | Every 15 s | 5,760 | 0 | same |
-| Health probe of `_health` (each process) | Every 30 s | 2,880 | 0 | `backend/src/server.ts:233-238` |
-| Privacy deletion queue scan: cursor, pending-request query, lease | Every 60 s | 4,320 | 1,440 | `backend/src/services/privacyDeletionWorker.ts:92-95,112-114,126` |
-| Fleet authorization reconciliation: cursor, fleet lock, driver page, then driver, authorization and bus documents per driver | Every 10 min | `144 * (5 + 4 * drivers)` (estimate) | 288, plus 144 deletes | `backend/src/services/workerCoordinator.ts:139-155,171`, `backend/src/routes/fleet.ts:27,82,181`, `backend/src/services/userAuthorization.ts:24-27`, `backend/src/services/fleetMutationLock.ts:18-29` |
+| Health probe of `_health` (each process that is not the leader; the leader uses its lease renewal as the Firestore signal and runs no query) | Every 60 s | 1,440 (0 on the leader) | 0 | `backend/src/server.ts` (health timer), `backend/src/services/workerCoordinator.ts` (`lastLeaseRenewalAt`) |
+| Privacy deletion queue scan: cursor, pending-request query, lease; also run at once when a deletion request is created; the cursor is written only when it changes | Every 15 min | 288 | About 96 | `backend/src/services/privacyDeletionWorker.ts:92-95,112-114,126` |
+| Fleet authorization reconciliation: cursor, fleet lock, driver page, then driver, authorization and bus documents per driver; also run once after each administrator fleet change | Hourly | `24 * (5 + 4 * drivers)` (estimate) | 48, plus 24 deletes | `backend/src/services/workerCoordinator.ts:139-155,171`, `backend/src/routes/fleet.ts:27,82,181`, `backend/src/services/userAuthorization.ts:24-27`, `backend/src/services/fleetMutationLock.ts:18-29` |
 | Abandoned ride reconciliation: cursor, ride page, lease | Hourly | 96 or more | 24 or more | `backend/src/services/abandonedRideReconciler.ts:18,232-240,249` |
 | Retention sweep | At lease takeover, then daily, only with `RETENTION_SWEEPER_ENABLED=true` | Varies | Deletes | `backend/src/services/retentionSweeper.ts:184-191`, `backend/.env.example` |
 
@@ -197,7 +199,7 @@ Usage that scales with the fleet and with passengers:
 | Device credential cache fills: 3 reads per device per 60 s while sending | `180 * H * B` reads per day | `backend/src/services/deviceTelemetryService.ts:49,462,480-483` |
 | Telemetry route cache: 1 read per route in use per 5 min while fixes arrive | Up to `12 * H * R` reads per day | `backend/src/services/telemetryRouteService.ts:54,173-180` |
 | Tracker diagnostics: the latest report replaces one `_device_diagnostics` document every 5 min | `12 * H * B` writes per day | `backend/src/services/deviceDiagnostics.ts:120` |
-| Tracker powered without a ride: restore attempt | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
+| Tracker powered without a ride: restore attempt (a blocked setup waits 30 s; an error waits 2 s, doubling to 60 s, and resets on success) | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
 | Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1132-1176` |
 | Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:465-478,710-762` |
 | Passenger app open: settings listener, user document, `routes` collection listener (one read per route), stored geometry, and the route schedule listener when the passenger opens the Routes tab | `R + 4` reads (upper bound: the Routes tab opened on every app open) | `frontend/src/hooks/useSettings.ts:68`, `frontend/src/hooks/useAuth.ts:293`, `frontend/src/hooks/useRoutes.ts:51`, `backend/src/services/routeGeometryReads.ts:22-24`, `frontend/src/hooks/usePassengerRouteConfig.ts:47` |
@@ -216,9 +218,9 @@ writes/day = 7,512 + 12 * H * B + B * r_b * (10 + 3 * L)
 
 The constants add the fixed rows above with drivers equal to buses. The formulas exclude restore attempts by trackers powered without a ride, which add at most `240 * H` reads per such bus per day, and the backend route watcher, which reads every route document each time a process starts (`backend/src/services/telemetryRouteService.ts:214,231`). The web app does not call the cached route catalog API (`GET /api/routes-list`, `GET /api/v2/routes`, 5 s cache in `backend/src/services/apiReadCache.ts:35`); its `routes` listener reads every route document, up to the default listener limit of 250 documents (`frontend/src/hooks/useCollection.ts:76`).
 
-The fixed rows assume a process that runs all day. A staging instance in wake-on-traffic mode (Section 3.7) runs only while requests arrive and for up to 17 min after, so its fixed load is lower. Each process that takes the worker lease runs the fleet reconciliation, the abandoned ride reconciliation, the privacy deletion scan and the retention sweep at once and then on the intervals above (`backend/src/services/workerCoordinator.ts:133-137,170`), so each start of a scaled-to-zero instance adds one run of each.
+The fixed rows assume a process that runs all day. A staging instance in wake-on-traffic mode (Section 3.7) runs only while requests arrive and for up to 17 min after, so its fixed load is lower. Each process that takes the worker lease runs the fleet reconciliation, the abandoned ride reconciliation, the privacy deletion scan and the retention sweep at once and then on the intervals above (`backend/src/services/workerCoordinator.ts:133-137,170`), so each process that starts its workers adds one run of each. With `WORKER_START_MODE=lazy`, which the staging manifest sets ([issue #591](https://github.com/notnamansinha/Eki/issues/591)), a process starts its workers only on its first authenticated tracker, administrator or passenger-deletion request or on the daily `POST /internal/worker-tick` (23:30 IST), so a wake by a bot, a 404 or any other unauthenticated request adds none, and a day without tracker or administrator traffic adds one run, from the tick.
 
-Firestore retention defaults are 180 days for ride sessions, feedback and completed trips and 90 days for operation logs (`backend/.env.example`). The sweeper is off by default in `backend/.env.example`, but production startup refuses any value of `RETENTION_SWEEPER_ENABLED` other than `true` (`backend/src/server.ts:102-105`, `backend/src/services/retentionSweeper.ts:75-86`), and the staging manifest sets `true` (`deploy/cloud-run/staging.service.yaml:62-63`).
+Firestore retention defaults are 180 days for ride sessions, feedback and completed trips and 90 days for operation logs (`backend/.env.example`). The sweeper is off by default in `backend/.env.example`, but production startup refuses any value of `RETENTION_SWEEPER_ENABLED` other than `true` (`backend/src/server.ts:102-105`, `backend/src/services/retentionSweeper.ts:75-86`), and the staging manifest sets `true` (`deploy/cloud-run/staging.service.yaml:65-66`).
 
 ### 3.5 Authentication
 
@@ -245,29 +247,29 @@ The sign-in page and the passenger shell show the transit artwork (`frontend/src
 
 The staging backend runs on the Cloud Run service `eki-backend-staging` in `asia-south2`, which the manual job `deploy-backend-staging` deploys from [`deploy/cloud-run/staging.service.yaml`](../../deploy/cloud-run/staging.service.yaml) ([CI, deployment and releases](../operations/CI_CD_AND_RELEASES.md#52-steps)). Its cost is not confirmed, because the Cloud Run unit prices were not confirmed [10]. The ngrok figures in this model price the alternative: a backend on a workstation that receives device and browser traffic through an ngrok tunnel ([ngrok tunnel runbook](../operations/NGROK_TUNNEL.md)). Every telemetry request, diagnostic and browser API call counts as one ngrok request.
 
-The service uses the container in `backend/Dockerfile` (port 8080). The process starts the HTTP server and the leader-elected workers together (`backend/src/server.ts:316-321`), and the workers hold Realtime Database listeners and renew a Firestore lease every 15 s ([worker leadership](../operations/WORKER_LEADERSHIP.md)). The manifest sets `WORKER_ENABLED=true` (`deploy/cloud-run/staging.service.yaml:74-75`), so this work runs whenever an instance is up. These manifest values set the cost:
+The service uses the container in `backend/Dockerfile` (port 8080). With `WORKER_START_MODE=lazy` (`deploy/cloud-run/staging.service.yaml:92-93`) the process starts the leader-elected workers on its first authenticated trigger, not with the HTTP server (`backend/src/server.ts:328-335`), and the workers hold Realtime Database listeners and renew a Firestore lease every 15 s ([worker leadership](../operations/WORKER_LEADERSHIP.md)). The manifest sets `WORKER_ENABLED=true` (`deploy/cloud-run/staging.service.yaml:89-90`), so the workers run on an instance once they have started. With request billing the CPU is throttled between requests, so this work advances only while a request or a health probe is handled and does not reliably run while an instance is idle ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D2). These manifest values set the cost:
 
 | Setting | Staging value | Cost effect |
 |---|---|---|
-| `run.googleapis.com/cpu-throttling` (line 40) | `"false"` | Instance-based billing: Cloud Run charges for the entire lifecycle of each instance, including idle time [12]. The free tier page lists allowances for request-based billing only [9]. |
-| Revision `autoscaling.knative.dev/minScale` and `maxScale` (lines 37-38) | `0` and `1` | At most one instance per revision, so at most 24 instance-hours a day outside a deploy, which briefly starts a candidate revision beside the serving one. |
-| Service `run.googleapis.com/minScale` (line 27) | The live value, copied at each deploy | The Cloud Scheduler jobs `eki-workers-up` and `eki-workers-down` set it to 1 from 06:00 to 22:00 IST and to 0 overnight. Both jobs are paused, so the service has no minimum instance ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#2-project-facts)). |
-| CPU and memory limits (lines 53-54) | `1` vCPU, `512Mi` | The vCPU and GiB factors below are 1 and 0.5. |
-| `containerConcurrency` (line 44) | `80` | One instance serves up to 80 concurrent requests from trackers and browsers. |
+| `run.googleapis.com/cpu-throttling` (line 43) | `"true"` | Request-based billing: Cloud Run charges only while a request or a health probe is handled, and the free tier page lists allowances for this mode [9]. The November 2026 billing export showed the CPU and memory free tier crediting both billing modes, as two separate monthly discounts of INR 411.39 for CPU and INR 85.71 for memory ([issue #573](https://github.com/notnamansinha/Eki/issues/573) E.5). The manifest was instance-billed before issue #573; see the [cost plan](https://github.com/notnamansinha/Eki/issues/571). |
+| Revision `autoscaling.knative.dev/minScale` and `maxScale` (lines 38-39) | `0` and `1` | At most one instance per revision, so at most 24 instance-hours a day outside a deploy, which briefly starts a candidate revision beside the serving one. |
+| Service `run.googleapis.com/minScale` (line 29) | `"0"` | Pinned so nothing holds an instance between requests. The Cloud Scheduler jobs `eki-workers-up` and `eki-workers-down` are retired ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D3). |
+| CPU and memory limits (lines 56-57) | `1` vCPU, `512Mi` | The vCPU and GiB factors below are 1 and 0.5. |
+| `containerConcurrency` (line 47) | `80` | One instance serves up to 80 concurrent requests from trackers and browsers. |
 
 With no minimum instance the service runs in wake-on-traffic mode: the first request after an idle period starts an instance, and the instance stops 15 to 17 min after the last request (measured on 2026-11-03, [staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#2-project-facts)). Cloud Run keeps an idle instance for at most 15 min after its last request unless a minimum holds it [12]. A tracker sends one request per second while it has a fix and a diagnostic report every 5 min while it is online (Section 3.2), so the instance runs while any tracker is powered and online.
 
-One instance consumes `vCPU * t` vCPU-seconds and `GiB * t` GiB-seconds, where `t` is the number of seconds it runs in a 30-day month (estimate):
+One instance consumes `vCPU * t` vCPU-seconds and `GiB * t` GiB-seconds, where `t` is its billable seconds in a 30-day month. Under request billing, `t` is the time spent handling requests and health probes, not the time the instance is up. On staging a 1 Hz tracker request bills about 0.150 s, about 9 s a minute, and the idle tail, with only the 30 s liveness probe, bills about 0.2 s a minute (measured on an off-route replay in November 2026, [issue #573](https://github.com/notnamansinha/Eki/issues/573); [issue #583](https://github.com/notnamansinha/Eki/issues/583) re-measures on a real ride). Under instance billing, the setting before [issue #573](https://github.com/notnamansinha/Eki/issues/573), `t` is the whole time the instance is up (estimate):
 
-| Mode | `t` |
+| Billing and mode | `t` |
 |---|---|
-| Always on (`minScale` 1) | 2,592,000 |
-| Scheduler window, 06:00 to 22:00 IST | At least 1,728,000 |
-| Wake-on-traffic, trackers powered in one block of `H` hours a day | About `(H * 3,600 + 1,020) * D`: 1,326,600 for `H = 12` |
+| Request billing, trackers powered in one block of `H` hours a day | About `0.150 * 3,600 * H * D`: 194,400 for `H = 12`. The costed route of [issue #573](https://github.com/notnamansinha/Eki/issues/573) (`H = 5`) measured 82,403 |
+| Instance billing, always on (`minScale` 1) | 2,592,000 |
+| Instance billing, wake-on-traffic, trackers powered in one block of `H` hours a day | About `(H * 3,600 + 1,020) * D`: 1,326,600 for `H = 12` |
 
-A request that arrives while no instance runs, for example from an administrator outside the tracker hours, starts one and adds at least 15 min. For `H = 12` and the staging limits, wake-on-traffic consumes about 1,326,600 vCPU-seconds and 663,300 GiB-seconds a month. [Issue #374](https://github.com/notnamansinha/Eki/issues/374) records the owner's estimate of INR 3,500 to 4,000 a month for an always-on instance; it was not checked against the price list.
+A request that arrives while no instance runs, for example from an administrator outside the tracker hours, starts one. Under request billing it adds a few billable seconds (1 to 8 s, measured); under instance billing it adds the whole idle tail (440 s on average for an isolated wake, measured; [issue #573](https://github.com/notnamansinha/Eki/issues/573) E.12). For `H = 12` and the staging limits, request billing consumes about 194,400 vCPU-seconds and 97,200 GiB-seconds a month; instance billing would consume about 1,326,600 vCPU-seconds and 663,300 GiB-seconds. [Issue #374](https://github.com/notnamansinha/Eki/issues/374) records the owner's estimate of INR 3,500 to 4,000 a month for an always-on instance; it was not checked against the price list.
 
-Responses to trackers and browsers leave Google Cloud as outbound data transfer. The free tier lists 1 GB a month from North America, for request-based billing only [9]; the price for `asia-south2` was not confirmed [10].
+Responses to trackers and browsers leave Google Cloud as outbound data transfer. The free tier page lists 1 GB a month from North America and ties its allowances to request-based billing [9], although the billing export showed the CPU and memory allowances crediting both billing modes ([issue #573](https://github.com/notnamansinha/Eki/issues/573) E.5); the price for `asia-south2` was not confirmed [10].
 
 Cloud Run creates request logs for a service automatically and does not control their volume; a Cloud Logging exclusion filters them out [36]. Log volume therefore grows with the telemetry request counts in Section 4.2. Cloud Logging prices and allowances were not confirmed [37].
 
@@ -301,12 +303,12 @@ The three maps share one map ID and one set of options, so the passenger map, Li
 | Item | Cost basis |
 |---|---|
 | Domain and DNS | Firebase Hosting includes custom domains and SSL [1]. A registrar or campus DNS charge is outside this model. See [DNS and domains](../operations/DNS_AND_DOMAINS.md). |
-| OpenTelemetry export | Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`backend/.env.example`). The staging manifest sets `OTEL_SDK_DISABLED=true` (`deploy/cloud-run/staging.service.yaml:80-81`). A hosted collector is not priced here. |
+| OpenTelemetry export | Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`backend/.env.example`). The staging manifest sets `OTEL_SDK_DISABLED=true` (`deploy/cloud-run/staging.service.yaml:83-84`). A hosted collector is not priced here. |
 | Firmware release hosting | Optional HTTPS URL in `FIRMWARE_RELEASE_URL` (`backend/.env.example`). Not priced here. |
 | GitHub Actions | USD 0: public repository, and every job in `.github/workflows/` runs on `ubuntu-latest`. CI builds use a placeholder Maps key (`.github/workflows/ci.yml:174`), so CI makes no billable Maps calls. |
-| Artifact Registry | Each `deploy-backend-staging` run pushes one backend image to the repository `eki` in the service region (`.github/workflows/deploy.yml:149-154`). Image storage is not priced here. |
+| Artifact Registry | Each `deploy-backend-staging` run pushes one backend image to the repository `eki` in the service region (`.github/workflows/deploy.yml:156-164`). Image storage is 0.5 GiB free, then USD 0.10 per GiB-month (INR 9.54) before GST. The cleanup policy keeps the 5 newest images and any image younger than 7 days, so storage costs about INR 0 while the repository holds 5 images (5 x 0.0994 GiB = 0.497 GiB) and more only after several pushes within 7 days ([issue #578](https://github.com/notnamansinha/Eki/issues/578)). |
 | Docker Hub backup image | After each green push to `main`, `.github/workflows/publish-backend-image.yml` publishes the backend image to Docker Hub for a backup Docker host ([VPS guide](../../deploy/vps/README.md)). It skips itself until the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets exist. Docker Hub plans and the host are not priced here. |
-| Backups, secrets and schedules | Staging keeps backups in the private bucket `gs://bustrack-be165-eki-backups` (`asia-south2`), which deletes objects after 30 days, and a daily managed Firestore backup with 7-day retention ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#5-retention-before-enabling-the-sweeper)). Cloud Run reads the Maps server key from Secret Manager (`deploy/cloud-run/staging.service.yaml:84-89`), and the two Cloud Scheduler jobs of Section 3.7 exist but are paused. None of these is priced here. |
+| Backups, secrets and schedules | Staging keeps backups in the private bucket `gs://bustrack-be165-eki-backups` (`asia-south2`), which deletes objects after 30 days, and a daily managed Firestore backup with 7-day retention ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#5-retention-before-enabling-the-sweeper)). Cloud Run reads the Maps server key from Secret Manager (`deploy/cloud-run/staging.service.yaml:87-92`). The Cloud Scheduler jobs of Section 3.7 are retired ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D3). None of these is priced here. |
 
 ### 3.10 Tracker hardware per bus
 
@@ -371,7 +373,7 @@ Costs assume the Blaze plan, the India Maps price list and the daily Hosting all
 | GitHub Actions | USD 0 | USD 0 | USD 0 |
 | Subtotal | USD 26.17 (INR 2,496) | USD 329.96 (INR 31,468) | USD 2,546.95 (INR 242,899) |
 | Backend on a workstation: ngrok Pay-as-you-go | USD 59.98 (INR 5,720) | USD 163.08 (INR 15,553) | USD 477.45 (INR 45,534) |
-| Backend (staging): Cloud Run, instance-based billing, wake-on-traffic, at most one instance (Section 3.7) | Not confirmed | Not confirmed | Not confirmed |
+| Backend (staging): Cloud Run, request-based billing, wake-on-traffic, at most one instance (Section 3.7) | Not confirmed | Not confirmed | Not confirmed |
 | Tracker cellular data | Not confirmed | Not confirmed | Not confirmed |
 
 The subtotals exclude Firestore overage and backend hosting. Under the global Maps list, the pilot's 18,060 map loads would exceed the 10,000 free loads and cost USD 56.42 (INR 5,381).
@@ -411,7 +413,7 @@ These limits stop service instead of adding to the bill.
 | Authentication account creation | 100 accounts per hour per IP address [13] | Not described. Whether Google sign-in counts as account creation was not confirmed. | First-day onboarding of many students behind one campus NAT address. |
 | Maps per-day quota | Set by the operator | Requests fail for the rest of the day [21]. | Only after an operator lowers a quota (Section 6.3). |
 | ngrok Free and Hobbyist | 20,000 and 100,000 requests per month | Free allows no usage beyond its allowance; Hobbyist endpoints stop until the billing cycle resets [23]. | Any bus fleet; Section 4.4. |
-| Backend device admission | `HTTPS_DEVICE_RATE_PER_MINUTE=90`, `HTTPS_INGRESS_DEVICES_PER_IP=100` | Requests beyond the limit receive HTTP 429 (`backend/.env.example`). | A fleet sharing one public address above 100 devices. |
+| Backend device admission | `HTTPS_DEVICE_RATE_PER_MINUTE=90`; `HTTPS_INGRESS_DEVICES_PER_IP` 100 by default and 3 on staging, sized as `ceil(1.5 x` the senders that share one public IP`)`; failed credential checks 20 per IP and 10 per device ID per 15 min | Requests beyond a limit receive HTTP 429 (`backend/.env.example`, `deploy/cloud-run/staging.service.yaml`). Refused credential checks cost no Firestore read or scrypt run, but each request is still billed. | Staging: a third sender behind the tracker's public address. Default: a fleet sharing one public address above 100 devices. |
 
 ## 6. Cost controls
 
@@ -420,6 +422,8 @@ These limits stop service instead of adding to the bill.
 1. Create a Cloud Billing budget for the project with alert thresholds, for example at 50%, 90% and 100% of the monthly figure from Section 4.3. Budgets send alerts and do not cap spending [5], [22].
 2. Firebase spend caps pause a service at its budget, but they apply only to Firebase AI Logic, App Hosting, Cloud Functions and Extensions [6]. Eki uses none of these, so no spend cap protects the Realtime Database, Firestore, Hosting, Maps or Cloud Run.
 3. When a Firebase usage alert email or console notification arrives, follow the Realtime Database FAQ steps for the limit named in it [4].
+
+The operating rules, owner and review cadence that keep these controls in place are in the [cost guardrails runbook](../operations/COST_GUARDRAILS.md).
 
 ### 6.2 API key restrictions
 
