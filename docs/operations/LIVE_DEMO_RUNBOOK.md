@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-005 | 1.4 | Current | 2026-12-02 |
+| EKI-OPS-005 | 1.5 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -47,6 +47,8 @@ Record the non-secret values:
 4. Start the backend and the tunnel with `TRUST_PROXY=loopback` and the deployed frontend origin in `CORS_ORIGIN` ([ngrok tunnel](NGROK_TUNNEL.md#4-start-the-backend-and-the-tunnel)). Expected: `https://<assigned-domain>/health` returns `status: ok` from a phone on mobile data.
 
    One process at a time holds the worker lease, and the demonstration needs one: the lease holder runs the trip state engine (direction, stop progress, ride completion and the return service) and the passenger projection ([worker leadership](WORKER_LEADERSHIP.md#2-scope)). The staging Cloud Run service runs the workers whenever one of its instances is up, and it keeps no instance up without traffic (the service minimum is pinned to 0) ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#2-project-facts)). Once the frontend and the device call the tunnel, nothing in the demonstration starts a Cloud Run instance. Keep `WORKER_ENABLED=true` in `backend/.env` so that the laptop takes the lease when no Cloud Run instance holds it. Set `false` only when the service owner holds a Cloud Run instance for the whole demonstration window. Expected: with `true`, the laptop log shows `[Worker] Leadership acquired by <owner-id>.` (if a Cloud Run instance is running, only after it closes, 15 to 17 minutes after its last request); with `false`, it shows `[Worker] Disabled by WORKER_ENABLED=false.`
+
+   If anyone holds a Cloud Run instance for a demonstration, log its start and end in the test log of the [cost guardrails](COST_GUARDRAILS.md#121-test-log-and-exceptions) and set the minimum back to 0 the same day.
 5. Point the deployed frontend at this backend origin: the staging secret `NEXT_PUBLIC_BACKEND_URL` names the Cloud Run service, so change it to `https://<assigned-domain>`, then dispatch Deploy from `main` with `environment: staging` and `deploy_backend` left false ([CI, deployment and releases](CI_CD_AND_RELEASES.md#51-triggers-and-conditions)). Expected: `deploy-staging` succeeds; this release does not probe the backend. Then run `node scripts/check-stationary-runtime.mjs --frontend https://bustrack-be165.web.app --backend https://<assigned-domain>`. Expected: every check passes. The script checks the frontend page, backend health and CORS for the frontend origin; it does not check which backend the frontend calls. Section 10 restores the Cloud Run URL.
 6. Connect the laptop charger, disable sleep and automatic restarts for the demonstration window.
 
