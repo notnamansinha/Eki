@@ -300,6 +300,9 @@ double lastCapturedHeading = 0;
 bool hasCapturedLocation = false;
 MotionState lastCapturedMotionState = MotionState::Uncertain;
 eki::telemetry::MotionTracker motionTracker;
+// millis() when the confirmed state last became "stopped"; drives the 1 Hz
+// settle window at the start of each stop.
+uint32_t stopStartedAt = 0;
 eki::telemetry::ReacquisitionCandidate reacquisitionCandidate;
 uint32_t lastCaptureAt = 0;
 uint32_t lastEvaluationAt = 0;
@@ -1967,7 +1970,8 @@ bool shouldCapture(const TelemetryFix &fix) {
     fix.speed,
     lastCapturedSpeed,
     fix.heading,
-    lastCapturedHeading
+    lastCapturedHeading,
+    elapsed(stopStartedAt)
   );
 }
 
@@ -1977,6 +1981,14 @@ void rememberCapturedFix(const TelemetryFix &fix) {
   lastCapturedSpeed = fix.speed;
   lastCapturedHdop = fix.gpsHdop;
   lastCapturedHeading = fix.heading;
+  // The stopped-bus settle window starts when the first stopped fix is captured,
+  // not when the confirming reading is parsed (up to 1 s earlier), so the three
+  // 1 Hz fixes that confirm arrival at the last stop are never cut short.
+  // Also covers a stopped first fix after boot.
+  if (fix.motionState == MotionState::Stopped &&
+      (!hasCapturedLocation || lastCapturedMotionState != MotionState::Stopped)) {
+    stopStartedAt = lastEvaluationAt;
+  }
   lastCapturedMotionState = fix.motionState;
   // The heartbeat is evaluated against the start of this same cycle. Using
   // its completion time can make the next 1000ms tick look only 999ms old,

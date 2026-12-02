@@ -12,7 +12,7 @@ export const BUS_EXPIRY_MS =
   readPositiveMs(process.env.NEXT_PUBLIC_BUS_EXPIRY_MS) ??
   DEFAULT_BUS_EXPIRY_MS;
 
-// Buses publish at 1 Hz, stationary or moving. In the 29 Oct 2026 field ride a
+// Buses publish at 1 Hz while moving and every 3 s once stopped. In the 29 Oct 2026 field ride a
 // 90 s budget kept a silent bus "in service" for a minute and a half after its
 // GNSS and then the backend were stopped. Updates count as delayed after about
 // ten missed heartbeats plus uplink slack, and live tracking as lost after 30 s.
