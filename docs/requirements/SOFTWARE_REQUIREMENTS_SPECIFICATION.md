@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.7 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.8 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -269,11 +269,11 @@ Each row has an ID, the requirement, its source, a verification method from Sect
 
 | ID | Requirement | Source | Method | Status |
 |---|---|---|---|---|
-| FR-PAS-090 | The client shall follow the RTDB `.info/connected` state; after the tab was hidden for 30 s or more it shall force a reconnect (500 ms debounce, 0.5 to 1 s jitter, 5 s cooldown). Only while the connection is down it shall show "Connecting to live bus data…" before the first connection and "Reconnecting to live bus data…" after it. | `frontend/src/hooks/useRTDBResume.ts:14-123`, `frontend/src/components/passenger/PassengerWorkspace.tsx:645-651` | T | Implemented |
+| FR-PAS-090 | The client shall follow the RTDB `.info/connected` state; after the page has been hidden for 30 s it shall go offline (`goOffline`), and after it was hidden for 30 s or more it shall force a reconnect on return (500 ms debounce, 0.5 to 1 s jitter, 5 s cooldown). Only while the connection is down it shall show "Connecting to live bus data…" before the first connection and "Reconnecting to live bus data…" after it. | `frontend/src/hooks/useRTDBResume.ts:14-151`, `frontend/src/components/passenger/PassengerWorkspace.tsx:645-651` | T | Implemented |
 | FR-PAS-091 | A failure to load routes or live data shall show a banner, "Routes could not be loaded." or "Live bus data is unavailable.", with "Check your connection, then try again." (or the ride recovery message) and a "Retry" action. | `frontend/src/components/passenger/PassengerWorkspace.tsx:638-641,658-673` | T | Implemented |
 | FR-PAS-092 | The client shall load the sign-in code one attempt at a time. When the download fails it shall show "Sign-in could not load. Check your connection; retrying automatically." and retry after 2, 5, 10, 20 and then every 30 s, or at once on an `online` event; a Firebase Auth setup error other than `auth/network-request-failed` shall stop the retries and ask for a reload. | `frontend/src/hooks/useAuth.ts:32,205-208,498-530` | T | Implemented |
 | FR-PAS-093 | Until Firebase reports the first auth state, the client shall treat the user as unknown: no protected view shall mount and no signed-out redirect shall occur. After 8 s without that state, counted from when the sign-in code starts loading (FR-PAS-124), the landing page shall show "Still checking your sign-in. The connection looks slow; this continues on its own." and a protected route "Still signing you in." with the same explanation, each with "Reload", instead of an access error; a protected route shall also show it after 10 s of loading. The page shall recover in place when restoration finishes. | `frontend/src/hooks/useAuth.ts:29,532-551`, `frontend/src/app/page.tsx:170-181`, `frontend/src/components/shared/RoleGuard.tsx:28-39,55-72` | T | Implemented |
-| FR-PAS-094 | While the connection is up but live data is not available (no live snapshot has arrived since the connection, for example because the passenger projection is not ready, or a live data read failed), the client shall show neither the reconnecting banner nor "Unable to reach live data. Check your connection.": the paused tracking notice and the empty route list shall say "Live bus data is not available right now.", and selection, boarding and chat shall stay blocked until a snapshot arrives. A projection or read failure shall also show the FR-PAS-091 banner. | `frontend/src/components/passenger/PassengerWorkspace.tsx:438-456,658-673,750-754`, `frontend/src/hooks/useRTDBResume.ts:131`, `frontend/src/hooks/useLiveRouteCatalog.ts:34-41` | T | Implemented |
+| FR-PAS-094 | While the connection is up but live data is not available (no live snapshot has arrived since the connection, for example because the passenger projection is not ready, or a live data read failed), the client shall show neither the reconnecting banner nor "Unable to reach live data. Check your connection.": the paused tracking notice and the empty route list shall say "Live bus data is not available right now.", and selection, boarding and chat shall stay blocked until a snapshot arrives. A projection or read failure shall also show the FR-PAS-091 banner. | `frontend/src/components/passenger/PassengerWorkspace.tsx:438-456,658-673,750-754`, `frontend/src/hooks/useRTDBResume.ts:159`, `frontend/src/hooks/useLiveRouteCatalog.ts:34-41` | T | Implemented |
 
 #### 3.2.10 Route schedules
 

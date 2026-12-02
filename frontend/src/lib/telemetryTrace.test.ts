@@ -98,6 +98,20 @@ describe("browser telemetry trace activation", () => {
     expect(browserWindow.__ekiTelemetryTrace!.snapshot().records[0]).toMatchObject({ browserVisibilityState: "unknown", browserOnline: null, browserReducedMotion: null });
   });
 
+  it("records a dropped packed bus with its running count only while tracing is enabled", async () => {
+    const browserWindow = { location: { search: "" } } as unknown as Window & typeof globalThis;
+    vi.stubGlobal("window", browserWindow);
+    const trace = await import("./telemetryTrace");
+    trace.recordPackedBusDrop(1);
+    expect(browserWindow.__ekiTelemetryTrace).toBeUndefined();
+    browserWindow.location.search = "?telemetryTrace=1";
+    trace.recordPackedBusDrop(2);
+    const records = browserWindow.__ekiTelemetryTrace!.snapshot().records;
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ event: "packed_bus_dropped", dropped: 2 });
+    for (const key of ["busId", "routeId", "f", "lat", "lng"]) expect(records[0]).not.toHaveProperty(key);
+  });
+
   it("exports UTF-8 byte estimates and timing without message content", async () => {
     const browserWindow = { location: { search: "?telemetryTrace=1" } } as unknown as Window & typeof globalThis;
     vi.stubGlobal("window", browserWindow);

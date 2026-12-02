@@ -6,6 +6,7 @@ import { rtdb } from "./firebaseDatabase";
 import { millisecondsUntilNextPrune, pruneExpiredLiveBuses, type LiveBusSnapshot } from "./liveBusSnapshot";
 import type { LiveBusDeliverySource } from "./liveBusDelivery";
 import { liveBusRetryDelayMs } from "./liveBusRetry";
+import { expandPackedBus } from "./packedBusFix";
 import { attachServerClock } from "./serverClockSync";
 import {
   recordTelemetryListenerDelivery,
@@ -189,12 +190,17 @@ export function createLiveBusStore(path: string, fleet = false, onIdle = () => {
         if (!current() || !snapshot.key?.startsWith("node:")) return;
         const rawValue = snapshot.val();
         if (initialized) recordRealtimePayload("active_buses", rawValue);
+        // A packed record is decoded here, before anything else sees it; one
+        // whose `f` cannot be read is dropped like a removed bus.
+        const decoded = type === "upsert" && typeof rawValue === "object" && rawValue !== null && !Array.isArray(rawValue)
+          ? expandPackedBus(rawValue as Record<string, unknown>)
+          : rawValue;
         const normalizedType = type === "upsert" &&
-          (typeof rawValue !== "object" || rawValue === null || Array.isArray(rawValue))
+          (typeof decoded !== "object" || decoded === null || Array.isArray(decoded))
             ? "remove"
             : type;
         const value = normalizedType === "upsert"
-          ? rawValue as Record<string, unknown>
+          ? decoded as Record<string, unknown>
           : undefined;
         if (!initialized) {
           if (normalizedType === "upsert" && value) {
@@ -231,10 +237,14 @@ export function createLiveBusStore(path: string, fleet = false, onIdle = () => {
         if (!current()) return;
         retryAttempt = 0;
         const raw = snapshot.val();
-        const value: LiveBusSnapshot | null = raw ? Object.fromEntries((fleet
+        const filtered: LiveBusSnapshot | null = raw ? Object.fromEntries((fleet
           ? Object.entries(raw as Record<string, { buses?: LiveBusSnapshot }>).filter(([key]) => key.startsWith("route:")).flatMap(([, route]) => Object.entries(route.buses ?? {}))
           : Object.entries(raw as LiveBusSnapshot)).filter(([key]) => key.startsWith("node:"))) : null;
-        recordRealtimePayload("active_buses", value);
+        recordRealtimePayload("active_buses", filtered);
+        const value: LiveBusSnapshot | null = filtered ? Object.fromEntries(Object.entries(filtered).flatMap(([key, bus]) => {
+          const decoded = bus && typeof bus === "object" && !Array.isArray(bus) ? expandPackedBus(bus as Record<string, unknown>) : bus;
+          return decoded ? [[key, decoded]] : [];
+        })) as LiveBusSnapshot : null;
         // Deliver authoritative terminal state once before local expiry prunes it.
         cached = value ? Object.fromEntries(Object.entries(value)) : null;
         cacheAuthGeneration = authGeneration;

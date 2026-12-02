@@ -26,6 +26,7 @@ vi.mock("../lib/workerFence", async importOriginal => {
 });
 import { startWorkerCoordinator, lastLeaseRenewalAt } from "./workerCoordinator";
 import { FLEET_RECONCILE_KICK_DEBOUNCE_MS, requestFleetReconcile } from "./fleetMutationLock";
+import { currentWorkerFence } from "../lib/workerFence";
 
 describe("worker leadership expiry", () => {
   beforeEach(() => {
@@ -52,6 +53,17 @@ describe("worker leadership expiry", () => {
     expect(mocks.privacyStop).toHaveBeenCalledTimes(1);
     expect(mocks.rideStop).toHaveBeenCalledTimes(1);
     expect(mocks.leadership).toHaveBeenLastCalledWith(false);
+    await stop();
+  });
+
+  it("hands the confirmed leader's fence to request code and withdraws it with leadership", async () => {
+    expect(currentWorkerFence()).toBeNull();
+    const stop = startWorkerCoordinator();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(currentWorkerFence()).not.toBeNull();
+    mocks.transaction.mockImplementation(() => new Promise(() => undefined));
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(currentWorkerFence()).toBeNull();
     await stop();
   });
 
