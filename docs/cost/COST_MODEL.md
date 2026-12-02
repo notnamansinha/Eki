@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.0 | Current | 2026-11-25 |
+| EKI-CST-001 | 3.4 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -172,7 +172,7 @@ Because each publication carries only one bus's changed fields, both listener te
 | Passengers, catalog | `P * T * (2 * B / 60) * 0.081 * R` |
 | Admin fleet view | `A * H_a * 3,600 * 1.26 * B` |
 
-A hidden tab keeps its connection and listeners: `frontend/src/hooks/useRTDBResume.ts:40,51-53` only schedules a reconnect when the tab becomes visible again after at least 30 s (`useRTDBResume.ts:14`). Each such reconnect adds a TLS handshake and a fresh route snapshot.
+A page hidden for 30 s goes offline: `frontend/src/hooks/useRTDBResume.ts:108-113,119,135` calls `goOffline` once the timer ends (`useRTDBResume.ts:18`), which closes the Realtime Database socket and stops the downloads. Returning to visible before then cancels the timer. A page that went offline reconnects on return, bypassing the 5 s cooldown (`useRTDBResume.ts:62,126`), which adds a TLS handshake and a fresh route snapshot. A page hidden for less than 30 s keeps its connection and listeners.
 
 Stored data stays small: `activeBuses` holds one node per bus, and the retention job removes unreferenced `activeRouteGeometry` versions after 180 days (`backend/src/services/rtdbRetention.ts:3-5`). See [RTDB retention](../operations/RTDB_RETENTION.md).
 
@@ -202,7 +202,7 @@ Usage that scales with the fleet and with passengers:
 | Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:465-478,710-762` |
 | Passenger app open: settings listener, user document, `routes` collection listener (one read per route), stored geometry, and the route schedule listener when the passenger opens the Routes tab | `R + 4` reads (upper bound: the Routes tab opened on every app open) | `frontend/src/hooks/useSettings.ts:68`, `frontend/src/hooks/useAuth.ts:293`, `frontend/src/hooks/useRoutes.ts:51`, `backend/src/services/routeGeometryReads.ts:22-24`, `frontend/src/hooks/usePassengerRouteConfig.ts:47` |
 | Ride chat opened by an administrator | Up to 200 reads per opening, then 1 per message while open | `frontend/src/components/shared/MessagingPanel.tsx:72-102`, `frontend/src/lib/rideChatMessages.ts:10-16` |
-| Passenger chat unread listener, for the whole joined ride | Up to 200 reads when the ride is joined or the page reloads during it (1 for an empty chat), then 1 per message. Opening the chat shares this listener's watch target and reads nothing more | `frontend/src/hooks/useRideChatUnread.ts:72-86`, `frontend/src/components/passenger/PassengerWorkspace.tsx:487-490` |
+| Passenger chat unread listener, for the whole joined ride | Up to 10 reads when the ride is joined or the page reloads during it (1 for an empty chat), then 1 per message. It is a separate query from the chat panel's, so opening the chat reads up to 200 more, and while the chat is open each new message is read twice | `frontend/src/hooks/useRideChatUnread.ts:72-86`, `frontend/src/components/passenger/PassengerWorkspace.tsx:487-490` |
 | Feedback submitted: one transaction over the feedback, cooldown and profile documents | 3 reads and 2 writes | `frontend/src/lib/feedbackStore.ts:76-104` |
 | Admin dashboard day: drivers (up to 250), buses, bus locations and routes, ride history (2 x 100), feedback (up to 200), authorization check per admin request | About 1,000 reads per admin per day (assumption) | `frontend/src/hooks/useDrivers.ts:48-51`, `frontend/src/hooks/useBuses.ts:16`, `frontend/src/hooks/useRoutes.ts:51`, `frontend/src/components/admin/RideHistoryPanel.tsx:202-220`, `frontend/src/lib/feedbackStore.ts:120`, `backend/src/services/userAuthorization.ts:22-26` |
 | Live Ops `bus_locations` listener: 1 read per bus lifecycle change while a dashboard is open | Up to `A * B * r_b * L` reads per day (upper bound: every dashboard open during every change) | `frontend/src/hooks/useBusLocations.ts:15`, `frontend/src/components/admin/DashboardPanel.tsx:620`, `backend/src/services/tripStateEngine.ts:463-472` |
@@ -222,7 +222,7 @@ Firestore retention defaults are 180 days for ride sessions, feedback and comple
 
 ### 3.5 Authentication
 
-Eki uses Google sign-in only (`frontend/src/lib/firebaseAuth.ts:30`, `frontend/src/hooks/useAuth.ts:571,616`). There is no phone sign-in, so there are no SMS charges. MAU is at most the number of distinct people who sign in during a month. Every scenario in Section 4 stays below 50,000 MAU.
+Eki uses Google sign-in only (`frontend/src/lib/firebaseAuth.ts:30`, `frontend/src/hooks/useAuth.ts:571,616`). There is no phone sign-in, so there are no SMS charges. The Phone provider is turned off in the Firebase console (checked 2026-11-29). If phone sign-in is ever added, set an SMS region policy that allows only India and the `sent_sms_count` alert before turning it on. MAU is at most the number of distinct people who sign in during a month. Every scenario in Section 4 stays below 50,000 MAU.
 
 ### 3.6 Hosting
 
@@ -282,7 +282,7 @@ The frontend loads the Maps JavaScript API with `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
 | Compute Routes Pro | Route save (`backend/src/routes/polyline.ts:199,288-291`) | Two requests per changed save, one per direction; skipped when the stops are unchanged (`polyline.ts:669-672`) | 10 compute requests per admin per minute (`backend/src/lib/routeComputeLimiter.ts:9`); 2 concurrent and 8 queued (`polyline.ts:46`) |
 | Compute Routes Pro | Route preview and `compute-polyline` (`polyline.ts:361-373,895-906`) | One request per preview | Same as above |
 | Compute Routes Pro | Departure route (`backend/src/services/telemetryRouteService.ts:861-879,917-918`) | One request when a ride enters `pre_departure`; reused at departure for up to 5 min (`telemetryRouteService.ts:54`), otherwise one more; at most three attempts per phase | `LIVE_DEPARTURE_ROUTES_ENABLED` (`backend/.env.example`) |
-| Compute Routes Pro | Off-route reroute (`telemetryRouteService.ts:1032-1038`) | One request per off-route episode | Retry backoff 10 s to 5 min (`backend/src/services/rerouteRetry.ts:1-2`); process-wide circuit opens after 5 failures (`rerouteRetry.ts:23-50`) |
+| Compute Routes Pro | Off-route reroute (`telemetryRouteService.ts:1032-1038`) | One request per off-route episode | Retry backoff 10 s to 5 min (`backend/src/services/rerouteRetry.ts:1-2`); process-wide circuit opens after 5 failures (`rerouteRetry.ts:23-50`); success rate guard: 60 s between reroutes, 10 per leg, 40 per session, no reroute within 300 m of the final stop (`REROUTE_MIN_INTERVAL_S`, `REROUTE_MAX_PER_LEG`, `REROUTE_TERMINUS_RADIUS_M`) |
 | Compute Routes Pro | `npm run seed --workspace=backend` (`backend/src/seed.ts:29-30`) | Two requests per seeded route | Manual |
 | Text Search Pro | Admin stop search (`backend/src/routes/places.ts:73-80`) | Typing at least 3 characters, after a 300 ms pause (`frontend/src/components/admin/RouteManagementPanel.tsx:53-58,91`) | 20 searches per admin per minute (`places.ts:19-22`); 5 min cache of 100 queries (`places.ts:8,128-132`) |
 
@@ -466,7 +466,6 @@ Changes that would reduce the dominant Realtime Database terms (not implemented;
 | Change | Term reduced |
 |---|---|
 | Publish one public commit per fix instead of two | Passenger and admin downloads, about half |
-| Disconnect the Realtime Database while the tab is hidden | Passenger downloads from background tabs |
 | Replace the passenger Google map with a route view that does not use Google Maps; prerequisites are listed in [EKI-ADR-004](../design/GOOGLE_MAP_REUSE_DECISION.md) | Passenger Dynamic Maps loads, the largest Maps term |
 | Close admin dashboards when not in use | Admin fleet download |
 

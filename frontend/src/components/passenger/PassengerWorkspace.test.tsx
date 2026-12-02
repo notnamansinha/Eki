@@ -32,7 +32,21 @@ vi.mock("next/dynamic", () => ({ default: (loader: () => Promise<{ default: Comp
   return function TestDynamic(props: Record<string, unknown>) { return <Suspense><Loaded {...props} /></Suspense>; };
 } }));
 vi.mock("@/components/maps/PassengerTrackingMap", () => ({ default: ({ targetStop, selectedDestinationStopId, route, selectedBusKey, onStopEstimatesChange }: PassengerMapProps) => <div data-testid="tracking-map" data-target={targetStop.id} data-selected={selectedDestinationStopId ?? ""}>QA map<button onClick={() => route && onStopEstimatesChange?.({ context: stopEstimateContext(route, selectedBusKey), minutes: { b: 3 } })}>Publish estimates</button></div> }));
-vi.mock("@/components/passenger/PassengerBoardingView", () => ({ default: ({ sessionId, stopEstimates, onJoined }: { sessionId: string; stopEstimates?: PassengerStopEstimates; onJoined?: () => void }) => <><div>Boarding {sessionId}</div><span data-testid="boarding-eta">{stopEstimates?.minutes.b ?? "unknown"}</span><button onClick={() => onJoined?.()}>QA join {sessionId}</button></> }));
+type QaBoardingProps = {
+  sessionId?: string; stopEstimates?: PassengerStopEstimates; boardingBlockedReason?: string; initialBoardingStopId?: string;
+  destinationStopId?: string; rideOrderKnown?: boolean; onJoined?: () => void;
+  onBoardingStopChange?: (stopId: string) => void; onDestinationStopChange?: (stopId: string) => void;
+};
+// The From → To bar, reduced to what the workspace passes it and the stops it reports back.
+vi.mock("@/components/passenger/PassengerBoardingView", () => ({ default: ({ sessionId, stopEstimates, boardingBlockedReason, initialBoardingStopId, destinationStopId, rideOrderKnown = true, onJoined, onBoardingStopChange, onDestinationStopChange }: QaBoardingProps) => <>
+  <div>Boarding {sessionId ?? "before the ride"}</div>
+  <span data-testid="boarding-eta">{stopEstimates?.minutes.b ?? "unknown"}</span>
+  <span data-testid="boarding-trip" data-blocked={boardingBlockedReason ?? ""} data-from={initialBoardingStopId ?? ""} data-to={destinationStopId ?? ""} data-ordered={String(rideOrderKnown)} />
+  <button onClick={() => onJoined?.()}>QA join {sessionId ?? "none"}</button>
+  <button onClick={() => { onBoardingStopChange?.("a"); onDestinationStopChange?.("b"); }}>QA choose Alpha to Beta</button>
+  <button onClick={() => onDestinationStopChange?.("")}>QA clear destination</button>
+</> }));
+const trip = () => screen.getByTestId("boarding-trip").dataset;
 vi.mock("@/components/passenger/AccountTab", () => ({ default: () => <button>QA account control</button> }));
 vi.mock("@/components/passenger/RoutesTab", () => ({ default: () => <h2>QA route schedules</h2> }));
 vi.mock("@/components/shared/MessagingPanel", async importOriginal => {
@@ -57,10 +71,10 @@ describe("passenger workspace navigation", () => {
   it("retains an open stale ride as paused while removing it from new route choices, then recovers", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
-    await screen.findByRole("combobox", { name: "Destination station" });
+    await screen.findByText("Boarding qa-session");
     act(() => setScenario("stale"));
     await screen.findByText("Live tracking lost");
-    expect(screen.queryByRole("combobox", { name: "Destination station" })).toBeNull();
+    expect(trip().blocked).toBe("Boarding resumes when live tracking returns.");
     expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
     expect(screen.queryByText("QA feedback")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Back to home" }));
@@ -71,7 +85,7 @@ describe("passenger workspace navigation", () => {
   it("says GPS is lost the moment a GNSS-loss packet arrives, keeping the ride card and chat (field ride, 29 Oct 2026)", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
-    await screen.findByRole("combobox", { name: "Destination station" });
+    await screen.findByText("Boarding qa-session");
     act(() => setScenario("gnss-lost"));
     expect(await screen.findByText("GPS signal lost")).toBeTruthy();
     expect(screen.queryByText("Live tracking paused")).toBeNull();
@@ -269,36 +283,46 @@ describe("device preview lifecycle", () => {
     const map = await screen.findByTestId("tracking-map");
     expect(map.getAttribute("data-target")).toBe("b");
     expect(map.getAttribute("data-selected")).toBe("");
-    await user.click(screen.getByRole("combobox", { name: "Destination station" }));
-    await user.click(screen.getByRole("option", { name: "Beta" }));
+    await user.click(await screen.findByRole("button", { name: "QA choose Alpha to Beta" }));
     expect(map.getAttribute("data-selected")).toBe("b");
-    await user.click(screen.getByRole("combobox", { name: "Destination station" }));
-    await user.click(screen.getByRole("option", { name: "Choose destination stop" }));
+    await user.click(screen.getByRole("button", { name: "QA clear destination" }));
     expect(map.getAttribute("data-selected")).toBe("");
     expect(map.getAttribute("data-target")).toBe("b");
   });
-  it("opens the unarmed stationary bus map and never exposes boarding or live chat", async () => {
+  // Bus01 on route_02, 1 Dec 2026: an online tracker with no ride showed the old
+  // destination dropdown in the status card instead of the From → To bar.
+  it("offers the From → To bar for a bus that has not started its ride, holding boarding and live chat", async () => {
     setScenario("device"); render(<PassengerWorkspace />); const user=userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
     expect(await screen.findByText("QA map")).toBeTruthy();
     expect(screen.getByText("Bus online · service not started")).toBeTruthy();
-    expect(screen.queryByText(/Boarding qa-session/)).toBeNull();
+    expect(await screen.findByText("Boarding before the ride")).toBeTruthy();
+    expect(trip()).toMatchObject({ blocked: "Boarding opens when this bus starts its ride.", ordered: "false" });
+    // The status card only says what is happening; the stops are chosen in the bar.
+    expect(screen.queryByRole("combobox", { name: "Destination station" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
-    await user.click(screen.getByRole("combobox", { name: "Destination station" }));
-    expect(screen.getByRole("listbox", { name: "Destination station" })).toBeTruthy();
-    await user.click(screen.getByRole("option", { name: "Beta" }));
-    expect(screen.getByRole("combobox", { name: "Destination station" }).textContent).toContain("Beta");
-    expect(screen.queryByRole("listbox")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "QA choose Alpha to Beta" }));
+    expect(screen.getByTestId("tracking-map").getAttribute("data-selected")).toBe("b");
     await user.click(screen.getByRole("button", { name: "Back to home" }));
     expect(await screen.findByRole("button", { name: "Track QA route" })).toBeTruthy();
   });
-  it("shows the map while direction is pending and transitions to armed boarding when direction resolves", async () => {
+  it("keeps the stops chosen before the ride starts once the ride begins", async () => {
+    setScenario("device"); render(<PassengerWorkspace />); const user=userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await user.click(await screen.findByRole("button", { name: "QA choose Alpha to Beta" }));
+    act(() => setScenario("forward"));
+    expect(await screen.findByText("Boarding qa-session")).toBeTruthy();
+    expect(trip()).toMatchObject({ blocked: "", from: "a", to: "b", ordered: "true" });
+  });
+  it("offers the bar while direction is pending and opens boarding when direction resolves", async () => {
     render(<PassengerWorkspace />); const user=userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
     expect(await screen.findByText("QA map")).toBeTruthy();
-    expect(screen.queryByText("Boarding qa-session")).toBeNull();
-    act(() => setScenario("forward"));
     expect(await screen.findByText("Boarding qa-session")).toBeTruthy();
+    expect(trip()).toMatchObject({ blocked: "Boarding opens once this bus's direction is known.", ordered: "false" });
+    act(() => setScenario("forward"));
+    await waitFor(() => expect(trip()).toMatchObject({ blocked: "", ordered: "true" }));
+    expect(screen.getByText("Boarding qa-session")).toBeTruthy();
   });
   it("expires silent sessionless hardware without requiring another RTDB event", async () => {
     vi.useFakeTimers();

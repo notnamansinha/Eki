@@ -22,10 +22,19 @@ export interface TripStops {
 }
 
 interface Props {
-  sessionId: string;
+  /** Absent until the bus starts its ride; stops can be chosen, and boarding waits with `boardingBlockedReason`. */
+  sessionId?: string;
   route: RouteData;
   tripState: "pre_departure" | "in_service";
   destinationStopId?: string;
+  /** A boarding stop chosen earlier (before the ride started), kept when this view is mounted for the ride. */
+  initialBoardingStopId?: string;
+  /**
+   * False while the ride's direction is unknown: `route` is then in configured
+   * order, so a trip may be chosen either way round and fits the bus once its
+   * direction is known.
+   */
+  rideOrderKnown?: boolean;
   stopEstimates?: PassengerStopEstimates;
   restoredBoarding?: { boardingStopId: string; alightingStopId: string | null };
   /** Location freshness of this bus; lifecycle alone never means "live". */
@@ -123,6 +132,8 @@ export default function PassengerBoardingView({
   route,
   tripState,
   destinationStopId,
+  initialBoardingStopId,
+  rideOrderKnown = true,
   stopEstimates,
   restoredBoarding,
   liveHealth,
@@ -134,7 +145,7 @@ export default function PassengerBoardingView({
   onBoardingStopChange,
   onJoined,
 }: Props) {
-  const [boardingStopId, setBoardingStopId] = useState("");
+  const [boardingStopId, setBoardingStopId] = useState(initialBoardingStopId ?? "");
   const [alightingStopId, setAlightingStopId] = useState(destinationStopId ?? "");
   const [joinState, setJoinState] = useState<JoinState>("idle");
   const [joinError, setJoinError] = useState("");
@@ -223,8 +234,12 @@ export default function PassengerBoardingView({
   const alightingIndex = stops.findIndex(stop => stop.id === alightingStopId);
   const boarding = boardingIndex >= 0 ? stops[boardingIndex] : undefined;
   const alighting = alightingIndex >= 0 ? stops[alightingIndex] : undefined;
-  // Stops are in ride order, so a trip runs from the boarding stop to a later one.
-  const stopsChosen = boardingIndex >= 0 && alightingIndex > boardingIndex;
+  // Stops are in ride order, so a trip runs from the boarding stop to a later
+  // one. Before the direction is known any two stops make a trip.
+  const fitsRide = (from: number, to: number) => from >= 0 && to >= 0 && (rideOrderKnown ? to > from : to !== from);
+  const stopsChosen = fitsRide(boardingIndex, alightingIndex);
+  // Chosen before the direction was known, and the bus turned out to run the other way.
+  const wrongWay = rideOrderKnown && boardingIndex >= 0 && alightingIndex >= 0 && alightingIndex < boardingIndex;
   const docked = stopsChosen && !expanded && picker === null;
   // Still on board while changed stops are being sent.
   const onBoard = hasJoined && joinState !== "error";
@@ -240,8 +255,10 @@ export default function PassengerBoardingView({
     // A trip needs a later stop, so the terminus is never a boarding stop;
     // passed stops stay choosable for boarding so a late or restored
     // passenger can name theirs. A destination comes after the boarding stop
-    // and ahead of the bus.
-    selectable: field === "boarding"
+    // and ahead of the bus. Before the direction is known, any stop but the
+    // boarding stop is a destination.
+    selectable: !rideOrderKnown ? field === "boarding" || index !== boardingIndex
+      : field === "boarding"
       ? index < stops.length - 1
       : index > boardingIndex && !isBehindBus(progress?.states[index]),
   }));
@@ -275,13 +292,14 @@ export default function PassengerBoardingView({
     joinState === "error" && joinError ? { text: joinError, tone: "danger", role: "alert" }
     : joinState === "joining" ? { text: demoWording ? DEMO_JOINING_NOTICE : hasJoined ? UPDATING_NOTICE : arrivalStage === "arriving" ? ARRIVING_NOTICE : JOINING_NOTICE, role: "status" }
     : onBoard ? undefined
+    : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
     : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE }
     : undefined;
 
   const joinRide = async (automatic = false) => {
     // State updates are batched; a ref closes the same-render double-click gap.
-    if (joinAbortRef.current) return;
+    if (joinAbortRef.current || !sessionId) return;
     const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL?.replace(/\/$/, "");
     const currentUser = auth.currentUser;
     if (!demo && !backendUrl) {
@@ -388,7 +406,7 @@ export default function PassengerBoardingView({
   // reaches their stop, and changed stops are sent once they are on board.
   // Nothing is sent twice for the same key; after a failure, Try again or the
   // bus's next stage (at the stop, then gone) tries again.
-  const readyToSend = stopsChosen && !boardingBlockedReason && joinState !== "joining" &&
+  const readyToSend = Boolean(sessionId) && stopsChosen && !boardingBlockedReason && joinState !== "joining" &&
     (hasJoined || arrivalStage !== undefined);
   const joinLatest = useRef(joinRide);
   useEffect(() => { joinLatest.current = joinRide; });
@@ -440,7 +458,7 @@ export default function PassengerBoardingView({
     setBoardingStopId(value);
     boardingChange.current?.(value);
     // A destination at or before the new boarding stop no longer makes a trip.
-    const keepDestination = alightingIndex > index;
+    const keepDestination = fitsRide(index, alightingIndex);
     if (alightingStopId && !keepDestination) {
       setAlightingStopId("");
       onDestinationStopChange?.("");
@@ -453,7 +471,8 @@ export default function PassengerBoardingView({
       return;
     }
     // Straight on to the destination, as the concept's single list does.
-    const next = stops.findIndex((_, stopIndex) => stopIndex > index);
+    const later = stops.findIndex((_, stopIndex) => stopIndex > index);
+    const next = later >= 0 || rideOrderKnown ? later : stops.findIndex((_, stopIndex) => stopIndex !== index);
     setPicker(next >= 0 ? "destination" : null);
     setActiveIndex(next >= 0 ? next : undefined);
     if (next >= 0 && rootRef.current?.contains(document.activeElement)) {
@@ -467,7 +486,7 @@ export default function PassengerBoardingView({
     selectionChanged();
     setPicker(null);
     setShowPassed(false);
-    if (boardingIndex >= 0 && index > boardingIndex) {
+    if (fitsRide(boardingIndex, index)) {
       settle();
     } else {
       // Destination first: now ask where they board.
@@ -629,7 +648,7 @@ export default function PassengerBoardingView({
   const openOnClick = (field: PickerField) => { if (picker !== field) openPicker(field); };
 
   // A failed check can be tried again; the demo has no location to retry with.
-  const canRetry = joinState === "error" && !demo && stopsChosen && !boardingBlockedReason;
+  const canRetry = joinState === "error" && !demo && Boolean(sessionId) && stopsChosen && !boardingBlockedReason;
 
   const fromKicker = !boarding ? "From" : onBoard ? "From · on board" : `From · ${busEta(boardingDetail)}`;
   const toKicker = alighting && !/^Passed/.test(alightingDetail) ? `To · ${alightingDetail === "Bus is here" ? "bus is here" : alightingDetail}` : "To";
@@ -646,14 +665,14 @@ export default function PassengerBoardingView({
       {/* The visible status is the timeline's peek; this keeps changes announced. */}
       <div role="status" aria-live="polite" className="sr-only">
         <p data-tone={statusTone}>
-          {tripState === "in_service" ? "Ride in service" : "Ride armed · awaiting stop 1"}
+          {!sessionId ? "Service not started" : tripState === "in_service" ? "Ride in service" : "Ride armed · awaiting stop 1"}
           {healthDescription && ` · ${healthDescription.title}`}
           {delayed && ` · ${formatUpdateAge(liveHealth?.ageMs)}`}
         </p>
         {progressSummary && <p>{progressSummary}</p>}
         {onBoard && <p>On board</p>}
       </div>
-      {note && !docked && joinState === "error" && (
+      {note && !docked && (joinState === "error" || wrongWay) && (
         <p id={noteId} className="pp-trip-note" data-tone={note.tone} role={note.role}>{note.text}</p>
       )}
       {docked && boarding && alighting ? (
@@ -708,6 +727,7 @@ export default function PassengerBoardingView({
           value={picker === "boarding" ? boardingStopId : alightingStopId}
           boardingStop={boarding}
           boardingIndex={boardingIndex}
+          rideOrderKnown={rideOrderKnown}
           showPassed={showPassed}
           onShowPassed={() => setShowPassed(true)}
           onChoose={value => choose(picker, value)}

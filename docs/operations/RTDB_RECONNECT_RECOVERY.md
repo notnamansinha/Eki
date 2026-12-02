@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-021 | 2.2 | Current | 2026-11-30 |
+| EKI-OPS-021 | 2.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -59,10 +59,10 @@ None of these values is configurable at run time.
 
 | Item | Value | Source |
 |---|---|---|
-| Hidden time before going offline | 30 s | `frontend/src/hooks/useRTDBResume.ts:16` |
+| Hidden time before going offline | 30 s | `frontend/src/hooks/useRTDBResume.ts:18` |
 | Minimum hidden time for a forced reconnect | 30 s | `frontend/src/hooks/useRTDBResume.ts:14` |
-| Reconnect debounce | 500 ms plus the first retry delay | `frontend/src/hooks/useRTDBResume.ts:15`, `frontend/src/hooks/useRTDBResume.ts:73` |
-| Handshake cooldown | 5 s | `frontend/src/hooks/useRTDBResume.ts:16` |
+| Reconnect debounce | 500 ms plus the first retry delay | `frontend/src/hooks/useRTDBResume.ts:19`, `frontend/src/hooks/useRTDBResume.ts:82` |
+| Handshake cooldown | 5 s | `frontend/src/hooks/useRTDBResume.ts:20` |
 | Retry ceiling start and cap | 1 s, 30 s | `frontend/src/lib/liveBusRetry.ts:1`, `frontend/src/lib/liveBusRetry.ts:2` |
 | Equal jitter | 50 % to 100 % of the ceiling | `frontend/src/lib/liveBusRetry.ts:14` |
 | Role verification deadline | 10 s | `frontend/src/hooks/useAuth.ts:24` |
