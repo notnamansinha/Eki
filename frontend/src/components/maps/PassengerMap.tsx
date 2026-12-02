@@ -140,6 +140,16 @@ const BusMarker = memo(function BusMarker({
 
 // ── Traffic layer rendered imperatively ──────────────────────────────────────
 // ── Pan/zoom controller ──────────────────────────────────────────────────────
+// Padding that keeps the fitted route above the bottom sheet overlapping the map.
+function measureBottomInset(map: google.maps.Map): number {
+  const viewport = map.getDiv?.();
+  if (!viewport) return 160;
+  const sheet = viewport.closest<HTMLElement>("[data-passenger-map]")?.querySelector<HTMLElement>("[data-map-sheet]");
+  const bounds = viewport.getBoundingClientRect();
+  const overlay = sheet?.getBoundingClientRect();
+  const overlap = overlay ? Math.max(0, bounds.bottom - Math.max(bounds.top, overlay.top)) : 0;
+  return Math.round(Math.min(bounds.height * 0.65, overlap + 24));
+}
 function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset }: {
   target: { lat: number; lng: number } | null;
   isCentered: boolean;
@@ -149,30 +159,13 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
 }) {
   const map = useMap();
   const topInset = Math.max(32, controlsInset + 24);
-  const [bottomInset, setBottomInset] = useState(160);
-  useEffect(() => {
-    const viewport = map?.getDiv?.();
-    if (!viewport) return;
-    const mapRoot = viewport.closest<HTMLElement>("[data-passenger-map]");
-    const sheet = mapRoot?.querySelector<HTMLElement>("[data-map-sheet]");
-    const measure = () => {
-      const bounds = viewport.getBoundingClientRect();
-      const overlay = sheet?.getBoundingClientRect();
-      const overlap = overlay ? Math.max(0, bounds.bottom - Math.max(bounds.top, overlay.top)) : 0;
-      setBottomInset(Math.round(Math.min(bounds.height * 0.65, overlap + 24)));
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(viewport);
-    if (sheet) observer?.observe(sheet);
-    sheet?.addEventListener("transitionend", measure);
-    return () => { observer?.disconnect(); sheet?.removeEventListener("transitionend", measure); };
-  }, [map]);
+  // Insets only pad a fit; a later change (the chat button toggling the header
+  // height, the keyboard or sheet resizing the map) must not refit (#671). The
+  // header inset is read through a ref, and the sheet overlap is measured at
+  // fit time so the first fit is not padded with a stale default.
+  const topInsetRef = useRef(topInset);
+  useEffect(() => { topInsetRef.current = topInset; }, [topInset]);
   const fittedStage = useRef<string | null>(null);
-  // Insets only pad the fit; changing them (e.g. the chat button toggling the
-  // header height) must not trigger a refit, so read them through a ref.
-  const insetsRef = useRef({ topInset, bottomInset });
-  useEffect(() => { insetsRef.current = { topInset, bottomInset }; }, [topInset, bottomInset]);
   // Content identity, not array identity: a rebuilt but identical path must not
   // refit over a manual drag, while an edited route path must refit.
   const geometryKey = useMemo(() => {
@@ -196,7 +189,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
         north: Math.max(result.north, point.lat), south: Math.min(result.south, point.lat),
         east: Math.max(result.east, point.lng), west: Math.min(result.west, point.lng),
       }), { north: -Infinity, south: Infinity, east: -Infinity, west: Infinity });
-      map.fitBounds(bounds, { top: insetsRef.current.topInset, bottom: insetsRef.current.bottomInset, left: 32, right: 32 });
+      map.fitBounds(bounds, { top: topInsetRef.current, bottom: measureBottomInset(map), left: 32, right: 32 });
       fittedStage.current = stage;
       return;
     }

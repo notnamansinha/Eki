@@ -76,7 +76,8 @@ describe("published passenger stop progress", () => {
     act(() => state.listener?.({ bus: { ...bus, lat: 23.006, seq: 3, timestamp: Date.now() } }));
     expect(state.panTo).not.toHaveBeenCalledWith({ lat: 23.006, lng: bus.lng });
   });
-  it("fits above the measured bottom sheet rather than a fixed inset", () => {
+  it.each([true, false])("fits above the measured bottom sheet rather than a fixed inset with bus=%s", hasBus => {
+    if (!hasBus) state.snapshot = {};
     const frame=document.createElement("div"), viewport=document.createElement("div"),sheet=document.createElement("div");
     frame.setAttribute("data-passenger-map","");sheet.setAttribute("data-map-sheet","");frame.append(viewport,sheet);
     viewport.getBoundingClientRect=()=>({top:0,bottom:600,left:0,right:360,width:360,height:600,x:0,y:0,toJSON:()=>({})});
@@ -85,8 +86,8 @@ describe("published passenger stop progress", () => {
     render(<PassengerMap route={routeInRideDirection(route,"forward")} targetStop={route.stops[1]} preview />);
     expect(state.fitBounds).toHaveBeenLastCalledWith(expect.any(Object),expect.objectContaining({bottom:224}));
   });
-  it("does not refit the overview when the header height changes (chat button toggling)", () => {
-    state.snapshot = {};
+  it.each([true, false])("does not move the camera when the header height changes (chat button toggling) with preview=%s", preview => {
+    if (preview) state.snapshot = {};
     const observers: Array<() => void> = [];
     vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { observers.push(cb); } observe() {} disconnect() {} });
     try {
@@ -99,12 +100,15 @@ describe("published passenger stop progress", () => {
       const host = document.createElement("div");
       shell.append(header, host);
       document.body.append(shell);
-      render(<PassengerMap route={routeInRideDirection(route, "forward")} targetStop={route.stops[1]} preview />, { container: host });
-      const fitted = state.fitBounds.mock.calls.length;
-      expect(fitted).toBeGreaterThan(0);
-      headerBottom = 4;
-      act(() => observers.forEach(cb => cb()));
-      expect(state.fitBounds).toHaveBeenCalledTimes(fitted);
+      render(<PassengerMap route={routeInRideDirection(route, "forward")} targetStop={route.stops[1]} preview={preview} />, { container: host });
+      const camera = () => [state.fitBounds, state.panTo, state.setZoom].map(spy => spy.mock.calls.length);
+      const before = camera();
+      expect(preview ? before[0] : before[1]).toBeGreaterThan(0);
+      for (const bottom of [4, 60]) {
+        headerBottom = bottom;
+        act(() => observers.forEach(cb => cb()));
+        expect(camera()).toEqual(before);
+      }
       shell.remove();
     } finally { vi.unstubAllGlobals(); }
   });
