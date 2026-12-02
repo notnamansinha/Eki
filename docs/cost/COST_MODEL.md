@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.3 | Current | 2026-11-30 |
+| EKI-CST-001 | 3.4 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -81,7 +81,6 @@ Sources: [15], [16]. The SKU depends on the request:
 | ngrok Hobbyist | Monthly plan | 100,000 requests, 5 GB | USD 10 per month; endpoints stop when the usage credit is spent | [23] |
 | ngrok Pay-as-you-go | Monthly plan | 100,000 requests, 5 GB | USD 20 per month, then USD 1 per 100,000 requests and USD 0.10 per GB | [23] |
 | Cloud Run | Request-based billing free tier | 2,000,000 requests, 180,000 vCPU-seconds, 360,000 GB-seconds and 1 GB of outbound data transfer from North America per month per billing account | Not confirmed | [9], [10] |
-| Cloud Run | Request-based billing | None stated | Not confirmed | [10], [12] |
 | Cloud Run | Region pricing tier | `asia-south1` (Mumbai) is Tier 1; `asia-south2` (Delhi) is Tier 2 | Not confirmed | [11] |
 | Cloud Logging | Request logs that Cloud Run writes for a service | Not confirmed | Not confirmed | [36], [37] |
 | GitHub Actions | Standard GitHub-hosted runners | Free in public repositories | Linux 2-core USD 0.006 per minute in private repositories | [24] |
@@ -245,15 +244,15 @@ The sign-in page and the passenger shell show the transit artwork (`frontend/src
 
 The staging backend runs on the Cloud Run service `eki-backend-staging` in `asia-south2`, which the manual job `deploy-backend-staging` deploys from [`deploy/cloud-run/staging.service.yaml`](../../deploy/cloud-run/staging.service.yaml) ([CI, deployment and releases](../operations/CI_CD_AND_RELEASES.md#52-steps)). Its cost is not confirmed, because the Cloud Run unit prices were not confirmed [10]. The ngrok figures in this model price the alternative: a backend on a workstation that receives device and browser traffic through an ngrok tunnel ([ngrok tunnel runbook](../operations/NGROK_TUNNEL.md)). Every telemetry request, diagnostic and browser API call counts as one ngrok request.
 
-The service uses the container in `backend/Dockerfile` (port 8080). The process starts the HTTP server and the leader-elected workers together (`backend/src/server.ts:316-321`), and the workers hold Realtime Database listeners and renew a Firestore lease every 15 s ([worker leadership](../operations/WORKER_LEADERSHIP.md)). The manifest sets `WORKER_ENABLED=true` (`deploy/cloud-run/staging.service.yaml:74-75`), so this work runs whenever an instance is up. These manifest values set the cost:
+The service uses the container in `backend/Dockerfile` (port 8080). The process starts the HTTP server and the leader-elected workers together (`backend/src/server.ts:316-321`), and the workers hold Realtime Database listeners and renew a Firestore lease every 15 s ([worker leadership](../operations/WORKER_LEADERSHIP.md)). The manifest sets `WORKER_ENABLED=true` (`deploy/cloud-run/staging.service.yaml:77-78`), so this work runs whenever an instance is up. These manifest values set the cost:
 
 | Setting | Staging value | Cost effect |
 |---|---|---|
-| `run.googleapis.com/cpu-throttling` (line 45) | `"true"` | Request-based billing: Cloud Run charges only while a request or a health probe is handled, and the free tier lists allowances for this mode [9]. The manifest was instance-billed before issue #573; see the [cost plan](https://github.com/notnamansinha/Eki/issues/571). |
-| Revision `autoscaling.knative.dev/minScale` and `maxScale` (lines 37-38) | `0` and `1` | At most one instance per revision, so at most 24 instance-hours a day outside a deploy, which briefly starts a candidate revision beside the serving one. |
-| Service `run.googleapis.com/minScale` (line 30) | `"0"` | Pinned so nothing holds an instance between requests. The Cloud Scheduler jobs `eki-workers-up` and `eki-workers-down` are retired ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D3). |
-| CPU and memory limits (lines 53-54) | `1` vCPU, `512Mi` | The vCPU and GiB factors below are 1 and 0.5. |
-| `containerConcurrency` (line 44) | `80` | One instance serves up to 80 concurrent requests from trackers and browsers. |
+| `run.googleapis.com/cpu-throttling` (line 43) | `"true"` | Request-based billing: Cloud Run charges only while a request or a health probe is handled, and the free tier lists allowances for this mode [9]. The manifest was instance-billed before issue #573; see the [cost plan](https://github.com/notnamansinha/Eki/issues/571). |
+| Revision `autoscaling.knative.dev/minScale` and `maxScale` (lines 38-39) | `0` and `1` | At most one instance per revision, so at most 24 instance-hours a day outside a deploy, which briefly starts a candidate revision beside the serving one. |
+| Service `run.googleapis.com/minScale` (line 29) | `"0"` | Pinned so nothing holds an instance between requests. The Cloud Scheduler jobs `eki-workers-up` and `eki-workers-down` are retired ([issue #573](https://github.com/notnamansinha/Eki/issues/573) D3). |
+| CPU and memory limits (lines 56-57) | `1` vCPU, `512Mi` | The vCPU and GiB factors below are 1 and 0.5. |
+| `containerConcurrency` (line 47) | `80` | One instance serves up to 80 concurrent requests from trackers and browsers. |
 
 With no minimum instance the service runs in wake-on-traffic mode: the first request after an idle period starts an instance, and the instance stops 15 to 17 min after the last request (measured on 2026-11-03, [staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#2-project-facts)). Cloud Run keeps an idle instance for at most 15 min after its last request unless a minimum holds it [12]. A tracker sends one request per second while it has a fix and a diagnostic report every 5 min while it is online (Section 3.2), so the instance runs while any tracker is powered and online.
 

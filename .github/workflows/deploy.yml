@@ -194,7 +194,8 @@ jobs:
           export TRAFFIC IMAGE RUNTIME_SERVICE_ACCOUNT SOURCE_SHA
           envsubst '${IMAGE} ${RUNTIME_SERVICE_ACCOUNT} ${TRAFFIC} ${SOURCE_SHA}' < deploy/cloud-run/staging.service.yaml > "$RUNNER_TEMP/service.yaml"
           gcloud run services replace "$RUNNER_TEMP/service.yaml" --project "$GCP_PROJECT" --region "$REGION"
-          # The candidate gets no traffic yet. Stop here if it is not request-billed,
+          # The candidate gets no traffic yet when a revision already serves (a first
+          # deployment has all traffic at this point). Stop here if it is not request-billed,
           # because instance billing costs about Rs1,058 a month more (cost plan step 02, issue #573).
           throttling="$(gcloud run services describe "$SERVICE" --project "$GCP_PROJECT" --region "$REGION" \
             --format="value(spec.template.metadata.annotations['run.googleapis.com/cpu-throttling'])")"
