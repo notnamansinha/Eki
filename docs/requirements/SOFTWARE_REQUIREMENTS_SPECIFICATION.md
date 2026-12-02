@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.4 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.5 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -600,7 +600,7 @@ The [security architecture](../security/SECURITY_ARCHITECTURE.md) describes the 
 | NFR-SEC-003 | A role change shall block the account, revoke refresh tokens, publish claims with a new version and then activate it. | `backend/src/services/userAuthorization.ts:44-83` | T | Implemented |
 | NFR-SEC-004 | Firestore and RTDB rules shall deny by default, define an administrator by the same claims plus the current authorization record, and give clients no access to devices, recovery, locks, leases, operations or diagnostics. | `firestore.rules:12-34,241-305`, `database.rules.json:3-44` | T | Implemented |
 | NFR-SEC-005 | The backend shall limit each IP to 1,000 requests per minute, each verified user to 200 reads and 30 mutations per minute, route computation to 10, route segments to 30 and place search to 20 per user per minute, each divided by `RATE_LIMIT_SHARD_FACTOR`. | `backend/src/lib/browserAdmission.ts:19-37`, `backend/src/lib/routeComputeLimiter.ts:6-15`, `backend/src/server.ts:157-164`, `backend/src/routes/places.ts:19` | T | Implemented |
-| NFR-SEC-006 | The backend shall limit devices before authentication per IP per 10 s (telemetry 15 x N, diagnostics and firmware 2 x N, where N is `HTTPS_INGRESS_DEVICES_PER_IP`, default 100) and after authentication to `HTTPS_DEVICE_RATE_PER_MINUTE` (default 90) per device. | `backend/src/routes/devices.ts:39-73`, `backend/src/services/deviceRateLimiter.ts:3-6,74-124` | T | Implemented |
+| NFR-SEC-006 | The backend shall limit devices before authentication per IP per 10 s (telemetry 15 x N, diagnostics and firmware 2 x N, where N is `HTTPS_INGRESS_DEVICES_PER_IP`, default 100, 3 on staging) and after authentication to `HTTPS_DEVICE_RATE_PER_MINUTE` (default 90) per device. It shall refuse unverified credential checks with HTTP 429 and `Retry-After: 10`, before any Firestore read or scrypt run, once a client IP has 20 failed checks or a device ID with a verified pair has 10 within 15 min (configurable; never for a pair that already verified). | `backend/src/routes/devices.ts:39-73`, `backend/src/services/deviceRateLimiter.ts:3-6,74-124`, `backend/src/lib/deviceCredentialGuard.ts` | T | Implemented |
 | NFR-SEC-007 | The backend shall reject JSON bodies over 16 KB (512 B for telemetry, 1 KB for diagnostics, 64 KiB for route saves), send Helmet headers with a `default-src 'none'` CSP, and answer `TRACE` and `CONNECT` with 405. | `backend/src/server.ts:116-125,145-151,175-188`, `backend/src/lib/routeSaveBody.ts:12` | T | Implemented |
 | NFR-SEC-008 | Hosting shall send a hashed-script CSP, HSTS for one year with subdomains, `X-Frame-Options: DENY`, `nosniff`, `Cross-Origin-Opener-Policy: same-origin-allow-popups`, a strict referrer policy and a permissions policy that allows geolocation only for the site. | `firebase.json:20-53` | T | Implemented |
 | NFR-SEC-009 | The service worker shall send Firebase, identity, token and backend API requests to the network only. | `frontend/src/sw.js:202-208,242-260,277` | T | Implemented |

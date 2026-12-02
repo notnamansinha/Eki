@@ -5,6 +5,8 @@ const harness = vi.hoisted(() => ({
   reads: [] as string[],
   beforeReturn: undefined as ((collection: string, id: string) => Promise<void>) | undefined,
   invalidationError: undefined as ((error: Error) => void) | undefined,
+  connected: true,
+  connectedListener: undefined as ((snapshot: { val(): unknown }) => void) | undefined,
 }));
 
 vi.mock("../lib/firebaseAdmin", () => ({
@@ -23,8 +25,12 @@ vi.mock("../lib/firebaseAdmin", () => ({
     }),
   },
   rtdb: {
-    ref: () => ({
-      on: (_event: string, _callback: unknown, error: (error: Error) => void) => { harness.invalidationError = error; },
+    ref: (path: string) => ({
+      on: (_event: string, callback: (snapshot: { val(): unknown }) => void, error: (error: Error) => void) => {
+        if (path !== ".info/connected") { harness.invalidationError = error; return; }
+        harness.connectedListener = callback;
+        callback({ val: () => harness.connected });
+      },
       off: () => undefined,
       set: async () => undefined,
     }),
@@ -89,10 +95,17 @@ describe("initial device presence", () => {
   });
 });
 
+/** Reports an RTDB `.info/connected` change to the credential invalidation listener. */
+function setInvalidationListenerConnected(connected: boolean) {
+  harness.connected = connected;
+  harness.connectedListener?.({ val: () => connected });
+}
+
 beforeEach(() => {
   harness.collections.clear();
   harness.reads.length = 0;
   harness.beforeReturn = undefined;
+  setInvalidationListenerConnected(true);
   invalidateDeviceCredentialCache("device_1");
 });
 
@@ -189,7 +202,57 @@ describe("HTTPS device credentials", () => {
     harness.beforeReturn = undefined;
     await authenticateDeviceCredentials("device_1", secret, 1_001);
     harness.collections.get("devices")!.get("device_1")!.enabled = false;
-    await expect(authenticateDeviceCredentials("device_1", secret, 61_001)).resolves.toBeNull();
+    // Positive TTL is 15 minutes while the invalidation listener is connected (issue #576 D7).
+    await expect(authenticateDeviceCredentials("device_1", secret, 61_001)).resolves.toEqual({ busId: "bus_1", routeId: "route_1" });
+    await expect(authenticateDeviceCredentials("device_1", secret, 901_001)).resolves.toBeNull();
+  });
+  it("uses 60 s for verified pairs and 5 s for unknown device IDs while the invalidation listener is disconnected", async () => {
+    const secret = await configure();
+    setInvalidationListenerConnected(false);
+    await authenticateDeviceCredentials("device_1", secret, 1_000);
+    const device = harness.collections.get("devices")!.get("device_1")!;
+    device.enabled = false;
+    await expect(authenticateDeviceCredentials("device_1", secret, 60_999)).resolves.toEqual({ busId: "bus_1", routeId: "route_1" });
+    await expect(authenticateDeviceCredentials("device_1", secret, 61_000)).resolves.toBeNull();
+
+    invalidateDeviceCredentialCache("device_1");
+    harness.collections.get("devices")!.delete("device_1");
+    await expect(authenticateDeviceCredentials("device_1", secret, 100_000)).resolves.toBeNull();
+    // Provisioned again with no invalidation event (it could be missed while
+    // disconnected): the unknown-ID entry lasts 5 s, not 60 s.
+    device.enabled = true;
+    harness.collections.get("devices")!.set("device_1", device);
+    await expect(authenticateDeviceCredentials("device_1", secret, 104_999)).resolves.toBeNull();
+    await expect(authenticateDeviceCredentials("device_1", secret, 105_000)).resolves.toEqual({ busId: "bus_1", routeId: "route_1" });
+  });
+  it("cuts entries cached while connected once the invalidation listener disconnects", async () => {
+    const secret = await configure();
+    invalidateDeviceCredentialCache("device_late");
+    const realNow = performance.now.bind(performance);
+    let offsetMs = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => realNow() + offsetMs);
+    try {
+      await authenticateDeviceCredentials("device_1", secret, 1_000);
+      harness.collections.get("devices")!.get("device_1")!.enabled = false;
+      await expect(authenticateDeviceCredentials("device_late", secret, 1_000)).resolves.toBeNull();
+      harness.collections.get("devices")!.set("device_late", {
+        ...harness.collections.get("devices")!.get("device_1")!, busId: "bus_2", routeId: "route_2", enabled: true,
+      });
+      // Connected, both would last: the verified pair 15 min, the unknown ID 60 s.
+      await expect(authenticateDeviceCredentials("device_late", secret, 6_000)).resolves.toBeNull();
+
+      setInvalidationListenerConnected(false);
+      // The unknown-ID entry is dropped at once, so the provisioned device is read again.
+      await expect(authenticateDeviceCredentials("device_late", secret, 11_000)).resolves.toEqual({ busId: "bus_2", routeId: "route_2" });
+      // The verified pair now expires 60 s after the disconnect instead of 15 min after its fill.
+      offsetMs = 59_000;
+      await expect(authenticateDeviceCredentials("device_1", secret, 60_000)).resolves.toEqual({ busId: "bus_1", routeId: "route_1" });
+      offsetMs = 60_001;
+      await expect(authenticateDeviceCredentials("device_1", secret, 61_002)).resolves.toBeNull();
+    } finally {
+      clock.mockRestore();
+      setInvalidationListenerConnected(true);
+    }
   });
   it("coalesces and expires negative fills without extending their TTL on access", async () => {
     const secret = await configure();
@@ -199,7 +262,10 @@ describe("HTTPS device credentials", () => {
     expect(harness.reads).toEqual(["devices/device_1"]);
     harness.collections.get("devices")!.set("device_1", device);
     await expect(authenticateDeviceCredentials("device_1", secret, 5_999)).resolves.toBeNull();
-    await expect(authenticateDeviceCredentials("device_1", secret, 6_000)).resolves.toEqual({ busId: "bus_1", routeId: "route_1" });
+    // The 5 s negative entry has expired, but an unknown device ID stays "not found"
+    // for 60 s (issue #576 D6) unless provisioning publishes an invalidation.
+    await expect(authenticateDeviceCredentials("device_1", secret, 6_000)).resolves.toBeNull();
+    await expect(authenticateDeviceCredentials("device_1", secret, 61_000)).resolves.toEqual({ busId: "bus_1", routeId: "route_1" });
   });
   it("clears authorization when the invalidation listener fails", async () => {
     const secret = await configure();

@@ -44,6 +44,29 @@ describe("backend deploy manifest", () => {
     }
   });
 
+  it("keeps per-process device rate limiting only while one backend copy can run (#576 D12)", () => {
+    const service = yaml.load(manifest.replace(/^\$\{TRAFFIC\}\r?$/m, "").replace(/\$\{[A-Z_]+\}/g, "0"));
+    const env = Object.fromEntries(service.spec.template.spec.containers[0].env.map((entry) => [entry.name, entry.value]));
+    const limits = [
+      ["revision maxScale", service.spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"]],
+      ["service maxScale", service.metadata.annotations?.["run.googleapis.com/maxScale"]],
+    ].filter(([, value]) => value !== undefined);
+    if (env.HTTPS_DEVICE_RATE_LIMIT_MODE === "local") {
+      assert.equal(env.RATE_LIMIT_SHARD_FACTOR, "1", "local mode needs RATE_LIMIT_SHARD_FACTOR 1");
+      for (const [name, value] of limits) assert.ok(Number(value) <= 1, `${name} ${value} would multiply every per-device cap in local mode; restore distributed mode first`);
+      assert.ok(limits.length > 0, "local mode needs an explicit maxScale of 1");
+    }
+  });
+
+  it("writes out the per-IP ingress budget and the failed-credential budgets (#576 D2, D3)", () => {
+    const service = yaml.load(manifest.replace(/^\$\{TRAFFIC\}\r?$/m, "").replace(/\$\{[A-Z_]+\}/g, "0"));
+    const env = Object.fromEntries(service.spec.template.spec.containers[0].env.map((entry) => [entry.name, entry.value]));
+    assert.equal(env.HTTPS_INGRESS_DEVICES_PER_IP, "3");
+    assert.equal(env.DEVICE_CREDENTIAL_FAILURE_WINDOW_MS, "900000");
+    assert.equal(env.DEVICE_CREDENTIAL_FAILURES_PER_IP, "20");
+    assert.equal(env.DEVICE_CREDENTIAL_FAILURES_PER_DEVICE, "10");
+  });
+
   it("renders every manifest placeholder the job provides", () => {
     const rendered = new Set([...candidateStep.run.matchAll(/envsubst '([^']+)'/g)].flatMap(([, list]) => list.match(/[A-Z_]+/g)));
     const used = new Set([...manifest.replace(/^\s*#.*$/gm, "").matchAll(/\$\{([A-Z_]+)\}/g)].map(([, name]) => name));

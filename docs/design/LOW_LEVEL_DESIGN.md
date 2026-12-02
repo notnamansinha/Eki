@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.1 | Current | 2026-11-30 |
+| EKI-ARC-003 | 4.2 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -224,9 +224,9 @@ Leader writes go through `workerTransaction` and `workerRtdbTransaction` (`worke
 
 Every replica handles `POST /api/devices/{deviceId}/telemetry` (`backend/src/routes/devices.ts:85`):
 
-1. Per-IP ingress limit: 15 requests per device per 10 s for `HTTPS_INGRESS_DEVICES_PER_IP` devices (default 100) (`devices.ts:60`).
+1. Per-IP ingress limit: 15 requests per device per 10 s for `HTTPS_INGRESS_DEVICES_PER_IP` devices (default 100; staging sets 3) (`devices.ts:60`).
 2. Payload validation ([tracking algorithms](TRACKING_ALGORITHMS.md#31-payload-validation)).
-3. Credential check before the request takes an ingestion slot. Cached credentials live 60 s, rejections 5 s, at most 1,000 of each; a verified entry may be served up to 10 min past expiry while its refill lane is saturated (`backend/src/services/deviceTelemetryService.ts:49`). Misses run scrypt with at most 4 concurrent derivations, plus a separate lane of 2 for refills of known devices (`deviceTelemetryService.ts:38`). A write to `_deviceCredentialVersions/{deviceId}` evicts the entry on every replica.
+3. Credential check before the request takes an ingestion slot. Cached credentials live 15 min while the RTDB invalidation listener reports `.info/connected` and 60 s otherwise, rejections 5 s, at most 1,000 of each; a disconnect cuts existing verified entries to 60 s; a verified entry may be served up to 10 min past expiry while its refill lane is saturated (`backend/src/services/deviceTelemetryService.ts:49`). Misses run scrypt with at most 4 concurrent derivations, plus a separate lane of 2 for refills of known devices (`deviceTelemetryService.ts:38`). A write to `_deviceCredentialVersions/{deviceId}` evicts the entry on every replica. A pair that has not verified first passes the failed credential budget (`backend/src/lib/deviceCredentialGuard.ts`): 20 failures per client IP and 10 per device ID with a verified pair, per 15 min; beyond that the check is refused with 429 and `Retry-After: 10` before any Firestore read or scrypt run. An unknown device ID is remembered for 60 s (5 s while disconnected; dropped on disconnect and on invalidation).
 4. Ingestion executor: 8 running, 32 waiting, 1 waiting per device, 2 s queue age (`deviceTelemetryService.ts:43`).
 5. Per-device rate limit: 90 per minute by default, with leases of 5 tokens from RTDB in replicated mode (`backend/src/services/deviceRateLimiter.ts:3`).
 6. RTDB transaction on the live node (ordering, plausibility, derived fields).
