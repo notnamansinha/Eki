@@ -143,6 +143,6 @@ describe("packed bus fix leaf", () => {
   it("falls back to the full fields of a dual record whose f is invalid", () => {
     const dual = { busId: "bus1", routeId: "route1", lat: 1, lng: 2, timestamp: AT, seq: 4 };
     expect(expandPublicBus({ ...dual, f: "9;0" })).toEqual(dual);
-    expect(expandPublicBus({ ...dual, f: `${packBusFix(record())},1` })).toEqual(dual);
+    expect(expandPublicBus({ ...dual, motionState: "moving", routeVersion: 7, f: packBusFix(record())!.replace("1234.568", "12e4") })).toEqual({ ...dual, motionState: "moving", routeVersion: 7 });
   });
 });

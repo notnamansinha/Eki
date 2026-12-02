@@ -85,7 +85,7 @@ describe("packed bus fix reader", () => {
     const before = packedBusDropCount();
     const dual = { busId: "bus1", routeId: "route1", status: "active", ...BASE, lat: 10.1, lng: 20.2, timestamp: AT, seq: 5 };
     expect(expandPackedBus({ ...dual, f: "9;0" })).toEqual(dual);
-    expect(expandPackedBus({ ...dual, f: `${GOLDEN},1` })).toEqual(dual);
+    expect(expandPackedBus({ ...dual, f: GOLDEN.replace("1234.568", "12e4") })).toEqual(dual);
     expect(packedBusDropCount()).toBe(before);
     expect(recordPackedBusDrop).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
