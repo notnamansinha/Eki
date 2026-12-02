@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../middleware/requireAuth";
 import { requireAdmin } from "../middleware/requireAdmin";
 import { singleRouteParam } from "../lib/requestParams";
+import { ensureWorkersStarted } from "../services/workerStartup";
 import { requestPrivacyDeletion, listPrivacyDeletions, recoverPrivacyDeletion, validPrivacyUid, PrivacyConflict } from "../services/privacyDeletionRequests";
 
 type AuthenticatedRequest = Request & {
@@ -22,6 +23,7 @@ const requestDeletion = async (req: AuthenticatedRequest, res: Response) => {
   try {
     await requestPrivacyDeletion(req.user.uid);
     res.status(202).json({ accepted: true });
+    ensureWorkersStarted("privacy");
   } catch (error) {
     const conflict = error instanceof PrivacyConflict;
     if (!conflict) res.set("Retry-After", "1");

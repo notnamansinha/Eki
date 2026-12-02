@@ -31,10 +31,12 @@ vi.mock("./automaticServiceAdmission", () => ({
   scheduleAutomaticServiceAdmission: vi.fn(), invalidateAutomaticServiceAdmission: vi.fn(),
   isAutomaticServiceAdmissionDeferred: vi.fn(() => false),
 }));
-vi.mock("./telemetryRouteService", () => ({ scheduleTelemetryRouteProcessing: vi.fn() }));
+vi.mock("./telemetryRouteService", () => ({ scheduleTelemetryRouteProcessing: vi.fn(), processTelemetryRouteNow: vi.fn(async () => {}) }));
 import { authenticateDeviceCredentials, getHttpsTelemetryStatus, hashDeviceSecret, ingestDeviceTelemetry, verifyDeviceSecretHash } from "./deviceTelemetryService";
 import { ExecutionDeadlineError, TelemetryExecutionFailure } from "../lib/executionDeadline";
 import { scheduleTelemetryRouteProcessing } from "./telemetryRouteService";
+import { getInlinePublishStatus, registerInlinePublisher, resetInlinePublishStatus } from "../lib/inlinePublishState";
+import { setLeaderFence, WorkerFence } from "../lib/workerFence";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { isAutomaticServiceAdmissionDeferred, scheduleAutomaticServiceAdmission } from "./automaticServiceAdmission";
 
@@ -156,5 +158,49 @@ describe("actual ingestion dependency deadlines", () => {
     expect(store.nodes.get(node).timestamp).toBe(0);
     store.before = undefined;
     await expect(ingestDeviceTelemetry(id, secret, sample(2))).resolves.toEqual({ ok: true, duplicate: false });
+  });
+});
+
+describe("inline publication in the tracker request", () => {
+  let unregister = () => {};
+  const lead = (publish: () => Promise<boolean>) => {
+    setLeaderFence(new WorkerFence("w", 4, performance.now() + 60_000));
+    unregister = registerInlinePublisher({ generation: 4, publish });
+  };
+  beforeEach(() => { resetInlinePublishStatus(); vi.stubEnv("LIVE_PROJECTION_INLINE_PUBLISH", "true"); });
+  afterEach(() => { unregister(); unregister = () => {}; setLeaderFence(null); vi.unstubAllEnvs(); });
+  it("replies after the publication when it lands inside the cap, without scheduling the background matcher", async () => {
+    const publish = vi.fn(async () => true); lead(publish);
+    await expect(ingestDeviceTelemetry(id, secret, sample())).resolves.toMatchObject({ ok: true, duplicate: false });
+    expect(publish).toHaveBeenCalledOnce();
+    expect(scheduleTelemetryRouteProcessing).not.toHaveBeenCalled();
+    expect(getInlinePublishStatus()).toMatchObject({ inlineAttempts: 1, inlinePublished: 1 });
+  });
+  it("replies 202 at the 400 ms cap when the publication is slow, and the accepted fix is not an error", async () => {
+    lead(() => new Promise<boolean>(() => {}));
+    let result: unknown; void ingestDeviceTelemetry(id, secret, sample()).then(value => { result = value; });
+    await vi.advanceTimersByTimeAsync(399); expect(result).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1); expect(result).toMatchObject({ ok: true, duplicate: false });
+    expect(getInlinePublishStatus()).toMatchObject({ inlineTimeouts: 1 });
+  });
+  it("still accepts the fix when the publication fails, and counts it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    lead(async () => { throw new Error("rtdb unavailable"); });
+    await expect(ingestDeviceTelemetry(id, secret, sample())).resolves.toMatchObject({ ok: true, duplicate: false });
+    expect(getInlinePublishStatus()).toMatchObject({ inlineFailed: 1 }); warn.mockRestore();
+  });
+  it("falls back to the background matcher when this instance is not the confirmed leader", async () => {
+    const publish = vi.fn(async () => true); unregister = registerInlinePublisher({ generation: 4, publish });
+    await expect(ingestDeviceTelemetry(id, secret, sample())).resolves.toMatchObject({ ok: true });
+    expect(publish).not.toHaveBeenCalled();
+    expect(scheduleTelemetryRouteProcessing).toHaveBeenCalledOnce();
+    expect(getInlinePublishStatus()).toMatchObject({ inlineSkippedNoLease: 1 });
+  });
+  it("is today's behavior with the flag off: the background matcher, no inline attempt", async () => {
+    vi.stubEnv("LIVE_PROJECTION_INLINE_PUBLISH", "false");
+    const publish = vi.fn(async () => true); lead(publish);
+    await expect(ingestDeviceTelemetry(id, secret, sample())).resolves.toMatchObject({ ok: true });
+    expect(publish).not.toHaveBeenCalled(); expect(scheduleTelemetryRouteProcessing).toHaveBeenCalledOnce();
+    expect(getInlinePublishStatus()).toMatchObject({ inlineAttempts: 0, inlineSkippedNoLease: 0 });
   });
 });
