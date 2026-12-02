@@ -256,10 +256,14 @@ export const criticalSourceTestMap = [{
     'The chat panel keeps its own latest-200 query, separate from the unread badge.')],
 }, {
   caseId: 'SEC04',
-  scope: 'Mocked device-credential cache: a verified pair is trusted for 15 minutes and an unknown device ID stays not-found for 60 seconds before re-reading; deployed provisioning invalidation and physical device acceptance remain separate.',
+  scope: 'Mocked device-credential cache: while the RTDB invalidation listener is connected a verified pair is trusted for 15 minutes and an unknown device ID stays not-found for 60 seconds; while it is disconnected they fall back to 60 seconds and 5 seconds, and a disconnect cuts entries already cached; deployed provisioning invalidation and physical device acceptance remain separate.',
   sourcePaths: ['backend/src/services/deviceTelemetryService.ts'],
   tests: [link('backend/src/services/deviceTelemetryService.test.ts', 'HTTPS device credentials > clears a failed database fill and refreshes after the positive TTL',
     'A disabled device is refused only after the 15-minute positive credential TTL elapses.'),
   link('backend/src/services/deviceTelemetryService.test.ts', 'HTTPS device credentials > coalesces and expires negative fills without extending their TTL on access',
-    'An unknown device ID stays not-found for 60 seconds, then a newly provisioned device authenticates.')],
+    'An unknown device ID stays not-found for 60 seconds, then a newly provisioned device authenticates.'),
+  link('backend/src/services/deviceTelemetryService.test.ts', 'HTTPS device credentials > uses 60 s for verified pairs and 5 s for unknown device IDs while the invalidation listener is disconnected',
+    'Without a confirmed listener connection a disabled device is refused after 60 seconds and a provisioned device is read again after 5 seconds.'),
+  link('backend/src/services/deviceTelemetryService.test.ts', 'HTTPS device credentials > cuts entries cached while connected once the invalidation listener disconnects',
+    'A disconnect drops not-found entries at once and expires a verified pair 60 seconds later instead of 15 minutes after its fill.')],
 }];

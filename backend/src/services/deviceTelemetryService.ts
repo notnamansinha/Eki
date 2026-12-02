@@ -1,4 +1,9 @@
-import { DeviceCredentialGuard, DeviceCredentialThrottledError } from "../lib/deviceCredentialGuard";
+import {
+  DEVICE_NOT_FOUND_DISCONNECTED_MS,
+  DEVICE_NOT_FOUND_MS,
+  DeviceCredentialGuard,
+  DeviceCredentialThrottledError,
+} from "../lib/deviceCredentialGuard";
 import { scheduleAutomaticServiceAdmission, invalidateAutomaticServiceAdmission, isAutomaticServiceAdmissionDeferred } from "./automaticServiceAdmission";
 import {
   createHash,
@@ -49,8 +54,12 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const RESERVED_DOCUMENT_ID = /^__.*__$/;
 // A verified pair is trusted for 15 minutes (issue #576 D7). Changing or
 // disabling a device publishes an invalidation that deletes it at once, so the
-// longer lifetime only saves Firestore reads and scrypt runs.
+// longer lifetime only saves Firestore reads and scrypt runs. That holds only
+// while the RTDB invalidation listener is connected: the SDK reports a cancel
+// but not a silent disconnect, so without a connection a verified pair falls
+// back to 60 s (and an unknown device ID to 5 s, DEVICE_NOT_FOUND_*).
 const CREDENTIAL_CACHE_MS = 15 * 60_000;
+const CREDENTIAL_CACHE_DISCONNECTED_MS = 60_000;
 // When a verified credential's reserved refill lane is saturated, keep serving
 // it for at most this long past expiry. Explicit invalidation still deletes it.
 const CREDENTIAL_STALE_GRACE_MS = 10 * 60_000;
@@ -157,6 +166,9 @@ const durableRideRestores = new Map<string, Promise<void>>();
 const durableRideRestoreLatest = new Map<string, { assignment: DeviceAssignment; sample: TelemetryPayload; allowAdmission: boolean }>();
 const credentialGuard = new DeviceCredentialGuard();
 let credentialInvalidationListenerStarted = false;
+// Last `.info/connected` value seen by the invalidation listener. Starts false:
+// until the connection is confirmed, a missed invalidation is possible.
+let credentialInvalidationConnected = false;
 const status: Pick<
   HttpsTelemetryStatus,
   "accepted" | "rejected" | "lastAcceptedAt" | "lastRejectedAt"
@@ -310,9 +322,41 @@ function cacheCredential(
   target.set(cacheKey, value);
 }
 
+function verifiedCredentialLifetimeMs(): number {
+  return credentialInvalidationConnected ? CREDENTIAL_CACHE_MS : CREDENTIAL_CACHE_DISCONNECTED_MS;
+}
+
+function deviceNotFoundLifetimeMs(): number {
+  return credentialInvalidationConnected ? DEVICE_NOT_FOUND_MS : DEVICE_NOT_FOUND_DISCONNECTED_MS;
+}
+
+/**
+ * The listener lost its connection, so invalidations may now be missed. Entries
+ * cached under the long connected lifetimes are cut to what a disconnected fill
+ * would get: verified pairs expire within 60 s (they stay in the map as proof of
+ * a past verification for the reserved refill lane), and "not found" entries
+ * are dropped, which costs at most one read per unknown device ID.
+ */
+function shortenCredentialLifetimesAfterDisconnect(): void {
+  const wallLimit = Date.now() + CREDENTIAL_CACHE_DISCONNECTED_MS;
+  const monotonicLimit = performance.now() + CREDENTIAL_CACHE_DISCONNECTED_MS;
+  for (const entry of credentialCache.values()) {
+    entry.expiresAt = Math.min(entry.expiresAt, wallLimit);
+    entry.expiresMonotonicAt = Math.min(entry.expiresMonotonicAt, monotonicLimit);
+  }
+  credentialGuard.forgetNotFound();
+}
+
 function ensureDeviceCredentialInvalidationListener(): void {
   if (credentialInvalidationListenerStarted) return;
   credentialInvalidationListenerStarted = true;
+  const connection = rtdb.ref(".info/connected");
+  const trackConnection = (snapshot: { val(): unknown }) => {
+    const connected = snapshot.val() === true;
+    if (!connected && credentialInvalidationConnected) shortenCredentialLifetimesAfterDisconnect();
+    credentialInvalidationConnected = connected;
+  };
+  connection.on("value", trackConnection);
   const versions = rtdb.ref(DEVICE_CREDENTIAL_VERSION_PATH);
   const invalidate = (snapshot: { key: string | null }) => {
     if (snapshot.key && SAFE_ID.test(snapshot.key)) {
@@ -321,6 +365,8 @@ function ensureDeviceCredentialInvalidationListener(): void {
   };
   const handleError = (error: Error) => {
     credentialInvalidationListenerStarted = false;
+    credentialInvalidationConnected = false;
+    connection.off("value", trackConnection);
     credentialCache.clear();
     rejectedCredentialCache.clear();
     credentialGuard.clear();
@@ -497,7 +543,7 @@ function fillDeviceCredentials(
     };
     const deviceDoc = await db.collection("devices").doc(deviceId).get();
     assertCurrent();
-    if (!deviceDoc.exists) credentialGuard.markNotFound(deviceId, now);
+    if (!deviceDoc.exists) credentialGuard.markNotFound(deviceId, now, deviceNotFoundLifetimeMs());
     const device = deviceDoc.data() as Record<string, unknown> | undefined;
     const assignment = deviceDoc.exists ? assignmentFromDevice(device) : null;
     const secretMatches = await verifySecretHashWith(kdf, secret, device?.secretHash, isCurrent);
@@ -539,12 +585,14 @@ function fillDeviceCredentials(
       return { status: "unassigned" };
     }
 
+    // Read at publish time, so a fill that outlives a disconnect gets 60 s.
+    const lifetimeMs = verifiedCredentialLifetimeMs();
     const published = publish({
       assignment,
       unassigned: false,
       secretDigest: suppliedDigest,
-      expiresAt: now + CREDENTIAL_CACHE_MS,
-      expiresMonotonicAt: fillStartedAt + CREDENTIAL_CACHE_MS,
+      expiresAt: now + lifetimeMs,
+      expiresMonotonicAt: fillStartedAt + lifetimeMs,
     });
     return published ? { status: "assigned", assignment } : { status: "invalid" };
   });

@@ -18,7 +18,14 @@ vi.mock("../lib/firebaseAdmin", () => ({
       }),
     }),
   },
-  rtdb: { ref: () => ({ on: () => undefined, off: () => undefined, set: async () => undefined }) },
+  // The invalidation listener reports connected, so the long lifetimes apply (#576 D6, D7).
+  rtdb: { ref: (path: string) => ({
+    on: (_event: string, callback: (snapshot: { val(): unknown }) => void) => {
+      if (path === ".info/connected") callback({ val: () => true });
+    },
+    off: () => undefined,
+    set: async () => undefined,
+  }) },
 }));
 
 import { DeviceCredentialThrottledError } from "../lib/deviceCredentialGuard";

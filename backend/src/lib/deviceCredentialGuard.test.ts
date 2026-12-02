@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEVICE_NOT_FOUND_DISCONNECTED_MS,
   DEVICE_NOT_FOUND_MS,
   DeviceCredentialGuard,
   DeviceCredentialThrottledError,
@@ -73,6 +74,20 @@ describe("DeviceCredentialGuard", () => {
     guard.markNotFound("ghost", 2_000);
     guard.forgetDevice("ghost");
     expect(guard.isNotFound("ghost", 2_001)).toBe(false);
+  });
+
+  it("keeps an unknown device ID for only 5 s when given the disconnected lifetime, and drops all on request", () => {
+    const guard = new DeviceCredentialGuard(config, () => undefined);
+    guard.markNotFound("ghost_short", 1_000, DEVICE_NOT_FOUND_DISCONNECTED_MS);
+    expect(DEVICE_NOT_FOUND_DISCONNECTED_MS).toBe(5_000);
+    expect(guard.isNotFound("ghost_short", 1_000 + DEVICE_NOT_FOUND_DISCONNECTED_MS - 1)).toBe(true);
+    expect(guard.isNotFound("ghost_short", 1_000 + DEVICE_NOT_FOUND_DISCONNECTED_MS)).toBe(false);
+    guard.markNotFound("ghost_a", 2_000);
+    guard.markNotFound("ghost_b", 2_000);
+    guard.forgetNotFound();
+    expect(guard.isNotFound("ghost_a", 2_001)).toBe(false);
+    expect(guard.isNotFound("ghost_b", 2_001)).toBe(false);
+    expect(guard.snapshot().notFoundDevices).toBe(0);
   });
 
   it("starts a device from a clean failure count when its credentials change", () => {

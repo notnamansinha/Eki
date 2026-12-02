@@ -15,7 +15,10 @@ vi.mock("../lib/firebaseAdmin", () => ({
     const data = harness.documents.get(`${name}/${id}`);
     return { exists: data !== undefined, data: () => data };
   } }) }) },
-  rtdb: { ref: () => ({ on() {}, off() {} }) },
+  // The invalidation listener reports connected, so verified pairs get the full 15 min (#576 D7).
+  rtdb: { ref: (path: string) => ({ on(_event: string, callback: (snapshot: { val(): unknown }) => void) {
+    if (path === ".info/connected") callback({ val: () => true });
+  }, off() {} }) },
 }));
 vi.mock("node:crypto", async importOriginal => {
   const actual = await importOriginal<typeof import("node:crypto")>();

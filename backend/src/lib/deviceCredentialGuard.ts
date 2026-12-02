@@ -16,6 +16,11 @@ import { readRateLimitShardFactor, shardedLimit } from "./rateLimitShard";
 export const CREDENTIAL_THROTTLE_RETRY_AFTER_MS = 10_000;
 /** How long an unknown device ID is remembered as unknown (D6). */
 export const DEVICE_NOT_FOUND_MS = 60_000;
+/**
+ * The same while the RTDB invalidation listener is disconnected (D6): a missed
+ * provisioning event must not keep a new device refused for a full minute.
+ */
+export const DEVICE_NOT_FOUND_DISCONNECTED_MS = 5_000;
 const MAX_TRACKED_KEYS = 1_000;
 const SUMMARY_INTERVAL_MS = 60_000;
 
@@ -132,7 +137,7 @@ export class DeviceCredentialGuard {
     release(this.devices, deviceId);
   }
 
-  markNotFound(deviceId: string, now: number): void {
+  markNotFound(deviceId: string, now: number, lifetimeMs = DEVICE_NOT_FOUND_MS): void {
     this.notFound.delete(deviceId);
     if (this.notFound.size >= MAX_TRACKED_KEYS) {
       for (const [key, expiresAt] of this.notFound) if (expiresAt <= now) this.notFound.delete(key);
@@ -141,7 +146,7 @@ export class DeviceCredentialGuard {
       const oldest = this.notFound.keys().next().value;
       if (oldest !== undefined) this.notFound.delete(oldest);
     }
-    this.notFound.set(deviceId, now + DEVICE_NOT_FOUND_MS);
+    this.notFound.set(deviceId, now + lifetimeMs);
   }
 
   isNotFound(deviceId: string, now: number): boolean {
@@ -159,6 +164,11 @@ export class DeviceCredentialGuard {
   forgetDevice(deviceId: string): void {
     this.notFound.delete(deviceId);
     this.devices.delete(deviceId);
+  }
+
+  /** Drops every "not found" entry, e.g. when invalidations may have been missed. */
+  forgetNotFound(): void {
+    this.notFound.clear();
   }
 
   clear(): void {

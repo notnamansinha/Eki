@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.3 | Current | 2026-11-30 |
+| EKI-CST-001 | 3.4 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -411,7 +411,7 @@ These limits stop service instead of adding to the bill.
 | Authentication account creation | 100 accounts per hour per IP address [13] | Not described. Whether Google sign-in counts as account creation was not confirmed. | First-day onboarding of many students behind one campus NAT address. |
 | Maps per-day quota | Set by the operator | Requests fail for the rest of the day [21]. | Only after an operator lowers a quota (Section 6.3). |
 | ngrok Free and Hobbyist | 20,000 and 100,000 requests per month | Free allows no usage beyond its allowance; Hobbyist endpoints stop until the billing cycle resets [23]. | Any bus fleet; Section 4.4. |
-| Backend device admission | `HTTPS_DEVICE_RATE_PER_MINUTE=90`, `HTTPS_INGRESS_DEVICES_PER_IP=100` | Requests beyond the limit receive HTTP 429 (`backend/.env.example`). | A fleet sharing one public address above 100 devices. |
+| Backend device admission | `HTTPS_DEVICE_RATE_PER_MINUTE=90`; `HTTPS_INGRESS_DEVICES_PER_IP` 100 by default and 3 on staging, sized as `ceil(1.5 x` the senders that share one public IP`)`; failed credential checks 20 per IP and 10 per device ID per 15 min | Requests beyond a limit receive HTTP 429 (`backend/.env.example`, `deploy/cloud-run/staging.service.yaml`). Refused credential checks cost no Firestore read or scrypt run, but each request is still billed. | Staging: a third sender behind the tracker's public address. Default: a fleet sharing one public address above 100 devices. |
 
 ## 6. Cost controls
 

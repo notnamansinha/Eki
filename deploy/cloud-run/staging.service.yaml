@@ -90,6 +90,16 @@ spec:
             # ceil(1.5 x 2) = 3 (#576 D2). Raise it before adding trackers.
             - name: HTTPS_INGRESS_DEVICES_PER_IP
               value: "3"
+            # Failed device credential checks per 15 min window before further
+            # unverified checks get 429 (#576 D3). The code defaults are the
+            # same; they are written out so a rollback is a manifest edit, and 0
+            # turns a budget off.
+            - name: DEVICE_CREDENTIAL_FAILURE_WINDOW_MS
+              value: "900000"
+            - name: DEVICE_CREDENTIAL_FAILURES_PER_IP
+              value: "20"
+            - name: DEVICE_CREDENTIAL_FAILURES_PER_DEVICE
+              value: "10"
             - name: OTEL_SDK_DISABLED
               value: "true"
             - name: LOG_LEVEL
