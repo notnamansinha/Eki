@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-015 | 1.3 | Current | 2026-12-02 |
+| EKI-OPS-015 | 1.4 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -31,7 +31,7 @@ The [worker](WORKER_LEADERSHIP.md) scans for due requests when it acquires the l
 - One deletion runs at a time per process, with at most 20 waiting (one per UID) and a 2 s limit on undispatched queue age. If the queue is full, the scan keeps its cursor; the work remains durable for a later scan.
 - An execution claims the request (`status: processing`, executor ID, new generation, `deadlineAt`) and has a 30 s monotonic budget. Every write checks the claim and the worker lease in the same transaction.
 - Inside the fleet lock (`_fleet_reconciliation_locks/singleton`) the worker rechecks eligibility, then deletes the account's `messageRateLimits` documents in pages of 200. A full page ends the turn and requeues the request, due at once, so other requests get a turn. Nothing schedules an earlier scan for it, so the next 200 documents are deleted by the next scan: the 15 min timer, or a scan started sooner by a new request. An account with more than 200 rate-limit documents therefore takes up to 15 min longer per further page of 200.
-- When no rate-limit documents remain, the worker rechecks eligibility, sets `phase: auth_deletion_dispatched`, deletes `users/{uid}`, `feedbackCooldowns/{uid}` and `passenger_requests/{uid}`, deletes the Auth user (an already missing user counts as success) and finally deletes the queue record.
+- When no rate-limit documents remain, the worker rechecks eligibility, sets `phase: auth_deletion_dispatched`, deletes `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}` and the Firestore copy of `_userAuthorization/{uid}`, deletes the Auth user (an already missing user counts as success), removes the RTDB copy of `_userAuthorization/{uid}` and finally deletes the queue record. `npm run sync-role-claims` writes the authorization record for every profile, passengers included, and a fleet demotion leaves one behind; a passenger who never had one is unaffected. If the RTDB removal fails, the request returns to `pending` and the retry finds the Auth user already gone. Removing the record cannot grant access: the rules and `authorizationIsCurrent` deny a token whose version has no matching record.
 
 ### 3.3 Retry and failure
 
@@ -92,7 +92,7 @@ Every fleet endpoint that changes Auth and the privacy worker share the fleet lo
 |---|---|
 | Request validation, privileged refusal, status codes | `backend/src/routes/privacy.test.ts` |
 | Queue fairness, backoff, failure budget, poison records, claim and lease fencing | `backend/src/services/privacyDeletionQueue.test.ts`, `backend/src/services/qaPrivacyResubmissionEdge.test.ts` |
-| Cursor, retained records, rate-limit pages, an executor killed during Auth deletion | `backend/src/privacyDeletion.integration.test.ts`, run by `npm run test:rules` |
+| Cursor, retained records, rate-limit pages, an executor killed during Auth deletion, both authorization records of a role-synced passenger and a retried RTDB removal | `backend/src/privacyDeletion.integration.test.ts`, run by `npm run test:rules` |
 | Confirmation, acknowledgement and sign-out in the browser | `frontend/src/components/passenger/AccountTab.test.tsx` |
 | Every store holding passenger data after a real deletion, with emulator Auth, the worker, a database sweep and a backend log scan; a read-only staging check | `npm run qa:privacy:deletion`, `npm run qa:privacy:deletion:staging` ([privacy verification](../../qa/PRIVACY_VERIFICATION.md)) |
 
