@@ -29,6 +29,26 @@ describe("busStopArrivalTimestamps", () => {
       speedKmh: 18, path, remainingStops: [turn, revisit, destination], now: 0, stopPositions: positions });
     expect(arrivals.return - arrivals.turn).toBeGreaterThan(60_000);
   });
+
+  it("keeps itinerary order when the path cannot be cut into legs, so ETAs do not flip between models (#667)", () => {
+    const origin = { id: "origin", lat: 23, lng: 72 };
+    const revisit = { id: "return", lat: 23.001, lng: 72 };
+    const turn = { id: "turn", lat: 23.002, lng: 72 };
+    const destination = { id: "destination", lat: 23, lng: 71.999 };
+    const path = [origin, revisit, turn, revisit, destination];
+    const key = (stop: typeof origin) => JSON.stringify([stop.id, stop.lat, stop.lng]);
+    const ordered = new StopProjectionCache().positions("cut", path, [origin, turn, revisit, destination]);
+    // A second stop on the same point gives a zero-length leg, so leg cutting
+    // fails and the fallback model is used.
+    const twin = { ...revisit, id: "return-twin" };
+    const fallback = new StopProjectionCache().positions("uncut", path, [origin, turn, revisit, twin, destination]);
+    expect(fallback.get(key(revisit))).toBeGreaterThan(fallback.get(key(turn))!);
+    expect(fallback.get(key(twin))).toBeGreaterThanOrEqual(fallback.get(key(revisit))!);
+    // Same positions as the ordered model, not the first road visit (about 111 m).
+    for (const stop of [turn, revisit, destination]) {
+      expect(fallback.get(key(stop))).toBeCloseTo(ordered.get(key(stop))!, 0);
+    }
+  });
   const base = {
     busPoint: { lat: 23, lng: 72 },
     heading: 90,

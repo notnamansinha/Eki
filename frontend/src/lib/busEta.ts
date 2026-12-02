@@ -2,7 +2,9 @@ import type { LatLng } from "./polyline";
 import {
   positionAlongPolyline,
   preparePolylineDistanceIndex,
+  type PolylineDistanceIndex,
 } from "./polylineDistance";
+import { snapToPolyline } from "./snapToPolyline";
 import { ETA_SPEED_FLOOR_KMH } from "./etaConstants";
 import { routeLegPaths } from "./routeLegPaths";
 
@@ -23,6 +25,22 @@ interface StopProjectionEntry {
 
 function stopProjectionKey(stop: EtaStopPoint): string {
   return JSON.stringify([stop.id, stop.lat, stop.lng]);
+}
+
+/** Nearest road position for `point` that is not before `from` metres, or null. */
+function positionAtOrAfter(point: LatLng, index: PolylineDistanceIndex, from: number): number | null {
+  const { path, cumulative } = index;
+  let best: { position: number; distanceM: number } | undefined;
+  for (let segment = 0; segment < path.length - 1; segment++) {
+    if (cumulative[segment + 1] < from - 0.01) continue;
+    // Same 50 m snap tolerance as positionAlongPolyline.
+    const snap = snapToPolyline(point, [path[segment], path[segment + 1]]);
+    if (!snap.snapped) continue;
+    const position = cumulative[segment] + snap.segmentFraction * (cumulative[segment + 1] - cumulative[segment]);
+    if (position < from - 0.01) continue;
+    if (!best || snap.distanceM < best.distanceM) best = { position, distanceM: snap.distanceM };
+  }
+  return best?.position ?? null;
 }
 
 /** Owned by one map instance; route switches and unmount discard its entries. */
@@ -55,8 +73,23 @@ export class StopProjectionCache {
         positions.set(stopProjectionKey(stops[stopIndex]), distance);
       }
     } else {
+      // The path cannot be cut into exact legs (a stop is off the road, or two
+      // stops share a point). Still keep itinerary order: each required stop
+      // is placed at or after the previous one, so a return road or loop never
+      // prices a later stop on an earlier visit. Without this the list flipped
+      // between this model and the ordered one on every reroute (#667).
       const index = preparePolylineDistanceIndex(path);
-      stops.forEach(stop => positions.set(stopProjectionKey(stop), positionAlongPolyline(stop, index)));
+      let cursor = 0;
+      stops.forEach((stop, stopIndex) => {
+        if (stopIndex < firstStopIndex) {
+          // Outside this path's itinerary: keep the independent projection.
+          positions.set(stopProjectionKey(stop), positionAlongPolyline(stop, index));
+          return;
+        }
+        const position = positionAtOrAfter(stop, index, cursor);
+        positions.set(stopProjectionKey(stop), position);
+        if (position !== null) cursor = position;
+      });
     }
     this.entries.delete(routeKey);
     this.entries.set(routeKey, { path, stopsKey, firstStopIndex, positions, legs, offsets });
