@@ -5,10 +5,11 @@ import { basename } from 'node:path';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import {
   HOSTING_DEFAULT_CACHE_CONTROL, LIVE_BOUNDS, LIVE_ORIGINS, NOT_FOUND_PATH,
-  buildPlan, compareSnapshots, createLimiter, discoverAssets, evaluateMatrix, expectedHeaders, exportCoverage,
-  extractBuildId, hostingConfig, matrixVerdict, observe, parseCacheMatrixArgs, policyProblems, requestHeaders, routeRequest,
+  assertCleanLiveCheckout, buildPlan, compareSnapshots, comparisonProblems, createLimiter, discoverAssets, evaluateMatrix, expectedHeaders,
+  exportCoverage, extractBuildId, hostingConfig, matrixVerdict, observe, parseCacheMatrixArgs, policyProblems, requestHeaders, routeRequest,
   routesFromPageFiles,
 } from './qa/cache-matrix.mjs';
+import { GENERATED_CSP_HASHES } from './qa/working-tree.mjs';
 
 const repository = JSON.parse(readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
 const realHosting = hostingConfig(repository);
@@ -98,6 +99,18 @@ test('routing follows the Hosting priority order, cleanUrls and trailingSlash', 
 test('page files map to the routes the export serves', () => {
   assert.deepEqual(routesFromPageFiles(['page.tsx', 'admin/page.tsx', '(marketing)/install/page.tsx', 'trip/[id]/page.tsx',
     '_private/page.tsx', '@modal/page.tsx', 'a\\b\\page.tsx']), ['/', '/a/b', '/admin', '/install']);
+});
+
+test('the real firebase.json keeps /404 and /_not-found, which the export serves with status 200, out of caches', () => {
+  for (const path of ['/404', '/_not-found']) {
+    const expected = expectedHeaders(realHosting, path);
+    assert.equal(expected.cacheControlFrom, 'firebase.json', path);
+    assert.deepEqual(policyProblems('internal-document', expected.cacheControl), [], path);
+  }
+  // The custom 404 answer still takes its no-store value from the /404.html rule.
+  const notFound = expectedHeaders(realHosting, NOT_FOUND_PATH, { notFound: true });
+  assert.deepEqual(notFound.sources, ['**', '/404.html']);
+  assert.deepEqual(policyProblems('not-found', notFound.cacheControl), []);
 });
 
 // ------------------------------------------------------------ discovery and plan
@@ -296,6 +309,76 @@ test('the comparator accepts a clean invalidation and names each stale signal', 
   // A new build is a new release whatever Last-Modified says; neither changing is no release.
   assert.equal(compareSnapshots(before, snapshot({ build: NEXT_BUILD, stamp: RELEASE })).verdict, 'INVALIDATED');
   assert.equal(compareSnapshots(before, snapshot({ build: BUILD, stamp: RELEASE })).verdict, 'NOT_A_NEW_RELEASE');
+});
+
+/** A whole live report, as run-cache-matrix.mjs writes it and --compare reads it. */
+const liveReport = (startedAt, fields, extra = {}) => ({ ...snapshot(fields), verdict: 'WARN', dirty: false, sourceCommit: '78ea81c0', startedAt, ...extra });
+const BEFORE_AT = '2026-11-23T19:35:34.000Z', AFTER_AT = '2026-11-24T10:00:00.000Z';
+
+test('a comparison refuses swapped or unfinished reports and reports without a build ID or sw.js hash', () => {
+  const before = liveReport(BEFORE_AT, { build: BUILD, stamp: RELEASE });
+  const after = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER });
+  assert.deepEqual(comparisonProblems(before, after), []);
+  assert.deepEqual(comparisonProblems(before, { ...after, verdict: 'FAIL' }), [], 'a failed live run still names its release');
+  // Swapped around a stale release, the comparator alone reads INVALIDATED: the new build ID is taken as the old one.
+  const staleAfter = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER, alias: BUILD });
+  assert.equal(compareSnapshots(before, staleAfter).verdict, 'STALE');
+  assert.equal(compareSnapshots(staleAfter, before).verdict, 'INVALIDATED');
+  assert.deepEqual(comparisonProblems(staleAfter, before), [`the after report started at ${BEFORE_AT}, not later than the before report (${AFTER_AT}): pass <before.json> <after.json> in that order`]);
+  assert.match(comparisonProblems(before, { ...after, startedAt: BEFORE_AT }).join('\n'), /not later than the before report/);
+  assert.deepEqual(comparisonProblems(before, { ...after, startedAt: undefined }), ['each report needs its startedAt time']);
+  // A run that ran out of budget recorded no identity; it is refused, not labelled NOT_A_NEW_RELEASE.
+  const blocked = { mode: 'live', verdict: 'BLOCKED', setupError: 'request budget of 80 exhausted', dirty: false, startedAt: AFTER_AT,
+    identity: null, observations: after.observations.slice(0, 1) };
+  assert.equal(compareSnapshots(before, blocked).verdict, 'NOT_A_NEW_RELEASE');
+  assert.deepEqual(comparisonProblems(before, blocked), ['the after report is BLOCKED (request budget of 80 exhausted), so the run did not finish']);
+  assert.match(comparisonProblems({ ...blocked, startedAt: BEFORE_AT }, after)[0], /^the before report is BLOCKED/);
+  // Without a build ID before, no stale document can match it: a fully stale release reads INVALIDATED.
+  const nobuild = liveReport(BEFORE_AT, { build: BUILD, stamp: RELEASE }, { verdict: 'FAIL' });
+  nobuild.identity = { ...nobuild.identity, buildId: null, swSha256: 'sw-unknown' };
+  const allStale = liveReport(AFTER_AT, { build: BUILD, stamp: LATER });
+  assert.equal(compareSnapshots(nobuild, allStale).verdict, 'INVALIDATED');
+  assert.deepEqual(comparisonProblems(nobuild, allStale), ['the before report recorded no build ID for /']);
+  assert.deepEqual(comparisonProblems(before, { ...after, identity: { ...after.identity, buildId: null } }), ['the after report recorded no build ID for /']);
+  assert.deepEqual(comparisonProblems({ ...before, mode: 'local' }, after), ['the before report is not a live report']);
+  assert.deepEqual(comparisonProblems(before, { ...after, mode: 'local' }), ['the after report is not a live report']);
+  // evaluateMatrix records no sw.js hash when /sw.js does not answer 200; an unknown worker cannot be compared.
+  const noWorker = report => ({ ...report, verdict: 'FAIL', identity: { ...report.identity, swSha256: null } });
+  const oldWorker = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER, worker: BUILD });
+  assert.equal(compareSnapshots(before, oldWorker).verdict, 'STALE');
+  assert.equal(compareSnapshots(noWorker(before), oldWorker).verdict, 'INVALIDATED');
+  assert.deepEqual(comparisonProblems(noWorker(before), oldWorker), ['the before report recorded no sw.js hash (/sw.js did not answer 200)']);
+  assert.equal(compareSnapshots(before, noWorker(after)).verdict, 'INVALIDATED');
+  assert.deepEqual(comparisonProblems(before, noWorker(after)), ['the after report recorded no sw.js hash (/sw.js did not answer 200)']);
+});
+
+test('a dirty report or a Last-Modified that goes backwards is a finding, not a refusal', () => {
+  const before = liveReport(BEFORE_AT, { build: BUILD, stamp: RELEASE });
+  const dirtyAfter = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER }, { dirty: true });
+  // The comparison of 24 November used a dirty report (EKI-EVD-065), so a dirty report is still compared.
+  assert.deepEqual(comparisonProblems(before, dirtyAfter), []);
+  const dirty = compareSnapshots(before, dirtyAfter);
+  assert.equal(dirty.verdict, 'INVALIDATED');
+  assert.equal(status(dirty, 'clean-checkout'), 'WARN');
+  assert.match(dirty.checks.find(entry => entry.name === 'clean-checkout').warnings.join('\n'), /^the after report comes from a checkout of 78ea81c0 with uncommitted changes/);
+  assert.equal(status(compareSnapshots(before, liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER })), 'clean-checkout'), 'PASS');
+  // A report that never recorded `dirty` is still compared, and says so; only a live run treats unknown as dirty.
+  const unrecorded = liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: LATER }, { dirty: undefined });
+  assert.deepEqual(comparisonProblems(before, unrecorded), []);
+  assert.match(compareSnapshots(before, unrecorded).checks.find(entry => entry.name === 'clean-checkout').detail, /after not recorded/);
+  const rolledBack = compareSnapshots(before, liveReport(AFTER_AT, { build: NEXT_BUILD, stamp: 'Thu, 19 Nov 2026 08:00:00 GMT' }));
+  assert.equal(rolledBack.verdict, 'INVALIDATED');
+  assert.equal(status(rolledBack, 'new-release'), 'WARN');
+  assert.match(rolledBack.checks.find(entry => entry.name === 'new-release').warnings.join('\n'), /went backwards: Hosting serves an older release/);
+});
+
+test('a live run refuses a dirty checkout before its first request', () => {
+  assert.throws(() => assertCleanLiveCheckout({ dirty: true, ignoredChanges: [] }), /^Error: A live run needs a clean checkout so the evidence names the harness commit$/);
+  assert.throws(() => assertCleanLiveCheckout({}), /clean checkout/, 'an unknown state counts as dirty');
+  assert.doesNotThrow(() => assertCleanLiveCheckout({ dirty: false, ignoredChanges: [GENERATED_CSP_HASHES] }));
+  // The runner calls the guard first, before the limiter or any socket exists.
+  const runner = readFileSync(new URL('./qa/run-cache-matrix.mjs', import.meta.url), 'utf8');
+  assert.match(runner, /async function runLive\(\) \{\r?\n {2}assertCleanLiveCheckout\(report\);/);
 });
 
 // ------------------------------------------------------------ bounds

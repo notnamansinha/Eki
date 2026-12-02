@@ -1,5 +1,5 @@
 import { FieldPath, FieldValue, type Query, type Transaction, type WriteBatch } from "firebase-admin/firestore";
-import { auth, db } from "../lib/firebaseAdmin";
+import { auth, db, rtdb } from "../lib/firebaseAdmin";
 import { assertWorkerLeadership, bindWorkerCallback, workerTransaction } from "../lib/workerFence";
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { withFleetLock, FleetReconciliationBusy } from "./fleetMutationLock";
@@ -64,12 +64,12 @@ async function processRequest(uid: string): Promise<void> {
         const data = await owned(transaction); check();
         if (data.targetCreatedAt && current && data.targetCreatedAt !== current) throw new PrivacyConflict("Account identity changed.");
         transaction.set(ref, { phase: "auth_deletion_dispatched" }, { merge: true });
-        for (const name of ["users", "feedbackCooldowns", "passenger_requests"]) transaction.delete(db.collection(name).doc(uid));
+        for (const name of ["users", "feedbackCooldowns", "passenger_requests", "_userAuthorization"]) transaction.delete(db.collection(name).doc(uid));
       });
       check(); await auth.deleteUser(uid).catch((error: any) => {
         if ((error?.code ?? error?.errorInfo?.code) !== "auth/user-not-found") throw error;
       });
-      await write(writer => writer.delete(ref));
+      await rtdb.ref(`_userAuthorization/${uid}`).remove(); await write(writer => writer.delete(ref)); // Mirror first: a failure retries.
     }, undefined, null, uid);
   } catch (error) {
     // Raw dependencies settle first; a revoked lease cannot publish retry state.

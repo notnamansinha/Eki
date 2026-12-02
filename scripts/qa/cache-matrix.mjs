@@ -575,6 +575,34 @@ function liveChecks(rows, observations, find) {
 // ------------------------------------------------------------ after deploy
 
 /**
+ * Why two reports cannot be compared; empty when they can. compareSnapshots
+ * trusts its arguments: with the reports swapped, the new build ID is taken as
+ * the old one, so a stale release reads INVALIDATED; a report without a build
+ * ID matches no stale document; a report without a sw.js hash lets an
+ * unchanged worker pass new-service-worker; a BLOCKED report did not finish.
+ * A FAIL report is compared when it names both. A report from a dirty checkout
+ * is not refused: compareSnapshots reports it as a finding, so comparisons
+ * already on record still run. A report that never recorded `dirty` is compared
+ * the same way and shown as "not recorded"; only a live run, which leaves the
+ * machine, treats an unknown state as dirty (assertCleanLiveCheckout).
+ */
+export function comparisonProblems(before, after) {
+  const problems = [];
+  for (const [name, report] of [['before', before], ['after', after]]) {
+    if (report?.mode !== 'live') problems.push(`the ${name} report is not a live report`);
+    else if (report.verdict === 'BLOCKED') problems.push(`the ${name} report is BLOCKED (${cleanValue(report.setupError ?? 'no setupError')}), so the run did not finish`);
+    else if (!report.identity?.buildId) problems.push(`the ${name} report recorded no build ID for /`);
+    else if (!report.identity.swSha256) problems.push(`the ${name} report recorded no sw.js hash (/sw.js did not answer 200)`);
+  }
+  const from = Date.parse(before?.startedAt ?? ''), to = Date.parse(after?.startedAt ?? '');
+  if (!Number.isFinite(from) || !Number.isFinite(to)) problems.push('each report needs its startedAt time');
+  else if (to <= from) {
+    problems.push(`the after report started at ${cleanValue(after.startedAt)}, not later than the before report (${cleanValue(before.startedAt)}): pass <before.json> <after.json> in that order`);
+  }
+  return problems;
+}
+
+/**
  * Compares two live reports taken before and after a Hosting release. The
  * verdict rests on content: the build ID that every HTML response carries and
  * the SHA-256 of `sw.js`. `Last-Modified` of `/` only tells a release without
@@ -592,8 +620,13 @@ export function compareSnapshots(before, after, { toleranceSeconds = 5 } = {}) {
   const newBuild = Boolean(beforeId) && Boolean(afterId) && beforeId !== afterId;
   const restamped = Number.isFinite(released) && Number.isFinite(previous) && released > previous;
   const stamps = `Last-Modified of / ${before.identity?.rootLastModified} -> ${after.identity?.rootLastModified}`;
+  const backwards = Number.isFinite(released) && Number.isFinite(previous) && released < previous;
   checks.push(check('new-release', newBuild || restamped ? [] : [`the build ID is unchanged and ${stamps}`],
-    `${newBuild ? 'new build ID' : 'same build ID'}; ${stamps}`));
+    `${newBuild ? 'new build ID' : 'same build ID'}; ${stamps}`,
+    backwards ? [`${stamps} went backwards: Hosting serves an older release than before, for example after a rollback`] : []));
+  const dirty = [['before', before], ['after', after]].filter(([, report]) => report.dirty === true)
+    .map(([name, report]) => `the ${name} report comes from a checkout of ${report.sourceCommit} with uncommitted changes, so no commit names its harness`);
+  checks.push(check('clean-checkout', [], `dirty: before ${before.dirty ?? 'not recorded'}, after ${after.dirty ?? 'not recorded'}`, dirty));
   checks.push(check('new-build-id', afterId ? [] : ['no build ID after the deploy'], `${beforeId} -> ${afterId}`,
     sameBuild ? ['the build ID is unchanged: the deploy changed no frontend build input, so it cannot show invalidation of HTML'] : []));
   const sameWorker = before.identity?.swSha256 && before.identity.swSha256 === after.identity?.swSha256;
@@ -631,6 +664,15 @@ export function compareSnapshots(before, after, { toleranceSeconds = 5 } = {}) {
 }
 
 // ------------------------------------------------------------ arguments and bounds
+
+/**
+ * A live run leaves the machine, so, like every staging runner, it refuses a
+ * dirty checkout before its first request. `dirty` already leaves out the
+ * generated CSP hashes (scripts/qa/working-tree.mjs).
+ */
+export function assertCleanLiveCheckout({ dirty }) {
+  if (dirty !== false) throw new Error('A live run needs a clean checkout so the evidence names the harness commit');
+}
 
 export function assertLiveOrigin(origin) {
   if (!LIVE_ORIGINS.includes(origin)) throw new Error(`live runs may target only ${LIVE_ORIGINS.join(' and ')}, not ${cleanValue(origin)}`);

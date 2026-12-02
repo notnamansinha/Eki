@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const state = vi.hoisted(() => ({ docs: new Map<string, Record<string, any>>(), deleted: [] as string[], tail: Promise.resolve() as Promise<any>, hold: null as Promise<void> | null, claims: {} as Record<string, unknown> }));
+const state = vi.hoisted(() => ({ docs: new Map<string, Record<string, any>>(), deleted: [] as string[], rtdbRemoved: [] as string[], tail: Promise.resolve() as Promise<any>, hold: null as Promise<void> | null, claims: {} as Record<string, unknown> }));
 vi.mock("../lib/firebaseAdmin", () => {
   function write(path: string, data: Record<string, any>, merge = false) {
     const value = merge ? { ...state.docs.get(path) } : {} as Record<string, any>;
@@ -28,6 +28,7 @@ vi.mock("../lib/firebaseAdmin", () => {
   };
   return { db: { collection: query, collectionGroup: query, batch: writer,
     runTransaction: (work: any) => { const running = state.tail.then(async () => { const batch = writer(); const result = await work({ ...batch, get: (ref: any) => ref.get() }); await batch.commit(); return result; }); state.tail = running.catch(() => {}); return running; } },
+    rtdb: { ref: (path: string) => ({ remove: async () => { state.rtdbRemoved.push(path); } }) },
     auth: { getUser: async () => ({ customClaims: state.claims, metadata: { creationTime: "2026-01-01T00:00:00Z" } }),
       deleteUser: async (uid: string) => { state.deleted.push(uid); await state.hold; if (uid.startsWith("poison")) throw Error("temporary Auth failure"); } } };
 });
@@ -39,7 +40,7 @@ let tick: () => void;
 let tickMs = 0;
 let stop: (() => void) | undefined;
 beforeEach(() => {
-  state.docs.clear(); state.deleted = []; state.hold = null; state.claims = {}; state.tail = Promise.resolve();
+  state.docs.clear(); state.deleted = []; state.rtdbRemoved = []; state.hold = null; state.claims = {}; state.tail = Promise.resolve();
   for (let index = 0; index < 20; index++) state.docs.set(`_privacy_deletion_requests/poison_${String(index).padStart(2, "0")}`, { status: "pending", attempts: 0 });
   state.docs.set("_privacy_deletion_requests/user_later", { status: "pending", attempts: 0 });
   vi.spyOn(global, "setInterval").mockImplementation(((work: () => void, ms?: number) => { tick = work; tickMs = Number(ms); return { unref() {} }; }) as any);
@@ -147,14 +148,17 @@ describe("privacy queue recovery", () => {
       ["messages/other", { senderId: "other", text: "Other message" }],
     ]);
     retained.forEach((data, path) => state.docs.set(path, structuredClone(data)));
-    for (const name of ["users", "feedbackCooldowns", "passenger_requests"]) state.docs.set(`${name}/${uid}`, { role: "passenger" });
+    for (const name of ["users", "feedbackCooldowns", "passenger_requests", "_userAuthorization"]) state.docs.set(`${name}/${uid}`, { role: "passenger" });
+    state.docs.set("_userAuthorization/other", { role: "passenger" });
     state.docs.set(`messageRateLimits/${uid}`, { userId: uid });
     state.docs.set("messageRateLimits/other", { userId: "other" });
     await requestPrivacyDeletion(uid);
     await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
     retained.forEach((data, path) => expect(state.docs.get(path)).toEqual(data));
     expect(state.deleted).toEqual([uid]);
-    for (const name of ["users", "feedbackCooldowns", "passenger_requests", "_privacy_deletion_requests", "messageRateLimits"]) expect(state.docs.has(`${name}/${uid}`)).toBe(false);
+    for (const name of ["users", "feedbackCooldowns", "passenger_requests", "_userAuthorization", "_privacy_deletion_requests", "messageRateLimits"]) expect(state.docs.has(`${name}/${uid}`)).toBe(false);
+    expect(state.rtdbRemoved).toEqual([`_userAuthorization/${uid}`]);
+    expect(state.docs.get("_userAuthorization/other")).toEqual({ role: "passenger" });
     expect(state.docs.get("messageRateLimits/other")).toEqual({ userId: "other" });
   });
   it("drains account rate limits in bounded chunks without deleting retained history or starving another passenger", async () => {

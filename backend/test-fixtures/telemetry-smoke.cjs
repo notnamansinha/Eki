@@ -26,7 +26,8 @@ async function main() {
   assert.equal(first, telemetry.startTelemetry());
   assert.equal(await first, true);
   const { trace, context, TraceFlags, SpanKind } = require('@opentelemetry/api');
-  // Respect sampled and unsampled parents even with a zero root ratio.
+  // Respect sampled and unsampled parents even with a zero root ratio. Spans the
+  // sampler drops are still recorded (to keep failed traces) but never SAMPLED.
   const tracer = trace.getTracer('r31-smoke');
   for (const sampled of [false, true]) {
     const parent = trace.setSpanContext(context.active(), {
@@ -34,15 +35,22 @@ async function main() {
       traceFlags: sampled ? TraceFlags.SAMPLED : TraceFlags.NONE,
     });
     const span = tracer.startSpan('parent-check', {}, parent);
-    assert.equal(span.isRecording(), sampled);
+    assert.equal(span.isRecording(), true);
+    assert.equal(span.spanContext().traceFlags, sampled ? TraceFlags.SAMPLED : TraceFlags.NONE);
     span.end();
   }
-  assert.equal(tracer.startSpan('unsampled-root').isRecording(), false);
+  const unsampledRoot = tracer.startSpan('unsampled-root');
+  assert.equal(unsampledRoot.isRecording(), true);
+  assert.equal(unsampledRoot.spanContext().traceFlags, TraceFlags.NONE);
+  unsampledRoot.end();
 
   // App modules are loaded AFTER awaited SDK start, as in bootstrap.
   const express = require('express');
   const app = express();
   app.get('/ride/:id', (_req, res) => res.json({ ok: true }));
+  const received = {};
+  app.get('/fail/:id', (req, res) => { received.fail = req.headers.traceparent; res.status(503).json({ ok: false }); });
+  app.get('/ok', (req, res) => { received.ok = req.headers.traceparent; res.json({ ok: true }); });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const sampledParent = '00-' + 'c'.repeat(32) + '-' + 'd'.repeat(16) + '-01';
@@ -54,6 +62,13 @@ async function main() {
       headers: { traceparent: sampledParent },
     }, res => { res.resume(); res.on('end', resolve); }).on('error', reject));
   });
+  // Unsampled roots at ratio 0: the 503 trace is kept, the 200 trace is not.
+  for (const path of ['/fail/PRIVATE_ID?search=SECRET_SEARCH', '/ok']) {
+    await new Promise((resolve, reject) => {
+      http.get(`http://127.0.0.1:${server.address().port}${path}`, res => { res.resume(); res.on('end', resolve); }).on('error', reject);
+    });
+  }
+  for (const header of [received.fail, received.ok]) assert.match(header, /^00-[0-9a-f]{32}-[0-9a-f]{16}-00$/, 'unsampled traceparent flags stay 00');
   const { logs, SeverityNumber } = require('@opentelemetry/api');
   logs.getLogger('r31-smoke').emit({ body: 'r31-log', severityNumber: SeverityNumber.INFO });
   const { metrics } = require('@opentelemetry/api');
@@ -72,6 +87,22 @@ async function main() {
   assert.equal(JSON.stringify(httpSpans).includes('PRIVATE_ID'), false);
   assert.equal(JSON.stringify(httpSpans).includes('SECRET_SEARCH'), false);
   assert.ok(exports.some(item => item.path === '/v1/logs' && JSON.stringify(item.body).includes('r31-log')));
+  const traceIdOf = header => header.split('-')[1];
+  const attribute = (span, key) => span.attributes?.find(item => item.key === key)?.value?.stringValue;
+  const failSpans = spans.filter(span => span.traceId === traceIdOf(received.fail));
+  const failServer = failSpans.find(span => span.kind === SpanKind.SERVER + 1);
+  assert.ok(failServer, 'unsampled 503 trace exported');
+  assert.equal(failServer.status?.code, 2, '503 server span has status ERROR');
+  assert.equal(attribute(failServer, 'eki.trace.retained'), 'error', 'retained root carries the marker');
+  assert.ok(failSpans.every(span => (span.flags & 0xff) === TraceFlags.NONE), 'retained spans keep trace flags 00');
+  assert.ok(failSpans.some(span => span.name.includes('/fail/:id')), 'retained trace includes its Express spans');
+  assert.equal(JSON.stringify(failSpans).includes('PRIVATE_ID'), false);
+  assert.equal(JSON.stringify(failSpans).includes('SECRET_SEARCH'), false);
+  assert.equal(spans.some(span => span.traceId === traceIdOf(received.ok)), false, 'unsampled 200 trace not exported');
+  assert.equal(spans.some(span => span.name === 'unsampled-root'), false, 'unsampled root not exported');
+  const parentChecks = spans.filter(span => span.name === 'parent-check');
+  assert.equal(parentChecks.length, 1, 'only the sampled-parent span is exported');
+  assert.equal(parentChecks[0].flags & 0xff, TraceFlags.SAMPLED);
   assert.ok(exports.some(item => item.path === '/v1/metrics' && JSON.stringify(item.body).includes('r31.counter')));
 }
 main().then(() => { console.log('R31 smoke passed'); process.exit(0); })

@@ -143,6 +143,34 @@ function startFixture(logPath) {
   } };
 }
 
+/**
+ * Runs the compiled `syncRoleClaimsChunk([uid])` (backend/src/syncRoleClaims.ts) in a guarded child process
+ * against the same emulators as the fixture. Only this UID is synchronized, so qa_admin's version is untouched.
+ */
+async function syncRoleClaimsFor(uid) {
+  const script = [
+    "const { createRequire } = require('node:module'); const { resolve } = require('node:path');",
+    "const root = process.env.EKI_PRIVACY_ROOT; const load = createRequire(resolve(root, 'backend/package.json'));",
+    "if (!globalThis.__ekiQaNetworkGuard?.enabled) throw new Error('Role sync needs the preloaded loopback guard');",
+    "const { initializeApp, applicationDefault } = load('firebase-admin/app'); const credential = applicationDefault();",
+    "credential.getAccessToken = async () => ({ access_token: 'owner', expires_in: 3600 });",
+    "const app = initializeApp({ projectId: 'demo-eki-qa', databaseURL: 'http://127.0.0.1:9005/?ns=demo-eki-qa-default-rtdb', credential });",
+    "load('firebase-admin/firestore').getFirestore(app).settings({ host: '127.0.0.1:8085', ssl: false });",
+    "load(resolve(root, 'backend/dist/syncRoleClaims.js')).syncRoleClaimsChunk([process.env.EKI_PRIVACY_SYNC_UID])",
+    "  .then(results => process.exit(results[0] === true ? 0 : 1), () => process.exit(2));",
+  ].join('\n');
+  // The fleet mutex may be held briefly by the fixture's own reconciliation; retry a few times.
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const child = spawn(process.execPath, ['--import', './scripts/qa/network-guard.mjs', '-e', script], {
+      cwd: repositoryRoot, stdio: ['ignore', 'ignore', 'ignore'],
+      env: { ...process.env, EKI_PRIVACY_ROOT: repositoryRoot, EKI_PRIVACY_SYNC_UID: uid } });
+    const code = await new Promise(done => { child.once('error', () => done(1)); child.once('exit', exitCode => done(exitCode ?? 1)); });
+    if (code === 0) return;
+    await sleep(1_000);
+  }
+  throw new Error('Role synchronization of the synced passenger failed');
+}
+
 function adminSdk() {
   const { initializeApp, applicationDefault } = require('firebase-admin/app');
   const { getFirestore, FieldValue } = require('firebase-admin/firestore');
@@ -223,6 +251,8 @@ async function runInside() {
       seeded: ['auth', 'profile', 'feedbackCooldown', 'passengerRequest', 'chatRateLimit', 'deletionRequest', 'feedback', 'rideManifest', 'chatMessage', 'archivedMessage'] },
     { label: 'former-operator', uid: `qa_privacy_op_${suffix}`, displayName: `Privacy Former Operator ${suffix}`, secrets: [PASSWORD],
       seeded: ['auth', 'profile', 'deletionRequest', 'authorizationRecord', 'authorizationMirror'] },
+    { label: 'synced-passenger', uid: `qa_privacy_sync_${suffix}`, displayName: `Privacy Synced Passenger ${suffix}`, secrets: [PASSWORD],
+      seeded: ['auth', 'profile', 'deletionRequest', 'authorizationRecord', 'authorizationMirror'] },
   ];
   for (const account of accounts) account.email = `${account.uid}@example.invalid`;
   try {
@@ -249,6 +279,13 @@ async function runInside() {
       account.secrets.push(account.idToken, account.refreshToken);
       await expectStatus(`${account.label} profile bootstrap`, [200, 201], await http('POST', `${BACKEND}/api/users/bootstrap`, { token: account.idToken }));
     }
+    // A passenger whose profile went through `npm run sync-role-claims`: the compiled role-sync code
+    // publishes the authorization record for this one UID and revokes its sessions, so it signs in again.
+    const synced = accounts[2];
+    await syncRoleClaimsFor(synced.uid);
+    await sleep(1_100); // a new sign-in must be later than the revocation second
+    Object.assign(synced, await signIn(synced.email));
+    synced.secrets.push(synced.idToken, synced.refreshToken);
     // A passenger journey through the real endpoints: board, chat, an administrator clear, chat again.
     const passenger = accounts[0];
     await expectStatus('Fresh bus fix', [200], await http('POST', `${CONTROL}/telemetry/fresh-origin`));

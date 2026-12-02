@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.5 | Current | 2026-12-02 |
+| EKI-SEC-002 | 5.7 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -311,7 +311,7 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
 | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(self), payment=(), usb=()` |
 
-The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache`: a browser keeps a copy but asks Hosting before every use, and gets a 304 of about 0.5 KB when nothing changed. The `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`) keeps `no-cache, no-store, must-revalidate`. `/404` and `/_not-found`, at which the export serves the same page with status 200, match no header rule and get the Hosting default, which the [cache matrix](../../qa/CACHE_MATRIX.md) reports as an `internal-document` finding; `/sw.js` also carries `Service-Worker-Allowed: /`. A 304 from Hosting is about 459 B of headers and cannot carry the Content-Security-Policy that `firebase.json` sets on every file (1,328 characters), so a returning phone keeps the policy of its stored copy. A change made only in `firebase.json` (for example a new `connect-src` host) with unchanged HTML therefore reaches such a phone only when the page's HTML changes: ship a page change in the same release, or check a returning client after the release (accepted as D2 = B in issue #597, section 8). `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
+The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache`: a browser keeps a copy but asks Hosting before every use, and gets a 304 of about 0.5 KB when nothing changed. The `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`) keeps `no-cache, no-store, must-revalidate`. `/404` and `/_not-found`, at which the export serves the same page with status 200, get the same `no-cache, no-store, must-revalidate` from the `/@(404|_not-found)` rule; `/sw.js` also carries `Service-Worker-Allowed: /`. A 304 from Hosting is about 459 B of headers and cannot carry the Content-Security-Policy that `firebase.json` sets on every file (1,328 characters), so a returning phone keeps the policy of its stored copy. A change made only in `firebase.json` (for example a new `connect-src` host) with unchanged HTML therefore reaches such a phone only when the page's HTML changes: ship a page change in the same release, or check a returning client after the release (accepted as D2 = B in issue #597, section 8). `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
 
 `firebase.json` defines no rewrites. Hosting serves only the static export, and the browser calls the backend at the origin in `NEXT_PUBLIC_BACKEND_URL` (Section 6.4). `npm run verify:hosting-rewrites` (`scripts/verify-hosting-rewrites.mjs`) is a read-only check for a future rewrite to the backend; the [HTTP contract](../api/HTTP_CONTRACT.md#34-hosting-rewrite-check) records why rewrites are not used.
 
@@ -402,7 +402,7 @@ The retention sweeper in `backend/src/services/retentionSweeper.ts` deletes reco
 
 ### 9.3 Deletion
 
-A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, the user's message rate-limit documents and the queue record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
+A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, `_userAuthorization/{uid}` in Firestore and RTDB, the user's message rate-limit documents and the queue record. Removing the authorization record grants nothing, because the rules deny a token whose `authorizationVersion` has no matching record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
 
 ### 9.4 Logs and metrics
 

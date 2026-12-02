@@ -71,6 +71,15 @@
         ]
       },
       {
+        "source": "/@(404|_not-found)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
         "source": "/sw.js",
         "headers": [
           {
