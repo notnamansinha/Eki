@@ -40,6 +40,17 @@ describe("admin feedback Firestore workflow", () => {
     expect(name).toBe(`QA Passenger new General feedback ${document.querySelector("time")!.textContent}`);
     expect(screen.getByRole("button", { name })).toBe(row);
   });
+  it("describes each entry by its rating, vehicle and comment (#523 F5)", async () => {
+    const text = (row: HTMLElement) => (row.getAttribute("aria-describedby") ?? "").split(" ").map(id => document.getElementById(id)?.textContent).join(" | ");
+    render(<FeedbackPanel />); await screen.findByText("QA Passenger");
+    expect(text(screen.getByRole("button", { expanded: false }))).toBe("No rating | Please improve the route card");
+    cleanup(); const general = fixtures.entry;
+    fixtures.entry = { ...general, type: "ride", rating: 4, comment: "" } as unknown as typeof general;
+    try {
+      render(<FeedbackPanel />); await screen.findByText("QA Passenger");
+      expect(text(screen.getByRole("button", { expanded: false }))).toBe("4/5 | Vehicle unavailable");
+    } finally { fixtures.entry = general; }
+  });
   it.each([false, true])("loads with no backend URL or tunnel (embedded=%s)", async embedded => {
     vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Tunnel offline"); }));
     render(<FeedbackPanel embedded={embedded} />); await screen.findByText("QA Passenger");
