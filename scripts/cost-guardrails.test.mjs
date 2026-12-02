@@ -18,7 +18,7 @@ export const FORBIDDEN = [
   [
     "E34",
     /--min-instances[= ]+["']?[1-9]|--min[= ]+["']?[1-9]|minInstanceCount["']?\s*[:=]\s*["']?[1-9]|min[_-]?scale["']?\s*[:=]\s*["']?[1-9]/i,
-    "no minimum instance, demos included (about +Rs1,504/month)",
+    "no minimum instance outside a logged demo, which sets it by hand and back to 0 (about +Rs1,504/month)",
   ],
   [
     "E39",
@@ -48,7 +48,7 @@ export const ALLOW = [
   {
     file: "deploy/cloud-run/staging.service.yaml",
     rule: "E39",
-    reason: "main still ships instance billing until #573 pins request billing; remove this row in that pull request",
+    reason: "the manifest is instance-billed until #616 (#573) pins request billing; #616 does not edit this file, so remove this row once #616 is on main",
   },
   {
     file: "scripts/deploy-backend-manifest.test.mjs",
