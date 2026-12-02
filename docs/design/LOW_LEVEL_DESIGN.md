@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.4 | Current | 2026-12-02 |
+| EKI-ARC-003 | 4.5 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -74,7 +74,7 @@ Figure 1. Packages and their dependencies. Arrows point from the caller to the m
 
 `server.ts` applies middleware in this order:
 
-1. Helmet with a deny-all content security policy, then `Cache-Control: no-store` on every `/api` response, including rejections that no route handler reaches (a route that needs another policy sets its own header), then CORS for the origins in `CORS_ORIGIN` (`server.ts:116`, `server.ts:131`, `server.ts:143`).
+1. Helmet with a deny-all content security policy (the four device-credential routes, matched by `isDeviceIngressPath`, skip the extra Helmet headers and CORS, [issue #589](https://github.com/notnamansinha/Eki/issues/589)), then `Cache-Control: no-store` on every `/api` response, including rejections that no route handler reaches (a route that needs another policy sets its own header), then CORS for the origins in `CORS_ORIGIN` (`server.ts:116`, `server.ts:131`, `server.ts:143`).
 2. Browser ingress guard: 1000 requests per minute per IP. `OPTIONS`, `/health`, `/live` and device paths are exempt (`server.ts:144`, `backend/src/lib/browserAdmission.ts:19`). `TRACE` and `CONNECT` get `405`.
 3. Body parsers: 512 bytes for telemetry, 1 KiB for diagnostics, 64 KiB for route saves, 16 KiB for everything else (`server.ts:177`, `server.ts:181`, `server.ts:188`, `backend/src/lib/routeSaveBody.ts:12`).
 4. Browser admission on `/api`: Firebase token verification, then 200 reads and 30 mutations per minute per verified UID (`server.ts:189`, `browserAdmission.ts:26`). Device paths skip it and use their own limiters (Section 4.2).

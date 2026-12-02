@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.3 | Current | 2026-12-02 |
+| EKI-SEC-002 | 5.4 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -338,7 +338,7 @@ Scripts allow RTDB hosts only at `/.lp`, the long-polling transport, because the
 
 ### 6.4 Backend API headers and CORS
 
-Helmet sets its default headers and a CSP of `default-src 'none'; script-src 'none'; object-src 'none'` for the JSON API. Before CORS and every limiter, the backend sets `Cache-Control: no-store` on every `/api` response, so authentication failures, rate-limit rejections, body-parser errors, unknown paths and CORS preflights also carry it (`backend/src/server.http.test.ts`); no route sets a policy that allows storage. CORS allows only the comma-separated origins in `CORS_ORIGIN` (plus `http://localhost:3000` outside production) with `credentials: false`. Besides the CORS-safelisted response headers, it exposes only `Location`, `Retry-After`, `X-Reconciliation-Complete` and `X-Next-Cursor` to scripts. Browser credentials travel only in the `Authorization` header, so cross-site request forgery through cookies does not apply.
+Helmet sets its default headers and a CSP of `default-src 'none'; script-src 'none'; object-src 'none'` for the JSON API. The four device-credential routes (`isDeviceIngressPath`) are the exception: they skip Helmet's extra headers and CORS to save tracker SIM data and keep `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` ([browser API security](BROWSER_API_SECURITY.md), issue #589). Before CORS and every limiter, the backend sets `Cache-Control: no-store` on every `/api` response, so authentication failures, rate-limit rejections, body-parser errors, unknown paths and CORS preflights also carry it (`backend/src/server.http.test.ts`); no route sets a policy that allows storage. CORS allows only the comma-separated origins in `CORS_ORIGIN` (plus `http://localhost:3000` outside production) with `credentials: false`. Besides the CORS-safelisted response headers, it exposes only `Location`, `Retry-After`, `X-Reconciliation-Complete` and `X-Next-Cursor` to scripts. Browser credentials travel only in the `Authorization` header, so cross-site request forgery through cookies does not apply.
 
 ## 7. Rate limiting and abuse controls
 
@@ -361,7 +361,7 @@ Every HTTP limiter keeps its counters in process memory and divides its budget b
 | Request bodies | Per request | Telemetry 512 B, diagnostics 1 KB, route save `PUT` 64 KiB, other routes 16 KB | `backend/src/server.ts` |
 | Connections | HTTP server | 15 s request timeout, 100 requests per socket | `backend/src/server.ts` |
 
-Every 429 from the backend carries `Retry-After`. The browser, route, place and tracker ingress limiters add `RateLimit-*` headers, and tracker ingress and budget rejections, the chat limits and the `POST /api/feedback` cooldown add `retryAfterMs` to the body. [Work admission](../operations/WORK_ADMISSION.md) describes the bounded internal queues.
+Every 429 from the backend carries `Retry-After`. The browser, route and place limiters add `RateLimit-*` headers (the four device-credential routes do not, issue #589), and tracker ingress and budget rejections, the chat limits and the `POST /api/feedback` cooldown add `retryAfterMs` to the body. [Work admission](../operations/WORK_ADMISSION.md) describes the bounded internal queues.
 
 ## 8. Secrets management
 
