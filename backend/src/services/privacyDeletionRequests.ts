@@ -6,6 +6,10 @@ export class PrivacyConflict extends Error {}
 export const PRIVACY_REQUESTS = "_privacy_deletion_requests";
 export const PRIVACY_FAILURE_LIMIT = 5;
 export const privacyExecutions = new Set<string>();
+/** Set by the leader's scan worker (issue #596, D7); a no-op on instances that are not leader. */
+let scanKick: (() => void) | null = null;
+export function setPrivacyScanKick(kick: (() => void) | null): void { scanKick = kick; }
+function kickPrivacyScan(): void { try { scanKick?.(); } catch { /* the 15-minute scan still runs */ } }
 const admissions = createBoundedSingleFlight<void>({ maxFills: 8, maxWaitersPerFill: 16, responseMs: 3_000 });
 const controls = createBoundedSingleFlight<unknown>({ maxFills: 8, maxWaitersPerFill: 16, responseMs: 3_000 });
 export function validPrivacyUid(value: unknown): value is string {
@@ -47,6 +51,7 @@ export async function requestPrivacyDeletion(uid: string): Promise<void> {
       }, { merge: true });
       else transaction.create(ref, { status: "pending", attempts: 0, failures: 0, generation: 0, targetCreatedAt, nextAttemptAt: Date.now(), requestedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
     });
+    kickPrivacyScan();
   });
 }
 function snapshot(uid: string, data: Record<string, any>) {

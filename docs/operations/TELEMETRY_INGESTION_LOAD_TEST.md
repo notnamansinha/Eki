@@ -2,11 +2,11 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-024 | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-024 | 1.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
-This procedure measures telemetry acknowledgement latency and device rate-limit contention on a staging deployment, so that two revisions or two rate-limit lease sizes can be compared. The load writes valid stopped telemetry into the live record of every listed device. Never point it at production.
+This procedure measures telemetry acknowledgement latency and device rate-limit contention on a staging deployment, so that two revisions or two rate-limit lease sizes can be compared. The load writes valid stopped telemetry into the live record of every listed device. Never point it at production. Until a separate production project exists, `bustrack-be165` serves passengers: follow the [cost guardrails](COST_GUARDRAILS.md#51-where-tests-may-run) before any cloud run.
 
 ### 1.1 Rate-limit contract under test
 
@@ -19,7 +19,7 @@ A 202 acknowledgement follows a committed, ordered transaction on `activeBuses/{
 
 ## 2. Prerequisites
 
-- Two equivalent staging revisions (baseline and candidate) with the expected production replica count, the same Firebase region, runtime size, minimum instances and load-balancer route. `RATE_LIMIT_SHARD_FACTOR` equals the replica count on every replica, and replicated deployments use `distributed` mode. The checked-in staging service (`deploy/cloud-run/staging.service.yaml`) allows one instance per revision (`maxScale` 1) with `RATE_LIMIT_SHARD_FACTOR=1` in `distributed` mode, leaves `HTTPS_INGRESS_DEVICES_PER_IP` at its default and can scale to zero between runs, so the warm-up run in step 2 also absorbs a cold start. A comparison at more than one replica needs revisions with a raised `maxScale` and a matching shard factor; see the [staging runtime configuration](STAGING_RUNTIME_CONFIG.md#3-values).
+- Two equivalent staging revisions (baseline and candidate) with the expected production replica count, the same Firebase region, runtime size, minimum instances and load-balancer route. `RATE_LIMIT_SHARD_FACTOR` equals the replica count on every replica, and replicated deployments use `distributed` mode. The checked-in staging service (`deploy/cloud-run/staging.service.yaml`) allows one instance per revision (`maxScale` 1) with `RATE_LIMIT_SHARD_FACTOR=1` in `local` mode, sets `HTTPS_INGRESS_DEVICES_PER_IP` to 3 (raise it to at least the number of load devices before a run) and can scale to zero between runs, so the warm-up run in step 2 also absorbs a cold start. A comparison at more than one replica needs revisions with a raised `maxScale` and a matching shard factor; see the [staging runtime configuration](STAGING_RUNTIME_CONFIG.md#3-values).
 - The load generator sends from one IP address. Set `HTTPS_INGRESS_DEVICES_PER_IP` (default 100) on staging to at least the number of load devices; otherwise the per-IP ingress limiter (15 requests per device per 10 s, divided by the shard factor) answers with 429 and the run measures that limiter instead.
 - A private JSON file outside the repository listing 1 to 500 staging devices, each already provisioned with a registry assignment and secret:
 
