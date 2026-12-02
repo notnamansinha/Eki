@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("./telemetryTrace", () => ({ recordPackedBusDrop: vi.fn() }));
+import { recordPackedBusDrop } from "./telemetryTrace";
 import { expandPackedBus, packedBusDropCount, unpackBusFix } from "./packedBusFix";
 
 const AT = 1_800_000_000_123;
@@ -50,9 +53,19 @@ describe("packed bus fix reader", () => {
     expect(expandPackedBus({ ...slow, f: GOLDEN })).toEqual({ ...slow, ...EXPECTED });
     expect(expandPackedBus({ ...slow, lat: 1, lng: 2, f: GOLDEN })).toEqual({ ...slow, ...EXPECTED });
   });
-  it("drops a record whose f cannot be read and counts it", () => {
+  it("drops a record whose f cannot be read, counts it, traces it and warns at most once a minute", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
     const before = packedBusDropCount();
     expect(expandPackedBus({ busId: "bus1", routeId: "route1", f: "9;0" })).toBeNull();
     expect(packedBusDropCount()).toBe(before + 1);
+    expect(recordPackedBusDrop).toHaveBeenLastCalledWith(before + 1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(expandPackedBus({ busId: "bus1", routeId: "route1", f: "9;0" })).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date("2030-01-01T00:01:01Z"));
+    expect(expandPackedBus({ busId: "bus1", routeId: "route1", f: "9;0" })).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(2);
+    vi.useRealTimers(); warn.mockRestore();
   });
 });

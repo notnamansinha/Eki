@@ -12,6 +12,7 @@
  * `motionState` leaf) and `-` is absent. Stamps are offsets from `timestamp`.
  * A record without `f` (the `full` format) passes through unchanged.
  */
+import { recordPackedBusDrop } from "./telemetryTrace";
 export const PACKED_FIX_VERSION = 2;
 const MAX_LENGTH = 256;
 
@@ -44,6 +45,18 @@ type Fields = Record<string, unknown>;
 type Value = number | string | undefined | null;
 
 let dropped = 0;
+let lastWarnAt = Number.NEGATIVE_INFINITY;
+const WARN_INTERVAL_MS = 60_000;
+/** Counts a drop, adds a telemetryTrace record and warns at most once a minute, so a drifted `f` is not silent. */
+function reportDrop(): void {
+  dropped++;
+  recordPackedBusDrop(dropped);
+  const now = Date.now();
+  if (now - lastWarnAt >= WARN_INTERVAL_MS) {
+    lastWarnAt = now;
+    console.warn(`[LiveBus] Dropped a bus whose packed fix could not be read (${dropped} since page load); reload the page if this persists.`);
+  }
+}
 /** Buses dropped since page load because their `f` could not be read (unknown version, wrong value count, malformed value). */
 export function packedBusDropCount(): number { return dropped; }
 
@@ -133,12 +146,12 @@ export function unpackBusFix(f: unknown, base: Fields = {}): Fields | null {
 /**
  * The record with `f` decoded in place, in the shape the app validates. A
  * record without `f` is returned as is; a record whose `f` cannot be read is
- * dropped (null) and counted. Passenger and admin live-bus stores both use it.
+ * dropped (null), counted, traced and warned about (at most once a minute). Passenger and admin live-bus stores both use it.
  */
 export function expandPackedBus(record: Fields): Fields | null {
   if (!Object.hasOwn(record, "f")) return record;
   const { f, ...slow } = record;
   const fast = unpackBusFix(f, slow);
-  if (!fast) { dropped++; return null; }
+  if (!fast) { reportDrop(); return null; }
   return { ...slow, ...fast };
 }

@@ -7,7 +7,7 @@ vi.mock("./authState", () => ({ waitForAuth: () => Promise.resolve(), getAuthVer
 vi.mock("./firebaseDatabase", () => ({ rtdb: {} }));
 vi.mock("./serverClockSync", () => ({ attachServerClock: () => () => {} }));
 vi.mock("./telemetryTrace", () => ({
-  recordRealtimePayload: vi.fn(), recordRealtimeWatch: vi.fn(), recordTelemetryListenerDelivery: vi.fn(),
+  recordRealtimePayload: vi.fn(), recordPackedBusDrop: vi.fn(), recordRealtimeWatch: vi.fn(), recordTelemetryListenerDelivery: vi.fn(),
   setTelemetryServerTimeOffset: vi.fn(), telemetryTraceEnabled: () => false,
 }));
 vi.mock("firebase/database", () => {
@@ -70,5 +70,9 @@ describe("live bus store decoding of the packed fix leaf", () => {
     expect(next).toHaveBeenLastCalledWith({ "node:bus2_A": other }, "listener");
     fixture.changes[0].next(snapshot({ ...slow, busId: "bus2", f: F.replace("2;", "9;") }, "node:bus2_A"));
     expect(next).toHaveBeenLastCalledWith(null, "listener");
+    // Each drop is reported to the telemetry trace with a running count, never silently.
+    const trace = vi.mocked((await import("./telemetryTrace")).recordPackedBusDrop);
+    expect(trace).toHaveBeenCalledTimes(2);
+    expect(trace.mock.calls[1][0]).toBe(trace.mock.calls[0][0] + 1);
   });
 });

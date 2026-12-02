@@ -44,6 +44,7 @@ import { verifiedUserKeyGenerator } from "./lib/rateLimitIdentity";
 import { readRateLimitShardFactor, shardedLimit } from "./lib/rateLimitShard";
 import { readTrustProxySetting } from "./lib/trustProxy";
 import { assertBooleanEnvConfiguration } from "./lib/booleanEnv";
+import { assertRerouteGuardEnvConfiguration } from "./lib/rerouteGuard";
 import { createRouteSaveBodyParser } from "./lib/routeSaveBody";
 import { requireAdmin } from "./middleware/requireAdmin";
 import { clientRequestErrorHandler, notFoundHandler, REQUEST_ERROR_CODES, unhandledRequestErrorHandler } from "./lib/requestErrors";
@@ -86,6 +87,7 @@ const configuredCorsOrigins = (process.env.CORS_ORIGIN || "")
 // agent so tunnelled clients do not all share the agent's loopback bucket.
 const TRUST_PROXY = readTrustProxySetting();
 assertBooleanEnvConfiguration();
+assertRerouteGuardEnvConfiguration();
 
 const app = express();
 app.use(createHttpMetricsMiddleware());

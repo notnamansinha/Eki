@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 1.4 | Current | 2026-11-07 |
+| EKI-ARC-004 | 1.6 | Current | 2026-12-01 |
 
 ## 1. Introduction
 
@@ -240,7 +240,7 @@ Passengers are told about a deviation only for `OFF_ROUTE` and `REROUTING`, neve
 
 ### 5.3 Reroute trigger and request
 
-A reroute is scheduled each time the matching transaction commits a confirmed deviation (`shouldReroute`: sample count 2 and a previous state other than `REROUTING`) on a node with `status: active` and `tripState: in_service` (`telemetryRouteService.ts:1259`). While the node stays `OFF_ROUTE`, every further deviating fix schedules again; the persisted backoff of Section 5.4 decides whether a request is sent. A separate latest-pending scheduler runs at most 2 reroutes at once with 64 waiting nodes (`telemetryRouteService.ts:1328`).
+A reroute is scheduled each time the matching transaction commits a confirmed deviation (`shouldReroute`: sample count 2 and a previous state other than `REROUTING`) on a node with `status: active` and `tripState: in_service` (`telemetryRouteService.ts:1259`). While the node stays `OFF_ROUTE`, every further deviating fix schedules again; the terminus guard, the success rate guard and the persisted backoff of Section 5.4 decide whether a request is sent. A separate latest-pending scheduler runs at most 2 reroutes at once with 64 waiting nodes (`telemetryRouteService.ts:1328`).
 
 `requestReroute` (`telemetryRouteService.ts:938`):
 
@@ -261,8 +261,11 @@ A reroute is scheduled each time the matching transaction commits a confirmed de
 | Circuit opens | After 5 consecutive provider failures, or a failed probe | `rerouteRetry.ts:47` |
 | Circuit open time | min(300 s, 60 s * 2^(openings - 1)), times 0.5 to 1 | `rerouteRetry.ts:49` |
 | Half-open | One probe request at a time | `rerouteRetry.ts:33` |
+| Minimum time between reroutes | 60 s from the last successful reroute (`REROUTE_MIN_INTERVAL_S`) | `backend/src/lib/rerouteGuard.ts` |
+| Reroutes per leg and per session | 10 and 40 (`REROUTE_MAX_PER_LEG`, session is 4 times it), counted at claim | `rerouteGuard.ts` |
+| Terminus guard | No reroute with only the final stop left and the bus within 300 m of it (`REROUTE_TERMINUS_RADIUS_M`) | `rerouteGuard.ts` |
 
-The full policy and its evidence are in the [reroute retry policy](../operations/REROUTE_RETRY_POLICY.md).
+A held reroute leaves the ride `OFF_ROUTE` with its last line; departure routes are exempt. The full policy and its evidence are in the [reroute retry policy](../operations/REROUTE_RETRY_POLICY.md).
 
 ### 5.5 Departure route
 
@@ -495,8 +498,10 @@ The passenger map computes estimates in the browser (`frontend/src/components/ma
 distance = |stop position - bus position| along the bus's own path
            (straight line when either projection fails)
 speed    = max(bus speed, 25 km/h)
-eta      = now + distance / speed + 45 s * (stops before it) + delayMinutes
+eta      = now + distance / speed + 45 s * (stops before it)
 ```
+
+The estimate is responsive only. The delay an administrator sets in Live Ops is not added to it. Admin-set stop times appear only in the Routes tab's published schedule.
 
 | Rule | Value | Source |
 |---|---|---|
