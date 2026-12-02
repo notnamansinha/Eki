@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.2 | Current | 2026-11-30 |
+| EKI-SEC-002 | 5.4 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -311,7 +311,7 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
 | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(self), payment=(), usb=()` |
 
-The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache, no-store, must-revalidate`, and so is the `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`); `/sw.js` also carries `Service-Worker-Allowed: /`. `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
+The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache, no-store, must-revalidate`, and so is the `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`), as are `/404` and `/_not-found`, at which the export serves the same page with status 200 (the `/@(404|_not-found)` rule); `/sw.js` also carries `Service-Worker-Allowed: /`. `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
 
 `firebase.json` defines no rewrites. Hosting serves only the static export, and the browser calls the backend at the origin in `NEXT_PUBLIC_BACKEND_URL` (Section 6.4). `npm run verify:hosting-rewrites` (`scripts/verify-hosting-rewrites.mjs`) is a read-only check for a future rewrite to the backend; the [HTTP contract](../api/HTTP_CONTRACT.md#34-hosting-rewrite-check) records why rewrites are not used.
 
@@ -401,7 +401,7 @@ The retention sweeper in `backend/src/services/retentionSweeper.ts` deletes reco
 
 ### 9.3 Deletion
 
-A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, the user's message rate-limit documents and the queue record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
+A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, `_userAuthorization/{uid}` in Firestore and RTDB, the user's message rate-limit documents and the queue record. Removing the authorization record grants nothing, because the rules deny a token whose `authorizationVersion` has no matching record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
 
 ### 9.4 Logs and metrics
 

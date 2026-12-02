@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-015 | 1.0 | Current | 2026-11-25 |
+| EKI-TST-015 | 1.1 | Current | 2026-12-01 |
 
 ## 1. Purpose
 
@@ -97,7 +97,7 @@ The fault 45 s is longer than the 30 s health probe interval of `backend/src/ser
 
 ### 4.2 Dependency fault
 
-The dependency drill starts a second backend process, because the Firestore client chooses its address when the fixture configures it. [`scripts/qa/load-backend.mjs`](../scripts/qa/load-backend.mjs) points that client at `127.0.0.1:18685`, which Toxiproxy forwards to the Firestore emulator. It sets `FIRESTORE_EMULATOR_HOST` to the proxy only for the fixture's one `settings()` call, so the emulator preflight still sees the reserved port, and it fails the start if the call did not happen. No product code changes; RTDB and Auth stay direct. The restart is planned, so the process check expects exactly one change (Section 5.1).
+The dependency drill starts a second backend process, because the Firestore client chooses its address when the fixture configures it. [`scripts/qa/load-backend.mjs`](../scripts/qa/load-backend.mjs) points that client at `127.0.0.1:18685`, which Toxiproxy forwards to the Firestore emulator. It sets `FIRESTORE_EMULATOR_HOST` to the proxy only for the fixture's one `settings()` call, so the emulator preflight still sees the reserved port, and it fails the start if the call did not happen. No product code changes; RTDB and Auth stay direct. The restart is planned, so the process check expects exactly one change (Section 5.1). While Firestore is unreachable, the backend log names each route geometry read that missed its 3 s deadline as `Route geometry read response deadline exceeded.` instead of `Credential verification` ([EKI-EVD-063](../docs/testing/LOAD_DRILLS_LOCAL_2026_11_24.md) finding 6.4). The route catalog and live bus reads answer 503 with `Retry-After` and write no log line. Fleet analytics, which the drill does not request, is the one API read cache that logs its failures, as `fleetAnalytics read response deadline exceeded.`. Flights without a label keep the `Credential verification` text: device credential fills, and privacy deletion admission until it gets its own label.
 
 ### 4.3 Topology
 
@@ -113,7 +113,11 @@ k6 runs with `--no-usage-report`, so it sends no usage statistics. Locally the r
 
 ### 5.1 One process
 
-Locally the runner starts the backend and counts any exit it did not request. In both modes it reads `GET /api/health` with an administrator token (every 15 s locally with `qa_admin`, every 30 s on a deployed target). That response holds counters that only grow within one process: telemetry accepted and rejected, read cache hits and fills, compatibility traffic and background failures, plus the time of the last store probe. When any of them goes backwards between two reads, a different process answered: a restart or a second instance. The run then ends with `PROCESS_CHANGED`, unless the change is the planned restart before the dependency drill. The check can miss a second instance that happens to report larger counters, so it records the revisions seen as well; the deployed procedure adds the Cloud Run instance count (Section 6.2).
+Locally the runner starts the backend and counts any exit it did not request. In both modes it reads `GET /api/health` with an administrator token (every 15 s locally with `qa_admin`, every 30 s on a deployed target). That response holds counters that only grow within one process: telemetry accepted and rejected, read cache hits and fills, compatibility traffic and background failures, plus the time of the last store probe. When any of them goes backwards between two reads, a different process answered: a restart or a second instance. The run then ends with `PROCESS_CHANGED`, unless the change is the planned restart before the dependency drill. The check can miss a second instance that happens to report larger counters, so it records the revisions and source commits seen as well; the deployed procedure adds the Cloud Run instance count (Section 6.2).
+
+On a deployed run, matching release reads before and after do not prove that one revision served it: a traffic split, or a deploy followed by a rollback, can answer in between. The run therefore ends with `REVISION_CHANGED` when the health reads during the run saw more than one revision or source commit, or one other than the release read before the run. A read without release identity is ignored, so a local run never trips this.
+
+A restart shows only as a counter going backwards, so the check can see one only after some counter is above 0; a counter that stays at the same non-zero value still shows a restart as a drop to 0. The deployed profiles send only `/health`, `/live` and unauthenticated `/api/health`, which move no counter; the counters move only with real traffic such as the tracker's telemetry. When every counter read 0 until the last health read, the report marks the process check `blind`: it would not have seen a restart, so take restarts and the instance count for the run window from Cloud Monitoring (Section 6.2, step 7). The verdict does not change for a blind check. The report also counts every health read the runner attempted, how many it kept, and the rest by HTTP status or `network-error`; during stress and spike the runner's own IP is over its per-IP budget, so some reads end in 429.
 
 ### 5.2 Worker lease
 
@@ -153,7 +157,7 @@ A soak longer than one token runs as several invocations, for example `$env:EKI_
 
 | File | Content |
 |---|---|
-| `artifacts/qa/load-<mode>-report.json` | Commit and dirty flag, Docker, k6 and Toxiproxy versions and images, target, settings, bounds, per-profile summary, per-drill analysis, soak resources, lease continuity, process check, release identity (deployed) and verdict |
+| `artifacts/qa/load-<mode>-report.json` | Commit and dirty flag, Docker, k6 and Toxiproxy versions and images, target, settings, bounds, per-profile summary, per-drill analysis, soak resources, lease continuity, process check (changes, revisions and source commits seen, `blind`, health read attempts), release identity (deployed) and verdict |
 | `artifacts/qa/load-<mode>-report.md` | The same in tables |
 | `artifacts/qa/load-<mode>/<profile>-summary.json`, `k6-<profile>.log` | The k6 end-of-test summary and its log |
 | `artifacts/qa/load-local/drill-<drill>-samples.json` | Every drill probe: time, path, status or error code, duration and class |
@@ -167,7 +171,7 @@ The synthetic ID tokens travel to k6 in `tokens.json`, which the runner deletes 
 | `WITHIN_THRESHOLDS` | 0 | Every profile met its thresholds, every drill recovered, the backend did not exit unexpectedly and the lease held across the soak |
 | `THRESHOLDS_FAILED` | 1 | At least one of those did not hold; the tables name it |
 | `PROCESS_CHANGED` | 1 | More process changes than planned restarts; the run did not measure one process |
-| `REVISION_CHANGED` | 1 | The deployed revision or source commit changed during the run; repeat it |
+| `REVISION_CHANGED` | 1 | The deployed revision or source commit read after the run, or seen by any health read during it, differs from the one read before the run; repeat it |
 | `BLOCKED` | 1 | Setup failed; `setupError` names the step |
 | `DRY_RUN` | 0 | Plans written; nothing was sent |
 
