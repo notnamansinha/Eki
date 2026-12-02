@@ -80,9 +80,9 @@ const STATUS_STYLE: Record<FeedbackEntry["status"], { pill: string; tile: string
   resolved: { pill: "bg-ui-success/15 text-ui-success", tile: "bg-ui-success/15", icon: "text-ui-success" },
 };
 
-function StatusBadge({ status }: { status: FeedbackEntry["status"] }) {
+function StatusBadge({ status, id }: { status: FeedbackEntry["status"]; id?: string }) {
   return (
-    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-wider ${STATUS_STYLE[status].pill}`}>
+    <span id={id} className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-wider ${STATUS_STYLE[status].pill}`}>
       {status}
     </span>
   );
@@ -126,6 +126,8 @@ function FeedbackCard({
         type="button"
         aria-expanded={expanded}
         aria-controls={`feedback-details-${entry.id}`}
+        // Name the row by who, status, kind and time, not the whole card (#523 F5). The time keeps unnamed general entries distinct.
+        aria-labelledby={`feedback-who-${entry.id} feedback-status-${entry.id} feedback-kind-${entry.id} feedback-time-${entry.id}`}
         className="flex w-full cursor-pointer select-none items-start gap-3 p-4 text-left transition-colors hover:bg-ui-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-accent"
         onClick={() => setExpanded((o) => !o)}
       >
@@ -135,13 +137,13 @@ function FeedbackCard({
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-sm font-semibold text-ui-ink">{identity.passengerName}</span>
-            <StatusBadge status={entry.status} />
+            <span id={`feedback-who-${entry.id}`} className="truncate text-sm font-semibold text-ui-ink">{identity.passengerName}</span>
+            <StatusBadge status={entry.status} id={`feedback-status-${entry.id}`} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ui-muted">
             <StarDisplay rating={entry.rating} />
-            <span>{entry.type === "ride" ? "Ride feedback" : "General feedback"}</span>
-            <time dateTime={submittedAt?.toISOString()} className="tabular-nums">{formattedTime}</time>
+            <span id={`feedback-kind-${entry.id}`}>{entry.type === "ride" ? "Ride feedback" : "General feedback"}</span>
+            <time id={`feedback-time-${entry.id}`} dateTime={submittedAt?.toISOString()} className="tabular-nums">{formattedTime}</time>
             {entry.type === "ride" && (
               <span>{identity.busName || "Vehicle unavailable"}{identity.driverName ? ` · ${identity.driverName}` : ""}</span>
             )}

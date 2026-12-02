@@ -59,6 +59,8 @@ export interface PassengerMapProps {
   offerLocation?: boolean;
   onStopEstimatesChange?: (estimates: PassengerStopEstimates) => void;
   liveUpdatesAvailable?: boolean;
+  /** Announce a bus's health notice. Off while another live region (the trip dock) already announces it. */
+  announceHealth?: boolean;
 }
 
 type IncomingBusData = PassengerMapBus;
@@ -214,6 +216,7 @@ function PassengerMapInner({
   offerLocation = true,
   onStopEstimatesChange,
   liveUpdatesAvailable = true,
+  announceHealth = true,
 }: {
   targetStop: RouteStop;
   route: DirectedRouteData;
@@ -225,6 +228,7 @@ function PassengerMapInner({
   offerLocation?: boolean;
   onStopEstimatesChange?: PassengerMapProps["onStopEstimatesChange"];
   liveUpdatesAvailable?: boolean;
+  announceHealth?: boolean;
 }) {
   const mapRootRef = useRef<HTMLDivElement>(null);
   const [controlsInset, setControlsInset] = useState(0);
@@ -633,7 +637,7 @@ function PassengerMapInner({
       )}
       {/* Telemetry silence does not identify which component failed. */}
       {!liveReadFailed && liveUpdatesAvailable && healthNotice && (
-        <div role="status" aria-live="polite">
+        <div {...(announceHealth ? { role: "status", "aria-live": "polite" as const } : {})}>
           <div className="pp-notice" data-tone={healthNotice.tone === "danger" ? "danger" : "warning"}>
             <WifiOff className="w-4 h-4" aria-hidden="true" />
             <span>
@@ -826,6 +830,7 @@ export default function PassengerMap(props: PassengerMapProps) {
         offerLocation={props.offerLocation}
         onStopEstimatesChange={props.onStopEstimatesChange}
         liveUpdatesAvailable={props.liveUpdatesAvailable}
+        announceHealth={props.announceHealth}
       />
     </div>
   );
