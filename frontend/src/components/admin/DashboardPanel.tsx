@@ -283,12 +283,12 @@ function LiveDetailsDrawer({
             </div>
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-ui-muted">
-            <input type="checkbox" checked={showTechnical} onChange={event => setShowTechnical(event.target.checked)} />
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-xs font-semibold text-ui-muted">
+            <input type="checkbox" checked={showTechnical} onChange={event => setShowTechnical(event.target.checked)} className="w-4 h-4 shrink-0 accent-brand-accent" />
             Show technical details
           </label>
 
-          <div className="rounded-xl border border-ui-line bg-ui-paper p-3 text-xs text-ui-muted">
+          {showTechnical && <div className="rounded-xl border border-ui-line bg-ui-paper p-3 text-xs text-ui-muted">
             <p className="font-bold uppercase tracking-widest text-ui-quiet">Location diagnostics</p>
             <p className="mt-2 font-mono">
               Raw: {entry.rawLocation
@@ -300,7 +300,7 @@ function LiveDetailsDrawer({
                 ? `${entry.matchedLocation.lat.toFixed(6)}, ${entry.matchedLocation.lng.toFixed(6)} · segment ${entry.matchedLocation.segmentIndex}`
                 : "raw fallback"}
             </p>
-          </div>
+          </div>}
 
           {msg && <p className="text-xs text-ui-success font-semibold">{msg}</p>}
 

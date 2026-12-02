@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.15 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.16 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -329,7 +329,7 @@ Each row has an ID, the requirement, its source, a verification method from Sect
 | FR-ADM-013 | Each fleet card shall show the ride status ("Tracking paused", "Assignment required", "Awaiting return service", "Offline", "Service paused", "Service setup pending", "Direction Pending", "Awaiting Stop 1", "In Service", "Completed") and badges for delayed updates or last seen time, motion, speed and delay. | `frontend/src/components/admin/DashboardPanel.tsx:54-91,459-465` | T | Implemented |
 | FR-ADM-014 | An expanded card shall show speed, heading, last update, next stop as n of N, route progress, operator, route, direction and coordinates. | `frontend/src/components/admin/DashboardPanel.tsx:496-593` | T | Implemented |
 | FR-ADM-015 | The administrator shall adjust ride delay by -2, -1, +1 or +2 minutes (not below 0) during live service, with the buttons disabled while the ride is paused; the backend shall accept integers 0 to 1,440 for rides in `pre_departure` or `in_service`. | `frontend/src/components/admin/DashboardPanel.tsx:551-572,700-727`, `backend/src/routes/shifts.ts:137-249,551` | T | Implemented |
-| FR-ADM-016 | The Live Details drawer shall show trip state, signal, next stop, delay, route matching state, match confidence, route context, distance to route and raw and matched diagnostics; it shall be a bottom sheet on phones and centred from 640 px. | `frontend/src/components/admin/DashboardPanel.tsx:133-312,470-478` | T | Implemented |
+| FR-ADM-016 | The Live Details drawer shall show trip state, signal, next stop, delay, route matching state, match confidence, route context and distance to route in operator wording, with no internal state names or route version ids; the route version, source and raw state and the raw and matched diagnostics shall appear only after "Show technical details" is ticked. It shall be a bottom sheet on phones and centred from 640 px. | `frontend/src/components/admin/DashboardPanel.tsx:133-312,470-478` | T | Implemented |
 | FR-ADM-017 | "Clear Messages" in the drawer shall, after confirmation, call `DELETE /api/shifts/{sessionId}/messages`, which moves chat to `archivedMessages` in pages of 200. | `frontend/src/components/admin/DashboardPanel.tsx:171-189,287-309`, `backend/src/routes/shifts.ts:415-448,553` | T | Implemented |
 | FR-ADM-018 | The Chat action shall appear only while the device is online, and the chat overlay shall close when the device goes offline or the session is replaced. | `frontend/src/components/admin/DashboardPanel.tsx:479-491,772-784` | T | Implemented |
 | FR-ADM-019 | "End ride early" shall be available on the expanded card at every width and in the Live Details drawer for rides with a session in `direction_pending`, `pre_departure` or `in_service`; expanded cards shall not shrink, so the action stays reachable by scrolling on desktop. In the drawer, "Clear Messages" and "End ride early" shall stay at least 44 px tall in a group separated from the details above it, and on the card "End ride early" shall sit below a divider, apart from the delay buttons. | `frontend/src/components/admin/DashboardPanel.tsx:290-295,421-426,441,573-584` | T | Implemented |
