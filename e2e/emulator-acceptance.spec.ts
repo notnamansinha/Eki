@@ -503,7 +503,7 @@ test('stop arrival updates the real passenger timeline only after authenticated 
   expect(stored.live.currentStopIndex).toBe(2);
   expect(stored.sessions.find((ride: { id: string }) => ride.id === 'qa_session').status).toBe('active');
   await page.screenshot({ path: testInfo.outputPath('arrival-corridor-next-stop.png'), fullPage: true });
-  await testInfo.attach('arrival-boundary', { body: JSON.stringify({ outsideMeters: 15.1, insideMeters: 14.9,
+  await testInfo.attach('arrival-boundary', { body: JSON.stringify({ outsideMeters: 40.1, insideMeters: 39.9,
     currentStopIndex: stored.live.currentStopIndex, physicalGnss: false, providers: 'synthetic' }), contentType: 'application/json' });
   // Reuse the fixture immediately, without browser/sign-in delays masking a
   // backwards sample clock in the next journey's telemetry controller.

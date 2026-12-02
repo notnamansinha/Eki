@@ -15,6 +15,8 @@ assertEmulatorBrowserLaunch(process.env);
 // Arrival evidence stays real; omit only the post-completion wait in browser
 // journeys. The HTTP emulator suite separately exercises the default 30s wait.
 process.env.AUTOMATIC_TURNAROUND_DWELL_MS = '0';
+// The journey below waits 2.1 s between terminal samples; the production default is 10 s.
+process.env.TERMINAL_ARRIVAL_CONFIRMATION_MS = '2000';
 if (!globalThis.__ekiQaNetworkGuard?.enabled) throw new Error('Browser backend needs the preloaded loopback guard');
 const require = createRequire(resolve(root, 'backend/package.json'));
 const { initializeApp, applicationDefault } = require('firebase-admin/app');
@@ -178,8 +180,8 @@ const control = createServer(async (req, res) => {
       // Real authenticated device HTTP ingestion; no direct completion writes.
       const samples = ['/telemetry/middle-outside', '/telemetry/middle-inside'].includes(req.url)
         ? [{ seq: req.url.endsWith('outside') ? 2 : 3,
-          // Either side of the 15 m arrival corridor (STOP_ARRIVAL_GEOFENCE_M).
-          lat: 23.0018 - (req.url.endsWith('outside') ? 15.1 : 14.9) / 6371000 * 180 / Math.PI,
+          // Either side of the 40 m arrival corridor (STOP_ARRIVAL_GEOFENCE_M).
+          lat: 23.0018 - (req.url.endsWith('outside') ? 40.1 : 39.9) / 6371000 * 180 / Math.PI,
           speed: 45, motionState: 'moving' }]
         : req.url === '/telemetry/middle'
         ? [{ seq: 2, lat: 23.0018, speed: 45, motionState: 'moving' },
