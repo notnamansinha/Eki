@@ -126,8 +126,8 @@ function FeedbackCard({
         type="button"
         aria-expanded={expanded}
         aria-controls={`feedback-details-${entry.id}`}
-        // Name the row by who, status and kind, not the whole card (#523 F5). All three are visible text.
-        aria-labelledby={`feedback-who-${entry.id} feedback-status-${entry.id} feedback-kind-${entry.id}`}
+        // Name the row by who, status, kind and time, not the whole card (#523 F5). The time keeps unnamed general entries distinct.
+        aria-labelledby={`feedback-who-${entry.id} feedback-status-${entry.id} feedback-kind-${entry.id} feedback-time-${entry.id}`}
         className="flex w-full cursor-pointer select-none items-start gap-3 p-4 text-left transition-colors hover:bg-ui-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-accent"
         onClick={() => setExpanded((o) => !o)}
       >
@@ -143,7 +143,7 @@ function FeedbackCard({
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ui-muted">
             <StarDisplay rating={entry.rating} />
             <span id={`feedback-kind-${entry.id}`}>{entry.type === "ride" ? "Ride feedback" : "General feedback"}</span>
-            <time dateTime={submittedAt?.toISOString()} className="tabular-nums">{formattedTime}</time>
+            <time id={`feedback-time-${entry.id}`} dateTime={submittedAt?.toISOString()} className="tabular-nums">{formattedTime}</time>
             {entry.type === "ride" && (
               <span>{identity.busName || "Vehicle unavailable"}{identity.driverName ? ` · ${identity.driverName}` : ""}</span>
             )}

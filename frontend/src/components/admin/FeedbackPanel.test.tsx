@@ -37,7 +37,7 @@ describe("admin feedback Firestore workflow", () => {
     render(<FeedbackPanel />); await screen.findByText("QA Passenger");
     const row = screen.getByRole("button", { expanded: false });
     const name = row.getAttribute("aria-labelledby")!.split(" ").map(id => document.getElementById(id)?.textContent).join(" ");
-    expect(name).toMatch(/^QA Passenger \w+ (Ride|General) feedback$/);
+    expect(name).toBe(`QA Passenger new General feedback ${document.querySelector("time")!.textContent}`);
     expect(screen.getByRole("button", { name })).toBe(row);
   });
   it.each([false, true])("loads with no backend URL or tunnel (embedded=%s)", async embedded => {
