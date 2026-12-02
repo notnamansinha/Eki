@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.3 | Current | 2026-12-02 |
+| EKI-ARC-003 | 4.4 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -172,7 +172,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 | Module | Responsibility | Key exports |
 |---|---|---|
 | `privacyDeletionRequests.ts` | Request, list and recover passenger deletions | `requestPrivacyDeletion`, `recoverPrivacyDeletion` |
-| `privacyDeletionWorker.ts` | Queue processing every 60 s | `startPrivacyDeletionWorker` |
+| `privacyDeletionWorker.ts` | Queue processing every 15 min and at once when a request is created | `startPrivacyDeletionWorker` |
 | `retentionSweeper.ts` | Daily age-based deletion of Firestore records, then the RTDB sweep | `startRetentionSweeper`, `runRetentionSweep` |
 | `rtdbRetention.ts`, `firebaseRtdbRetention.ts` | RTDB retention policy and its Firebase store | `runRtdbRetentionSweep`, `firebaseRtdbRetentionStore` |
 | `rideHistoryDeletion.ts` | Admin deletion of a terminal ride and its projections | `deleteTerminalRideHistory` |
@@ -238,7 +238,7 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 
 | Work | Runs on | Schedule | Bound | Source |
 |---|---|---|---|---|
-| Health probes of Firestore and RTDB | Every replica | 30 s | 5 s per probe; result fresh for 65 s | `server.ts:236`, `backend/src/lib/healthState.ts:39` |
+| Health probes of Firestore and RTDB | Every replica | RTDB every 30 s; Firestore by `_health` query every 60 s, or on the leader by its last lease renewal (no query) | 5 s per probe; result fresh for 75 s | `server.ts`, `backend/src/lib/healthState.ts` |
 | Route catalog watcher | Every replica | Firestore listener | Entries cached 5 min, 1,000 routes | `backend/src/services/telemetryRouteService.ts:54` |
 | Matching scheduler | Every replica | Per accepted fix | 1 running and 1 newest waiting per node; 8 running, 256 waiting nodes, 5 s queue age | `telemetryRouteService.ts:1290`, `backend/src/lib/boundedKeyedExecutor.ts:43` |
 | Reroute scheduler | Every replica | On confirmed deviation | 2 running, 64 waiting nodes | `telemetryRouteService.ts:1335` |
@@ -251,8 +251,8 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 | Route watcher reconnect | Leader | On listener error | 1 s doubling to 30 s | `tripStateEngine.ts:118` |
 | Public projection readiness and repair | Leader | 1 s and 60 s | One readiness write at a time | `backend/src/services/liveBusProjection.ts:308` |
 | Abandoned-ride reconciliation | Leader | Startup and every hour | Pages of 100 | `backend/src/services/abandonedRideReconciler.ts:18`, `backend/src/lib/reconciliationPages.ts:2` |
-| Fleet authorization reconciliation | Leader | Startup and every 10 min | 30 s budget per page; cursor persisted | `workerCoordinator.ts:147`, `workerCoordinator.ts:171` |
-| Privacy deletion queue | Leader | Startup and every 60 s | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:126` |
+| Fleet authorization reconciliation | Leader | Startup, every hour, and 30 s after the last administrator fleet change | 30 s budget per page; cursor persisted | `workerCoordinator.ts:147`, `workerCoordinator.ts:171` |
+| Privacy deletion queue | Leader | Startup, every 15 min, and when a deletion request is created | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:126` |
 | Retention sweep | Leader | Gate check at startup and every hour; sweeps at most once per 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:203`, `backend/src/services/retentionSweepMarker.ts:14` |
 
 Admission limits and their evidence are in [work admission](../operations/WORK_ADMISSION.md).

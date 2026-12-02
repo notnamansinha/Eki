@@ -63,15 +63,15 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.5 | Current | 2026-12-02 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 5.6 | Current | 2026-12-02 |
 
 ### 4.3 Architecture and design (ARC)
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.7 | Current | 2026-12-02 |
+| EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.8 | Current | 2026-12-02 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.2 | Current | 2026-12-02 |
-| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.3 | Current | 2026-12-02 |
+| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.4 | Current | 2026-12-02 |
 | EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.6 | Current | 2026-12-01 |
 
 ### 4.4 Architecture decision records (ADR)
@@ -122,7 +122,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.10 | Current | 2026-12-02 |
+| EKI-CST-001 | [Eki Cost Model](cost/COST_MODEL.md) | 3.11 | Current | 2026-12-02 |
 
 ### 4.10 Operations (OPS)
 
@@ -142,9 +142,9 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-012 | [API Read Caching and Compatibility Retirement](operations/API_READS_AND_RETIREMENT.md) | 1.3 | Current | 2026-11-07 |
 | EKI-OPS-013 | [Browser Telemetry Trace](operations/BROWSER_TELEMETRY_TRACE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-014 | [Matching and Stale Presence Scans](operations/MATCHING_AND_LIFECYCLE_SCANS.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-015 | [Passenger Account Deletion](operations/PRIVACY_DELETION.md) | 1.2 | Current | 2026-11-24 |
+| EKI-OPS-015 | [Passenger Account Deletion](operations/PRIVACY_DELETION.md) | 1.3 | Current | 2026-12-02 |
 | EKI-OPS-016 | [Realtime Transport Measurements](operations/REALTIME_TRANSPORT_MEASUREMENTS.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-017 | [Bounded Reconciliation](operations/RECONCILIATION.md) | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-017 | [Bounded Reconciliation](operations/RECONCILIATION.md) | 1.2 | Current | 2026-12-02 |
 | EKI-OPS-018 | [Live Reroute Retry Policy](operations/REROUTE_RETRY_POLICY.md) | 1.1 | Current | 2026-11-30 |
 | EKI-OPS-019 | [Telemetry Route Catalog](operations/ROUTE_CATALOG.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-020 | [Route Geometry Reads and Repair](operations/ROUTE_GEOMETRY_READS.md) | 1.1 | Current | 2026-11-07 |
@@ -153,10 +153,10 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-023 | [Telemetry Execution Deadlines](operations/TELEMETRY_DEADLINES.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-024 | [Telemetry Ingestion Load Test](operations/TELEMETRY_INGESTION_LOAD_TEST.md) | 1.3 | Current | 2026-12-02 |
 | EKI-OPS-025 | [Telemetry Latency Baseline](operations/TELEMETRY_LATENCY_BASELINE.md) | 1.0 | Current | 2026-10-30 |
-| EKI-OPS-026 | [Worker Leadership and Fencing](operations/WORKER_LEADERSHIP.md) | 2.3 | Current | 2026-12-02 |
+| EKI-OPS-026 | [Worker Leadership and Fencing](operations/WORKER_LEADERSHIP.md) | 2.4 | Current | 2026-12-02 |
 | EKI-OPS-027 | [Bounded Work Admission](operations/WORK_ADMISSION.md) | 1.2 | Current | 2026-11-25 |
 | EKI-OPS-028 | [ngrok Removal and Managed Firebase Backend Migration](operations/NGROK_REMOVAL_AND_FIREBASE_BACKEND_MIGRATION.md) | 1.6 | Proposed | 2026-12-02 |
-| EKI-OPS-029 | [Staging Runtime Configuration](operations/STAGING_RUNTIME_CONFIG.md) | 1.9 | Current | 2026-12-02 |
+| EKI-OPS-029 | [Staging Runtime Configuration](operations/STAGING_RUNTIME_CONFIG.md) | 1.10 | Current | 2026-12-02 |
 | EKI-OPS-030 | [Running the Backend on a VPS (Backup Path)](../deploy/vps/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-031 | [Cost Guardrails Runbook](operations/COST_GUARDRAILS.md) | 1.0 | Current | 2026-11-30 |
 
@@ -173,7 +173,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.5 | Current | 2026-12-02 |
+| EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.6 | Current | 2026-12-02 |
 | EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.1 | Current | 2026-11-30 |
 | EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.2 | Current | 2026-12-02 |
 | EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.1 | Current | 2026-11-07 |
@@ -208,7 +208,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-TST-015 | [Load and Fault Drills](../qa/LOAD_DRILLS.md) | 1.0 | Current | 2026-11-25 |
 | EKI-TST-016 | [Observability Drill](../qa/OBSERVABILITY_DRILL.md) | 1.0 | Current | 2026-11-25 |
 | EKI-TST-017 | [Hosting Cache and CDN Matrix](../qa/CACHE_MATRIX.md) | 1.0 | Current | 2026-11-25 |
-| EKI-TST-018 | [Privacy, Deletion and Sub-Processor Verification](../qa/PRIVACY_VERIFICATION.md) | 1.0 | Current | 2026-11-24 |
+| EKI-TST-018 | [Privacy, Deletion and Sub-Processor Verification](../qa/PRIVACY_VERIFICATION.md) | 1.1 | Current | 2026-12-02 |
 | EKI-TST-019 | [Visual and Accessibility-Tree Baselines](../qa/VISUAL_BASELINES.md) | 1.2 | Current | 2026-11-26 |
 | EKI-TST-020 | [Device and Screen-Reader Acceptance](../qa/DEVICE_AND_SCREEN_READER_ACCEPTANCE.md) | 1.1 | Current | 2026-11-24 |
 

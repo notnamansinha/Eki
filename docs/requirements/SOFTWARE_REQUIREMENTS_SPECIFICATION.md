@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.5 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.6 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -501,7 +501,7 @@ These operations have no screen in the admin workspace.
 
 | ID | Requirement | Source | Method | Status |
 |---|---|---|---|---|
-| FR-SYS-060 | One worker, holding the lease `_worker_leases/trip-state-worker` (45 s, renewed every 15 s), shall run the trip state engine, passenger projection, retention, privacy deletion, abandoned-ride reconciliation and a 10 min fleet authorization check; its writes shall be fenced by lease generation in both stores. | `backend/src/services/workerCoordinator.ts:14-16,89-187`, `backend/src/lib/workerFence.ts:5-6,43-96` | T | Implemented |
+| FR-SYS-060 | One worker, holding the lease `_worker_leases/trip-state-worker` (45 s, renewed every 15 s), shall run the trip state engine, passenger projection, retention, privacy deletion, abandoned-ride reconciliation and an hourly fleet authorization check (also run 30 s after the last administrator fleet change); its writes shall be fenced by lease generation in both stores. | `backend/src/services/workerCoordinator.ts:14-16,89-187`, `backend/src/lib/workerFence.ts:5-6,43-96` | T | Implemented |
 | FR-SYS-061 | Every second the worker shall find live records silent for `BUS_STALE_MS` (default 300 s, minimum 90 s); it shall mark a record with an active ride `offline` with signal `lost`, and delete a record without a ride. | `backend/src/services/tripStateEngine.ts:110,1353-1368`, `backend/src/services/staleBusSweeper.ts:4-93` | T | Implemented |
 | FR-SYS-062 | Every hour the worker shall mark sessions inactive for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h, minimum 1 h) `interrupted` and remove their stale recovery record, lock and live record, and shall close an unused turnaround session after 24 h. | `backend/src/services/abandonedRideReconciler.ts:18-211`, `backend/src/services/abandonedRideReconciliationLogic.ts:1-152` | T | Implemented |
 | FR-SYS-063 | `GET /api/devices/{deviceId}/firmware` shall return the single configured release manifest, the same for every device, only when its sequence is greater than the device's and the bus has no active ride or lock; it shall return 503 for an incomplete or invalid release configuration and 204 otherwise. | `backend/src/routes/devices.ts:168-228`, `backend/src/services/firmwareRelease.ts:1-95` | T | Implemented |
@@ -579,7 +579,7 @@ Screens and their behaviour are specified in Sections 3.2 and 3.3. Visual tokens
 
 | ID | Requirement | Source | Method | Status |
 |---|---|---|---|---|
-| NFR-AVL-001 | `GET /live` shall always answer 200; `GET /health` shall answer 200 or 503 from a store probe repeated every 30 s with a 5 s timeout and 65 s freshness; `GET /api/health` shall give administrators ingestion, queue, rate-limit, dependency and worker detail with p50, p95 and p99 latencies. | `backend/src/server.ts:226-307`, `backend/src/lib/healthState.ts:39-40` | T | Implemented |
+| NFR-AVL-001 | `GET /live` shall always answer 200; `GET /health` shall answer 200 or 503 from a store probe with the RTDB probe repeated every 30 s and the Firestore probe every 60 s (from the last lease renewal on the leader), a 5 s timeout and 75 s freshness; `GET /api/health` shall give administrators ingestion, queue, rate-limit, dependency and worker detail with p50, p95 and p99 latencies. | `backend/src/server.ts:226-307`, `backend/src/lib/healthState.ts:39-40` | T | Implemented |
 | NFR-AVL-002 | When the worker process stops renewing the lease, another backend replica shall take the lease after it expires (45 s). | `backend/src/services/workerCoordinator.ts:14-16` | T | Implemented |
 | NFR-AVL-003 | On shutdown the backend shall drain queues within a 10 s backstop. | `backend/src/server.ts:330-334` | T | Implemented |
 | NFR-AVL-004 | An operation whose executor stopped shall be recoverable as `OPERATION_ABANDONED_AFTER_EXECUTOR_STOP` without replaying its effects. | `backend/src/services/httpOperations.ts:218-241` | T | Implemented |
@@ -614,7 +614,7 @@ The [security architecture](../security/SECURITY_ARCHITECTURE.md) describes the 
 |---|---|---|---|---|
 | NFR-PRV-001 | The worker shall delete ended ride sessions, feedback and completed trips after 180 days and operation logs after 90 days, each configurable. | `backend/src/services/retentionSweeper.ts:98-101` | T | Implemented |
 | NFR-PRV-002 | The worker shall delete reroute geometry versions in `activeRouteGeometry` that are older than 180 days and have been unreferenced for at least 24 h, and, when `LEGACY_RTDB_RETIRED=true`, legacy RTDB `users` and `messages` records whose newest activity is older than 180 days. | `backend/src/services/rtdbRetention.ts:3-128` | T | Implemented |
-| NFR-PRV-003 | The deletion worker shall process requests every 60 s, delete the user's rate-limit, profile, cooldown and request records and then the Auth account, keep feedback, manifests and messages, retry with backoff up to 60 min, and mark a request failed after 5 attempts. | `backend/src/services/privacyDeletionWorker.ts:9-127`, `backend/src/services/privacyDeletionRequests.ts:7-48` | T | Implemented |
+| NFR-PRV-003 | The deletion worker shall scan for requests every 15 min and when one is created, delete the user's rate-limit, profile, cooldown and request records and then the Auth account, keep feedback, manifests and messages, retry with backoff up to 60 min, and mark a request failed after 5 attempts. | `backend/src/services/privacyDeletionWorker.ts:9-127`, `backend/src/services/privacyDeletionRequests.ts:7-48` | T | Implemented |
 | NFR-PRV-004 | The manifest shall store the passenger's ID, name, chosen stops and join time, and not the location sent at boarding. | `backend/src/routes/sessions.ts:306-321` | T | Implemented |
 | NFR-PRV-005 | Passenger manifests shall be readable only by administrators and the assigned operator. | `firestore.rules:111-122` | T | Implemented |
 | NFR-PRV-006 | Firestore shall record lifecycle changes and stop evidence, not every coordinate. | `backend/src/services/tripStateEngine.ts:659-791` | I | Implemented |
