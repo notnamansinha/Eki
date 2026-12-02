@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.1 | Current | 2026-11-30 |
+| EKI-ARC-003 | 4.5 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -74,7 +74,7 @@ Figure 1. Packages and their dependencies. Arrows point from the caller to the m
 
 `server.ts` applies middleware in this order:
 
-1. Helmet with a deny-all content security policy, then `Cache-Control: no-store` on every `/api` response, including rejections that no route handler reaches (a route that needs another policy sets its own header), then CORS for the origins in `CORS_ORIGIN` (`server.ts:116`, `server.ts:131`, `server.ts:143`).
+1. Helmet with a deny-all content security policy (the four device-credential routes, matched by `isDeviceIngressPath`, skip the extra Helmet headers and CORS, [issue #589](https://github.com/notnamansinha/Eki/issues/589)), then `Cache-Control: no-store` on every `/api` response, including rejections that no route handler reaches (a route that needs another policy sets its own header), then CORS for the origins in `CORS_ORIGIN` (`server.ts:116`, `server.ts:131`, `server.ts:143`).
 2. Browser ingress guard: 1000 requests per minute per IP. `OPTIONS`, `/health`, `/live` and device paths are exempt (`server.ts:144`, `backend/src/lib/browserAdmission.ts:19`). `TRACE` and `CONNECT` get `405`.
 3. Body parsers: 512 bytes for telemetry, 1 KiB for diagnostics, 64 KiB for route saves, 16 KiB for everything else (`server.ts:177`, `server.ts:181`, `server.ts:188`, `backend/src/lib/routeSaveBody.ts:12`).
 4. Browser admission on `/api`: Firebase token verification, then 200 reads and 30 mutations per minute per verified UID (`server.ts:189`, `browserAdmission.ts:26`). Device paths skip it and use their own limiters (Section 4.2).
@@ -172,7 +172,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 | Module | Responsibility | Key exports |
 |---|---|---|
 | `privacyDeletionRequests.ts` | Request, list and recover passenger deletions | `requestPrivacyDeletion`, `recoverPrivacyDeletion` |
-| `privacyDeletionWorker.ts` | Queue processing every 60 s | `startPrivacyDeletionWorker` |
+| `privacyDeletionWorker.ts` | Queue processing every 15 min and at once when a request is created | `startPrivacyDeletionWorker` |
 | `retentionSweeper.ts` | Daily age-based deletion of Firestore records, then the RTDB sweep | `startRetentionSweeper`, `runRetentionSweep` |
 | `rtdbRetention.ts`, `firebaseRtdbRetention.ts` | RTDB retention policy and its Firebase store | `runRtdbRetentionSweep`, `firebaseRtdbRetentionStore` |
 | `rideHistoryDeletion.ts` | Admin deletion of a terminal ride and its projections | `deleteTerminalRideHistory` |
@@ -224,9 +224,9 @@ Leader writes go through `workerTransaction` and `workerRtdbTransaction` (`worke
 
 Every replica handles `POST /api/devices/{deviceId}/telemetry` (`backend/src/routes/devices.ts:85`):
 
-1. Per-IP ingress limit: 15 requests per device per 10 s for `HTTPS_INGRESS_DEVICES_PER_IP` devices (default 100) (`devices.ts:60`).
+1. Per-IP ingress limit: 15 requests per device per 10 s for `HTTPS_INGRESS_DEVICES_PER_IP` devices (default 100; staging sets 3) (`devices.ts:60`).
 2. Payload validation ([tracking algorithms](TRACKING_ALGORITHMS.md#31-payload-validation)).
-3. Credential check before the request takes an ingestion slot. Cached credentials live 60 s, rejections 5 s, at most 1,000 of each; a verified entry may be served up to 10 min past expiry while its refill lane is saturated (`backend/src/services/deviceTelemetryService.ts:49`). Misses run scrypt with at most 4 concurrent derivations, plus a separate lane of 2 for refills of known devices (`deviceTelemetryService.ts:38`). A write to `_deviceCredentialVersions/{deviceId}` evicts the entry on every replica.
+3. Credential check before the request takes an ingestion slot. Cached credentials live 15 min while the RTDB invalidation listener reports `.info/connected` and 60 s otherwise, rejections 5 s, at most 1,000 of each; a disconnect cuts existing verified entries to 60 s; a verified entry may be served up to 10 min past expiry while its refill lane is saturated (`backend/src/services/deviceTelemetryService.ts:49`). Misses run scrypt with at most 4 concurrent derivations, plus a separate lane of 2 for refills of known devices (`deviceTelemetryService.ts:38`). A write to `_deviceCredentialVersions/{deviceId}` evicts the entry on every replica. A pair that has not verified first passes the failed credential budget (`backend/src/lib/deviceCredentialGuard.ts`): 20 failures per client IP and 10 per device ID with a verified pair, per 15 min; beyond that the check is refused with 429 and `Retry-After: 10` before any Firestore read or scrypt run. An unknown device ID is remembered for 60 s (5 s while disconnected; dropped on disconnect and on invalidation).
 4. Ingestion executor: 8 running, 32 waiting, 1 waiting per device, 2 s queue age (`deviceTelemetryService.ts:43`).
 5. Per-device rate limit: 90 per minute by default, with leases of 5 tokens from RTDB in replicated mode (`backend/src/services/deviceRateLimiter.ts:3`).
 6. RTDB transaction on the live node (ordering, plausibility, derived fields).
@@ -238,7 +238,7 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 
 | Work | Runs on | Schedule | Bound | Source |
 |---|---|---|---|---|
-| Health probes of Firestore and RTDB | Every replica | 30 s | 5 s per probe; result fresh for 65 s | `server.ts:236`, `backend/src/lib/healthState.ts:39` |
+| Health probes of Firestore and RTDB | Every replica | RTDB every 30 s; Firestore by `_health` query every 60 s, or on the leader by its last lease renewal (no query) | 5 s per probe; result fresh for 75 s | `server.ts`, `backend/src/lib/healthState.ts` |
 | Route catalog watcher | Every replica | Firestore listener | Entries cached 5 min, 1,000 routes | `backend/src/services/telemetryRouteService.ts:54` |
 | Matching scheduler | Every replica | Per accepted fix | 1 running and 1 newest waiting per node; 8 running, 256 waiting nodes, 5 s queue age | `telemetryRouteService.ts:1290`, `backend/src/lib/boundedKeyedExecutor.ts:43` |
 | Reroute scheduler | Every replica | On confirmed deviation | 2 running, 64 waiting nodes | `telemetryRouteService.ts:1335` |
@@ -251,9 +251,9 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 | Route watcher reconnect | Leader | On listener error | 1 s doubling to 30 s | `tripStateEngine.ts:118` |
 | Public projection readiness and repair | Leader | 1 s and 60 s | One readiness write at a time | `backend/src/services/liveBusProjection.ts:308` |
 | Abandoned-ride reconciliation | Leader | Startup and every hour | Pages of 100 | `backend/src/services/abandonedRideReconciler.ts:18`, `backend/src/lib/reconciliationPages.ts:2` |
-| Fleet authorization reconciliation | Leader | Startup and every 10 min | 30 s budget per page; cursor persisted | `workerCoordinator.ts:147`, `workerCoordinator.ts:171` |
-| Privacy deletion queue | Leader | Startup and every 60 s | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:126` |
-| Retention sweep | Leader | Startup and every 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:187` |
+| Fleet authorization reconciliation | Leader | Startup, every hour, and 30 s after the last administrator fleet change | 30 s budget per page; cursor persisted | `workerCoordinator.ts:147`, `workerCoordinator.ts:171` |
+| Privacy deletion queue | Leader | Startup, every 15 min, and when a deletion request is created | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:126` |
+| Retention sweep | Leader | Gate check at startup and every hour; sweeps at most once per 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:203`, `backend/src/services/retentionSweepMarker.ts:14` |
 
 Admission limits and their evidence are in [work admission](../operations/WORK_ADMISSION.md).
 

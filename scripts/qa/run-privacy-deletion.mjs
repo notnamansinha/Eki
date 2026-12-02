@@ -315,7 +315,7 @@ async function runInside() {
       account.before.deletionRequest = (await sdk.db.doc(`_privacy_deletion_requests/${account.uid}`).get()).exists;
       account.statuses = [];
     }
-    // The worker scans when it takes the lease and every 60 s; wait for both deletions to finish.
+    // The worker scans when it takes the lease, every 15 min and when a request is created; wait for both deletions to finish.
     const waitUntil = Date.now() + 180_000;
     while (Date.now() < waitUntil && accounts.some(account => !account.completedAt)) {
       for (const account of accounts.filter(item => !item.completedAt)) {
@@ -351,7 +351,7 @@ async function runInside() {
   }
   report.sla = { documented: null, source: 'PRIVACY_DELETION.md Section 3.2: no guaranteed completion time',
     measuredMs: Object.fromEntries(report.accounts.map(account => [account.label, account.requestToCompletionMs])),
-    note: 'Worker scan every 60 s while an instance holds the lease, then a 30 s execution budget per request' };
+    note: 'Worker scan every 15 min and on request creation while an instance holds the lease, then a 30 s execution budget per request' };
   if (report.accounts.some(account => account.requestToCompletionMs === null)) throw new Error('A deletion did not finish within 180 s');
   Object.assign(report, deletionVerdict({ accounts: report.accounts, sweepUnexpected: report.sweep.unexpected, logHits: report.log.totals, accessChecks: report.accessChecks }));
 }

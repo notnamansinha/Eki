@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.2 | Current | 2026-11-30 |
+| EKI-GEN-005 | 2.5 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -71,7 +71,10 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `HTTPS_DEVICE_RATE_PER_MINUTE` | No | `90` | Accepted device requests per device per minute; in distributed mode the budget is shared by all replicas. Non-positive or non-numeric values use the default. | `services/deviceRateLimiter.ts` |
 | `HTTPS_DEVICE_RATE_LIMIT_MODE` | No | `distributed` | `distributed` keeps device budgets in RTDB; `local` keeps them in process memory and requires `RATE_LIMIT_SHARD_FACTOR=1`. Any other value refuses startup. | `services/deviceRateLimiter.ts` |
 | `HTTPS_DEVICE_RATE_LIMIT_LEASE_SIZE` | No | `5` | Tokens reserved per RTDB transaction in distributed mode, capped at the per-minute limit. Larger values mean fewer transactions but more stranded capacity after a replica stops. | `services/deviceRateLimiter.ts` |
-| `HTTPS_INGRESS_DEVICES_PER_IP` | No | `100` | Largest fleet expected behind one public IP. Per IP and 10 s window, telemetry allows 15 requests per device; diagnostics and firmware each allow 2. Must be an integer from `1` to `100000`, otherwise the backend does not start. | `routes/devices.ts` |
+| `HTTPS_INGRESS_DEVICES_PER_IP` | No | `100` | Largest fleet expected behind one public IP. Per IP and 10 s window, telemetry allows 15 requests per device; diagnostics and firmware each allow 2. Must be an integer from `1` to `100000`, otherwise the backend does not start. Sizing rule: `ceil(1.5 x` the number of senders that can share one public IP`)`; the staging manifest sets `3` for one tracker plus one replay sender. Raise it before adding trackers and for load tests. | `routes/devices.ts` |
+| `DEVICE_CREDENTIAL_FAILURE_WINDOW_MS` | No | `900000` | Window for the failed device credential budgets below, from `1000` to `86400000`. | `lib/deviceCredentialGuard.ts` |
+| `DEVICE_CREDENTIAL_FAILURES_PER_IP` | No | `20` | Failed credential checks one client IP may cause per window before further unverified checks from it get HTTP 429 with `Retry-After: 10`, without a Firestore read or scrypt run. `0` turns the budget off. Divided by `RATE_LIMIT_SHARD_FACTOR`. A pair that already verified is never refused. | `lib/deviceCredentialGuard.ts` |
+| `DEVICE_CREDENTIAL_FAILURES_PER_DEVICE` | No | `10` | The same per device ID, applied only while that device ID has a verified pair in memory. `0` turns the budget off. Divided by `RATE_LIMIT_SHARD_FACTOR`. | `lib/deviceCredentialGuard.ts` |
 | `RATE_LIMIT_SHARD_FACTOR` | No | `1` | Expected replica count. Every in-memory limiter divides its budget by this number. A value that is not a positive decimal integer, or that exceeds the smallest in-process budget (10 per minute), refuses startup. | `lib/rateLimitShard.ts`, `services/deviceRateLimiter.ts` |
 | `AUTH_REVOCATION_CACHE_MS` | No | `15000` | Cache lifetime for Firebase Auth revocation checks of passenger tokens. `0` disables the cache; values above `60000` are capped. Admin and driver tokens are always checked fresh. | `services/authTokenVerifier.ts` |
 | `AUTH_MAX_PENDING_VERIFICATIONS` | No | `256` | Distinct Firebase Auth verifications in flight per process; overflow returns a retryable HTTP 503. Values above `2000` are capped; non-positive values use the default. | `services/authTokenVerifier.ts` |
@@ -81,9 +84,13 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | Variable | Required | Default | Effect | Read in |
 |---|---|---|---|---|
 | `WORKER_ENABLED` | No | `true` | Lets this process compete for the worker lease. `false` keeps a replica out of leader election; set it on a local backend that uses the shared staging project, whose Cloud Run service runs the workers. Boolean flag (Section 3.9). | `services/workerCoordinator.ts`, `lib/booleanEnv.ts` |
+| `WORKER_START_MODE` | No | `eager` | When the process starts the background workers (leader coordinator, route watcher). `eager` starts them when the HTTP listener starts. `lazy` starts them once per process after the first authenticated tracker request (telemetry, diagnostics, firmware check), authenticated admin request, passenger privacy-deletion request or valid daily tick; bots, 401s, 404s and other passenger calls start nothing. The Cloud Run manifest sets `lazy`; set `eager` and redeploy to roll back. Any other value refuses startup. | `services/workerStartup.ts`, `server.ts` |
+| `WORKER_TICK_AUDIENCE` | For the tick | None | The OIDC audience Cloud Scheduler signs into the token for `POST /internal/worker-tick`, normally the full tick URL. Unset means every tick call gets 401. | `lib/workerTickAuth.ts` |
+| `WORKER_TICK_SERVICE_ACCOUNT` | For the tick | None | The email of the service account that signs the tick token (`eki-worker-tick`). Unset means every tick call gets 401. | `lib/workerTickAuth.ts` |
 | `WORKER_INSTANCE_ID` | No | `worker` | Diagnostic label for the lease owner. The backend always appends a process UUID. Do not put credentials or personal data in it. | `services/workerCoordinator.ts` |
 | `RETENTION_SWEEPER_ENABLED` | In production | Disabled | Only `true` (trimmed, any case) enables the daily destructive retention sweep. In production any other value refuses startup. Keep it disabled locally. | `services/retentionSweeper.ts`, `server.ts` |
 | `LEGACY_RTDB_RETIRED` | No | `false` | Exactly `true` lets the retention sweep and `npm run retention:rtdb` remove the retired RTDB `users` and `messages` trees. See [RTDB retention](operations/RTDB_RETENTION.md) first. | `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |
+| `RTDB_RETENTION_DRY_RUN` | No | `false` | Boolean flag (Section 3.9). `true` makes the RTDB part of the retention sweep (superseded route geometry, and legacy trees when retired) report candidates and delete nothing; Firestore categories are unaffected. A dry-run sweep does not move the once-a-day marker. Unset keeps deletion on. | `services/retentionSweeper.ts`, `lib/booleanEnv.ts` |
 | `RIDE_SESSION_RETENTION_DAYS` | No | `180` | Age, from `endTime`, after which terminal ride sessions are deleted. | `services/retentionSweeper.ts` |
 | `FEEDBACK_RETENTION_DAYS` | No | `180` | Age after which feedback records are deleted. | `services/retentionSweeper.ts` |
 | `COMPLETED_TRIP_RETENTION_DAYS` | No | `180` | Age, from `completedAt`, after which completed-trip records are deleted. | `services/retentionSweeper.ts` |
@@ -128,7 +135,7 @@ Instrumentation starts only when an OTLP endpoint is set and `OTEL_SDK_DISABLED`
 
 ### 3.9 Parsing rules
 
-- `WORKER_ENABLED` and `LIVE_DEPARTURE_ROUTES_ENABLED` are boolean flags. After trimming and lowercasing, `true`, `1`, `yes` and `on` enable; `false`, `0`, `no` and `off` disable; unset or blank uses the default. Any other value refuses startup with an error that names the variable (`lib/booleanEnv.ts`).
+- `WORKER_ENABLED`, `LIVE_DEPARTURE_ROUTES_ENABLED` and `RTDB_RETENTION_DRY_RUN` are boolean flags. After trimming and lowercasing, `true`, `1`, `yes` and `on` enable; `false`, `0`, `no` and `off` disable; unset or blank uses the default. Any other value refuses startup with an error that names the variable (`lib/booleanEnv.ts`).
 - `REROUTE_MIN_INTERVAL_S`, `REROUTE_MAX_PER_LEG` and `REROUTE_TERMINUS_RADIUS_M` must be whole numbers from `0` to `1000000`; `0` disables that guard, and any other value refuses startup with an error that names the variable (`lib/rerouteGuard.ts`).
 - The `*_RETENTION_DAYS` values must be whole numbers of at least `1`; other values use the default. Values above `36500` are capped at `36500`.
 - The backend reads configuration at startup. Restart it after every change.

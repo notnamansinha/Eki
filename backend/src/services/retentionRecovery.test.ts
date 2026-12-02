@@ -18,6 +18,7 @@ vi.mock("./firebaseRtdbRetention", () => ({ firebaseRtdbRetentionStore: () => ({
   async removeIfUnchanged() { return false; }, async forget() {}, async cleanOrphans() {},
 }) }));
 
+vi.mock("./retentionSweepMarker", () => ({ retentionSweepIsDue: async () => true, recordRetentionSweepSuccess: async () => undefined }));
 vi.mock("./rideHistoryDeletion", () => ({
   async deleteTerminalRideHistory(_db: unknown, sessionId: string) {
     state.resumedManual.push(sessionId);
