@@ -54,7 +54,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.8 | Current | 2026-11-30 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 2.3 | Current | 2026-11-08 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 2.7 | Current | 2026-12-02 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 2.8 | Current | 2026-12-02 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 3.0 | Current | 2026-12-02 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
@@ -206,7 +206,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-TST-013 | [Scheduled Reliability Workflows](../qa/SCHEDULED_RELIABILITY.md) | 2.1 | Current | 2026-11-07 |
 | EKI-TST-014 | [Bounded DAST and OpenAPI Scans](../qa/DAST.md) | 1.2 | Current | 2026-11-30 |
 | EKI-TST-015 | [Load and Fault Drills](../qa/LOAD_DRILLS.md) | 1.1 | Current | 2026-12-01 |
-| EKI-TST-016 | [Observability Drill](../qa/OBSERVABILITY_DRILL.md) | 1.0 | Current | 2026-11-25 |
+| EKI-TST-016 | [Observability Drill](../qa/OBSERVABILITY_DRILL.md) | 1.1 | Current | 2026-12-02 |
 | EKI-TST-017 | [Hosting Cache and CDN Matrix](../qa/CACHE_MATRIX.md) | 1.0 | Current | 2026-11-25 |
 | EKI-TST-018 | [Privacy, Deletion and Sub-Processor Verification](../qa/PRIVACY_VERIFICATION.md) | 1.2 | Current | 2026-12-02 |
 | EKI-TST-019 | [Visual and Accessibility-Tree Baselines](../qa/VISUAL_BASELINES.md) | 1.2 | Current | 2026-11-26 |
