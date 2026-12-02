@@ -44,6 +44,12 @@ vi.mock("./services/liveBusProjection", async importOriginal => ({
   ...(await importOriginal<typeof import("./services/liveBusProjection")>()),
   getLiveBusProjectionStatus: () => projectionStatus,
 }));
+// Credential and Firestore checks are covered in devicesTelemetry.test.ts; here
+// an accepted report lets the real stack answer a device POST with its 202.
+vi.mock("./services/deviceDiagnostics", async importOriginal => ({
+  ...(await importOriginal<typeof import("./services/deviceDiagnostics")>()),
+  ingestDeviceDiagnostics: async () => "accepted",
+}));
 vi.mock("./services/userAuthorization", async importOriginal => ({
   ...(await importOriginal<typeof import("./services/userAuthorization")>()),
   authorizationIsCurrent: async () => true,
@@ -148,6 +154,41 @@ describe("HTTP edge as wired by server.ts", () => {
     const unauthenticated = await request("GET", "/api/devices", origin);
     expect(unauthenticated.headers.has("content-security-policy")).toBe(true);
     expect(unauthenticated.headers.has("access-control-allow-origin")).toBe(true);
+  });
+
+  // Issue #589 step 4: the admin diagnostics read shares its path with the
+  // device diagnostics POST, so only the method separates the two answers.
+  it("trims an accepted device diagnostics POST but not the admin GET on the same path", async () => {
+    const path = "/api/devices/d1/diagnostics";
+    const posted = await request("POST", path, {
+      Origin: "https://eki.example", "Content-Type": "application/json", Authorization: `Device ${"a".repeat(20)}`,
+    }, JSON.stringify({
+      firmwareVersion: "gnss-compiletime-v1", uptimeMs: 30_000, freeHeapBytes: 180_000, rssiDbm: -55, queueDepth: 2,
+      queueHighWater: 9, queueOverflowDrops: 0, queueStaleDrops: 0, acceptedFixes: 10, rejectedFixes: 0,
+      nmeaChecksumFailures: 0, uartBufferOverflows: 0, uartFifoOverflows: 0, resetTotal: 1, fault: "none",
+      flashEncryption: false, secureBoot: false, timestamp: 1_760_000_000_000,
+    }));
+    expect(posted.status).toBe(202);
+    for (const name of ["content-security-policy", "strict-transport-security", "x-frame-options", "cross-origin-opener-policy",
+      "referrer-policy", "access-control-allow-origin", "access-control-expose-headers", "vary", "ratelimit", "ratelimit-policy",
+      "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "etag", "x-powered-by"]) {
+      expect(posted.headers.has(name), `POST ${name}`).toBe(false);
+    }
+    expect(posted.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(posted.headers.get("cache-control")).toBe("no-store");
+    expect(posted.headers.get("content-type")).toMatch(/^application\/json/);
+    const text = await posted.text();
+    expect(text).toBe(JSON.stringify({ accepted: true }));
+    expect(posted.headers.get("content-length")).toBe(String(text.length));
+
+    const admin = await request("GET", path, { Origin: "https://eki.example", Authorization: "Bearer admin" });
+    expect(admin.status).not.toBe(404);
+    for (const name of ["content-security-policy", "strict-transport-security", "x-frame-options", "cross-origin-opener-policy",
+      "referrer-policy", "x-content-type-options", "access-control-allow-origin", "access-control-expose-headers", "vary"]) {
+      expect(admin.headers.has(name), `GET ${name}`).toBe(true);
+    }
+    expect(admin.headers.get("access-control-allow-origin")).toBe("https://eki.example");
+    expect(admin.headers.get("cache-control")).toBe("no-store");
   });
 
   it("reflects only an exact configured origin", async () => {

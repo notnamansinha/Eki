@@ -51,7 +51,7 @@ Driver checks on HTTP routes do not compare `authorizationVersion`. Ride start, 
 |---|---|---|
 | 401 | Missing, malformed, invalid, expired or revoked token. `requireAdmin` adds `code` `AUTH_REQUIRED` or `AUTH_INVALID` and `phase: "authentication"`. | Refresh the token or sign in again. |
 | 403 | Valid token without the required role, assignment or membership. `requireAdmin` adds `code: "ADMIN_REQUIRED"`. | Do not retry with the same token. |
-| 429 | Rate limit or cooldown exceeded. Every 429 carries `Retry-After`. The request limiters also send `RateLimit-*` headers, which CORS does not expose to browser scripts, and the chat limits and the `POST /api/feedback` cooldown add `retryAfterMs` to the body. | Wait for the `Retry-After` delay. |
+| 429 | Rate limit or cooldown exceeded. Every 429 carries `Retry-After`. The request limiters also send `RateLimit-*` headers, which CORS does not expose to browser scripts; the exception is the limiters on the four device-credential routes, which send only `Retry-After` (Section 2.4, issue #589). The chat limits and the `POST /api/feedback` cooldown add `retryAfterMs` to the body. | Wait for the `Retry-After` delay. |
 | 503 with `Retry-After: 1` | Token verification capacity is exhausted, or `requireAdmin` cannot read the authorization records. `requireAdmin` adds `code` `AUTH_BUSY` or `AUTH_UNAVAILABLE`. | Retry after the delay; the user is still signed in. |
 
 Routes shared with drivers and passengers do not send that signal when they cannot read the authorization records: ride start, delay, End ride early, the v2 ride read, the boarding code and chat return 500, and legacy ride status returns 503 without `Retry-After`.
