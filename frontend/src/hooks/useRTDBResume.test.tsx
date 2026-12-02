@@ -125,4 +125,19 @@ describe("RTDB resume gate", () => {
     ready(); visibility(false); await advance(20_000); visibility(true); await advance(20_000);
     visibility(false); await advance(20_000); expect(sdk.offline).not.toHaveBeenCalled();
   });
+  it("a second short hide does not inherit the first hide's timer", async () => {
+    // Without the cancel on return, the first hide's 30 s timer would fire
+    // 10 s into the second hide (20 + 5 + 5 s) while the page is hidden again.
+    ready(); visibility(false); await advance(20_000); visibility(true); await advance(5_000);
+    visibility(false); await advance(10_000); expect(sdk.offline).not.toHaveBeenCalled();
+  });
+  it("returns while the browser is offline, then reopens the socket on online", async () => {
+    ready(); visibility(false); await advance(30_000);
+    expect(sdk.offline).toHaveBeenCalledOnce(); connection(false);
+    online = false; act(() => window.dispatchEvent(new Event("offline")));
+    visibility(true); await advance(5_000);
+    expect(sdk.online).not.toHaveBeenCalled();
+    online = true; act(() => window.dispatchEvent(new Event("online"))); await advance(2_000);
+    expect(sdk.offline).toHaveBeenCalledTimes(2); expect(sdk.online).toHaveBeenCalledOnce();
+  });
 });
