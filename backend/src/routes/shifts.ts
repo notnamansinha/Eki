@@ -364,7 +364,8 @@ router.post("/stop", requireAuth, async (req: AuthenticatedRequest, res: Respons
         if (typeof currentValue !== "object") return;
         const current = currentValue as Record<string, unknown>;
         if (current.sessionId !== sessionId) return;
-        return retireRideLifecycle(current);
+        // An operator ended this ride: keep the bus paused until Resume.
+        return retireRideLifecycle(current, { pause: true });
       });
     } catch (error) {
       console.error("[Shifts] Live record not cleared after stop:", { sessionId }, error);

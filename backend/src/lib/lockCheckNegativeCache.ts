@@ -2,7 +2,11 @@
  * Remembers, per bus and session, that the active-bus lock check failed, so
  * the trip engine does not repeat the same failing Firestore transaction on
  * every GPS fix of a node whose lock is gone (a stuck ride cost about 6 reads
- * per fix). The entry expires after 30 s and is cleared when a lock is created.
+ * per fix). The entry expires after 30 s. Creating a lock clears it only in
+ * this process: a lock created by another backend instance (for example an
+ * HTTP ride start on a different replica from the worker) is not seen here,
+ * so the lock-dependent writes for that bus and session may be skipped for up
+ * to 30 s.
  */
 export const LOCK_CHECK_NEGATIVE_TTL_MS = 30_000;
 const MAX_ENTRIES = 2_000;
