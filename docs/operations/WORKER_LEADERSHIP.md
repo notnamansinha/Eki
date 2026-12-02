@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-026 | 2.3 | Current | 2026-12-02 |
+| EKI-OPS-026 | 2.4 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -74,7 +74,9 @@ While no instance runs, no leader work runs. When an instance takes the lease, t
 | Renewal interval | 15 s | `backend/src/services/workerCoordinator.ts:16` |
 | Clock allowance | 2 s | `backend/src/lib/workerFence.ts:6` |
 | Local deadline | `min(45 s - 2 x 2 s - elapsed, expiresAt - now - 2 s)` | `backend/src/services/workerCoordinator.ts:117` |
-| Fleet reconciliation interval | 10 min | `backend/src/services/workerCoordinator.ts:171` |
+| Fleet reconciliation interval | 60 min, plus one run after each administrator fleet change (`requestFleetReconcile`) | `backend/src/services/workerCoordinator.ts` (`FLEET_RECONCILE_INTERVAL_MS`) |
+| Privacy deletion scan interval | 15 min, plus one scan when a deletion request is created | `backend/src/services/privacyDeletionWorker.ts` (`PRIVACY_SCAN_INTERVAL_MS`) |
+| Firestore readiness signal | On the leader, the last successful lease renewal (`lastLeaseRenewalAt`), valid 45 s; on other instances a `_health` query every 60 s. `/health` therefore reports Firestore as reachable on the leader only while lease renewals succeed | `backend/src/server.ts`, `backend/src/lib/healthState.ts` |
 | `WORKER_ENABLED` | Default `true`; `false`, `0`, `no` or `off` (trimmed, case-insensitive) keeps the process out of the election; an unrecognized value stops the backend at startup | `backend/src/services/workerCoordinator.ts:20`, `backend/src/lib/booleanEnv.ts:23` |
 | `WORKER_START_MODE` | Default `eager` starts the workers when the HTTP listener starts; `lazy` starts them once per process on the first authenticated trigger; an unrecognized value stops the backend at startup | `backend/src/services/workerStartup.ts`, `backend/src/server.ts` |
 | `WORKER_INSTANCE_ID` | Default `worker`; diagnostic label only | `backend/src/services/workerCoordinator.ts:27` |

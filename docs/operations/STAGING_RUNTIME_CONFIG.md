@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-029 | 1.9 | Current | 2026-12-02 |
+| EKI-OPS-029 | 1.10 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -120,7 +120,7 @@ Measure again before changing `TRUST_PROXY` or putting a proxy in front of the s
 
 ## 8. Verification
 
-After deployment, `GET /live` returns 200. `GET /health` returns 503 until the first Firestore and RTDB probes both succeed. The probes run concurrently with a 5 s timeout each and repeat every 30 s, so the first 200 can take more than one cycle. `/health` returns 503 again when a later probe fails or no probe has succeeded in the last 65 s. A startup refusal in the logs names the variable that failed.
+After deployment, `GET /live` returns 200. `GET /health` returns 503 until the first Firestore and RTDB probes both succeed. The probes run concurrently with a 5 s timeout each (RTDB every 30 s, Firestore every 60 s, or from the last lease renewal on the leader), so the first 200 can take more than one cycle. `/health` returns 503 again when a later probe fails or no probe has succeeded in the last 75 s. A startup refusal in the logs names the variable that failed.
 
 Whenever the service has no minimum instance, the first request after an idle period starts an instance. On 2026-11-03 a cold start took about 4.5 s until the container was ready, and a client with the tracker's 1.5 s request timeout and 1 s retry got its first real answer about 5.7 s after the first request; its first two attempts timed out. On 2026-11-01 a cold instance answered `/health` with 503 for about 2 s. Before it promotes a new revision, `deploy-backend-staging` polls the candidate's `/health` for up to 180 s until it reports `status: ok`. When a Deploy dispatch also deploys the backend, the release check then retries `/health` for up to 90 s while it answers 502, 503 or 504; a staging release that deploys only the frontend does not probe the backend ([CI, deployment and releases](CI_CD_AND_RELEASES.md#52-steps)).
 

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-001 | 1.5 | Current | 2026-12-02 |
+| EKI-PKG-001 | 1.6 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -66,7 +66,7 @@ Run each script from the repository root as `npm run <script> --workspace=backen
 4. listens on `PORT` (default `4000`) on `0.0.0.0` and logs `[Operations] Executor identity: <uuid>`, the identity that durable operation records carry;
 5. with `WORKER_START_MODE=eager` (the default), starts the route catalog watcher and the worker coordinator; with `lazy` it starts them once per process, on the first authenticated tracker, administrator or passenger-deletion request or the daily `POST /internal/worker-tick`, so a request that only wakes the instance starts no workers.
 
-The worker coordinator competes for the `_worker_leases` lease (45 s lease, renewed every 15 s). The leader runs the trip state engine, the live bus projection, the retention sweeper, the privacy deletion worker, the abandoned-ride reconciler and fleet reconciliation every 10 minutes. `WORKER_ENABLED=false` keeps a process out of the election. Lease fencing and expiry rules are in [worker leadership](../docs/operations/WORKER_LEADERSHIP.md).
+The worker coordinator competes for the `_worker_leases` lease (45 s lease, renewed every 15 s). The leader runs the trip state engine, the live bus projection, the retention sweeper, the privacy deletion worker, the abandoned-ride reconciler and fleet reconciliation every hour, and again 30 s after the last administrator fleet change. `WORKER_ENABLED=false` keeps a process out of the election. Lease fencing and expiry rules are in [worker leadership](../docs/operations/WORKER_LEADERSHIP.md).
 
 HTTP server limits: request receipt timeout 15 s, header timeout 70 s, keep-alive 65 s, at most 100 requests per socket.
 
@@ -80,7 +80,7 @@ On `SIGTERM` or `SIGINT` the process stops accepting connections, stops the work
 | `GET /health` | Load balancer, release workflow | `200 {"status":"ok"}` when both stores are ready, otherwise `503 {"status":"degraded"}` |
 | `GET /api/health` | Admin | Store status plus process-local telemetry, queue and background-failure counters. See [API.md](API.md). |
 
-All three send `Cache-Control: no-store`. Readiness comes from cached probes, not from a database read per request. Every 30 s the backend runs a one-document query on the Firestore `_health` collection and reads the RTDB `.info/connected` flag; RTDB is ready only when that flag is `true`. Each probe has a 5 s deadline and a result stays valid for 65 s. A probe that completes after its deadline cannot mark the store ready. Background-task failures are reported by `/api/health` but do not affect readiness.
+All three send `Cache-Control: no-store`. Readiness comes from cached probes, not from a database read per request. Every 30 s the backend reads the RTDB `.info/connected` flag; RTDB is ready only when that flag is `true`. Firestore freshness comes from one of two signals. On the worker leader it is the last successful lease renewal (every 15 s, no extra query), and the 30 s health timer accepts a renewal less than 45 s old. On every other instance it is a one-document query on the `_health` collection once a minute. A leader whose last renewal is 45 s old or more when the timer runs falls back to the query. Each probe has a 5 s deadline and every Firestore signal, renewal or query, stays valid for 75 s, so on the leader `/health` means "a lease renewal reached Firestore within the last 75 s". A probe that completes after its deadline cannot mark the store ready. Background-task failures are reported by `/api/health` but do not affect readiness.
 
 Use `/live` to decide whether to restart the process and `/health` to decide whether to route traffic to it. With placeholder or unreachable Firebase settings, `/health` returns 503 while `/live` returns 200.
 
