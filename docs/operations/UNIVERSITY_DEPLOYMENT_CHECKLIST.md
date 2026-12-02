@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-006 | 1.6 | Current | 2026-11-30 |
+| EKI-OPS-006 | 1.7 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -55,6 +55,7 @@ Each item is complete only when its evidence is recorded in the release evidence
 
 ## 5. Identity and devices
 
+- [ ] In Firebase Authentication, enable only the Google provider in every project. Keep Phone off; if it is ever needed, allow SMS to India only and alert on any SMS sent ([cost model](../cost/COST_MODEL.md#35-authentication)).
 - [ ] Maintain approved passenger and administrator accounts with backend-published role claims; revoke departed or reassigned staff at once ([privileged database authorization](../security/PRIVILEGED_DATABASE_AUTHORIZATION.md)). Operator assignments are fleet records managed by administrators.
 - [ ] Give each ESP32 its own random secret with `npm run provision-device --workspace=backend -- --device-id <device-id> --bus-id <bus-id> --route-id <route-id>`; Firestore stores only its salted verifier.
 - [ ] Bind each device to one bus and route. Document rotation, disablement (`POST /api/devices/<device-id>/disable`), lost-device and reassignment procedures.

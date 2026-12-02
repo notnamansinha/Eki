@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.0 | Current | 2026-11-23 |
+| EKI-SEC-002 | 5.2 | Current | 2026-11-30 |
 
 ## 1. Introduction
 
@@ -199,7 +199,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 
 ### 4.1 Browser users
 
-The browser uses Firebase Authentication with the Google provider only (`frontend/src/lib/firebaseAuth.ts`), by popup or redirect. The session persists in local storage, IndexedDB or session storage, in that order of preference. Until Firebase reports the restored auth state, the browser treats the user as unknown: it mounts no protected view and publishes no signed-out state, and a slow restoration produces a notice with **Reload**, not an access error ([frontend guide](../../frontend/README.md#8-authentication-flow)).
+The browser uses Firebase Authentication with the Google provider only (`frontend/src/lib/firebaseAuth.ts`), by popup or redirect. The session persists in local storage, IndexedDB or session storage, in that order of preference. Until Firebase reports the restored auth state, the browser treats the user as unknown: it mounts no protected view and publishes no signed-out state, and a slow restoration produces a notice with **Reload**, not an access error ([frontend guide](../../frontend/README.md#8-authentication-flow)). The Firebase project enables only the Google provider; Phone sign-in is off, so the project sends no SMS.
 
 After sign-in, the browser calls `POST /api/users/bootstrap`. The backend creates `users/{uid}` with role `passenger` if it is missing and sets only the passenger claim; it never grants `driver` or `admin`. For a profile whose role is `driver` or `admin`, the browser forces a token refresh and requires matching claims (`admin: true` for administrators) before it publishes the user to the app.
 
@@ -282,7 +282,7 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 
 ### 5.3 Realtime Database rules
 
-`database.rules.json` denies reads and writes at the root, and no path allows a client write. The backend's Admin SDK bypasses the rules, except for the projection writer: a second Admin app whose auth override is `{uid: 'eki:live-projection-writer'}`. `publicRouteBuses/{routeId}` grants it a write only when the stored `_workerGeneration` is a number equal to the one written and the written `revision` is the stored one plus 1, so a former worker leader cannot overwrite its successor's projection. Its reads are not narrowed: as a signed-in `auth` it reads what any signed-in client reads (route buses, `activeRouteGeometry`, `liveRouteCatalog/values` and `clientProjectionStatus/public`), but not a route node or `activeBuses`. Ordinary sign-in cannot produce that uid; a custom token for it needs the project's service-account signing rights, which already amount to Admin access. See [live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md).
+`database.rules.json` denies reads and writes at the root, and no path allows a client write. The backend's Admin SDK bypasses the rules, except for the projection writer: a second Admin app whose auth override is `{uid: 'eki:live-projection-writer'}`. `publicRouteBuses/{routeId}` grants it a write only when the stored `_workerGeneration` is a number equal to the one written and the written `revision` is the stored one plus 1, so a former worker leader cannot overwrite its successor's projection. A route node may hold only `buses`, `revision` and `_workerGeneration`, both counters must be numbers, and any other child is refused. Its reads are not narrowed: as a signed-in `auth` it reads what any signed-in client reads (route buses, `activeRouteGeometry`, `liveRouteCatalog/values` and `clientProjectionStatus/public`), but not a route node or `activeBuses`. Ordinary sign-in cannot produce that uid; a custom token for it needs the project's service-account signing rights, which already amount to Admin access. See [live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md).
 
 | Path | Client read |
 |---|---|

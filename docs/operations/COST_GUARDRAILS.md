@@ -6,7 +6,7 @@
 
 ## 1. Purpose
 
-This runbook lists the operations that raise the monthly bill, who may stop them, and the checks that find them. A normal month costs about Rs1,782 at 100 daily users and Rs11,362 at 1,000 users once the backend bills per request. The expensive months come from operational mistakes, not from passengers. The extra cost of each mistake is in [the cost model](../cost/COST_MODEL.md#6-cost-controls) and in Section 4 below.
+This runbook lists the operations that raise the monthly bill, who may stop them, and the checks that find them. A normal month costs about Rs1,782 at 100 daily users and Rs11,362 at 1,000 users once the backend bills per request (figures and edge cases E12 to E40 from [issue #579](https://github.com/notnamansinha/Eki/issues/579) section 3.1; [the cost model](../cost/COST_MODEL.md#6-cost-controls) does not hold them yet). The expensive months come from operational mistakes, not from passengers. The extra cost of each mistake is in Section 4 below and in #579 section 3.1; [the cost model](../cost/COST_MODEL.md#6-cost-controls) covers the controls.
 
 Every live command in this runbook is read-only. Never paste a device secret, a token or a billing identifier into this file, an issue or a log row. The decisions behind the rules are recorded on [issue #579](https://github.com/notnamansinha/Eki/issues/579).
 
@@ -25,10 +25,10 @@ Any maintainer with project access may take the following reversible actions at 
 
 | Action | Command or step | Undo |
 |---|---|---|
-| Pause a Scheduler job | `gcloud scheduler jobs pause <job> --location asia-south2 --project bustrack-be165` | Resume only with owner approval |
+| Pause a worker-window Scheduler job (`eki-workers-up` or `eki-workers-down`; never the daily `eki-worker-tick` that #633 adds) | `gcloud scheduler jobs pause <job> --location asia-south2 --project bustrack-be165` | Resume only with owner approval |
 | Delete an uptime check | `gcloud monitoring uptime delete <check-id> --project <project-id>` | Create it again only after an approved decision |
 | Power off and disable a bench device | Switch the device off, then `POST /api/devices/<device-id>/disable` ([CI, deployment and releases](CI_CD_AND_RELEASES.md#10-rollback)) | Provision a new secret ([Section 5](#5-qa-devices-and-test-procedure)) |
-| Set the service minimum to 0 | `gcloud run services update eki-backend-staging --region asia-south2 --project bustrack-be165 --min-instances 0` | None needed |
+| Set the service minimum to 0 | `gcloud run services update eki-backend-staging --region asia-south2 --project bustrack-be165 --min 0` (`--min` is the service-level minimum that the Scheduler jobs set; `--min-instances` is the revision-level one, already 0 in the manifest, and Cloud Run uses the larger of the two) | None needed |
 | Move traffic to the last request-billed revision | `gcloud run services update-traffic eki-backend-staging --to-revisions <revision>=100 --region asia-south2 --project bustrack-be165` | Move traffic back after the fix |
 
 A traffic move during a service block may pause live updates for a short time (not yet measured). Prefer a time outside the blocks in [Section 3](#3-service-blocks).
@@ -50,13 +50,13 @@ Until the schedule is copied into this table, use the fallback. Update the table
 
 ## 4. Never list
 
-Each line names the mistake and its extra cost per month at 100 daily users on the request-billed stack (an estimate from the cost model; the cost model has the 1,000-user and `main` figures).
+Each line names the mistake and its extra cost per month at 100 daily users on the request-billed stack (an estimate from #579 section 3.1, which also has the 1,000-user and `main` figures).
 
 | Never | Why | Extra cost |
 |---|---|---|
 | Leave a bench or QA tracker posting | One fix a second, around the clock (E32) | about Rs5,782 |
 | Resume the Scheduler jobs `eki-workers-up` and `eki-workers-down` | Holds an instance 06:00 to 22:00 IST (E16) | about Rs984 |
-| Set a minimum instance, demos included | Hides the 4.2 to 4.9 s cold start and bills idle time (E34) | about Rs1,504 |
+| Set a minimum instance outside a logged demo (an owner-approved demo may hold one instance for its window, then sets the minimum back to 0) | Hides the 4.2 to 4.9 s cold start and bills idle time (E34) | about Rs1,504 |
 | Turn CPU always-allocated on (instance billing) | Bills every running second (E39) | about Rs1,058 |
 | Create an uptime check, synthetic monitor, status page or OTel exporter against Cloud Run | Keeps the service awake (E17, E39); use the passive alerts from #572 | about Rs23, and about Rs5,026 on instance billing |
 | Resize the service from 1 vCPU and 512 MiB, or raise `maxScale` above 1 | Doubles CPU and memory cost (E40); `maxScale` above 1 also needs distributed rate limiting (Section 9) | about Rs153 to Rs161 |
@@ -65,7 +65,7 @@ Each line names the mistake and its extra cost per month at 100 daily users on t
 | Run replays, load tests or DAST scans against the cloud | See Section 5 (E33) | about Rs79 per 10 replays |
 | After a production project exists, run staging instance-billed, with a minimum above 0, or on a second billing account to double the free tiers | Shares or doubles free tiers | not modelled |
 
-The repository test `scripts/cost-guardrails.test.mjs` fails a pull request that adds a Scheduler resume, a minimum instance, a CPU always-allocated flag, an uptime check, App Check enforcement in the deploy job or a resize in a tracked workflow, script or manifest. A line that must stay needs a row in the test's allow-list with its reason. The manifest values themselves are asserted by `scripts/deploy-backend-manifest.test.mjs`.
+The repository test `scripts/cost-guardrails.test.mjs` fails a pull request that adds a Scheduler resume, a minimum instance, a CPU always-allocated flag, an uptime check, App Check enforcement in the deploy job or a resize in a tracked workflow, script or manifest. A line that must stay needs a row in the test's allow-list with its reason. The manifest values themselves are asserted by `scripts/deploy-backend-manifest.test.mjs`; its request-billing assertion arrives with #616, and until then the allow-list row for E39 on the manifest exempts the whole file (remove it in #616).
 
 ## 5. QA devices and test procedure
 
@@ -103,7 +103,14 @@ The fleet tracker is never disabled for a test. Check the id against this table 
 
 ### 5.4 Daily off-hours telemetry check
 
-Every day, an owner or backup looks for accepted telemetry outside the service blocks in Section 3. Expect only sessions that the test log lists. A session that the log does not list is a forgotten device: switch it off and disable it (Section 2), then tell the owner. One forgotten day costs about Rs193 (estimate).
+Every day, an owner or backup looks for accepted telemetry outside the service blocks in Section 3. Expect only sessions that the test log lists. Query accepted telemetry for the last day (read-only; the `timestamp` values are UTC, while the service blocks in Section 3 are IST, which is UTC+5:30):
+
+```bash
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="eki-backend-staging" AND logName="projects/bustrack-be165/logs/run.googleapis.com%2Frequests" AND httpRequest.requestMethod="POST" AND httpRequest.requestUrl:"/telemetry" AND httpRequest.status=202' \
+  --project bustrack-be165 --freshness=1d --limit=20000 --format="value(timestamp,httpRequest.status,httpRequest.userAgent)"
+```
+
+ A session that the log does not list is a forgotten device: switch it off and disable it (Section 2), then tell the owner. One forgotten day costs about Rs193 (estimate).
 
 ## 6. Deploy windows
 
@@ -112,10 +119,11 @@ Every day, an owner or backup looks for accepted telemetry outside the service b
 3. After a backend deploy, run the post-deploy cost check below and compare with the expected values.
 
 ```bash
-# Expect cpu-throttling 'true', minScale '0', maxScale '1', cpu '1', memory 512Mi
+# Expect cpu-throttling 'true', revision minScale '0', maxScale '1', cpu '1', memory 512Mi,
+# and the service-level run.googleapis.com/minScale (under metadata.annotations) absent or '0'
 gcloud run services describe eki-backend-staging --region asia-south2 --project bustrack-be165 \
-  --format="yaml(spec.template.metadata.annotations,spec.template.spec.containers[0].resources.limits)"
-gcloud scheduler jobs list --location asia-south2 --project bustrack-be165     # expect PAUSED or none
+  --format="yaml(metadata.annotations,spec.template.metadata.annotations,spec.template.spec.containers[0].resources.limits)"
+gcloud scheduler jobs list --location asia-south2 --project bustrack-be165     # expect eki-workers-up and eki-workers-down PAUSED or none; the daily eki-worker-tick (#633) is expected to be enabled
 gcloud monitoring uptime list-configs --project bustrack-be165                 # expect none
 ```
 
@@ -127,7 +135,7 @@ For the first month after launch, run the weekly subset every week and the month
 
 | Review | Contents | Time |
 |---|---|---|
-| Weekly subset | The three commands of Section 6, the QA device list against the registry, and telemetry outside service blocks | about 10 min |
+| Weekly subset | The three commands of Section 6, the QA device list against the registry, and telemetry outside service blocks (the query in [Section 5.4](#54-daily-off-hours-telemetry-check)) | about 10 min |
 | Monthly review | Section 7.1 | about 30 min |
 
 ### 7.1 Monthly review
@@ -149,7 +157,7 @@ Run the three commands of Section 6 as well. Expect an autoscaling start count o
 - The QA device list against the registry.
 - The idle APIs and secrets in [Section 10](#10-idle-apis-and-secrets).
 
-Record the results in the table in [Section 12.2](#122-review-results). If the bill differs from the cost model by more than 50% in two monthly reviews in a row, open an issue against the cost model. A single value outside its expected range opens an issue naming the rule.
+Record the results in the table in [Section 12.2](#122-review-results). If the bill differs from the #579 section 3.1 figures by more than 50% in two monthly reviews in a row, open an issue against the cost model. A single value outside its expected range opens an issue naming the rule.
 
 ## 8. App Check
 
@@ -159,9 +167,9 @@ App Check stays off at launch. Every Hosting deploy forces Firestore and RTDB en
 
 | Item | Rule |
 |---|---|
-| Staging rate-limit mode | `HTTPS_DEVICE_RATE_LIMIT_MODE=local` because `maxScale` is 1. Switch to distributed mode before `maxScale` goes above 1 or a second backend runs |
-| Devices per IP | `HTTPS_INGRESS_DEVICES_PER_IP=3` is `ceil(1.5 x senders sharing one public IP)`. Raise it before adding trackers and for load tests |
-| Credential guard | `GET /api/health` reports refusals under `credentialGuard`. A log-based alert on its per-minute summary line may be added under #572 |
+| Staging rate-limit mode | The manifest on `main` sets `HTTPS_DEVICE_RATE_LIMIT_MODE=distributed`. With `maxScale` 1 a local mode would also work; keep distributed before `maxScale` goes above 1 or a second backend runs |
+| Devices per IP (after #618; on `main` the variable is unset and the default of 100 applies) | `HTTPS_INGRESS_DEVICES_PER_IP=3` is `ceil(1.5 x senders sharing one public IP)`. Raise it before adding trackers and for load tests |
+| Credential guard (after #618) | `GET /api/health` reports refusals under `credentialGuard`. A log-based alert on its per-minute summary line may be added under #572 |
 | Budgets, alert recipients, Maps cap, flood guard | Copy the values from #572, #574 and #576 here when they are set: `TBD` |
 
 ## 10. Idle APIs and secrets

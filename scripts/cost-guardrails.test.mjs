@@ -17,7 +17,7 @@ export const FORBIDDEN = [
   ["E16", /scheduler\s+jobs\s+resume/i, "never resume the worker-window Scheduler jobs (about +Rs984/month)"],
   [
     "E34",
-    /--min-instances[= ]+["']?[1-9]|minInstanceCount["']?\s*[:=]\s*["']?[1-9]|min[_-]?scale["']?\s*[:=]\s*["']?[1-9]/i,
+    /--min-instances[= ]+["']?[1-9]|--min[= ]+["']?[1-9]|minInstanceCount["']?\s*[:=]\s*["']?[1-9]|min[_-]?scale["']?\s*[:=]\s*["']?[1-9]/i,
     "no minimum instance, demos included (about +Rs1,504/month)",
   ],
   [
@@ -112,6 +112,11 @@ describe("cost guardrails", () => {
       assert.match(hit[0], new RegExp(`: ${rule}:`));
       assert.deepEqual(findViolations(["x.yml"], () => line, [{ file: "x.yml", rule, reason: "t" }]), []);
     }
+    // The service-level minimum is --min; the revision-level one is --min-instances.
+    for (const line of ["gcloud run services update eki-backend-staging --min 1", "gcloud run services update eki-backend-staging --min=1", "gcloud run services update eki-backend-staging --min \"2\""]) {
+      assert.equal(findViolations(["x.yml"], () => line, []).length, 1, `E34 not flagged: ${line}`);
+    }
+    assert.deepEqual(findViolations(["x.yml"], () => "gcloud run services update eki-backend-staging --min 0", []), []);
     assert.deepEqual(findViolations(["x.yml"], () => 'minScale: "0"\ncpu: "1"\nmemory: 512Mi\n# --min-instances=1', []), []);
   });
 
