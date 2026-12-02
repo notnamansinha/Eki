@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-002 | 2.6 | Current | 2026-12-02 |
+| EKI-DAT-002 | 2.7 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -64,7 +64,7 @@ A catch-all rule denies every collection not explicitly matched. Collections who
 
 ## 6. Retention and deletion
 
-The retention sweep runs on the worker leader at most once per 24 h. The leader checks a durable completion marker when it takes the lease and every hour while it holds it, and sweeps when the last successful sweep is at least 24 h old (less a 15 min tolerance), so a due sweep starts within about an hour ([RTDB retention](../operations/RTDB_RETENTION.md#31-schedule)). A process takes part in the lease only after its workers start: at listen with `WORKER_START_MODE=eager` (the code default), or with `lazy` (the staging manifest, [issue #591](https://github.com/notnamansinha/Eki/issues/591)) on its first authenticated tracker, administrator or passenger-deletion request or the daily `POST /internal/worker-tick` at 23:30 IST, so on a day without tracker or administrator traffic the sweep runs from the tick ([worker leadership](../operations/WORKER_LEADERSHIP.md#34-single-instance-deployments)). Production startup fails unless `RETENTION_SWEEPER_ENABLED=true`; development and tests leave it off unless set. The periods below are defaults and need approval by the university's data owner. The staging Cloud Run manifest ([`deploy/cloud-run/staging.service.yaml`](../../deploy/cloud-run/staging.service.yaml)) enables the sweep, sets the four day values to these defaults and sets `LEGACY_RTDB_RETIRED=false`.
+The retention sweep runs on the worker leader at most once per 24 h. The leader checks a durable completion marker when it takes the lease and every hour while it holds it, and sweeps when the last successful sweep is at least 24 h old (less a 15 min tolerance), so a due sweep starts within about an hour ([RTDB retention](../operations/RTDB_RETENTION.md#31-schedule)). A process takes part in the lease only after its workers start: at listen with `WORKER_START_MODE=eager` (the code default), or with `lazy` (the staging manifest, [issue #591](https://github.com/notnamansinha/Eki/issues/591)) on its first authenticated tracker, administrator or passenger-deletion request or the daily `POST /internal/worker-tick` at 23:30 IST, so on a day without tracker or administrator traffic the sweep runs from the tick ([worker leadership](../operations/WORKER_LEADERSHIP.md#34-single-instance-deployments)). Production startup fails unless `RETENTION_SWEEPER_ENABLED=true`; development and tests leave it off unless set. The periods below are defaults and need approval by the university's data owner. The staging Cloud Run manifest ([`deploy/cloud-run/staging.service.yaml`](../../deploy/cloud-run/staging.service.yaml)) enables the sweep, sets the four day values and `GEOMETRY_UNREFERENCED_RETENTION_HOURS` to these defaults and sets `LEGACY_RTDB_RETIRED=false`. For the first deploy of the 24 h geometry period it also sets `RTDB_RETENTION_DRY_RUN=true`, which a follow-up change removes after the owner has checked the sweep log ([RTDB retention](../operations/RTDB_RETENTION.md#31-schedule)).
 
 | Data | Kept for | Removed by | Setting |
 |---|---|---|---|
@@ -72,7 +72,8 @@ The retention sweep runs on the worker leader at most once per 24 h. The leader 
 | `completed_trips` | 180 days after `completedAt` | Retention sweep | `COMPLETED_TRIP_RETENTION_DAYS` |
 | `feedbacks` | 180 days after `timestamp` | Retention sweep | `FEEDBACK_RETENTION_DAYS` |
 | Operation records in `_fleet_operations`, `_route_save_operations`, `_route_geometry_previews`, `_fleet_reconciliation_jobs`, `_fleet_lock_recoveries` | 90 days after `createdAt`; after `completedAt` for previews and reconciliation jobs, `recoveredAt` for lock recoveries | Retention sweep | `OPERATION_LOG_RETENTION_DAYS` |
-| Unreferenced `activeRouteGeometry` versions; legacy RTDB trees | 180 days | RTDB retention sweep | `LEGACY_RTDB_RETIRED` for legacy trees |
+| `activeRouteGeometry` versions other than the one the live record points to | 24 h after a sweep first saw the version unreferenced, deleted by the first sweep after that: normally 24 to 48 h after it stops being current, at most about 72 h. With lazy worker start, add the time to the next worker start | RTDB retention sweep | `GEOMETRY_UNREFERENCED_RETENTION_HOURS` (24 to 4,320) |
+| Legacy RTDB `users` and `messages` trees | 180 days after the newest activity | RTDB retention sweep | `LEGACY_RTDB_RETIRED` |
 | `activeBuses` records without an active ride | Until no fix arrives for `BUS_STALE_MS` (300 s by default) | Stale sweep; a record with an active ride is marked offline instead | `BUS_STALE_MS` |
 | `active_rides`, `_active_bus_locks` | Until the ride completes, ends early or is abandoned | Lifecycle worker, stop endpoint, abandoned-ride reconciler after 12 h without activity; never age-based retention | `ABANDONED_RIDE_THRESHOLD_HOURS` |
 | `settings/passengerRoutes` | Until the next save replaces it. Entries for routes or stops deleted later stay in the document, and browsers skip them, until an administrator saves again | `PUT /api/v2/settings/passenger-routes`, full replacement; never age-based retention | None |

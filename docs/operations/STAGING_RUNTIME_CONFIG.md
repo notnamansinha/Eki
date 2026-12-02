@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-029 | 1.11 | Current | 2026-12-02 |
+| EKI-OPS-029 | 1.12 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -39,6 +39,8 @@ These values were read from the live project on 2026-10-31 and the Cloud Run ser
 | `GOOGLE_MAPS_API_KEY` | Secret `google-maps-server-key` | Server key, separate from the browser key. Section 6 describes the key. |
 | `RETENTION_SWEEPER_ENABLED` | `true` | Production refuses any other value, so the `.env.example` default of `false` fails startup. Read Section 5 first. |
 | `LEGACY_RTDB_RETIRED` | `false` | Keep `false` until every legacy consumer is retired. |
+| `GEOMETRY_UNREFERENCED_RETENTION_HOURS` | `24` | Superseded route geometry is deleted 24 h after a sweep first saw it unreferenced. Rollback without code: `4320` (180 days). |
+| `RTDB_RETENTION_DRY_RUN` | `true` for the first deploy of the 24 h period | The RTDB sweep logs what it would delete and deletes nothing. A follow-up pull request removes the entry after the owner has checked the `[Retention] RTDB sweep complete` log ([RTDB retention](RTDB_RETENTION.md#31-schedule)). |
 | `RIDE_SESSION_RETENTION_DAYS`, `FEEDBACK_RETENTION_DAYS`, `COMPLETED_TRIP_RETENTION_DAYS` | `180` | The `.env.example` values. Deletion starts as soon as the sweeper runs. |
 | `OPERATION_LOG_RETENTION_DAYS` | `90` | The `.env.example` value. |
 | `WORKER_ENABLED` | `true` | The serving revision `eki-backend-staging-00009-7sh` runs `true`, so the workers run while an instance is up and the instance takes the worker lease within about 5 s of the workers starting (measured on 2026-11-03, before lazy start; with `lazy` the workers start on the first authenticated trigger). The handoff was rehearsed on 2026-11-02 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). `false` keeps an instance out of leader election; it does not stop the HTTP server. Set `WORKER_ENABLED=false` before starting a local backend against this project to keep it out of the election ([worker leadership](WORKER_LEADERSHIP.md)). |

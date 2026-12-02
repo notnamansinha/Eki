@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.10 | Current | 2026-12-02 |
+| EKI-REQ-001 | 5.11 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -614,8 +614,8 @@ The [security architecture](../security/SECURITY_ARCHITECTURE.md) describes the 
 
 | ID | Requirement | Source | Method | Status |
 |---|---|---|---|---|
-| NFR-PRV-001 | The worker shall delete ended ride sessions, feedback and completed trips after 180 days and operation logs after 90 days, each configurable. | `backend/src/services/retentionSweeper.ts:98-101` | T | Implemented |
-| NFR-PRV-002 | The worker shall delete reroute geometry versions in `activeRouteGeometry` that are older than 180 days and have been unreferenced for at least 24 h, and, when `LEGACY_RTDB_RETIRED=true`, legacy RTDB `users` and `messages` records whose newest activity is older than 180 days. | `backend/src/services/rtdbRetention.ts:3-128` | T | Implemented |
+| NFR-PRV-001 | The worker shall delete ended ride sessions, feedback and completed trips after 180 days and operation logs after 90 days, each configurable. | `backend/src/services/retentionSweeper.ts:119-122` | T | Implemented |
+| NFR-PRV-002 | The worker shall always keep the reroute geometry version in `activeRouteGeometry` that the live record points to, and shall delete any other version once the retention sweep has seen it unreferenced for `GEOMETRY_UNREFERENCED_RETENTION_HOURS` (default 24 h; 24 to 4,320 h), counted from the first sweep that saw it unreferenced and not from its creation time. When `LEGACY_RTDB_RETIRED=true` it shall also delete legacy RTDB `users` and `messages` records whose newest activity is older than 180 days. With one sweep a day a superseded version is normally gone 24 to 48 h after it stops being current, and at most about 72 h when a daily sweep starts a few minutes before the period has run. With lazy worker start ([issue #591](https://github.com/notnamansinha/Eki/issues/591)) no sweep runs until a worker starts, so the limit is the period plus the time to the next worker start. The 24 h period ([issue #590](https://github.com/notnamansinha/Eki/issues/590), D1-D) needs the approval in NFR-PRV-007. | `backend/src/services/rtdbRetention.ts:3-171` | T | Implemented |
 | NFR-PRV-003 | The deletion worker shall scan for requests every 15 min and when one is created, delete the user's rate-limit, profile, cooldown and request records and then the Auth account, keep feedback, manifests and messages, retry with backoff up to 60 min, and mark a request failed after 5 attempts. | `backend/src/services/privacyDeletionWorker.ts:9-127`, `backend/src/services/privacyDeletionRequests.ts:7-48` | T | Implemented |
 | NFR-PRV-004 | The manifest shall store the passenger's ID, name, chosen stops and join time, and not the location sent at boarding. | `backend/src/routes/sessions.ts:306-321` | T | Implemented |
 | NFR-PRV-005 | Passenger manifests shall be readable only by administrators and the assigned operator. | `firestore.rules:111-122` | T | Implemented |
