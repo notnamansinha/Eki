@@ -102,6 +102,15 @@ function subscribeTouchLayout(onChange: () => void) {
 }
 const readTouchLayout = () => window.matchMedia?.(TOUCH_LAYOUT_QUERY)?.matches ?? false;
 const readServerTouchLayout = () => false;
+// The browser's own network state: a device that is offline before the first
+// connection is told to check its connection rather than shown "Loading" (#678).
+function subscribeBrowserOnline(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => { window.removeEventListener("online", onChange); window.removeEventListener("offline", onChange); };
+}
+const readBrowserOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
+const readServerBrowserOnline = () => true;
 /** The sheet's rise (theme.css: 0.45s); route taps wait it out. */
 const HOME_SHEET_RISE_MS = 450;
 /** Below this much hidden panel, lowering the sheet would hide nothing useful. */
@@ -118,7 +127,7 @@ export default function PassengerWorkspace() {
     markSnapshotReceived,
   } = useRTDBResume();
   const { user } = useAuth();
-  const { settings } = useSettings();
+  const { settings, loading: settingsLoading } = useSettings();
   const [currentView, setCurrentView] = useState<ViewState>("home");
   // Profile mounts on first visit and then stays mounted (inert while hidden),
   // so leaving it neither blanks the fading view nor discards its local state.
@@ -132,6 +141,7 @@ export default function PassengerWorkspace() {
   // Choosing a route leaves it raised for the way back.
   const [homeSheetChoice, setHomeSheetChoice] = useState<boolean | null>(null);
   const touchLayout = useSyncExternalStore(subscribeTouchLayout, readTouchLayout, readServerTouchLayout);
+  const browserOnline = useSyncExternalStore(subscribeBrowserOnline, readBrowserOnline, readServerBrowserOnline);
   const homeHeading = useRef<HTMLDivElement>(null);
   const homePanel = useRef<HTMLDivElement>(null);
   // Peek = panel top to the end of the heading; panel = the raised height.
@@ -341,6 +351,14 @@ export default function PassengerWorkspace() {
   const showDemoRide = demoRideEnabled && liveDataLoaded && !tourRide;
   const detailAccessDenied = [...detailDeniedRoutes].some(routeId => routeId === streamRouteId || routeId === joinedRouteId);
   const liveAccessDenied = Boolean((catalogError && catalogAccessDenied) || (detailDataError && detailAccessDenied));
+  // Until the first connection, catalog snapshot, routes and settings arrive,
+  // the empty/error copy would be a false claim (#678): show a loading state.
+  // A reported error, a reconnect after a first connection, or a browser that
+  // is offline is not "loading": those keep their own copy.
+  const homeLoading = homeRoutes.length === 0 && !routesError && !liveDataError && !liveAccessDenied &&
+    (isConnected || browserOnline) &&
+    (Boolean(settingsLoading) || Boolean(routesLoading) ||
+      (isConnected ? !(projectionReady && catalogReady) : connectionGeneration === 0));
 
   // Listen to Firebase Realtime Database for active buses using the existing
   // Firebase session established by the root auth provider.
@@ -1091,9 +1109,11 @@ export default function PassengerWorkspace() {
                 <h1 ref={liveRoutesHeading} tabIndex={-1} className="pp-title">
                   Live routes
                 </h1>
-                <span className="passenger-home-count">
-                  {homeRoutes.length} {homeRoutes.length === 1 ? "route" : "routes"}
-                </span>
+                {!homeLoading && (
+                  <span className="passenger-home-count">
+                    {homeRoutes.length} {homeRoutes.length === 1 ? "route" : "routes"}
+                  </span>
+                )}
               </div>
               <p className="pp-subtitle">
                 Select a route to view the live bus location.
@@ -1114,6 +1134,10 @@ export default function PassengerWorkspace() {
                     {announcement}
                     <RouteCarousel routes={showDemoRide ? [...homeRoutes, demoRoute] : homeRoutes} {...routeCarouselProps} />
                   </>
+                ) : homeLoading ? (
+                  <div className="pp-empty" role="status" aria-live="polite" data-testid="passenger-home-loading">
+                    <p className="pp-empty-title">Loading live routes…</p>
+                  </div>
                 ) : (
                   <>
                     <div className="pp-empty">
