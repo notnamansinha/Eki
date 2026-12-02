@@ -310,6 +310,11 @@ describe("ride-history controls", () => {
       expect(screen.getAllByText(/^Signal lost:/)).toHaveLength(1);
     } finally { state.sessions = original; }
   });
+  it("keeps Delete ride history at the 44 px touch target", async () => {
+    const user = userEvent.setup(); render(<RideHistoryPanel />);
+    await user.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByRole("button", { name: "Delete ride history" }).className).toMatch(/\bmin-h-11\b/);
+  });
   it("exposes a read failure and retries both bounded history queries", async () => {
     state.error = "History unavailable"; render(<RideHistoryPanel />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));

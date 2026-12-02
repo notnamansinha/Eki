@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 1.6 | Current | 2026-12-03 |
+| EKI-OPS-009 | 2.0 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -102,7 +102,7 @@ Stop progress, the stale sweep and the abandoned-ride reconciler run only in the
 
 ### 6.1 End a ride early
 
-1. In Live Ops, open the bus card or its live-details drawer and select `End ride early`. Expected: a confirmation dialog `End ride early?` appears.
+1. In Live Ops, open the bus card or its live-details drawer and select `End ride early`. Expected: a confirmation dialog `End ride early?` appears, naming the bus and its route and warning that automatic tracking stays paused until `Resume tracking`.
 2. Select `End ride`. Expected: the ride appears in History as `Ended early`, the bus leaves the passenger views, and the card shows `Tracking paused`.
 
 A current administrator can end the ride even if the operator was reassigned; otherwise the caller must match the ride's current operator assignment. It releases only the lock that this session holds, and it pauses automatic starts only if that session still owns the bus, so retrying an old stop cannot pause a newer ride. Further fixes show the device online but do not restart the ended ride.
@@ -111,8 +111,8 @@ A ride that ends without this action (closed by the abandoned-ride reconciler, o
 
 ### 6.2 Resume tracking
 
-1. Confirm that the bus has exactly one assigned operator and the device is online. Expected: Live Ops shows `Resume tracking · <bus-id>` under Automatic service; the button appears whenever the paused device is online.
-2. Select it. Expected: `Automatic tracking resumed for <bus-id>.`, and the card shows `Direction Pending` or `Awaiting Stop 1`.
+1. Confirm that the bus has exactly one assigned operator and the device is online. Expected: Live Ops shows `Resume tracking · <bus-name> (<bus-id>)` (the ID alone when the bus has no other fleet name) under Automatic service; the button appears whenever the paused device is online.
+2. Select it. Expected: `Automatic tracking resumed for <bus-name> (<bus-id>).`, and the card shows `Direction Pending` or `Awaiting Stop 1`.
 
 Resume uses the protected ride-session API with a stable retry key. It starts in `pre_departure` and never credits an origin arrival that was not observed.
 

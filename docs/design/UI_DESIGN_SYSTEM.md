@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 4.5 | Current | 2026-12-03 |
+| EKI-UIX-001 | 5.0 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -129,7 +129,7 @@ Live Ops uses the original Eki warm blacks so that the panel separates clearly f
 | Token | Live Ops value | Note |
 |---|---|---|
 | `--surface-0` | `#09090b` | Panel and tab panel background |
-| `--surface-1`, `--surface-2` | `#16161a` | Cards, map overlays, marker border and bus ID chip |
+| `--surface-1`, `--surface-2` | `#16161a` | Cards, map overlays, marker border and bus name chip |
 | `--surface-3`, `--surface-4` | `#1c1c21`, `#26262c` | Soft and hover fills |
 | `--text-primary` | `#ececef` | 16.87:1 on `#09090b` |
 | `--text-secondary` | `#c9c9cf` | Brighter than the default `#94949C` for readability |
@@ -295,7 +295,7 @@ Passenger marker (`components/maps/BusPositionGlyph.tsx`, colour chosen in `comp
 
 The glyph has `role="img"` and an `aria-label` made of the bus ID and its state, for example "GPS signal lost, last known location" or "updates delayed". The marker sits at z-index 40 and animates between fixes (Section 8.3).
 
-Admin marker (`components/admin/DashboardPanel.tsx`): a 36 px circle with a 3 px `--surface-1` border (`#16161a` in the Live Ops dark scope, Section 2.8), dashed when the position is approximate, a `Navigation2` icon in `#09090b` rotated to the heading, and a 12 px bold bus ID chip below in `--text-primary` on `--surface-1`.
+Admin marker (`components/admin/DashboardPanel.tsx`): a 36 px circle with a 3 px `--surface-1` border (`#16161a` in the Live Ops dark scope, Section 2.8), dashed when the position is approximate, a `Navigation2` icon in `#09090b` rotated to the heading, and a 12 px bold chip below with the fleet name of the bus (its ID before the fleet list loads), at most 10 rem wide with an ellipsis, in `--text-primary` on `--surface-1`. The marker title starts with the name and the ID, for example "AU (Bus01)", followed by the service state.
 
 | Condition | Fill |
 |---|---|
@@ -619,9 +619,9 @@ Layout follows the input device. On pointer-equipped `(any-pointer: fine)` windo
 | Tab bar | `role="tablist"` with Live Ops, Routes, Fleet & People, History, Feedback and, after a divider, Settings, on a translucent bar (`--brand-surface-gradient` over `rgb(249 248 246 / 0.94)` with a backdrop blur). The active tab is `text-brand-accent` on `bg-ui-accent-soft` with a 2 px `bg-brand-accent` underline; others are `text-ui-muted`. **Passenger Panel** follows the tabs; on narrow screens the row scrolls horizontally. While Live Ops is active the bar is dark and the active label and underline use `--accent-text` (Section 2.8). |
 | Live Ops: map | Google map with the traffic layer and bus markers; it draws no route lines, which appear only in the route editor. A top-left stack holds data-error, reconnect and "<n> devices online · <m> services" overlays. The map and Google's own controls stay light; the side column, overlays and markers use the dark scope (Section 2.8). |
 | Live Ops: side column | "Automatic service" explanation with **Resume tracking** buttons for paused buses, a five-column stats row, and the "Live Fleet" list of fleet cards. |
-| Fleet card | Header button (status tile, bus name, state, delay, motion and speed chips) that expands the card, an eye button for live details and a chat button. Expanded: speed, heading, last update and next stop; route progress with next and following stop; driver and route; delay buttons (-2, -1, +1, +2); **End ride early**; coordinates. |
-| Live details drawer | Modal dialog: trip state, signal, next stop, delay, route matching, match confidence, route context, distance to route and a **Show technical details** checkbox, then **Clear Messages** and **End ride early** in their own group below a divider, 16 px apart; both are 44 px tall and never shrink when the drawer's 70vh body scrolls. Route matching reads On route, Checking route, Off route, Rerouting… or On new route, and route context reads Published route or Rerouted path; the route version, source and raw state, and the raw and matched location diagnostics, appear only while the checkbox is ticked. |
-| End ride | `ConfirmModal`, warning variant: "End ride early?", **End ride** and **Keep running**. |
+| Fleet card | Header button (status tile, bus name, state, delay, motion and speed chips) that expands the card, an eye button for live details and a chat button. Fleet names need not be unique, so the header shows the bus ID in muted 12 px text after a fleet name that differs from it (for example "AU · Bus01"), and every other control and message names the bus by its fleet name with the ID, for example "Open live details for AU (Bus01)"; selecting a card selects that bus on that route only. Expanded: speed, heading, last update and next stop; route progress with next and following stop; driver and route; delay buttons (-2, -1, +1, +2); **End ride early**; coordinates. |
+| Live details drawer | Modal dialog headed by the fleet name with the bus ID beside it: trip state, signal, next stop, delay, route matching, match confidence, route context, distance to route and a **Show technical details** checkbox, then **Clear Messages** and **End ride early** in their own group below a divider, 16 px apart; both are 44 px tall and never shrink when the drawer's 70vh body scrolls. Route matching reads On route, Checking route, Off route, Rerouting… or On new route, and route context reads Published route or Rerouted path; the route version, source and raw state, and the raw and matched location diagnostics, appear only while the checkbox is ticked. |
+| End ride | `ConfirmModal`, warning variant: "End ride early?", **End ride** and **Keep running**. The description names the bus (name and ID) and its route and says that automatic tracking for the bus stays paused until **Resume tracking**. |
 | Routes | Route list with colour swatches, and an editor with a map, place search, draggable lettered stops, per-stop rename, reorder and remove buttons, and the colour picker. |
 | Fleet & People | "Fleet Vehicles" and "Driver Personnel" lists with add, edit and delete. |
 | History | "Ride History" list with chat history, deletion and **Load older rides**. |
@@ -802,7 +802,7 @@ On Android, an installed app that does not draw behind the gesture bar gets a st
 | Gap | Location |
 |---|---|
 | Text contrast below AA for the default danger dialog button shown outside the workspaces (Section 4). | `ConfirmModal.tsx` |
-| Controls below the 44 px convention: the fleet card eye button (36 px), delay buttons (36 px minimum), **End ride early** in the card (40 px) and the landing footer link **Install the app** (24 px minimum height, so the footer stays on one row). All meet the 24 px minimum of SC 2.5.8 [1]. | `DashboardPanel.tsx:473`, `:566`, `:578`, `shared/InstallGuideLink.tsx:12` |
+| Controls below the 44 px convention: **End ride early** in the fleet card (40 px) and the landing footer link **Install the app** (24 px minimum height, so the footer stays on one row). Both meet the 24 px minimum of SC 2.5.8 [1]. | `DashboardPanel.tsx` (`FleetCard`), `shared/InstallGuideLink.tsx:12` |
 | `html { scroll-behavior: smooth; }` and the smooth scrolling of the phone route list are not reset under reduced motion. | `app/globals.css` |
 | `animate-in fade-in` on both dialogs produces no CSS, because no plugin defines these classes. | `ConfirmModal.tsx`, `AlertModal.tsx` |
 

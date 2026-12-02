@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 6.3 | Current | 2026-12-03 |
+| EKI-REQ-001 | 6.4 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -336,7 +336,7 @@ Each row has an ID, the requirement, its source, a verification method from Sect
 | FR-ADM-020 | Confirming "End ride early?" shall send `POST /api/shifts/stop` with bus, route, optional operator and session, and report "Ride {id} ended early and was saved to history." or that it had already completed. | `frontend/src/components/admin/DashboardPanel.tsx:729-759` | T | Implemented |
 | FR-ADM-021 | The confirmation dialog shall close with "Ride {id} already ended; nothing was interrupted." once that ride is no longer endable. | `frontend/src/components/admin/DashboardPanel.tsx:762-770` | T | Implemented |
 | FR-ADM-022 | A current administrator shall be able to end a ride by its session, bus and route even after the operator was reassigned; the backend shall set the session `interrupted` with reason `manual_end_early`, delete the recovery record and bus lock, pause automatic service and mark the live record offline. | `backend/src/routes/shifts.ts:268-413` | T | Implemented |
-| FR-ADM-023 | "Resume tracking · {busId}" shall appear for a paused, online bus and call `POST /api/v2/ride-sessions` with an `Idempotency-Key`; it shall require exactly one assigned operator. | `frontend/src/components/admin/DashboardPanel.tsx:678-698,863-871` | T | Implemented |
+| FR-ADM-023 | "Resume tracking · {name} ({busId})" (the bus ID alone when the bus has no other fleet name) shall appear for a paused, online bus and call `POST /api/v2/ride-sessions` with an `Idempotency-Key`; it shall require exactly one assigned operator. | `frontend/src/components/admin/DashboardPanel.tsx:678-698,863-871` | T | Implemented |
 | FR-ADM-024 | For older clients, the backend shall issue an 8-character boarding code to an administrator or the assigned operator through `POST /api/sessions/{sessionId}/boarding-code`. Live Ops shall neither request nor show the code, and passengers shall board without it. | `backend/src/routes/sessions.ts:105-168,545,548` | T | Implemented |
 | FR-ADM-025 | Live Ops shall show banners when live updates, fleet metadata or last known locations are unavailable, and while reconnecting. Before the first live snapshot, while no disconnect, offline event or forced reconnect has happened and for at most 10 s, it shall show a neutral "Loading live data..." instead of the unavailable label and reconnecting banner. | `frontend/src/components/admin/DashboardPanel.tsx:812-849`, `frontend/src/hooks/useRTDBResume.ts`, `frontend/src/lib/liveDataErrors.ts` | T | Implemented |
 | FR-ADM-026 | At 1,024 px and wider Live Ops shall show the map beside a 360 px fleet list; below that width it shall stack the map (at least 300 px) over the list (at most 55 % of the height). | `frontend/src/components/admin/DashboardPanel.tsx:787-789,862` | T | Implemented |
