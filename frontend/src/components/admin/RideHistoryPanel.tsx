@@ -16,6 +16,7 @@ import {
   resolveArrivalStopName,
   rideHistoryDeletionTransition,
   timestampDate,
+  timestampMillis,
   type RideStopRecord,
   type TimestampValue,
   type RideHistoryDeletionAction,
@@ -117,6 +118,18 @@ function formatCoordinates(location: Partial<RecordedLocation> | null | undefine
   return typeof lat === "number" && Number.isFinite(lat) && typeof lng === "number" && Number.isFinite(lng)
     ? `${lat.toFixed(6)}, ${lng.toFixed(6)}`
     : "Not recorded";
+}
+
+/**
+ * Armed-period GNSS fixes and signal-loss events can survive on the session
+ * document after the journey starts. A value dated before the journey start is
+ * stale for the ride and is hidden instead of read as current.
+ */
+function isAtOrAfterJourneyStart(at: TimestampValue, startTime: TimestampValue | undefined): boolean {
+  const start = timestampMillis(startTime as TimestampValue);
+  if (start === null) return true;
+  const observed = timestampMillis(at);
+  return observed === null || observed >= start;
 }
 
 function displayText(value: unknown, fallback: string): string {
@@ -535,9 +548,9 @@ const RideHistoryRow = memo(function RideHistoryRow({
             <p>Service armed: {formatServiceTime(session.armedAt)}</p>
             <p>Journey started: {formatServiceTime(session.startTime)}</p>
             {isRecordObject<{ sampledAt?: TimestampValue }>(session.firstKnownLocation) && <p>First received GNSS: {formatCoordinates(session.firstKnownLocation)} · {formatServiceTime(session.firstKnownLocation.sampledAt)}</p>}
-            {isRecordObject<{ sampledAt?: TimestampValue }>(session.lastKnownLocation) && <p>Last received GNSS: {formatCoordinates(session.lastKnownLocation)} · {formatServiceTime(session.lastKnownLocation.sampledAt)}</p>}
+            {isRecordObject<{ sampledAt?: TimestampValue }>(session.lastKnownLocation) && isAtOrAfterJourneyStart(session.lastKnownLocation.sampledAt, session.startTime) && <p>Last received GNSS: {formatCoordinates(session.lastKnownLocation)} · {formatServiceTime(session.lastKnownLocation.sampledAt)}</p>}
             {Object.entries(isRecordObject<Record<string, unknown>>(session.connectionEvents) ? session.connectionEvents : {})
-              .filter((entry): entry is [string, ConnectionEvent] => isRecordObject(entry[1]))
+              .filter((entry): entry is [string, ConnectionEvent] => isRecordObject<ConnectionEvent>(entry[1]) && isAtOrAfterJourneyStart(entry[1].observedAt, session.startTime))
               .map(([id, event]) => <p key={id}>
               Signal lost: {formatServiceTime(event.observedAt)}{event.location ? ` · ${formatCoordinates(event.location)}` : ""}
             </p>)}
