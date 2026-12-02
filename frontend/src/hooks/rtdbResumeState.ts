@@ -21,6 +21,7 @@ export type RTDBResumeAction =
   | { type: "connection"; connected: boolean; outage?: boolean }
   | { type: "reconnect-requested" }
   | { type: "reconnect-cooldown-ended" }
+  | { type: "first-load-timed-out" }
   | { type: "snapshot-received" };
 
 export function reduceRTDBResumeLifecycle(
@@ -53,6 +54,10 @@ export function reduceRTDBResumeLifecycle(
       };
     case "reconnect-cooldown-ended":
       return { ...state, reconnectPending: false };
+    case "first-load-timed-out":
+      // A first snapshot that never comes (blocked socket, server down) is an
+      // outage, not a slow load.
+      return state.awaitingSnapshot && !state.outage ? { ...state, outage: true } : state;
     case "snapshot-received":
       return state.connected ? { ...state, awaitingSnapshot: false, outage: false } : state;
   }

@@ -25,6 +25,13 @@ describe("RTDB resume lifecycle", () => {
     expect(reduceRTDBResumeLifecycle(up, { type: "reconnect-requested" }).outage).toBe(true);
   });
 
+  it("counts a first load that outlives its grace period as an outage, but not a loaded one", () => {
+    const waiting = reduceRTDBResumeLifecycle(initialRTDBResumeLifecycle, { type: "connection", connected: true });
+    expect(reduceRTDBResumeLifecycle(waiting, { type: "first-load-timed-out" }).outage).toBe(true);
+    const loaded = reduceRTDBResumeLifecycle(waiting, { type: "snapshot-received" });
+    expect(reduceRTDBResumeLifecycle(loaded, { type: "first-load-timed-out" })).toBe(loaded);
+  });
+
   it("starts one reconnect generation and suppresses duplicates", () => {
     const requested = reduceRTDBResumeLifecycle(
       initialRTDBResumeLifecycle,
