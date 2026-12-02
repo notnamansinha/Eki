@@ -286,15 +286,17 @@ function LiveDetailsDrawer({
             or rerouting states fall back to the raw fix. Stop progress remains
             independent of route geometry changes.
           </p>
-          <button disabled={!entry.sessionId} title={entry.sessionId ? undefined : "Messages are available after service starts"} onClick={() => setShowWipeConfirm(true)} className="h-11 flex items-center justify-center gap-1.5 rounded-xl border border-ui-warning/30 bg-ui-warning/10 text-ui-warning text-xs font-bold hover:bg-ui-warning/20 transition-colors">
+          <div data-testid="live-details-destructive-actions" className="flex flex-col gap-3 border-t border-ui-line pt-4">
+          <button disabled={!entry.sessionId} title={entry.sessionId ? undefined : "Messages are available after service starts"} onClick={() => setShowWipeConfirm(true)} className="h-11 shrink-0 flex items-center justify-center gap-1.5 rounded-xl border border-ui-warning/30 bg-ui-warning/10 text-ui-warning text-xs font-bold hover:bg-ui-warning/20 transition-colors">
             <MessageCircle className="w-3.5 h-3.5" /> Clear Messages
           </button>
           {onEndRide && (
             <button type="button" onClick={() => { onClose(); onEndRide(); }}
-              className="h-11 flex items-center justify-center gap-1.5 rounded-xl border border-ui-danger/25 bg-ui-danger/10 text-xs font-bold text-ui-danger hover:bg-ui-danger/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-danger">
+              className="h-11 shrink-0 flex items-center justify-center gap-1.5 rounded-xl border border-ui-danger/25 bg-ui-danger/10 text-xs font-bold text-ui-danger hover:bg-ui-danger/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-danger">
               <X className="size-4" aria-hidden="true" /> End ride early
             </button>
           )}
+          </div>
         </div>
       </div>
 
@@ -573,11 +575,11 @@ function FleetCard({
               ))}
             </div>
             {canEndRide && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 border-t border-ui-line pt-3">
                 <button
                   type="button"
                   onClick={() => onEndRide(entry)}
-                  className="flex min-h-10 items-center gap-2 rounded-xl border border-ui-danger/25 bg-ui-danger/10 px-3 text-xs font-bold text-ui-danger hover:bg-ui-danger/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-danger"
+                  className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-ui-danger/25 bg-ui-danger/10 px-3 text-xs font-bold text-ui-danger hover:bg-ui-danger/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-danger"
                 >
                   <X className="size-4" aria-hidden="true" />
                   End ride early
