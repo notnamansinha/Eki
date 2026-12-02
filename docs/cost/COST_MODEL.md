@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.13 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.14 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
@@ -178,7 +178,7 @@ Because each publication carries only one bus's changed fields, both listener te
 | Passengers, catalog | `P * T * (2 * B / 60) * 0.081 * R` |
 | Admin fleet view | `A * H_a * 3,600 * 1.26 * B` |
 
-A hidden tab keeps its connection and listeners: `frontend/src/hooks/useRTDBResume.ts:40,51-53` only schedules a reconnect when the tab becomes visible again after at least 30 s (`useRTDBResume.ts:14`). Each such reconnect adds a TLS handshake and a fresh route snapshot.
+A page hidden for 30 s goes offline: `frontend/src/hooks/useRTDBResume.ts:108-113,119,135` calls `goOffline` once the timer ends (`useRTDBResume.ts:18`), which closes the Realtime Database socket and stops the downloads. Returning to visible before then cancels the timer. A page that went offline reconnects on return, bypassing the 5 s cooldown (`useRTDBResume.ts:62,126`), which adds a TLS handshake and a fresh route snapshot. A page hidden for less than 30 s keeps its connection and listeners.
 
 Stored data stays small: `activeBuses` holds one node per bus, and the retention job removes unreferenced `activeRouteGeometry` versions after 180 days (`backend/src/services/rtdbRetention.ts:3-5`). See [RTDB retention](../operations/RTDB_RETENTION.md).
 
@@ -474,7 +474,6 @@ Changes that would reduce the dominant Realtime Database terms (not implemented;
 | Change | Term reduced |
 |---|---|
 | Publish one public commit per fix instead of two | Passenger and admin downloads, about half |
-| Disconnect the Realtime Database while the tab is hidden | Passenger downloads from background tabs |
 | Replace the passenger Google map with a route view that does not use Google Maps; prerequisites are listed in [EKI-ADR-004](../design/GOOGLE_MAP_REUSE_DECISION.md) | Passenger Dynamic Maps loads, the largest Maps term |
 | Close admin dashboards when not in use | Admin fleet download |
 
