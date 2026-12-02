@@ -45,6 +45,8 @@ import { readRateLimitShardFactor, shardedLimit } from "./lib/rateLimitShard";
 import { readTrustProxySetting } from "./lib/trustProxy";
 import { assertBooleanEnvConfiguration } from "./lib/booleanEnv";
 import { assertRerouteGuardEnvConfiguration } from "./lib/rerouteGuard";
+import { configureWorkerStartup, ensureWorkersStarted, stopStartedWorkers, workerStartMode } from "./services/workerStartup";
+import { workerTickHandler } from "./routes/workerTick";
 import { createRouteSaveBodyParser } from "./lib/routeSaveBody";
 import { requireAdmin } from "./middleware/requireAdmin";
 import { clientRequestErrorHandler, notFoundHandler, REQUEST_ERROR_CODES, unhandledRequestErrorHandler } from "./lib/requestErrors";
@@ -88,6 +90,7 @@ const configuredCorsOrigins = (process.env.CORS_ORIGIN || "")
 const TRUST_PROXY = readTrustProxySetting();
 assertBooleanEnvConfiguration();
 assertRerouteGuardEnvConfiguration();
+workerStartMode(); // a typo in WORKER_START_MODE stops startup
 
 const app = express();
 app.use(createHttpMetricsMiddleware());
@@ -314,18 +317,21 @@ app.get("/api/health", requireAdmin, (_req, res) => {
   });
 });
 
+// Cloud Scheduler tick (issue #591): OIDC-verified, outside /api and browser admission.
+app.post("/internal/worker-tick", workerTickHandler);
+
 app.use(notFoundHandler);
 app.use(clientRequestErrorHandler);
 app.use(unhandledRequestErrorHandler);
 
 // ── Start Server ──────────────────────────────────────────────────────────────
-let stopWorkers: (() => Promise<void>) | null = null;
-let stopTelemetryRouteWatcher: (() => void) | null = null;
+configureWorkerStartup({ startCoordinator: startWorkerCoordinator, startRouteWatcher: startTelemetryRouteWatcher });
 httpServer.listen(Number(PORT), "0.0.0.0", () => {
   console.log(`[Operations] Executor identity: ${OPERATION_EXECUTOR_ID}`);
   console.log(`✅ BusTrack backend running on port ${PORT} (0.0.0.0)`);
-  stopTelemetryRouteWatcher = startTelemetryRouteWatcher();
-  stopWorkers = startWorkerCoordinator();
+  // eager keeps the pre-#591 start at listen; lazy waits for an authenticated trigger.
+  if (workerStartMode() === "eager") ensureWorkersStarted("boot");
+  else console.log("[Worker] WORKER_START_MODE=lazy: workers start on the first authenticated trigger.");
 });
 
 let shuttingDown = false;
@@ -342,13 +348,11 @@ async function shutdown(signal: string) {
   }, 10_000);
 
   clearInterval(healthProbeTimer);
-  stopTelemetryRouteWatcher?.();
-  stopTelemetryRouteWatcher = null;
   const closeServer = new Promise<void>((resolve, reject) => {
     httpServer.close((error) => error ? reject(error) : resolve());
     httpServer.closeIdleConnections();
   });
-  const stopBackgroundWorkers = Promise.all([stopWorkers?.() ?? Promise.resolve(), drainHttpOperations(), drainFleetMutations(), drainPrivacyDeletions()]);
+  const stopBackgroundWorkers = Promise.all([stopStartedWorkers(), drainHttpOperations(), drainFleetMutations(), drainPrivacyDeletions()]);
   const [serverResult, workerResult] = await Promise.allSettled([
     closeServer,
     stopBackgroundWorkers,

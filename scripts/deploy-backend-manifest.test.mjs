@@ -53,8 +53,12 @@ describe("backend deploy manifest", () => {
     ].filter(([, value]) => value !== undefined);
     if (env.HTTPS_DEVICE_RATE_LIMIT_MODE === "local") {
       assert.equal(env.RATE_LIMIT_SHARD_FACTOR, "1", "local mode needs RATE_LIMIT_SHARD_FACTOR 1");
-      for (const [name, value] of limits) assert.ok(Number(value) <= 1, `${name} ${value} would multiply every per-device cap in local mode; restore distributed mode first`);
+      // Cloud Run gives each revision the lower of the revision and service maximums, so the
+      // revision runs one copy when either is 1. The service maximum may be 2 (#591) to leave
+      // room for the candidate revision that deploy-backend-staging gates on /health.
       assert.ok(limits.length > 0, "local mode needs an explicit maxScale of 1");
+      const effective = Math.min(...limits.map(([, value]) => Number(value)));
+      assert.ok(effective <= 1, `a revision maximum of ${effective} would multiply every per-device cap in local mode; restore distributed mode first`);
     }
   });
 
@@ -90,6 +94,21 @@ describe("backend deploy manifest", () => {
       assert.deepEqual(c.resources.limits, { cpu: "1", memory: "512Mi" }, `${name}: size (issue #573)`);
       assert.equal(c.livenessProbe.periodSeconds, 30, `${name}: the 30 s probe is the only CPU an idle instance gets (issue #573)`);
     }
+  });
+
+  it("caps each revision at one instance, leaves the service room for the gated candidate, and starts workers lazily (issue #591)", () => {
+    const service = yaml.load(manifest.replace(/^\${TRAFFIC}$/m, "    []").replace(/\$\{[A-Z_]+\}/g, "x"));
+    // Service ceiling 2: the serving revision plus the 0 % candidate that
+    // deploy-backend-staging gates on /health; the revision ceiling keeps each at one.
+    assert.equal(service.metadata.annotations["run.googleapis.com/maxScale"], "2");
+    assert.equal(service.spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"], "1");
+    const container = service.spec.template.spec.containers[0];
+    const env = Object.fromEntries(container.env.map(({ name, value }) => [name, value]));
+    assert.equal(env.WORKER_START_MODE, "lazy");
+    assert.match(env.WORKER_TICK_AUDIENCE, /^https:\/\/.+\/internal\/worker-tick$/);
+    assert.match(env.WORKER_TICK_SERVICE_ACCOUNT, /^eki-worker-tick@.+\.iam\.gserviceaccount\.com$/);
+    assert.equal(container.startupProbe.httpGet.path, "/live");
+    assert.equal(container.livenessProbe.periodSeconds, 30);
   });
 
   it("applies the pinned manifest whatever the live service says, and refuses a candidate that is not request-billed", { skip: !fullStep && "no bash, jq or envsubst" }, () => {
