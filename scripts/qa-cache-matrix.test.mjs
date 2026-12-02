@@ -213,6 +213,12 @@ test('each deviation fails its own check', () => {
   }
   const pageHit = run({ change: (probe, response) => { if (probe.variant === 'repeat' && probe.path === '/admin') response.headers['x-cache'] = 'HIT'; } }).result;
   assert.equal(status(pageHit, 'cdn-cache'), 'PASS', 'a no-cache page may be held by the CDN, because every use is revalidated');
+  // Each response is judged by its own Cache-Control: a no-cache first answer must not exempt a no-store repeat.
+  const repeatNoStore = run({ change: (probe, response) => {
+    if (probe.variant === 'repeat' && probe.path === '/admin') Object.assign(response.headers, { 'cache-control': NO_STORE, 'x-cache': 'HIT' });
+  } }).result;
+  assert.equal(status(repeatNoStore, 'cdn-cache'), 'FAIL', 'a no-store repeat served from the CDN fails even when the first answer was no-cache');
+  assert.match(failures(repeatNoStore, 'cdn-cache'), /^\/admin \(repeat\): X-Cache "HIT"/m);
   const hsts = run({ change: (probe, response) => { response.headers['strict-transport-security'] = 'max-age=31556926; includeSubDomains; preload'; } }).result;
   assert.equal(status(hsts, 'configured-headers'), 'WARN', 'a replaced header value is a finding, not a failure');
   assert.equal(hsts.verdict, 'WARN');
