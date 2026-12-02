@@ -115,6 +115,7 @@ vi.mock("./durableRideRecovery", () => ({ restoreDurableRide: vi.fn(async () => 
 
 import { getTripStateQueueStatus, lifecycleDirection, readIntervalMs, startTripStateEngine } from "./tripStateEngine";
 import { restoreDurableRide } from "./durableRideRecovery";
+import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { WorkerFence } from "../lib/workerFence";
 import { LOCK_CHECK_NEGATIVE_TTL_MS, resetLockCheckNegativeCacheForTests } from "../lib/lockCheckNegativeCache";
 import { endpointSnapshotVersion } from "../lib/endpointSnapshotVersion";
@@ -304,6 +305,25 @@ describe("trip-state engine lifecycle", () => {
     await stop();
     expect(mocks.routeListeners[1].unsubscribe).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("joins the process's routes listener instead of opening a second one", async () => {
+    const telemetrySeen: string[] = [];
+    const stopTelemetry = subscribeRouteCatalog({
+      snapshot: snapshot => { for (const change of snapshot.docChanges()) telemetrySeen.push(change.doc.id); },
+      error: () => undefined,
+    });
+    mocks.routeListeners[0].next({ docs: [], docChanges: () => [] });
+    const stop = startTripStateEngine();
+    expect(mocks.routeListeners).toHaveLength(1);
+
+    mocks.routeListeners[0].next({ docs: [], docChanges: () => [{ type: "added", doc: { id: "route_2", data: () => ({ stops: [] }) } }] });
+    expect(telemetrySeen).toEqual(["route_2"]);
+
+    await stop();
+    expect(mocks.routeListeners[0].unsubscribe).not.toHaveBeenCalled();
+    stopTelemetry();
+    expect(mocks.routeListeners[0].unsubscribe).toHaveBeenCalledOnce();
   });
 
   it("runs pending completion retirement immediately during shutdown", async () => {
