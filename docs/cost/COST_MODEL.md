@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 3.4 | Current | 2026-12-02 |
+| EKI-CST-001 | 3.5 | Current | 2026-12-02 |
 
 ## 1. Purpose and scope
 
