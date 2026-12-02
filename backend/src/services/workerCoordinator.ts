@@ -9,7 +9,7 @@ import { setFleetReconcileKick } from "./fleetMutationLock";
 import { startPrivacyDeletionWorker } from "./privacyDeletionWorker";
 import { startAbandonedRideReconciler } from "./abandonedRideReconciler";
 import { recordWorkerRun, setWorkerLeadership } from "../lib/metrics";
-import { WorkerFence, bindWorkerCallback, workerTransaction, WORKER_CLOCK_SKEW_MS, WORKER_LEASE_ID } from "../lib/workerFence";
+import { WorkerFence, bindWorkerCallback, setLeaderFence, workerTransaction, WORKER_CLOCK_SKEW_MS, WORKER_LEASE_ID } from "../lib/workerFence";
 import { readBooleanEnv } from "../lib/booleanEnv";
 
 const LEASE_ID = WORKER_LEASE_ID;
@@ -54,6 +54,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
   /** Stops every leader-owned worker and waits for lifecycle cleanup. */
   const stopWork = async (): Promise<void> => {
     fence?.revoke();
+    setLeaderFence(null);
     fence = null;
     if (expiryTimer) clearTimeout(expiryTimer);
     expiryTimer = null;
@@ -140,6 +141,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
         fence = new WorkerFence(ownerId, acquired.generation, deadline);
         active = true;
         setWorkerLeadership(true);
+        setLeaderFence(fence);
         const currentFence = fence;
         currentFence.run(() => {
           stopTripEngine = startTripStateEngine();

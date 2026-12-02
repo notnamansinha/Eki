@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.5 | Current | 2026-12-02 |
+| EKI-ARC-003 | 4.6 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -121,7 +121,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 | Module | Responsibility | Key exports | Collaborators |
 |---|---|---|---|
 | `telemetryPayload.ts` | Closed schema and range validation | `parseTelemetryValue` | `routes/devices.ts` |
-| `deviceTelemetryService.ts` | Device credential cache and scrypt verification, rate-limit check, the ordered RTDB transaction with plausibility filter, metrics, scheduling of matching, recovery and automatic start | `ingestDeviceTelemetry`, `nextTelemetryValue`, `telemetrySampleIsNewer`, `publishDeviceCredentialInvalidation`, `getHttpsTelemetryStatus` | `lib/telemetryMotion`, `deviceRateLimiter`, `telemetryRouteService`, `durableRideRecovery`, `automaticServiceAdmission` |
+| `deviceTelemetryService.ts` | Device credential cache and scrypt verification, rate-limit check, the ordered RTDB transaction with plausibility filter, metrics, scheduling of matching (or, with `LIVE_PROJECTION_INLINE_PUBLISH`, the bounded inline match and publication), recovery and automatic start | `ingestDeviceTelemetry`, `nextTelemetryValue`, `telemetrySampleIsNewer`, `publishDeviceCredentialInvalidation`, `getHttpsTelemetryStatus` | `lib/telemetryMotion`, `deviceRateLimiter`, `telemetryRouteService`, `durableRideRecovery`, `automaticServiceAdmission` |
 | `deviceRateLimiter.ts` | Per-device one-minute budget, local or leased from RTDB | `AuthenticatedDeviceRateLimiter`, `reserveRateLimitTokens` | `_deviceRateLimits` |
 | `deviceDiagnostics.ts` | Diagnostics payload validation and storage | `ingestDeviceDiagnostics` | `_device_diagnostics` |
 | `firmwareRelease.ts` | Fail-closed parsing of the signed release descriptor | `readFirmwareRelease` | `routes/devices.ts` |
@@ -132,7 +132,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 
 | Module | Responsibility | Key exports | Runs on |
 |---|---|---|---|
-| `telemetryRouteService.ts` | Route catalog watcher, direction resolution, map matching, route adherence, rerouting and departure routes | `scheduleTelemetryRouteProcessing`, `startTelemetryRouteWatcher`, `drainTelemetryRouteProcessing` | Every replica |
+| `telemetryRouteService.ts` | Route catalog watcher, direction resolution, map matching, route adherence, rerouting and departure routes | `scheduleTelemetryRouteProcessing`, `processTelemetryRouteNow`, `startTelemetryRouteWatcher`, `drainTelemetryRouteProcessing` | Every replica |
 | `routeMatching.ts` | Pure projection, scoring, confidence and adherence | `matchRoutePosition`, `evaluateRouteAdherence`, `plausibleProgressBound` | Every replica |
 | `departureDirection.ts` | Direction from a departure trajectory | `inferDepartureDirection`, `departureSamples` | Every replica |
 | `rerouteRetry.ts` | Per-ride backoff and process-wide provider circuit | `rerouteBackoffMs`, `RerouteProviderCircuit` | Every replica |

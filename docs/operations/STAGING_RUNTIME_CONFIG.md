@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-029 | 1.10 | Current | 2026-12-02 |
+| EKI-OPS-029 | 1.11 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -44,6 +44,9 @@ These values were read from the live project on 2026-10-31 and the Cloud Run ser
 | `WORKER_ENABLED` | `true` | The serving revision `eki-backend-staging-00009-7sh` runs `true`, so the workers run while an instance is up and the instance takes the worker lease within about 5 s of the workers starting (measured on 2026-11-03, before lazy start; with `lazy` the workers start on the first authenticated trigger). The handoff was rehearsed on 2026-11-02 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). `false` keeps an instance out of leader election; it does not stop the HTTP server. Set `WORKER_ENABLED=false` before starting a local backend against this project to keep it out of the election ([worker leadership](WORKER_LEADERSHIP.md)). |
 | `WORKER_START_MODE` | `lazy` | Workers start on the first authenticated tracker, admin or passenger-deletion request, or the daily tick, not on every wake. Rollback: set `eager` in the manifest and redeploy ([Section 9](#9-daily-worker-tick)). |
 | `WORKER_TICK_AUDIENCE`, `WORKER_TICK_SERVICE_ACCOUNT` | The tick URL and `eki-worker-tick@bustrack-be165.iam.gserviceaccount.com` | OIDC audience and signer accepted by `POST /internal/worker-tick`. |
+| `LIVE_PROJECTION_INLINE_PUBLISH` | `false` | When `true`, an accepted tracker fix on the worker leader waits for its route match and one publication before the 202 ([worker leadership](WORKER_LEADERSHIP.md#35-inline-publication-of-a-committed-fix)). Enable it only after #616 is deployed and through the manifest. |
+| `LIVE_PROJECTION_INLINE_CAP_MS` | `400` | How long that request waits; at most 1000. |
+| `LIVE_PROJECTION_INLINE_SKIP_AFTER_MS` | `900` | The step is skipped once the request is this old; at most 1500. |
 | `HTTPS_DEVICE_RATE_LIMIT_MODE` | `local` | The per-device count stays in process memory, which saves RTDB transactions while the service runs as one copy (`maxScale` 1). `local` also requires `RATE_LIMIT_SHARD_FACTOR=1`. **Distributed mode must come back before the revision `maxScale` goes above 1 or a second backend runs** (the service-level maximum of 2 only leaves room for the gated candidate) (issue #576 D12). A restart resets the counts. |
 | `HTTPS_INGRESS_DEVICES_PER_IP` | `3` | `ceil(1.5 x senders sharing one public IP)`; one tracker plus one replay sender gives 3. Raise it before adding trackers and for load tests (issue #576 D2). |
 | `DEVICE_CREDENTIAL_FAILURE_WINDOW_MS`, `DEVICE_CREDENTIAL_FAILURES_PER_IP`, `DEVICE_CREDENTIAL_FAILURES_PER_DEVICE` | `900000`, `20`, `10` | The code defaults (15 min, 20 per IP, 10 per device), written out so a rollback is a manifest edit; `0` turns a budget off (issue #576 D3). A refused unverified check gets HTTP 429 with `Retry-After: 10`; a pair that verified is never refused. `/api/health` reports the counters under `credentialGuard`, and the backend logs at most one refusal summary a minute. |
