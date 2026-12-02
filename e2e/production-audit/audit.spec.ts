@@ -62,9 +62,8 @@ test("long route and endpoint labels remain fully rendered and selectable", asyn
   await expect(title).toBeVisible();
   const clipped = await title.evaluate(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
   expect(clipped).toBe(false);
-  const endpoints = page.getByText(`${originName} → ${destinationName}`, { exact: true });
-  await expect(endpoints).toBeVisible();
-  expect(await endpoints.evaluate(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)).toBe(false);
+  // Home no longer streams the route, so its direction (and endpoints) is unknown until tracking opens.
+  await expect(page.getByText("Open for live status", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await page.screenshot({ path: info.outputPath("route-labels.png"), fullPage: true });
   await page.getByRole("button", { name: `Track ${routeName}`, exact: true }).click();

@@ -348,6 +348,8 @@ async function stopBackend(backend) {
 /** Samples /api/health (and the lease locally) until stopped. */
 function startSampler(origin, getToken, intervalMs) {
   const healthReads = [];
+  // One outcome per attempted read, so refused reads stay visible in the report.
+  const healthAttempts = [];
   const leaseSamples = [];
   let stopped = false;
   const done = (async () => {
@@ -358,12 +360,14 @@ function startSampler(origin, getToken, intervalMs) {
         token ? getJson(`${origin}/api/health`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null) : null,
         mode === 'local' ? readLease().catch(() => null) : null,
       ]);
-      if (health?.body && [200, 503].includes(health.status)) healthReads.push({ at, httpStatus: health.status, ...healthCounters(health.body) });
+      const kept = Boolean(health?.body && [200, 503].includes(health.status));
+      if (kept) healthReads.push({ at, httpStatus: health.status, ...healthCounters(health.body) });
+      if (token) healthAttempts.push(kept ? 'answered' : health ? String(health.status) : 'network-error');
       if (mode === 'local') leaseSamples.push({ at, lease });
       for (let waited = 0; waited < intervalMs && !stopped; waited += 500) await sleep(500);
     }
   })();
-  return { healthReads, leaseSamples, stop: async () => { stopped = true; await done; } };
+  return { healthReads, healthAttempts, leaseSamples, stop: async () => { stopped = true; await done; } };
 }
 
 async function runLocal() {
@@ -421,7 +425,7 @@ async function runLocal() {
       mainProcess: leaseContinuity(sampler.leaseSamples.filter(sample => sample.at <= (windows.main?.from ?? Date.now()))),
       dependencyDrill: windows.dependency ? leaseContinuity(inWindow(windows.dependency)) : null,
     };
-    report.process.health = detectProcessChanges(sampler.healthReads);
+    report.process.health = detectProcessChanges(sampler.healthReads, sampler.healthAttempts);
     const resources = backends.flatMap(backend => (existsSync(backend.resourceLog) ? parseResourceLog(readFileSync(backend.resourceLog, 'utf8')) : []));
     // Per process: the gap between two processes is the planned restart, not a stall.
     const stalls = backends.map(backend => timerStalls(resources.filter(sample => sample.pid === backend.child.pid)));
@@ -474,7 +478,7 @@ async function runStaging() {
     }
   } finally {
     await sampler.stop();
-    report.process.health = detectProcessChanges(sampler.healthReads);
+    report.process.health = detectProcessChanges(sampler.healthReads, sampler.healthAttempts);
   }
   report.release.after = await readRelease(run.origin, run.token);
 }

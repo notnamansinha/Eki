@@ -49,6 +49,22 @@ describe("passenger map live health", () => {
     expect(screen.queryByText(/GPS signal lost|Live tracking lost|Updates delayed/)).toBeNull();
   });
 
+  it("announces bus health, and stays silent when another live region already does (#523 F4)", async () => {
+    vi.useFakeTimers();
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
+    state.snapshot = { bus };
+    const lost = { ...bus, motionState: "uncertain", signalState: "gnss_lost", timestamp: Date.now(), backendReceivedAt: Date.now(), seq: 2 };
+    const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+    await act(async () => { state.listener?.({ bus: lost }); });
+    const region = screen.getByRole("status");
+    expect(region.textContent).toContain("GPS signal lost");
+    view.unmount();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} announceHealth={false} />);
+    await act(async () => { state.listener?.({ bus: lost }); });
+    expect(screen.getByText("GPS signal lost")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("does not spam onStopEstimatesChange or re-render in a loop during a long silence", async () => {
     vi.useFakeTimers();
     state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 1 } };
