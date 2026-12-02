@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 3.7 | Current | 2026-12-02 |
+| EKI-API-001 | 3.8 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -353,7 +353,7 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 `GET /api/sessions/:sessionId/status`
 
 - Caller: an administrator (current administrator authority, Section 2.3); the operator whose `driverId` and `assignedBusId` claims match the session; or a passenger with a profile and an entry in the manifest.
-- Success: 200 `{"sessionId","busId","routeId","status"}`. For a passenger it adds `boarding` with the passenger's own `boardingStopId` and `alightingStopId`. The web app calls this to recover a joined ride after its live record disappears.
+- Success: 200 `{"sessionId","busId","routeId","status"}`. For a passenger it adds `boarding` with the passenger's own `boardingStopId` and `alightingStopId`. The web app calls this to recover a joined ride after its live record disappears. It checks at once, then at gaps of 15, 30, 60, 120 and 240 s and every 300 s (each with up to 20 % jitter, or the longer `Retry-After` of a 429 or 503), only while the tab is visible and online. It stops after 30 minutes of absence until the passenger returns or taps Check now, and stops for good on 403 or 404.
 - Errors: 400 invalid ID; 403 for both an unknown session and a session the caller cannot see, with the same body; 503 (without `Retry-After`) when the stored session or the administrator authorization records cannot be read.
 
 #### 3.5.4 Report a delay
