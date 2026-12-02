@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-018 | 1.2 | Current | 2026-12-02 |
+| EKI-TST-018 | 1.3 | Current | 2026-12-02 |
 
 ## 1. Purpose
 

@@ -3,7 +3,7 @@ import { FieldPath, Timestamp, type DocumentReference, type Query } from "fireba
 import { db } from "../lib/firebaseAdmin";
 import { deleteTerminalRideHistory } from "./rideHistoryDeletion";
 import { firebaseRtdbRetentionStore } from "./firebaseRtdbRetention";
-import { runRtdbRetentionSweep } from "./rtdbRetention";
+import { readGeometryUnreferencedRetentionMs, runRtdbRetentionSweep } from "./rtdbRetention";
 import { readBooleanEnv } from "../lib/booleanEnv";
 import {
   recordRetentionSweepSuccess,
@@ -97,6 +97,8 @@ export function assertRetentionConfiguration(
   nodeEnv = process.env.NODE_ENV,
 ): void {
   void isRetentionSweeperEnabled(value, nodeEnv);
+  // A bad period refuses startup instead of failing every sweep.
+  void readGeometryUnreferencedRetentionMs();
 }
 
 /** `skipped`: the daily gate said not yet. `dry-run`: swept with RTDB deletion off, marker unchanged. */
@@ -111,6 +113,7 @@ export async function runRetentionSweep(now = Date.now()): Promise<RetentionSwee
   }
   // Dry run covers the RTDB sweep only; it logs candidates and deletes nothing there.
   const rtdbDryRun = readBooleanEnv("RTDB_RETENTION_DRY_RUN", false);
+  const geometryRetentionMs = readGeometryUnreferencedRetentionMs();
   const resumedRideDeletions = await resumeRideDeletions();
   const resumedManualHistoryDeletions = await resumeManualHistoryDeletions();
   const rideDays = readDays(process.env.RIDE_SESSION_RETENTION_DAYS, 180);
@@ -185,6 +188,7 @@ export async function runRetentionSweep(now = Date.now()): Promise<RetentionSwee
     now,
     dryRun: rtdbDryRun,
     legacyRetired: process.env.LEGACY_RTDB_RETIRED === "true",
+    geometryRetentionMs,
   });
   console.log("[Retention] RTDB sweep complete", rtdbSummary);
   if (failures.length === 1) throw failures[0];

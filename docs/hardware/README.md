@@ -2,11 +2,11 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-003 | 1.2 | Current | 2026-12-02 |
+| EKI-PKG-003 | 1.7 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
-This guide describes the tracker hardware, the firmware package in `hardware/`, and the procedure to build, flash and check a development tracker. The tracker is an ESP32 board wired to a u-blox NEO-M8N GNSS receiver. The firmware reads NMEA sentences, timestamps each accepted fix with a disciplined UTC clock and posts it over HTTPS to the backend once per second. It holds no Firebase credential and no route, stop, bus or driver data: the backend device registry maps the device to its bus and route.
+This guide describes the tracker hardware, the firmware package in `hardware/`, and the procedure to build, flash and check a development tracker. The tracker is an ESP32 board wired to a u-blox NEO-M8N GNSS receiver. The firmware reads NMEA sentences, timestamps each accepted fix with a disciplined UTC clock and posts it over HTTPS to the backend every second while the bus moves and every 3 s once it has stopped. It holds no Firebase credential and no route, stop, bus or driver data: the backend device registry maps the device to its bus and route.
 
 | Topic | Authoritative document |
 |---|---|
@@ -214,7 +214,7 @@ The [telemetry contract](HARDWARE_TELEMETRY.md) is authoritative for these value
 | Telemetry retry | 250 ms to 2 s after transport errors; 1 s doubling to 30 s after server errors; 60 s after 403, 404 or 429 without `Retry-After`; 30 s after other rejections | [Response handling](HARDWARE_TELEMETRY.md#24-response-handling) |
 | Wi-Fi retry | First attempt at once, then 5 s doubling to 60 s, indefinitely | [Timing and limits](HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Task watchdog | 25 s, panic and restart | [Timing and limits](HARDWARE_TELEMETRY.md#5-timing-and-limits) |
-| Remote diagnostics | First at 30 s of uptime, then every 5 min | [Remote diagnostics](HARDWARE_TELEMETRY.md#33-remote-diagnostics) |
+| Remote diagnostics | First at 30 s of uptime, then every 30 min while healthy and every 5 min while a fault is active | [Remote diagnostics](HARDWARE_TELEMETRY.md#33-remote-diagnostics) |
 | Flash checkpoint | First captured fix after boot, then at most every 10 s | [Cold power recovery](COLD_POWER_RECOVERY.md) |
 
 ## 8. Status LED

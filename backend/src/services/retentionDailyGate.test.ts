@@ -7,15 +7,18 @@ const state = vi.hoisted(() => ({
   failRtdb: false,
   rtdbDryRuns: [] as boolean[],
   rtdbSweepTimes: [] as number[],
+  rtdbRetentionMs: [] as (number | undefined)[],
   rtdbGate: undefined as Promise<void> | undefined,
   gateChecks: 0,
   order: [] as string[],
 }));
 vi.mock("./firebaseRtdbRetention", () => ({ firebaseRtdbRetentionStore: () => ({}) }));
-vi.mock("./rtdbRetention", () => ({
-  runRtdbRetentionSweep: async (_store: unknown, options: { dryRun: boolean; now: number }) => {
+vi.mock("./rtdbRetention", async () => ({
+  ...await vi.importActual<typeof import("./rtdbRetention")>("./rtdbRetention"),
+  runRtdbRetentionSweep: async (_store: unknown, options: { dryRun: boolean; now: number; geometryRetentionMs?: number }) => {
     if (state.failRtdb) throw new Error("rtdb down");
     state.rtdbDryRuns.push(options.dryRun); state.rtdbSweepTimes.push(options.now); state.order.push("rtdb");
+    state.rtdbRetentionMs.push(options.geometryRetentionMs);
     if (state.rtdbGate) await state.rtdbGate;
     return {};
   },
@@ -45,7 +48,7 @@ vi.mock("../lib/firebaseAdmin", () => ({ db: {
     return query;
   },
 } }));
-import { runRetentionSweep, startRetentionSweeper, RETENTION_GATE_CHECK_INTERVAL_MS } from "./retentionSweeper";
+import { assertRetentionConfiguration, runRetentionSweep, startRetentionSweeper, RETENTION_GATE_CHECK_INTERVAL_MS } from "./retentionSweeper";
 import { RETENTION_SWEEP_TOLERANCE_MS } from "./retentionSweepMarker";
 
 const NOW = Date.UTC(2026, 10, 30, 10);
@@ -54,7 +57,7 @@ const HOUR = 60 * 60 * 1000;
 beforeEach(() => {
   Object.assign(state, {
     marker: undefined, markerWrites: [], failFeedback: false, failRtdb: false,
-    rtdbDryRuns: [], rtdbSweepTimes: [], rtdbGate: undefined, gateChecks: 0, order: [],
+    rtdbDryRuns: [], rtdbSweepTimes: [], rtdbRetentionMs: [], rtdbGate: undefined, gateChecks: 0, order: [],
   });
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -101,6 +104,21 @@ describe("retention sweep daily gate", () => {
   it("rejects an unrecognised dry-run value", async () => {
     vi.stubEnv("RTDB_RETENTION_DRY_RUN", "maybe");
     await expect(runRetentionSweep(NOW)).rejects.toThrow("RTDB_RETENTION_DRY_RUN");
+  });
+
+  it("passes the unreferenced geometry period to the RTDB sweep, 24 h unless GEOMETRY_UNREFERENCED_RETENTION_HOURS is set", async () => {
+    vi.stubEnv("GEOMETRY_UNREFERENCED_RETENTION_HOURS", "");
+    await runRetentionSweep(NOW);
+    vi.stubEnv("GEOMETRY_UNREFERENCED_RETENTION_HOURS", "4320");
+    await runRetentionSweep(NOW + 2 * DAY);
+    expect(state.rtdbRetentionMs).toEqual([DAY, 180 * DAY]);
+  });
+
+  it("refuses to start with an invalid unreferenced geometry period", () => {
+    vi.stubEnv("GEOMETRY_UNREFERENCED_RETENTION_HOURS", "12");
+    expect(() => assertRetentionConfiguration("true", "production")).toThrow("GEOMETRY_UNREFERENCED_RETENTION_HOURS");
+    vi.stubEnv("GEOMETRY_UNREFERENCED_RETENTION_HOURS", "24");
+    expect(() => assertRetentionConfiguration("true", "production")).not.toThrow();
   });
 });
 

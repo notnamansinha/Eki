@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.7 | Current | 2026-12-02 |
+| EKI-GEN-005 | 2.10 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -95,7 +95,8 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `WORKER_INSTANCE_ID` | No | `worker` | Diagnostic label for the lease owner. The backend always appends a process UUID. Do not put credentials or personal data in it. | `services/workerCoordinator.ts` |
 | `RETENTION_SWEEPER_ENABLED` | In production | Disabled | Only `true` (trimmed, any case) enables the daily destructive retention sweep. In production any other value refuses startup. Keep it disabled locally. | `services/retentionSweeper.ts`, `server.ts` |
 | `LEGACY_RTDB_RETIRED` | No | `false` | Exactly `true` lets the retention sweep and `npm run retention:rtdb` remove the retired RTDB `users` and `messages` trees. See [RTDB retention](operations/RTDB_RETENTION.md) first. | `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |
-| `RTDB_RETENTION_DRY_RUN` | No | `false` | Boolean flag (Section 3.9). `true` makes the RTDB part of the retention sweep (superseded route geometry, and legacy trees when retired) report candidates and delete nothing; Firestore categories are unaffected. A dry-run sweep does not move the once-a-day marker. Unset keeps deletion on. | `services/retentionSweeper.ts`, `lib/booleanEnv.ts` |
+| `RTDB_RETENTION_DRY_RUN` | No | `false` | Boolean flag (Section 3.9). `true` makes the RTDB part of the retention sweep (superseded route geometry, and legacy trees when retired) report candidates and delete nothing; Firestore categories are unaffected. A dry-run sweep does not move the once-a-day marker. Unset keeps deletion on. The staging manifest sets `true` for the first deploy of the 24 h geometry period ([issue #590](https://github.com/notnamansinha/Eki/issues/590)). | `services/retentionSweeper.ts`, `lib/booleanEnv.ts` |
+| `GEOMETRY_UNREFERENCED_RETENTION_HOURS` | No | `24` | Hours after a sweep first saw a superseded `activeRouteGeometry` version unreferenced before the sweep deletes it; the current version is always kept. A whole number from `24` (the publisher's one-day freshness limit) to `4320` (180 days); any other value refuses startup. Set `4320` and redeploy to roll back without code. | `services/rtdbRetention.ts`, `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |
 | `RIDE_SESSION_RETENTION_DAYS` | No | `180` | Age, from `endTime`, after which terminal ride sessions are deleted. | `services/retentionSweeper.ts` |
 | `FEEDBACK_RETENTION_DAYS` | No | `180` | Age after which feedback records are deleted. | `services/retentionSweeper.ts` |
 | `COMPLETED_TRIP_RETENTION_DAYS` | No | `180` | Age, from `completedAt`, after which completed-trip records are deleted. | `services/retentionSweeper.ts` |
@@ -128,8 +129,8 @@ Instrumentation starts only when an OTLP endpoint is set and `OTEL_SDK_DISABLED`
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | No | Template `http/protobuf` | No effect on export: `telemetrySdk.ts` passes explicit OTLP/HTTP JSON exporters to the SDK. | SDK |
 | `OTEL_SERVICE_NAME` | No | `eki-backend` | Service name on all telemetry. | `telemetrySdk.ts` |
 | `OTEL_RESOURCE_ATTRIBUTES` | No | Unset | Comma-separated resource attributes such as `deployment.environment`. No personal data or secrets. | SDK |
-| `OTEL_TRACES_SAMPLER` | No | `parentbased_traceidratio` | Trace sampler. When unset, the backend sets this sampler with argument `0.1`. | `instrumentation.ts`, SDK |
-| `OTEL_TRACES_SAMPLER_ARG` | No | `0.1` when the sampler is unset | Sampler argument; `0.1` keeps 10 % of new root traces. | `instrumentation.ts`, SDK |
+| `OTEL_TRACES_SAMPLER` | No | `parentbased_traceidratio` | Trace sampler. When unset, the backend sets this sampler with argument `0.1`. The backend builds it from these two variables as the SDK would and, unless it is `always_off` or `parentbased_always_off`, still records the spans it does not sample (trace flags stay `00`). Such a trace is exported only when its local root is an incoming request that ends with status `ERROR` (a 5xx response) or a `background.failure` span, tagged `eki.trace.retained=error`, up to 60 traces a minute per instance. Outside a sampled trace, a `background.failure` span starts a trace of its own, linked to the active span, so one recorded by work that a request started is kept after the request has answered. Outgoing calls made outside a request (a 4xx answer, a non-OK gRPC code) are not kept and do not count toward that limit. | `instrumentation.ts`, `errorTraceRetention.ts` |
+| `OTEL_TRACES_SAMPLER_ARG` | No | `0.1` when the sampler is unset | Sampler argument; `0.1` keeps 10 % of new root traces, and every failed one as described above. A blank or out-of-range value means `1`. | `instrumentation.ts`, `errorTraceRetention.ts` |
 | `OTEL_SDK_DISABLED` | No | `false` | `true` turns instrumentation off even when an endpoint is set. | `instrumentation.ts` |
 
 ### 3.8 Command-line tools
