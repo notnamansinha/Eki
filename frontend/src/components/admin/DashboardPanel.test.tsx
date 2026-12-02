@@ -185,6 +185,20 @@ describe("admin service creation", () => {
     const drawer = within(screen.getByRole("dialog", { name: "Live details for qa-bus" }));
     expect(drawer.getByText("Next stop").parentElement?.textContent).toBe("Next stop—");
   });
+  it("keeps Live details destructive actions at full height in a separated group", async () => {
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    const user = userEvent.setup(); render(<DashboardPanel />);
+    await user.click(screen.getByRole("button", { name: "Open live details for qa-bus" }));
+    const drawer = within(screen.getByRole("dialog", { name: "Live details for qa-bus" }));
+    const group = drawer.getByTestId("live-details-destructive-actions");
+    for (const name of ["Clear Messages", "End ride early"]) {
+      const button = drawer.getByRole("button", { name });
+      expect(group.contains(button)).toBe(true);
+      expect(button.classList.contains("h-11")).toBe(true);
+      expect(button.classList.contains("shrink-0")).toBe(true);
+    }
+    expect(group.classList.contains("flex-col")).toBe(true);
+  });
   it("shows readable route matching in Live details and keeps raw values behind the technical toggle", async () => {
     state.entries = [{ ...fixtureBus("forward"), routeState: "POSSIBLE_OFF_ROUTE", matchConfidence: 0.5, routeVersion: 1796131289493, routeSource: "dynamic-reroute" } as ActiveBusEntry];
     const user = userEvent.setup(); render(<DashboardPanel />);
