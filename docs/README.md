@@ -71,7 +71,7 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.5 | Current | 2026-11-11 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.1 | Current | 2026-11-07 |
-| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.1 | Current | 2026-11-30 |
+| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.2 | Current | 2026-12-02 |
 | EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 1.6 | Current | 2026-12-01 |
 
 ### 4.4 Architecture decision records (ADR)
@@ -106,7 +106,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 4.4 | Current | 2026-12-02 |
-| EKI-DAT-002 | [Eki Storage Architecture](data/STORAGE_ARCHITECTURE.md) | 2.2 | Current | 2026-11-08 |
+| EKI-DAT-002 | [Eki Storage Architecture](data/STORAGE_ARCHITECTURE.md) | 2.3 | Current | 2026-12-02 |
 
 ### 4.8 Security (SEC)
 
@@ -149,11 +149,11 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-019 | [Telemetry Route Catalog](operations/ROUTE_CATALOG.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-020 | [Route Geometry Reads and Repair](operations/ROUTE_GEOMETRY_READS.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-021 | [Browser Reconnect and Access Recovery](operations/RTDB_RECONNECT_RECOVERY.md) | 2.1 | Current | 2026-11-07 |
-| EKI-OPS-022 | [RTDB Retention](operations/RTDB_RETENTION.md) | 1.3 | Current | 2026-12-02 |
+| EKI-OPS-022 | [RTDB Retention](operations/RTDB_RETENTION.md) | 1.2 | Current | 2026-12-02 |
 | EKI-OPS-023 | [Telemetry Execution Deadlines](operations/TELEMETRY_DEADLINES.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-024 | [Telemetry Ingestion Load Test](operations/TELEMETRY_INGESTION_LOAD_TEST.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-025 | [Telemetry Latency Baseline](operations/TELEMETRY_LATENCY_BASELINE.md) | 1.0 | Current | 2026-10-30 |
-| EKI-OPS-026 | [Worker Leadership and Fencing](operations/WORKER_LEADERSHIP.md) | 2.0 | Current | 2026-11-21 |
+| EKI-OPS-026 | [Worker Leadership and Fencing](operations/WORKER_LEADERSHIP.md) | 2.1 | Current | 2026-11-30 |
 | EKI-OPS-027 | [Bounded Work Admission](operations/WORK_ADMISSION.md) | 1.2 | Current | 2026-11-25 |
 | EKI-OPS-028 | [ngrok Removal and Managed Firebase Backend Migration](operations/NGROK_REMOVAL_AND_FIREBASE_BACKEND_MIGRATION.md) | 1.4 | Proposed | 2026-11-07 |
 | EKI-OPS-029 | [Staging Runtime Configuration](operations/STAGING_RUNTIME_CONFIG.md) | 1.5 | Current | 2026-11-08 |

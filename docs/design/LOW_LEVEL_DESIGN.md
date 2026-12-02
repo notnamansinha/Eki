@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.1 | Current | 2026-11-30 |
+| EKI-ARC-003 | 4.2 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -253,7 +253,7 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 | Abandoned-ride reconciliation | Leader | Startup and every hour | Pages of 100 | `backend/src/services/abandonedRideReconciler.ts:18`, `backend/src/lib/reconciliationPages.ts:2` |
 | Fleet authorization reconciliation | Leader | Startup and every 10 min | 30 s budget per page; cursor persisted | `workerCoordinator.ts:147`, `workerCoordinator.ts:171` |
 | Privacy deletion queue | Leader | Startup and every 60 s | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:126` |
-| Retention sweep | Leader | Startup and every 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:187` |
+| Retention sweep | Leader | Gate check at startup and every hour; sweeps at most once per 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:203`, `backend/src/services/retentionSweepMarker.ts:14` |
 
 Admission limits and their evidence are in [work admission](../operations/WORK_ADMISSION.md).
 

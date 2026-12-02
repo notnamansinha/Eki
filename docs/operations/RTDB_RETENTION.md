@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-022 | 1.3 | Current | 2026-12-02 |
+| EKI-OPS-022 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -16,7 +16,9 @@ The RTDB sweep runs at the end of the daily retention sweep, after the Firestore
 
 ### 3.1 Schedule
 
-When `RETENTION_SWEEPER_ENABLED` is `true`, the [worker leader](WORKER_LEADERSHIP.md) tries the retention sweep when it acquires leadership and every 24 h afterwards. The sweep itself runs at most once per 24 h: it reads the durable marker `_retention_state/daily_sweep` (`completedAt`) and skips when it is younger than 24 h. The marker is written only after every Firestore category and the RTDB sweep succeeded, so a failed run or one that lost leadership does not move it and the next start retries. Setting `RTDB_RETENTION_DRY_RUN=true` makes the RTDB part a dry run (counts logged, nothing deleted in RTDB) and leaves the marker alone; Firestore categories still delete. Check the `[Retention] RTDB sweep complete` log line (`dryRun`, `candidates`, `deleted`) after a deploy. In production (`NODE_ENV=production`) the backend refuses to start unless the variable is `true`; in development and tests the sweep is off by default. The sweep settles every Firestore category before the RTDB sweep starts, so one failing category neither skips RTDB cleanup nor stops the others. Failures are rethrown afterwards (several as an `AggregateError`) and logged.
+When `RETENTION_SWEEPER_ENABLED` is `true`, the [worker leader](WORKER_LEADERSHIP.md) checks the daily gate when it acquires leadership and every hour while it holds it. A check is one Firestore read of the durable marker `_retention_state/daily_sweep` (`completedAt`); the sweep runs only when the marker is missing or at least 24 h old, less a 15 min tolerance for triggers that arrive slightly early. A sweep therefore starts within about an hour of falling due on a long-lived leader, and at most once per 24 h across restarts and replicas. A leader never starts a second sweep while its own is still running. The marker is written only after every Firestore category and the RTDB sweep succeeded, so a failed run or one that lost leadership does not move it and the next check or start retries. In production (`NODE_ENV=production`) the backend refuses to start unless `RETENTION_SWEEPER_ENABLED` is `true`; in development and tests the sweep is off by default. The sweep settles every Firestore category before the RTDB sweep starts, so one failing category neither skips RTDB cleanup nor stops the others. Failures are rethrown afterwards (several as an `AggregateError`) and logged. Setting `RTDB_RETENTION_DRY_RUN=true` makes the RTDB part a dry run (counts logged, nothing deleted in RTDB) and leaves the marker alone; Firestore categories still delete. The leader that ran a dry run does not repeat it for 24 h, but a new leader dry-runs again at its start. Check the `[Retention] RTDB sweep complete` log line (`dryRun`, `candidates`, `deleted`) after a deploy.
+
+To dry-run the first sweep after a deploy, add `RTDB_RETENTION_DRY_RUN` with value `"true"` to the `env` list of [`deploy/cloud-run/staging.service.yaml`](../../deploy/cloud-run/staging.service.yaml) in a pull request that merges before the deploy, and remove it in a later pull request once the logged counts are checked. Setting the variable in the Cloud Run console does not work: the deploy workflow applies the whole manifest with `gcloud run services replace`, so a console-only variable is dropped on the next deploy, and the new revision runs its first sweep as soon as it takes the lease, before anyone could set it. PR 2 of #590 adds the variable to the manifest for its first deploy.
 
 ### 3.2 Age and the observation window
 
@@ -48,9 +50,10 @@ The current clients keep profiles and messages in Firestore. RTDB `users` and `m
 | Nesting and size bound | 32 levels, 100,000 nodes | `backend/src/services/rtdbRetention.ts:44` |
 | RTDB page size | 25 keys | `backend/src/services/firebaseRtdbRetention.ts:8` |
 | Sweep interval | At most one sweep per 24 h (a trigger up to 15 min early still runs), gated by a durable marker | `backend/src/services/retentionSweepMarker.ts` |
+| Gate check interval | At leadership start, then every hour | `backend/src/services/retentionSweeper.ts:203` |
 | `RTDB_RETENTION_DRY_RUN` | `false` by default; `true` dry-runs the RTDB sweep; a value that is not a boolean spelling refuses startup | `backend/src/services/retentionSweeper.ts` |
-| `RETENTION_SWEEPER_ENABLED` | Must be `true` (trimmed, case-insensitive) in production; off by default elsewhere | `backend/src/services/retentionSweeper.ts:80` |
-| `LEGACY_RTDB_RETIRED` | `false` by default; only the exact value `true` enables legacy deletion | `backend/src/rtdbRetentionCli.ts:12`, `backend/src/services/retentionSweeper.ts:169` |
+| `RETENTION_SWEEPER_ENABLED` | Must be `true` (trimmed, case-insensitive) in production; off by default elsewhere | `backend/src/services/retentionSweeper.ts:87` |
+| `LEGACY_RTDB_RETIRED` | `false` by default; only the exact value `true` enables legacy deletion | `backend/src/rtdbRetentionCli.ts:12`, `backend/src/services/retentionSweeper.ts:187` |
 
 ## 5. Procedures
 
@@ -92,9 +95,10 @@ Expected result: a summary with `"dryRun": false`. `changedDuringDeletion` count
 | Firebase adapter: fingerprint recheck on transaction retry, dry-run inventory reads without writes, window restart for changed content | `backend/src/services/firebaseRtdbRetention.test.ts` |
 | Command-line arguments | `backend/src/rtdbRetentionCli.test.ts` |
 | Category isolation and RTDB sweep ordering | `backend/src/services/retentionSweepExecution.test.ts` |
-| Daily gate, marker only after success, RTDB dry-run switch | `backend/src/services/retentionDailyGate.test.ts`, `retentionSweepMarker.test.ts` |
+| Daily gate, marker only after success, RTDB dry-run switch; hourly gate checks on a long-lived leader (a skipped first check is followed by a sweep within an hour of falling due, no second sweep in a day, no overlapping sweeps, no hourly dry-run repeats) | `backend/src/services/retentionDailyGate.test.ts`, `retentionSweepMarker.test.ts` |
 | Write-only-on-change inventory and listing-based orphan cleanup | `backend/src/services/firebaseRtdbRetention.test.ts` |
+| Adapter key paging: 30 bus nodes and 31 inventory documents through paged fakes; versions on the second listing page keep their inventory, a root counts as fully listed only after a short page, and an abandoned listing falls back to single-path reads | `backend/src/services/firebaseRtdbRetention.test.ts` |
 
-No test covers the Firebase adapter's key paging.
+The paging tests use in-memory fakes of the RTDB and Firestore page queries, not the emulators.
 
 Dated evidence: a read-only inventory run on 2026-10-03 against the `us-central1` default instance found eight legacy records, none eligible and none undated, and no geometry records. It changed no data.

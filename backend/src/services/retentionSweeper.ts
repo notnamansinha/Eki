@@ -5,7 +5,12 @@ import { deleteTerminalRideHistory } from "./rideHistoryDeletion";
 import { firebaseRtdbRetentionStore } from "./firebaseRtdbRetention";
 import { runRtdbRetentionSweep } from "./rtdbRetention";
 import { readBooleanEnv } from "../lib/booleanEnv";
-import { recordRetentionSweepSuccess, retentionSweepIsDue } from "./retentionSweepMarker";
+import {
+  recordRetentionSweepSuccess,
+  retentionSweepIsDue,
+  RETENTION_SWEEP_INTERVAL_MS,
+  RETENTION_SWEEP_TOLERANCE_MS,
+} from "./retentionSweepMarker";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 200;
@@ -94,12 +99,15 @@ export function assertRetentionConfiguration(
   void isRetentionSweeperEnabled(value, nodeEnv);
 }
 
-export async function runRetentionSweep(now = Date.now()): Promise<void> {
+/** `skipped`: the daily gate said not yet. `dry-run`: swept with RTDB deletion off, marker unchanged. */
+export type RetentionSweepOutcome = "skipped" | "completed" | "dry-run";
+
+export async function runRetentionSweep(now = Date.now()): Promise<RetentionSweepOutcome> {
   // At most one sweep per 24 h across restarts and replicas. The marker moves
   // only after a fully successful sweep, so a failed or superseded run retries.
   if (!(await retentionSweepIsDue(now))) {
     console.log("[Retention] Sweep skipped: the last successful sweep is less than 24 h old.");
-    return;
+    return "skipped";
   }
   // Dry run covers the RTDB sweep only; it logs candidates and deletes nothing there.
   const rtdbDryRun = readBooleanEnv("RTDB_RETENTION_DRY_RUN", false);
@@ -182,8 +190,17 @@ export async function runRetentionSweep(now = Date.now()): Promise<void> {
   if (failures.length === 1) throw failures[0];
   if (failures.length) throw new AggregateError(failures, `${failures.length} Firestore retention categories failed.`);
   // A dry run deleted nothing in RTDB, so it must not use up the day.
-  if (!rtdbDryRun) await recordRetentionSweepSuccess(now);
+  if (rtdbDryRun) return "dry-run";
+  await recordRetentionSweepSuccess(now);
+  return "completed";
 }
+
+/**
+ * How often a leader re-checks the daily gate. A check is one Firestore read of
+ * the marker, so a sweep starts within about an hour of becoming due instead of
+ * up to 24 h late when the first check came just before the marker expired.
+ */
+export const RETENTION_GATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 export function startRetentionSweeper(): () => void {
   // Development/test remain non-destructive by default. Production is
@@ -193,14 +210,27 @@ export function startRetentionSweeper(): () => void {
     console.log("[Retention] Sweeper disabled (set RETENTION_SWEEPER_ENABLED=true to enable)." );
     return () => undefined;
   }
-  void runRetentionSweep().catch((error) => {
-    console.error("[Retention] Initial sweep failed:", error);
-  });
-  const timer = setInterval(() => {
-    void runRetentionSweep().catch((error) => {
-      console.error("[Retention] Scheduled sweep failed:", error);
-    });
-  }, DAY_MS);
+  let running = false;
+  // A dry run leaves the durable marker alone, so this process remembers its
+  // own dry run to keep hourly checks from repeating it all day.
+  let dryRunHeldUntil = 0;
+  const attempt = (label: string) => {
+    // A sweep can outlast the check interval; never start a second one alongside it.
+    if (running) return;
+    const startedAt = Date.now();
+    if (startedAt < dryRunHeldUntil) return;
+    running = true;
+    void runRetentionSweep(startedAt)
+      .then((outcome) => {
+        if (outcome === "dry-run") {
+          dryRunHeldUntil = startedAt + RETENTION_SWEEP_INTERVAL_MS - RETENTION_SWEEP_TOLERANCE_MS;
+        }
+      })
+      .catch((error) => { console.error(`[Retention] ${label} sweep failed:`, error); })
+      .finally(() => { running = false; });
+  };
+  attempt("Initial");
+  const timer = setInterval(() => attempt("Scheduled"), RETENTION_GATE_CHECK_INTERVAL_MS);
   timer.unref();
   return () => clearInterval(timer);
 }
