@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.2 | Current | 2026-11-30 |
+| EKI-SEC-002 | 5.3 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -351,7 +351,8 @@ Every HTTP limiter keeps its counters in process memory and divides its budget b
 | Route computation | Non-GET on `/api/routes` and `/api/v2/route-geometry-previews`, and `PUT` on `/api/v2/routes`; UID | 10 per 60 s | `backend/src/lib/routeComputeLimiter.ts` |
 | Route planning | `/api/plan` and route segment reads; UID | 30 per 60 s | `backend/src/server.ts` |
 | Place search | `/api/places/search` (administrator); UID | 20 per 60 s | `backend/src/routes/places.ts` |
-| Tracker ingress | Tracker paths, before authentication; client IP | Per 10 s: telemetry 15, diagnostics and firmware 2 each, multiplied by `HTTPS_INGRESS_DEVICES_PER_IP` (default 100) | `backend/src/routes/devices.ts` |
+| Tracker ingress | Tracker paths, before authentication; client IP | Per 10 s: telemetry 15, diagnostics and firmware 2 each, multiplied by `HTTPS_INGRESS_DEVICES_PER_IP` (default 100; the staging manifest sets 3, `ceil(1.5 x` the senders that share one public IP`)`) | `backend/src/routes/devices.ts` |
+| Failed credential budget | Unverified device credential checks; client IP and device ID | 20 failures per IP and 10 per device ID per 15 min (`DEVICE_CREDENTIAL_FAILURE_WINDOW_MS`, `DEVICE_CREDENTIAL_FAILURES_PER_IP`, `DEVICE_CREDENTIAL_FAILURES_PER_DEVICE`; `0` turns a budget off), in memory and divided by `RATE_LIMIT_SHARD_FACTOR`. The device ID budget applies only while that device has a verified pair. Further checks get HTTP 429 with `Retry-After: 10` before any Firestore read or scrypt run, never 401, because the firmware latches on 401. A pair that already verified is never refused. An unknown device ID is remembered for 60 s (5 s while the RTDB invalidation listener is disconnected) | `backend/src/lib/deviceCredentialGuard.ts` |
 | Tracker budget | After authentication; device ID | `HTTPS_DEVICE_RATE_PER_MINUTE` (default 90); shared across replicas through RTDB `_deviceRateLimits` token leases unless `HTTPS_DEVICE_RATE_LIMIT_MODE=local` | `backend/src/services/deviceRateLimiter.ts` |
 | Ride chat | Per user per ride session | 3 s between messages, 10 per minute, 60 per rolling hour; text normalized, formatting controls removed, a fixed profanity list masked | `backend/src/services/chatRateLimit.ts` |
 | Feedback | Per user | One submission per 24 h, enforced by rules | `firestore.rules` |
