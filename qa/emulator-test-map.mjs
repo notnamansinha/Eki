@@ -62,6 +62,8 @@ emulatorTestMap.push({
       semantics: 'A resent update, a skipped or omitted revision, a lower or unclaimed generation, a bus whose identity does not match its keys and the former leader after a successor claim are all refused by the committed rules; the writer identity has no other write.' },
     { path: 'backend/src/liveBusProjection.fences.integration.test.ts', name: `${projectionSuite} > stops a still-running former leader at the destination once its successor has claimed the route`, level: 'L2',
       semantics: 'With both generations publishing, the former leader makes one refused attempt and then stops, and the route holds only the successor state.' },
+    { path: 'backend/src/liveBusProjection.fences.integration.test.ts', name: `${projectionSuite} > publishes an inline fix once under the claimed generation, with one revision step per fix and no write without the fence`, level: 'L2',
+      semantics: 'A fix published from the request path under the claimed generation is one accepted write at the next revision, whichever of the request and the listener writes first; a call without the worker fence writes nothing.' },
     { path: 'backend/src/rulesIntegration.test.ts', name: 'Firebase security rules integration > lets the projection writer publish a packed fix leaf f of at most 256 characters beside the bus identity leaves', level: 'L2',
       semantics: 'The writer can publish f of 256 characters and not 257 or a non-string, a packed bus keeps busId and routeId beside f, and no one else can write f.' },
     { path: 'backend/src/rulesIntegration.test.ts', name: 'Firebase security rules integration > grants the projection writer identity only a route write fenced by the stored generation and the next revision', level: 'L2',

@@ -24,7 +24,7 @@ export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } f
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
 import type { TelemetryPayload } from "./telemetryPayload";
 import { telemetryDiagnosticCounters } from "./telemetryDiagnosticCounters";
-import { scheduleTelemetryRouteProcessing } from "./telemetryRouteService";
+import { tryInlinePublish } from "./inlinePublish";
 import {
   AuthenticatedDeviceRateLimiter,
   readDeviceRateLimitConfiguration,
@@ -943,7 +943,10 @@ async function executeDeviceTelemetry(
     status.accepted += 1;
     status.lastAcceptedAt = new Date(now).toISOString();
     recordServerIngressGap(deviceId, serverReceivedAt);
-    scheduleTelemetryRouteProcessing(assignment, sample);
+    // Flag off (default), not the confirmed leader or already late: this
+    // schedules the background matcher exactly as before and returns null.
+    const inline = tryInlinePublish(assignment, sample, serverReceivedAt);
+    if (inline) await inline;
   }
   recordSample(processingLatencySamples, Date.now() - processingStartedAt);
   recordSample(deviceQueueLatencySamples, sample.deviceSentAt - sample.timestamp);

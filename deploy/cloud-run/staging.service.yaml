@@ -100,6 +100,14 @@ spec:
               value: full
             - name: LIVE_PROJECTION_GATE_MS
               value: "400"
+            # Inline publication of each accepted fix before the 202. Off until the
+            # owner has measured it (docs/operations/WORKER_LEADERSHIP.md#35).
+            - name: LIVE_PROJECTION_INLINE_PUBLISH
+              value: "false"
+            - name: LIVE_PROJECTION_INLINE_CAP_MS
+              value: "400"
+            - name: LIVE_PROJECTION_INLINE_SKIP_AFTER_MS
+              value: "900"
             # One backend copy (maxScale 1), so the per-device count lives in
             # process memory instead of costing RTDB transactions (#576 D12).
             # Distributed mode must come back before the revision maxScale goes above 1 or a

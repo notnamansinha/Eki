@@ -50,6 +50,7 @@ vi.mock("../lib/firebaseAdmin", () => {
 });
 import { gateWouldHold, getLiveBusProjectionStatus, parseGateMs, parsePublicFormat, projectionLeafChanges, publicLiveBus, routeAvailability, startLiveBusProjection } from "./liveBusProjection";
 import { lifecycleIntakeFingerprint } from "./lifecycleIntake";
+import { getInlinePublisher } from "../lib/inlinePublishState";
 let stop: (() => Promise<void>) | undefined;
 const live = (sessionId = "s1") => ({ busId: "bus1", routeId: "route1", sessionId, deviceState: "online", status: "active", tripState: "in_service", timestamp: Date.now(), lat: 23, lng: 72 });
 const emit = (event: string, value: any) => fixture.listeners.get(event)?.({ key: "bus1_route1", val: () => value });
@@ -486,5 +487,55 @@ describe("packed public format and the one-publication gate", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(publications()).toHaveLength(before);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("inline publication of a committed fix", () => {
+  const inline = (fence: WorkerFence | null) => {
+    const publisher = getInlinePublisher()!; const call = () => publisher.publish("bus1_route1", "route1");
+    return fence ? fence.run(call) : call();
+  };
+  it("publishes the fix in one packed write under the fence, and the listener's later pass writes nothing more", async () => {
+    vi.stubEnv("LIVE_PROJECTION_PUBLIC_FORMAT", "packed");
+    const fence = start(); fixture.data.activeBuses = { bus1_route1: onRoute(5, 5) };
+    expect(await inline(fence)).toBe(true);
+    expect(publications()).toHaveLength(1);
+    expect(route().buses[node].f).toMatch(/^2;/);
+    expect(fixture.updates[0].values._workerGeneration).toBe(1);
+    emit("child_changed", onRoute(5, 5)); await settle();
+    expect(publications()).toHaveLength(1);
+  });
+  it("writes nothing without the worker's fence", async () => {
+    start(); fixture.data.activeBuses = { bus1_route1: onRoute(5, 5) };
+    expect(await inline(null)).toBe(false);
+    expect(fixture.updates).toHaveLength(0);
+    expect(fixture.data.publicRouteBuses).toBeUndefined();
+  });
+  it("writes nothing under another generation's fence", async () => {
+    start(2); fixture.data.activeBuses = { bus1_route1: onRoute(5, 5) };
+    expect(await new WorkerFence("other", 1, performance.now() + 10_000).run(() => getInlinePublisher()!.publish("bus1_route1", "route1"))).toBe(false);
+    expect(fixture.data.publicRouteBuses).toBeUndefined();
+  });
+  it("reports a publication refused because a successor owns the route as not published, and does not overwrite it", async () => {
+    fixture.data.publicRouteBuses = { "route:route1": { _workerGeneration: 10, revision: 5, buses: { [node]: live("new") } } };
+    fixture.data.liveRouteCatalog = { _workerGeneration: 10, values: { "route:route1": { active: 1, available: 0, freshestAt: 0 } } };
+    const fence = start(9); fixture.data.activeBuses = { bus1_route1: live("old") };
+    expect(await inline(fence)).toBe(false);
+    expect(route().buses[node].sessionId).toBe("new"); expect(route().revision).toBe(5);
+  });
+  it("keeps the revision lineage across inline and listener publications on one route", async () => {
+    const fence = start(); fixture.data.activeBuses = { bus1_route1: onRoute(5, 5) };
+    expect(await inline(fence)).toBe(true); expect(route().revision).toBe(2);
+    fixture.data.activeBuses = { bus1_route1: onRoute(6, 6) }; emit("child_changed", onRoute(6, 6)); await settle();
+    expect(route().revision).toBe(3);
+    fixture.data.activeBuses = { bus1_route1: onRoute(7, 7) };
+    expect(await inline(fence)).toBe(true); expect(route().revision).toBe(4);
+    expect(route().buses[node].seq).toBe(7);
+  });
+  it("stops publishing inline once the projection stops", async () => {
+    const fence = start(); fixture.data.activeBuses = { bus1_route1: onRoute(5, 5) };
+    await stop!(); stop = undefined;
+    expect(getInlinePublisher()).toBeNull();
+    expect(fixture.updates).toHaveLength(0); expect(fence).toBeDefined();
   });
 });

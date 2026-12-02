@@ -21,6 +21,19 @@ export class WorkerFence {
   run<T>(callback: () => T): T { this.assert(); return context.run(this, callback); }
 }
 const context = new AsyncLocalStorage<WorkerFence>();
+let leaderFence: WorkerFence | null = null;
+/** The coordinator publishes the fence of its confirmed leadership here, and clears it when leadership ends. */
+export function setLeaderFence(fence: WorkerFence | null): void { leaderFence = fence; }
+/**
+ * The fence of this instance's confirmed leadership for code that runs outside
+ * the worker's async context (an HTTP request), or null: not the leader, or the
+ * lease deadline has passed. Writing requires `fence.run`, which asserts again.
+ */
+export function currentWorkerFence(): WorkerFence | null {
+  const fence = leaderFence;
+  if (!fence) return null;
+  try { fence.assert(); return fence; } catch { return null; }
+}
 export function assertWorkerLeadership(): void { context.getStore()?.assert(); }
 export function workerGeneration(): number { return context.getStore()?.generation ?? 0; }
 

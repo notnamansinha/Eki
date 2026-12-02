@@ -7,6 +7,7 @@ import { createPagedLifecycleReplay } from "./pagedLifecycleReplay";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { drainDynamicPromises } from "./tripStateLifecycle";
 import { expandPublicBus, packPublicBus } from "../lib/packedBusFix";
+import { getInlinePublishStatus, registerInlinePublisher } from "../lib/inlinePublishState";
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export { projectionLeafChanges, projectionRouteKey } from "./liveBusProjectionWriter";
@@ -167,7 +168,8 @@ export function gateWouldHold(live: Record<string, unknown>): boolean {
 }
 
 let projectionStatus = () => ({ scheduled: 0, processed: 0, coalesced: 0, failed: 0, rejected: 0 });
-export function getLiveBusProjectionStatus() { return projectionStatus(); }
+/** The projection's counters, with the inline-publication counters (`LIVE_PROJECTION_INLINE_PUBLISH`) under `inlinePublish`. */
+export function getLiveBusProjectionStatus() { return { ...projectionStatus(), inlinePublish: getInlinePublishStatus() }; }
 
 /** Leader-owned materialization, separate from durable lifecycle FIFO work. */
 export function startLiveBusProjection(): () => Promise<void> {
@@ -222,8 +224,9 @@ export function startLiveBusProjection(): () => Promise<void> {
     });
     if (catalog.committed) { catalogFingerprints.set(routeId, fingerprint); counters.committedCatalogWrites++; counters.catalogPublicBytes += Buffer.byteLength(JSON.stringify(catalog.snapshot.val()?.values ?? null)); }
   }
-  const materialize = async (key: string, routeId: string) => {
-    if (stopped) return;
+  /** True once the leader's copy of this bus is published (or already matched the source). */
+  const materialize = async (key: string, routeId: string): Promise<boolean> => {
+    if (stopped) return false;
     assertWorkerLeadership();
     const routeKey = projectionRouteKey(routeId), busKey = projectionBusKey(key);
     // Persist discoverability before the view: a crash cannot leave an orphan
@@ -236,21 +239,22 @@ export function startLiveBusProjection(): () => Promise<void> {
         return { ...current, generations: catalogGenerations(current), values: { ...current?.values, [routeKey]: { active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [] } } };
       });
       if (registered.committed) { counters.committedCatalogWrites++; counters.catalogPublicBytes += Buffer.byteLength(JSON.stringify(registered.snapshot.val()?.values ?? null)); }
-      if (stopped) return;
+      if (stopped) return false;
       registeredRoutes.set(routeId, true);
     }
     // Replay and queued notifications read current authority, never publish an old captured session.
     counters.sourceReads++;
     const snapshot = await rtdb.ref(`activeBuses/${key}`).once("value");
     counters.sourceReadBytes += Buffer.byteLength(JSON.stringify(snapshot.val()));
-    if (stopped) return;
+    if (stopped) return false;
     const live = publicLiveBus(snapshot.val());
     const value = live?.routeId === routeId && key === `${live.busId}_${routeId}` ? formatPublicBus(live, publicFormat) : null;
     assertWorkerLeadership();
     const publication = await writer.publish(routeId, busKey, value);
-    if (stopped || !publication) return;
+    if (stopped || !publication) return false;
     assertWorkerLeadership();
     await publishCatalog(routeId, publication.route);
+    return true;
   };
   const scheduler = createLatestPendingScheduler<string, string>(async (key, routeId) => {
     await inRoute(routeId, () => materialize(key, routeId));
@@ -261,6 +265,18 @@ export function startLiveBusProjection(): () => Promise<void> {
     fingerprints.delete(key); replay.request();
     recordBackgroundFailure("worker.liveProjection", "Public live projection", "[LiveProjection] Materialization failed:", error);
   }, () => performance.now(), { maxConcurrent: 2, maxPending: 64, maxQueueAgeMs: 5000 });
+  // Publishes one committed fix from a tracker request (LIVE_PROJECTION_INLINE_PUBLISH).
+  // It queues behind and ahead of the listener's publications on the same route, so
+  // the revision lineage holds and the listener's later pass finds no leaf changes.
+  // Only under this generation's fence: an unfenced caller writes nothing.
+  const unregisterInline = registerInlinePublisher({
+    generation,
+    publish: async (key, routeId) => {
+      if (stopped || generation <= 0 || workerGeneration() !== generation) return false;
+      if (!SAFE_ID.test(routeId) || key !== `${key.slice(0, -(routeId.length + 1))}_${routeId}`) return false;
+      return inRoute(routeId, () => materialize(key, routeId));
+    },
+  });
   const schedule = (key: string, routeId: string) => {
     const busId = key.slice(0, -(routeId.length + 1));
     if (stopped || !SAFE_ID.test(routeId) || !SAFE_ID.test(busId) || key !== `${busId}_${routeId}`) return false;
@@ -418,7 +434,7 @@ export function startLiveBusProjection(): () => Promise<void> {
   const recover = setInterval(() => replay.request(), 60_000); recover.unref();
   return bindWorkerContext(() => {
     if (stopPromise) return stopPromise;
-    stopped = true; for (const key of [...gates.keys()]) dropGate(key); clearInterval(timer); clearInterval(recover); replay.stop();
+    stopped = true; unregisterInline(); for (const key of [...gates.keys()]) dropGate(key); clearInterval(timer); clearInterval(recover); replay.stop();
     source.off("child_added", receive); source.off("child_changed", receive); source.off("child_removed", removed);
     let drained = false;
     const draining = scheduler.drain().then(() => { drained = true; });
