@@ -32,7 +32,7 @@ async function watch(initialProps = closed) {
 }
 
 describe("ride chat unread count", () => {
-  it("waits for auth, then listens to the chat panel's window of the session", async () => {
+  it("waits for auth, then listens to its own latest-10 window of the session", async () => {
     let resolve!: () => void; mocks.ready.mockReturnValue(new Promise<void>(done => { resolve = done; }));
     renderHook(() => useRideChatUnread("qa-session", "qa-passenger", false));
     await act(async () => {});
@@ -40,7 +40,7 @@ describe("ride chat unread count", () => {
     await act(async () => resolve());
     expect(mocks.listen).toHaveBeenCalledOnce();
     expect(mocks.listen.mock.calls[0][0]).toEqual({ path: ["ride_sessions", "qa-session", "messages"],
-      constraints: [{ orderBy: ["timestamp", "asc"] }, { limitToLast: 200 }] });
+      constraints: [{ orderBy: ["timestamp", "asc"] }, { limitToLast: 10 }] });
     expect(mocks.watch).toHaveBeenCalledWith("messages", true);
   });
   it("watches nothing without a session or a reader", async () => {
@@ -86,12 +86,20 @@ describe("ride chat unread count", () => {
     hook.rerender(closed);
     expect(hook.result.current).toBe(0);
   });
-  it("counts a new message from others once the chat window is full at 200 messages", async () => {
+  it("counts a new message from others once the 10-message window is full", async () => {
     const { hook, deliver } = await watch();
-    const history = Array.from({ length: 200 }, (_, index) => message(`d${index}`));
+    const history = Array.from({ length: 10 }, (_, index) => message(`d${index}`));
     deliver(history);
-    deliver([...history.slice(1), message("d200")]);
+    deliver([...history.slice(1), message("d10")]);
     expect(hook.result.current).toBe(1);
+    deliver([...history.slice(2), message("d10"), message("p1", "qa-passenger"), message("d11")]);
+    expect(hook.result.current).toBe(2);
+  });
+  it("counts at most the window when more than ten messages arrive while closed", async () => {
+    const { hook, deliver } = await watch();
+    deliver([message("d0")]);
+    deliver(Array.from({ length: 10 }, (_, index) => message(`n${index}`)));
+    expect(hook.result.current).toBe(10);
   });
   it("starts another session at zero and ignores the previous session's listener", async () => {
     const { hook, deliver } = await watch();

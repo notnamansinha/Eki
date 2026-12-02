@@ -89,12 +89,15 @@ export class StopProjectionCache {
  *
  * Math mirrors the legacy passenger-map loop: 45s dwell per intermediate stop
  * and a configurable speed floor.
+ *
+ * The estimate is responsive only: it follows the bus's position and speed and
+ * never adds the admin's Live Ops delay. Admin-set times belong to the Routes
+ * tab's published schedule.
  */
 export function busStopArrivalTimestamps(params: {
   busPoint: { lat: number; lng: number };
   heading: number;
   speedKmh: number;
-  delayMinutes: number;
   path: readonly LatLng[];
   remainingStops: readonly EtaStopPoint[];
   now: number;
@@ -110,7 +113,6 @@ export function busStopArrivalTimestamps(params: {
     ETA_SPEED_FLOOR_KMH,
   );
   const speedMs = speedKmh / 3.6;
-  const delaySec = (params.delayMinutes || 0) * 60;
   const arrivals: Record<string, number> = {};
 
   for (let i = 0; i < params.remainingStops.length; i += 1) {
@@ -125,8 +127,7 @@ export function busStopArrivalTimestamps(params: {
         : getDistanceMeters(params.busPoint, stop);
     let totalSeconds = accumDistMeters / speedMs;
     if (i > 0) totalSeconds += i * 45;
-    arrivals[stop.id] =
-      params.now + totalSeconds * 1000 + delaySec * 1000;
+    arrivals[stop.id] = params.now + totalSeconds * 1000;
   }
 
   return arrivals;

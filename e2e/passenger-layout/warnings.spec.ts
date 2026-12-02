@@ -20,27 +20,28 @@ test("reconnecting retains a full map and paused tracking without new ride contr
   await expect(page.getByText("Reconnecting to live bus data…",{exact:true})).toBeVisible();
   await expect(page.getByText("Live tracking paused", { exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Destination station" })).toHaveCount(0);
+  // No From → To bar either (this fixture's placeholder for it names the session).
+  await expect(page.getByText("Isolated map or panel qa-session", { exact: true })).toHaveCount(0);
   await fullMap(page);
   await backToHome(page);
   await expect(page.getByRole("button", { name: "Track QA route", exact: true })).toHaveCount(0);
   await page.screenshot({path:info.outputPath("reconnecting-header.png")});
 });
 
-test("destination dropdown stays above notices in the map pane", async ({ page }) => {
-  await page.goto("/");
-  await trackRoute(page);
-  await fullMap(page);
-  await page.getByRole("combobox", { name: "Destination station" }).click();
-  for (const name of ["Alpha", "Beta"]) {
-    const option = page.getByRole("option", { name, exact: true });
-    await expect(option).toBeVisible();
-    expect(await option.evaluate(element => {
-      const rect = element.getBoundingClientRect();
-      const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-      return top === element || element.contains(top);
-    })).toBe(true);
-  }
-});
+// Before the ride starts, or while its direction is pending, the status card only says so and
+// the stops are chosen in the From → To bar, as on a live ride (1 Dec 2026: Bus01 still showed
+// the old destination dropdown). This fixture replaces the bar with a placeholder that names the
+// session; e2e/passenger-progress renders the real one and checks its picker above the notices.
+for (const [value, status, session] of [["pending", "Direction pending", "qa-session"], ["device", "Bus online · service not started", ""]] as const) {
+  test(`a ${value === "device" ? "bus with no ride" : "ride with its direction pending"} gets the From → To bar, not a dropdown in the status card`, async ({ page }) => {
+    await page.goto(`/?scenario=${value}`);
+    await trackRoute(page);
+    await expect(page.getByText(status, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(`Isolated map or panel ${session}`.trim(), { exact: true })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Destination station" })).toHaveCount(0);
+    await fullMap(page);
+  });
+}
 
 test("location delay stays below variable ride controls and clears on recovery", async ({ page }, info) => {
   await page.clock.install();
@@ -94,7 +95,8 @@ test("an offline ride disappears like an offline device and returns on fresh tel
   await expect(page.getByRole("button", { name: "Track QA route", exact: true })).toHaveCount(0);
   await scenario(page, "pending");
   await trackRoute(page);
-  await expect(page.getByRole("combobox", { name: "Destination station" })).toBeVisible();
+  // The From → To bar (a placeholder in this fixture) is back for the returned ride.
+  await expect(page.getByText("Isolated map or panel qa-session", { exact: true })).toBeVisible();
   await fullMap(page);
 });
 

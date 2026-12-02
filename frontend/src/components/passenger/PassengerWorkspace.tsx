@@ -29,7 +29,7 @@ import {
 import { serverNow } from "@/lib/serverClock";
 import { useRTDBResume } from "@/hooks/useRTDBResume";
 import { useRideChatUnread } from "@/hooks/useRideChatUnread";
-import { isPassengerBusSelectable } from "@/lib/passengerAvailability";
+import { isAutomaticServicePaused, isPassengerBusSelectable } from "@/lib/passengerAvailability";
 import { describeLiveBusHealth, liveBusHealth } from "@/lib/liveBusHealth";
 import {
   passengerNavClassName,
@@ -56,7 +56,7 @@ import InAppSelect from "@/components/ui/InAppSelect";
 import PassengerDate from "@/components/passenger/ui/PassengerDate";
 import { useSheetSwipe } from "@/components/passenger/ui/useSheetSwipe";
 import { isLiveChatDeviceOnline } from "@/lib/activeBusEntries";
-import { stopEstimateContext, stopEstimateLabel, type PassengerStopEstimates } from "@/lib/passengerStopEstimates";
+import { stopEstimateContext, type PassengerStopEstimates } from "@/lib/passengerStopEstimates";
 import { isPermissionDeniedError, PASSENGER_LIVE_ACCESS_DENIED_MESSAGE } from "@/lib/liveDataErrors";
 import {
   passengerBusAvailabilities,
@@ -557,14 +557,14 @@ export default function PassengerWorkspace() {
       ? { title: "Live tracking paused", detail: `${PASSENGER_LIVE_ACCESS_DENIED_MESSAGE} The last known location is shown.` }
     : isResuming || liveDataError
       ? { title: "Live tracking paused", detail: "Live bus data is not available right now. The last known location is shown; live ETAs and boarding resume when it returns." }
-      : activeBusOnRoute?.automaticServicePaused === true
+      : isAutomaticServicePaused(activeBusOnRoute)
         ? { title: "Tracking paused", detail: "Service is paused for this bus. Its location is shown, but there is no live ride to board." }
         : activeBusHealth && activeBusHealth.state !== "live" && activeBusHealth.state !== "delayed"
           ? describeLiveBusHealth(activeBusHealth)
           : { title: "Live tracking paused", detail: "Location updates are unavailable. The last known location is shown; live ETAs and boarding resume when tracking returns." };
   // Chat is between passenger and driver; it needs the connection and a
   // reporting bus, not a GPS fix. A GNSS blip must not close or reset it.
-  const chatAvailable = isConnected && !isResuming && !liveDataError && activeBusOnRoute?.automaticServicePaused !== true &&
+  const chatAvailable = isConnected && !isResuming && !liveDataError && !isAutomaticServicePaused(activeBusOnRoute) &&
     !trackingSimulated &&
     (activeBusHealth?.state === "live" || activeBusHealth?.state === "delayed" || activeBusHealth?.state === "gnss_lost");
   const chatShown = (view: ViewState) => view === "tracking" && isMessagingOpen && chatAvailable && Boolean(activeSessionId) &&
@@ -602,8 +602,17 @@ export default function PassengerWorkspace() {
   const showBusSelector = Boolean(activeBusOnRoute) &&
     (selectableBusesOnRoute.length > 1 || (!busSelectable && selectableBusesOnRoute.length > 0)) &&
     !busesOnRoute.some(bus => bus.sessionId === trackedSessionId);
-  // Stops can be chosen once the ride has a session and a resolved direction.
+  // Boarding opens once the ride has a session and a resolved direction.
   const boardingAvailable = !preview && Boolean(directedRoute) && Boolean(activeBusOnRoute) && hasSessionId(activeBusOnRoute!);
+  // Stops are chosen in the From → To bar before that too, for a reporting bus
+  // that has not started its ride or whose direction is pending; the bar then
+  // says why boarding waits, and the stops carry into the ride.
+  const tripChoiceShown = Boolean(activeBusOnRoute) && (boardingAvailable || busSelectable);
+  const tripBlockedReason = !activeBusOnRoute || !hasSessionId(activeBusOnRoute) ? "Boarding opens when this bus starts its ride."
+    : preview ? "Boarding opens once this bus's direction is known."
+    : busSelectable ? undefined : "Boarding resumes when live tracking returns.";
+  const tripStopEstimates = stopEstimates ?? (boardingAvailable || !activeBusOnRoute ? undefined
+    : { context: "", minutes: {}, unavailable: hasSessionId(activeBusOnRoute) ? "Direction pending" : "Service not started" });
 
   const visibleView: ViewState = currentView;
   // Unread chat follows the joined ride only: a passenger can read the chat of
@@ -1136,9 +1145,9 @@ export default function PassengerWorkspace() {
                           </p>
                         </div>
                       )}
+                      {/* Status only: the stops are chosen in the From → To bar in the thumb zone. */}
                       {!boardingAvailable && busSelectable && (
-                        <div className="flex flex-col gap-2">
-                          <div>
+                        <div>
                           <p className="pp-status-title">
                             {hasSessionId(activeBusOnRoute) ? "Direction pending" : "Bus online · service not started"}
                           </p>
@@ -1147,22 +1156,6 @@ export default function PassengerWorkspace() {
                               ? "Live location and configured route shown. Travel order and ETAs appear once direction is resolved."
                               : "Live location and configured route shown. Boarding and ETAs appear when service starts."}
                           </p>
-                          </div>
-                        <InAppSelect
-                          name="destination-station"
-                          ariaLabel="Destination station"
-                          placeholder="Choose destination stop"
-                          value={effectiveDestinationStopId}
-                          onChange={setSelectedDestinationStopId}
-                          options={[
-                            { value: "", label: "Choose destination stop" },
-                            ...(mapRoute.stops ?? []).map((stop, index) => ({
-                              value: stop.id,
-                              label: stop.name,
-                              detail: stopEstimateLabel(stopEstimates ?? { context: "", minutes: {}, unavailable: hasSessionId(activeBusOnRoute) ? "Direction pending" : "Service not started" }, stop.id, index),
-                            })),
-                          ]}
-                        />
                         </div>
                       )}
                     </div>
@@ -1188,21 +1181,24 @@ export default function PassengerWorkspace() {
 
               {/* The thumb zone: the From → To bar above the timeline peek, sliding into a drawer on
                   the right edge once both stops are set. It stays mounted through a tracking blip so
-                  a chosen stop, an in-flight join and "On board" survive it. */}
-              {boardingAvailable && activeBusOnRoute && hasSessionId(activeBusOnRoute) && directedRoute && (
+                  a chosen stop, an in-flight join and "On board" survive it. Before the ride starts
+                  (or its direction is known) it offers the same choice, and boarding waits. */}
+              {tripChoiceShown && activeBusOnRoute && (
                 <div data-tracking-dock className="pp-trip-layer">
                   <PassengerBoardingView
-                    key={activeBusOnRoute.sessionId}
-                    sessionId={activeBusOnRoute.sessionId}
-                    route={directedRoute}
-                    stopEstimates={stopEstimates}
+                    key={passengerLiveBusSelectionKey(activeBusOnRoute)}
+                    sessionId={hasSessionId(activeBusOnRoute) ? activeBusOnRoute.sessionId : undefined}
+                    route={mapRoute}
+                    stopEstimates={tripStopEstimates}
                     tripState={activeBusOnRoute.tripState === "in_service" ? "in_service" : "pre_departure"}
                     liveHealth={activeBusHealth}
-                    boardingBlockedReason={busSelectable ? undefined : "Boarding resumes when live tracking returns."}
+                    boardingBlockedReason={tripBlockedReason}
                     demo={trackingSimulated}
                     realWording={trackingTour}
                     presetTrip={trackingTour ? tourTrip : undefined}
                     destinationStopId={effectiveDestinationStopId}
+                    initialBoardingStopId={mapRoute.stops?.some(stop => stop.id === selectedBoardingStopId) ? selectedBoardingStopId : undefined}
+                    rideOrderKnown={!preview}
                     restoredBoarding={restoredBoarding && restoredBoarding.uid === user?.uid && restoredBoarding.sessionId === activeBusOnRoute.sessionId ? restoredBoarding : undefined}
                     onDestinationStopChange={stopId => {
                       setSelectedDestinationStopId(stopId);
@@ -1213,6 +1209,8 @@ export default function PassengerWorkspace() {
                       if (tourStep === "stops") tourTripChosen(stopId, selectedDestinationStopId);
                     }}
                     onJoined={() => {
+                      // Only a ride with a session can be joined.
+                      if (!hasSessionId(activeBusOnRoute)) return;
                       boardingRevisionRef.current++;
                       // A simulated ride has no server session to restore after a reload.
                       if (user?.role === "passenger" && !trackingSimulated) saveJoinedRidePointer(user.uid, activeBusOnRoute.sessionId);
@@ -1239,7 +1237,7 @@ export default function PassengerWorkspace() {
                   <PassengerTrackingMap
                     targetStop={targetStop}
                     selectedDestinationStopId={effectiveDestinationStopId}
-                    selectedBoardingStopId={boardingAvailable && mapRoute.stops?.some(stop => stop.id === selectedBoardingStopId) ? selectedBoardingStopId : undefined}
+                    selectedBoardingStopId={tripChoiceShown && mapRoute.stops?.some(stop => stop.id === selectedBoardingStopId) ? selectedBoardingStopId : undefined}
                     offerLocation={!trackingSimulated}
                     onStopEstimatesChange={updateStopEstimates}
                     route={mapRoute}
