@@ -28,6 +28,13 @@ export const emulatorTestMap = [...telemetryMappings, {
   ].map(title => ({ path: 'backend/src/rulesIntegration.test.ts', name: `Firebase security rules integration > ${title}`, level: 'L2',
     semantics: 'Synthetic old/current tokens exercise actual committed rules against isolated loopback Firestore/RTDB, including forbidden metadata reads and writes.' })),
 }, {
+  caseId: 'FEED03',
+  scope: 'Actual Firestore rules accept direct ride feedback from an exact-manifest passenger of a completed or interrupted session and reject a failed one. Auth is synthetic; the HTTP route is covered separately.',
+  sourcePaths: ['firestore.rules'],
+  tests: [{ path: 'backend/src/rulesIntegration.test.ts',
+    name: 'Firebase security rules integration > feedback without the backend tunnel > accepts ride feedback from a manifest passenger of an interrupted ride but not a failed one (#665)', level: 'L2',
+    semantics: 'Seeds a session with the passenger in its manifest, then submits the same direct ride feedback transaction under actual rules: denied for failed, allowed for interrupted.' }],
+}, {
   caseId: 'AUTH13',
   scope: 'Production fleet routes publish real emulator authorization records; a saved token loses access after reassignment/deletion/unassignment and cannot regain it when the same identity and assignment are restored. Auth SDK is mocked; live revocation and browser convergence are separate.',
   sourcePaths: ['backend/src/services/userAuthorization.ts', 'backend/src/routes/fleet.ts', 'backend/src/syncRoleClaims.ts'],
