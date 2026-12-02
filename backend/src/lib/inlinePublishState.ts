@@ -9,13 +9,15 @@ import { readBooleanEnv } from "./booleanEnv";
 
 export const DEFAULT_INLINE_CAP_MS = 400;
 export const DEFAULT_INLINE_SKIP_AFTER_MS = 900;
-const MAX_INLINE_MS = 5_000;
+/** The firmware times a request out after 1.5 s, and a waiting request must stay well inside the 8 s response deadline. */
+export const MAX_INLINE_CAP_MS = 1_000;
+export const MAX_INLINE_SKIP_AFTER_MS = 1_500;
 
-/** A non-negative integer of milliseconds; unset or invalid is `fallback`; values above 5000 stop at 5000. */
-export function parseInlineMs(value: string | undefined, fallback: number): number {
+/** A non-negative integer of milliseconds; unset or invalid is `fallback`; values above `max` stop at `max`. */
+export function parseInlineMs(value: string | undefined, fallback: number, max: number): number {
   const text = value?.trim();
   if (!text || !/^\d+$/.test(text)) return fallback;
-  return Math.min(Number(text), MAX_INLINE_MS);
+  return Math.min(Number(text), max);
 }
 
 /** Publishes one committed fix through the route's publication queue; true once it is the leader's published copy. */
@@ -38,8 +40,8 @@ export function getInlinePublishStatus() {
   const sorted = [...inlineLatencies].sort((a, b) => a - b);
   return {
     enabled: (() => { try { return readBooleanEnv("LIVE_PROJECTION_INLINE_PUBLISH", false); } catch { return false; } })(),
-    capMs: parseInlineMs(process.env.LIVE_PROJECTION_INLINE_CAP_MS, DEFAULT_INLINE_CAP_MS),
-    skipAfterMs: parseInlineMs(process.env.LIVE_PROJECTION_INLINE_SKIP_AFTER_MS, DEFAULT_INLINE_SKIP_AFTER_MS),
+    capMs: parseInlineMs(process.env.LIVE_PROJECTION_INLINE_CAP_MS, DEFAULT_INLINE_CAP_MS, MAX_INLINE_CAP_MS),
+    skipAfterMs: parseInlineMs(process.env.LIVE_PROJECTION_INLINE_SKIP_AFTER_MS, DEFAULT_INLINE_SKIP_AFTER_MS, MAX_INLINE_SKIP_AFTER_MS),
     ...inlineCounters,
     inlineLatencyMs: { p50: Math.round(percentile(sorted, 0.5)), p95: Math.round(percentile(sorted, 0.95)) },
   };

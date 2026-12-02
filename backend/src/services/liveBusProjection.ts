@@ -129,7 +129,8 @@ export function formatPublicBus(live: Record<string, unknown>, format: PublicFor
 
 const MIN_HOLD_MATCH_CONFIDENCE = 0.45;
 const HOLD_ROUTE_STATES = new Set(["ON_ROUTE", "ON_NEW_ROUTE", "POSSIBLE_OFF_ROUTE"]);
-const HOLD_MAX_MATCH_AGE_MS = 30_000;
+/** Matches the app's `MATCH_PENDING_HOLD_MS` (2 s) with a little slack: past this the app shows the raw position, so holding it back would only lag the marker. */
+const HOLD_MAX_MATCH_AGE_MS = 3_000;
 const isDirection = (value: unknown) => value === "forward" || value === "reverse";
 /** The route match of this very fix has landed. */
 const matchIsCurrent = (live: Record<string, unknown>) => live.mapMatchSeq === live.seq && live.mapMatchSampledAt === live.timestamp;

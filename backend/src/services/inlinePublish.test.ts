@@ -59,6 +59,14 @@ describe("inline publication of a committed fix", () => {
     let settled = false; void tryInlinePublish(assignment, sample, Date.now())!.then(() => { settled = true; });
     await vi.advanceTimersByTimeAsync(250); expect(settled).toBe(true);
   });
+  it("clamps the cap to 1000 ms and the skip age to 1500 ms, so a request stays inside the response deadline", async () => {
+    vi.stubEnv("LIVE_PROJECTION_INLINE_CAP_MS", "5000"); leader(); publisher(() => new Promise<boolean>(() => {}));
+    let settled = false; void tryInlinePublish(assignment, sample, Date.now())!.then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(1000); expect(settled).toBe(true);
+    vi.stubEnv("LIVE_PROJECTION_INLINE_SKIP_AFTER_MS", "9000");
+    expect(tryInlinePublish(assignment, sample, Date.now() - 1500)).toBeNull();
+    expect(getInlinePublishStatus().inlineSkippedLate).toBe(1);
+  });
   it("skips, never writing, when this instance is not the confirmed leader", () => {
     const publish = vi.fn(); publisher(publish);
     expect(tryInlinePublish(assignment, sample, Date.now())).toBeNull();

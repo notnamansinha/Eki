@@ -379,6 +379,9 @@ describe("packed public format and the one-publication gate", () => {
     expect(gateWouldHold(onRoute(5))).toBe(true);
     expect(gateWouldHold(onRoute(5, 5))).toBe(false);
     expect(gateWouldHold(onRoute(5, 4, { routeState: "POSSIBLE_OFF_ROUTE" }))).toBe(true);
+    // The last match may be at most 3 s older than the fix (the app shows the raw position after 2 s).
+    expect(gateWouldHold(onRoute(5, 2))).toBe(true);
+    expect(gateWouldHold(onRoute(5, 1))).toBe(false);
     for (const [name, change] of Object.entries({ offRoute: { routeState: "OFF_ROUTE" }, rerouting: { routeState: "REROUTING" }, noRouteState: { routeState: undefined },
       directionPending: { direction: "pending" }, directionDiffers: { routeDirection: "reverse" }, offline: { deviceState: "offline" }, uncertain: { motionState: "uncertain" },
       completed: { tripState: "completed" }, paused: { status: "paused" }, otherRouteVersion: { routeVersion: 8 }, noMatch: { matchedLocation: undefined },

@@ -30,11 +30,23 @@ import {
   withoutLiveRouteContext,
 } from "../lib/liveRouteContext";
 import { createLatestPendingScheduler } from "../lib/latestPendingScheduler";
+import { WorkCapacityError, WorkQueueExpired } from "../lib/boundedKeyedExecutor";
 import { LruCache } from "../lib/lruCache";
 import { settleTogether } from "../lib/reconciliationPages";
 import { invalidateRouteGeometryRead } from "./routeGeometryReads";
 import { routeGeometrySignature } from "../lib/routeGeometrySignature";
 import { readBooleanEnv } from "../lib/booleanEnv";
+import {
+  decideRerouteClaim,
+  getRerouteGuardStatus,
+  guardAfterSuccessfulReroute,
+  readRerouteGuardConfig,
+  recordRerouteHeld,
+  recordRoutesCall,
+  rerouteLegKey,
+  withinTerminusRadius,
+  type RerouteHeldReason,
+} from "../lib/rerouteGuard";
 import { routeDocumentVersion, routeGeometryVersion } from "../lib/routeSaveContract";
 import { readRerouteRetry, rerouteBackoffMs, RerouteProviderCircuit } from "./rerouteRetry";
 import type { DeviceAssignment } from "./deviceTelemetryService";
@@ -825,6 +837,10 @@ async function activateReroute(
       rerouteCompletedAt: { ".sv": "timestamp" },
       rerouteRetry: null,
       rerouteError: null,
+      // Only a successful deviation reroute starts the minimum interval; a
+      // departure route neither counts nor delays (#594).
+      ...(departure ? {} : { rerouteGuard: guardAfterSuccessfulReroute(
+        live?.rerouteGuard, expectedSessionId, rerouteLegKey(expectedSessionId, direction), Date.now(), readRerouteGuardConfig()) }),
       ...(telemetryIsCurrent(live, sample)
         ? {
             mapMatchUpdatedAt: { ".sv": "timestamp" },
@@ -917,7 +933,8 @@ async function refreshDepartureRoute(
       const geometry = await computeRouteGeometry(origin, remaining.at(-1)!, remaining.slice(0, -1), {
         routingPreference: "TRAFFIC_AWARE_OPTIMAL", timeoutMs: LIVE_REROUTE_TIMEOUT_MS,
         ...(originHeading === undefined ? {} : { originHeading }),
-      }).then(result => { finishProvider(true); return result; }, error => { finishProvider(false); throw error; });
+      }).then(result => { finishProvider(true); recordRoutesCall("departure", "success"); return result; },
+        error => { finishProvider(false); recordRoutesCall("departure", "failure"); throw error; });
       const published = await activateReroute(nodeKey, requestId, expectedVersion, sessionId, direction,
         assignment.routeId, sample, geometry, route.cacheGeneration, claimedPlan,
         Number.isInteger(live.currentStopIndex) ? Number(live.currentStopIndex) : undefined);
@@ -954,6 +971,10 @@ async function requestReroute(
     ])).digest("hex");
     // Choose jitter once; RTDB may rerun the transaction callback.
     const jitter = Math.random();
+    const guardConfig = readRerouteGuardConfig();
+    const leg = rerouteLegKey(expectedSessionId, direction);
+    // An object, so the transaction callback may assign it (RTDB may rerun the callback).
+    const hold: { reason: RerouteHeldReason | null } = { reason: null };
     const started = await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
       // An empty local SDK cache must retry against the authoritative server value.
       if (current === null) return null;
@@ -971,8 +992,14 @@ async function requestReroute(
       ) {
         return;
       }
+      // Success-rate guard (#594). Declining leaves the node OFF_ROUTE with its
+      // last drawn line; telemetry is never blocked. Counted at claim time.
+      const decision = decideRerouteClaim(live.rerouteGuard, expectedSessionId, leg, now, guardConfig);
+      hold.reason = decision.held;
+      if (decision.held) return;
       return {
         ...live,
+        rerouteGuard: decision.guard,
         routeState: "REROUTING",
         rerouteRequestId: requestId,
         lastRerouteAttemptAt: now,
@@ -985,7 +1012,10 @@ async function requestReroute(
         },
       };
     }, undefined, false);
-    if (!started.committed) return;
+    if (!started.committed) {
+      if (hold.reason) recordRerouteHeld(hold.reason, leg);
+      return;
+    }
 
     const live = started.snapshot.val() as Record<string, unknown>;
     const retryCurrentRequest = async (message: string) => {
@@ -1038,7 +1068,8 @@ async function requestReroute(
           timeoutMs: LIVE_REROUTE_TIMEOUT_MS,
           ...(originHeading === undefined ? {} : { originHeading }),
         },
-      ).then(result => { finishProvider(true); return result; }, error => { finishProvider(false); throw error; });
+      ).then(result => { finishProvider(true); recordRoutesCall("reroute", "success"); return result; },
+        error => { finishProvider(false); recordRoutesCall("reroute", "failure"); throw error; });
       if (!telemetryRouteSnapshotIsCurrent(assignment.routeId, route.cacheGeneration)) {
         throw new Error("Route configuration changed while rerouting.");
       }
@@ -1261,7 +1292,15 @@ async function processTelemetryRoute(
     committed?.status === "active" &&
     committed?.tripState === "in_service"
   ) {
-    if (typeof committed.sessionId === "string") {
+    const guardConfig = readRerouteGuardConfig();
+    const remaining = guardConfig.terminusRadiusM > 0
+      ? remainingRerouteStops(route.stops, direction,
+        Number.isInteger(committed.currentStopIndex) ? Number(committed.currentStopIndex) : 0)
+      : [];
+    if (typeof committed.sessionId === "string" && withinTerminusRadius(remaining, acceptedSample, guardConfig)) {
+      // Only the final stop remains and the bus is at it: a reroute would redraw metres.
+      recordRerouteHeld("terminus", rerouteLegKey(committed.sessionId, direction));
+    } else if (typeof committed.sessionId === "string") {
       rerouteScheduler.schedule(nodeKey, { assignment, sample: acceptedSample, route, direction, routeVersion, sessionId: committed.sessionId });
     }
   } else if (transaction.committed && committed && departureRoutePlan(committed, route, Date.now())?.due &&
@@ -1307,7 +1346,10 @@ const routeProcessingScheduler = createLatestPendingScheduler<
     finally { settleInlineWaiters(nodeKey, task.sample.timestamp); }
   },
   (nodeKey, error) => {
-    settleInlineWaiters(nodeKey, Infinity);
+    // The task's own `finally` already released its waiters. Release the rest only
+    // when the queue dropped work (expired or over capacity); a failed matcher must
+    // not release a later fix before that fix has been matched.
+    if (error instanceof WorkQueueExpired || error instanceof WorkCapacityError) settleInlineWaiters(nodeKey, Infinity);
     recordBackgroundFailure(
       "devices.routeMatching",
       "Telemetry route matching",
@@ -1355,7 +1397,7 @@ export function processTelemetryRouteNow(
 
 /** Operational counters exposed through the authenticated health endpoint. */
 export function getRouteProcessingStatus() {
-  return { ...routeProcessingScheduler.snapshot(), rerouting: { ...rerouteScheduler.snapshot(), provider: rerouteProviderCircuit.snapshot() } };
+  return { ...routeProcessingScheduler.snapshot(), rerouting: { ...rerouteScheduler.snapshot(), provider: rerouteProviderCircuit.snapshot(), guard: getRerouteGuardStatus() } };
 }
 
 // Slow upstream routing must not block matching newer telemetry samples.

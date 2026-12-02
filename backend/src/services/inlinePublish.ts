@@ -1,6 +1,6 @@
 import { currentWorkerFence, WorkerLeadershipExpired } from "../lib/workerFence";
 import { readBooleanEnv } from "../lib/booleanEnv";
-import { DEFAULT_INLINE_CAP_MS, DEFAULT_INLINE_SKIP_AFTER_MS, inlineCounters as counters, inlineLatencies as latencies, MAX_LATENCY_SAMPLES, getInlinePublisher, parseInlineMs } from "../lib/inlinePublishState";
+import { DEFAULT_INLINE_CAP_MS, DEFAULT_INLINE_SKIP_AFTER_MS, inlineCounters as counters, inlineLatencies as latencies, MAX_LATENCY_SAMPLES, getInlinePublisher, MAX_INLINE_CAP_MS, MAX_INLINE_SKIP_AFTER_MS, parseInlineMs } from "../lib/inlinePublishState";
 import { processTelemetryRouteNow, scheduleTelemetryRouteProcessing } from "./telemetryRouteService";
 import type { DeviceAssignment } from "./deviceTelemetryService";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -34,7 +34,7 @@ export function tryInlinePublish(assignment: DeviceAssignment, sample: Telemetry
     scheduleTelemetryRouteProcessing(assignment, sample);
     return null;
   }
-  if (Date.now() - serverReceivedAt >= parseInlineMs(process.env.LIVE_PROJECTION_INLINE_SKIP_AFTER_MS, DEFAULT_INLINE_SKIP_AFTER_MS)) {
+  if (Date.now() - serverReceivedAt >= parseInlineMs(process.env.LIVE_PROJECTION_INLINE_SKIP_AFTER_MS, DEFAULT_INLINE_SKIP_AFTER_MS, MAX_INLINE_SKIP_AFTER_MS)) {
     counters.inlineSkippedLate++;
     scheduleTelemetryRouteProcessing(assignment, sample);
     return null;
@@ -59,7 +59,7 @@ export function tryInlinePublish(assignment: DeviceAssignment, sample: Telemetry
     }
     return false;
   })().catch(() => false);
-  const cap = parseInlineMs(process.env.LIVE_PROJECTION_INLINE_CAP_MS, DEFAULT_INLINE_CAP_MS);
+  const cap = parseInlineMs(process.env.LIVE_PROJECTION_INLINE_CAP_MS, DEFAULT_INLINE_CAP_MS, MAX_INLINE_CAP_MS);
   return new Promise<void>(resolve => {
     const timer = setTimeout(() => { capped = true; counters.inlineTimeouts++; resolve(); }, cap);
     void work.then(published => {

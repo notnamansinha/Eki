@@ -656,7 +656,7 @@
           "Devices"
         ],
         "summary": "Ingest an authenticated ordered GNSS fix",
-        "description": "202 only after the ordered live-node RTDB transaction commits; 200 acknowledges a duplicate/older sample safely ignored. Registry assignment is server-derived. Route matching and durable lifecycle repair are background work.",
+        "description": "202 only after the ordered live-node RTDB transaction commits; 200 acknowledges a duplicate/older sample safely ignored. Registry assignment is server-derived. Route matching and durable lifecycle repair are background work, except that with LIVE_PROJECTION_INLINE_PUBLISH=true on the worker leader the request first waits, up to LIVE_PROJECTION_INLINE_CAP_MS, for the route match of the fix and one publication to the public projection.",
         "security": [
           {
             "DeviceCredential": []
@@ -11443,7 +11443,7 @@
               "routeProcessing": {
                 "type": "object",
                 "additionalProperties": true,
-                "description": "Bounded latest-position matching (8 active, 256 waiting keys) and rerouting (2 active, 64 waiting keys), including coalesced/rejected/expired counts and queue age. One replaceable follow-up per active key; undispatched age is at most 5 seconds."
+                "description": "Bounded latest-position matching (8 active, 256 waiting keys) and rerouting (2 active, 64 waiting keys), including coalesced/rejected/expired counts and queue age. One replaceable follow-up per active key; undispatched age is at most 5 seconds. rerouting.guard counts Routes calls by trigger and outcome and held reroutes by reason (interval, leg_cap, session_cap, terminus)."
               },
               "metricWindow": {
                 "type": "object",
