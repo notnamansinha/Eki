@@ -12,6 +12,7 @@ import {
   nextMatchedTelemetryValue,
   remainingRerouteStops,
   rerouteContextIsCurrent,
+  rerouteFirstStopIndex,
   routeMatchingElapsedMs,
   routeMatchPrior,
   telemetryRouteSnapshotIsCurrent,
@@ -86,6 +87,54 @@ describe("remaining reroute itinerary", () => {
   it("does not send a moving in-service bus back to its origin", () => {
     expect(remainingRerouteStops(stops, "forward", 0).map((stop) => stop.id))
       .toEqual(["B", "C", "D"]);
+  });
+});
+
+describe("reroute itinerary start (#659)", () => {
+  // Six stops about 307 m apart on a straight east-bound road; the last is the terminus.
+  const road = Array.from({ length: 6 }, (_, i) => ({ id: `S${i}`, lat: 23, lng: 72 + i * 0.003 }));
+  const path = road.map(({ lat, lng }) => ({ lat, lng }));
+  const first = (lng: number, heading: number | undefined, index: number, offsetLat = 0.002, stops = road, line = path) =>
+    rerouteFirstStopIndex(stops, "forward", line, { lat: 23 + offsetLat, lng }, heading, index);
+
+  it("leaves out stops the bus has clearly passed along the road, at most two", () => {
+    // 220 m off the road between S3 and S4, heading east: S1, S2 and S3 are 770, 460 and 150+ m behind.
+    expect(first(72.0105, 90, 1)).toBe(3);
+    // S1 is only 100 m behind: still planned.
+    expect(first(72.004, 90, 1)).toBe(1);
+    // On the road itself, past S2 by 200 m.
+    expect(first(72.008, 90, 2, 0)).toBe(3);
+  });
+
+  it("never leaves out the terminus or goes below the reducer's next stop", () => {
+    expect(first(72.0149, 90, 3)).toBe(5);
+    expect(first(72.0149, 90, 4, 0)).toBe(5);
+    expect(first(72.0149, 90, 0)).toBe(3);
+    expect(rerouteFirstStopIndex(road, "forward", path, { lat: 23, lng: 72.0001 }, 90, 0)).toBe(1);
+  });
+
+  it("keeps every stop without a trustworthy place along the road", () => {
+    expect(first(72.0105, undefined, 1)).toBe(1); // stopped or slow: no heading
+    expect(first(72.0105, 270, 1)).toBe(1); // heading back along the road
+    expect(first(72.0105, 0, 1)).toBe(1); // crossing the road
+    expect(first(72.0105, 90, 1, 0.006)).toBe(1); // 670 m from the road
+  });
+
+  it("uses the reverse ride's own stop order and path", () => {
+    const reversePath = [...path].reverse();
+    // Reverse: S5 first. At index 1 (S4) the bus heads west abeam of S2: S4 and S3 are behind.
+    expect(rerouteFirstStopIndex(road, "reverse", reversePath, { lat: 23.002, lng: 72.006 }, 270, 1)).toBe(3);
+  });
+
+  it("keeps a stop that is still ahead on the ground on an out-and-back road", () => {
+    // Out on the road to the turnaround T and back on the same road.
+    const outAndBack = [
+      { id: "A", lat: 23, lng: 72 }, { id: "B", lat: 23, lng: 72.003 }, { id: "T", lat: 23, lng: 72.012 },
+      { id: "B2", lat: 23, lng: 72.0031 }, { id: "A2", lat: 23, lng: 72.0001 },
+    ];
+    const line = [{ lat: 23, lng: 72 }, { lat: 23, lng: 72.012 }, { lat: 23, lng: 72.0001 }];
+    // Heading back west at lng 72.009, B2 (lng 72.0031) is still ahead even though it also lies on the outbound leg.
+    expect(rerouteFirstStopIndex(outAndBack, "forward", line, { lat: 23, lng: 72.009 }, 270, 3)).toBe(3);
   });
 });
 

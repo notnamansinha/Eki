@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 1.12 | Current | 2026-12-03 |
+| EKI-ARC-004 | 2.0 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -246,15 +246,15 @@ Passengers are told about a deviation only for `OFF_ROUTE` and `REROUTING`, neve
 
 ### 5.3 Reroute trigger and request
 
-A reroute is scheduled each time the matching transaction commits a confirmed deviation (`shouldReroute`: sample count 2 and a previous state other than `REROUTING`) on a node with `status: active` and `tripState: in_service` (`telemetryRouteService.ts:1259`). While the node stays `OFF_ROUTE`, every further deviating fix schedules again; the terminus guard, the success rate guard and the persisted backoff of Section 5.4 decide whether a request is sent. A separate latest-pending scheduler runs at most 2 reroutes at once with 64 waiting nodes (`telemetryRouteService.ts:1328`).
+A reroute is scheduled each time the matching transaction commits a confirmed deviation (`shouldReroute`: sample count 2 and a previous state other than `REROUTING`) on a node with `status: active` and `tripState: in_service` (`telemetryRouteService.ts:1259`). While the node stays `OFF_ROUTE`, every further deviating fix schedules again; the terminus guard, the success rate guard and the persisted backoff of Section 5.4 decide whether a request is sent. The same matching transaction records, once per leg, the first reliable fix (not `uncertain`, HDOP from 0 to 4) at the terminus while only the final stop remains, on route or not (`rerouteGuard.terminusReachedAt`). At the terminus means within the terminus radius of the pin and also there along the road: the moving fix projects unambiguously onto the configured directional path, at most 45° from its direction, with at most the radius of road left to the terminus's own projection, or past it. A road that only passes near the pin before the final approach (a loop, ring road or flyover, or a two-stop loop whose origin is beside its terminus) does not record it. A separate latest-pending scheduler runs at most 2 reroutes at once with 64 waiting nodes (`telemetryRouteService.ts:1328`).
 
 `requestReroute` (`telemetryRouteService.ts:938`):
 
 1. Acquires the process-wide provider circuit (Section 5.4). If it is open, the request is skipped.
 2. Claims the node in an RTDB transaction. The claim requires `routeState: OFF_ROUTE`, the same `routeVersion`, session and direction, `in_service`, and no retry backoff in progress. It sets `routeState: REROUTING`, a new `rerouteRequestId`, `lastRerouteAttemptAt`, and reserves the next backoff in `rerouteRetry` before any billable call.
-3. Builds the itinerary: the remaining stops from `currentStopIndex`, skipping the origin when the index is 0, at most 100 stops (`telemetryRouteService.ts:706`, `telemetryRouteService.ts:1025`).
+3. Builds the itinerary: the remaining stops from `currentStopIndex`, skipping the origin when the index is 0, at most 100 stops (`telemetryRouteService.ts:706`, `telemetryRouteService.ts:1025`). Leading stops the bus has clearly passed are left out, so the provider is never asked for a U-turn back to them (`rerouteFirstStopIndex`, issue #659). A stop is passed when the moving fix (heading known) projects unambiguously onto the configured directional path within 500 m of it and at most 45° from its direction, the stop itself projects unambiguously and in order, it lies more than 150 m behind the bus along the path, behind the bus's heading on the ground and outside its arrival corridor (`STOP_ARRIVAL_GEOFENCE_M`). At most `REROUTE_MAX_PASSED_STOPS` (2) stops are left out per reroute, the terminus never is, and `currentStopIndex` is not changed. The departure route in service uses the same rule.
 4. Calls Google Routes `computeRoutes` [2] from the bus fix to the last remaining stop through the others, with `routingPreference: TRAFFIC_AWARE`, a 3.5 s timeout and the fix heading when `speed >= 3` and moving (`telemetryRouteService.ts:1032`, `backend/src/lib/googleMaps.ts:24`). More than 25 intermediates are split into chained requests (`googleMaps.ts:51`).
-5. Activates the result (`telemetryRouteService.ts:742`). The polyline must have at least 2 points and the triggering fix must match it within 45 m, or the attempt fails. The geometry is written once to `activeRouteGeometry/{busId}_{routeId}/{version}` with `version = max(previous + 1, now)`. A second transaction then publishes `routeSource: dynamic-reroute`, the new `routeVersion` and `routeState: ON_NEW_ROUTE`, but only if the request ID, version, session, direction and `currentStopIndex` are unchanged and the geometry is less than 24 h old.
+5. Activates the result (`telemetryRouteService.ts:742`). The polyline must have at least 2 points and the triggering fix must match it within 45 m, or the attempt fails. The geometry is written once to `activeRouteGeometry/{busId}_{routeId}/{version}` with `version = max(previous + 1, now)` and `firstStopIndex`, the first stop of the itinerary, which can be ahead of `currentStopIndex`. A second transaction then publishes `routeSource: dynamic-reroute`, the new `routeVersion` and `routeState: ON_NEW_ROUTE`, but only if the request ID, version, session, direction and `currentStopIndex` are unchanged and the geometry is less than 24 h old.
 6. On any failure, the node returns to `OFF_ROUTE` with `rerouteError` and `rerouteFailedAt`; the reserved backoff stays (`telemetryRouteService.ts:991`).
 
 ### 5.4 Retry and provider circuit
@@ -269,9 +269,9 @@ A reroute is scheduled each time the matching transaction commits a confirmed de
 | Half-open | One probe request at a time | `rerouteRetry.ts:33` |
 | Minimum time between reroutes | 60 s from the last successful reroute (`REROUTE_MIN_INTERVAL_S`) | `backend/src/lib/rerouteGuard.ts` |
 | Reroutes per leg and per session | 10 and 40 (`REROUTE_MAX_PER_LEG`, session is 4 times it), counted at claim | `rerouteGuard.ts` |
-| Terminus guard | No reroute with only the final stop left and the bus within 300 m of it (`REROUTE_TERMINUS_RADIUS_M`) | `rerouteGuard.ts` |
+| Terminus guard | No reroute with only the final stop left and the bus within 300 m of it, or once it has been within 300 m of it during the leg (`REROUTE_TERMINUS_RADIUS_M`) | `rerouteGuard.ts` |
 
-A held reroute leaves the ride `OFF_ROUTE` with its last line; departure routes are exempt. The full policy and its evidence are in the [reroute retry policy](../operations/REROUTE_RETRY_POLICY.md).
+A reached cap is reported before the interval. A held reroute leaves the ride `OFF_ROUTE` with its last line; departure routes are exempt. When the per-leg or per-session cap holds and the line is a dynamic one the bus has left, the claim instead returns the ride to the configured line as a new route version (`routeSource: configured`, `routeState: POSSIBLE_OFF_ROUTE`, match fields cleared) with no Routes call, so the next fix is matched against the configured road. The full policy and its evidence are in the [reroute retry policy](../operations/REROUTE_RETRY_POLICY.md).
 
 ### 5.5 Departure route
 
@@ -504,7 +504,7 @@ reduce(fix, previous, ride):
 
 ## 8. Arrival time estimates
 
-The passenger map computes estimates in the browser (`frontend/src/components/maps/PassengerMap.tsx:456`, `frontend/src/lib/busEta.ts:134`). For each bus whose health is `live` or `delayed` (Section 9), and for each stop from `currentStopIndex` onward:
+The passenger map computes estimates in the browser (`frontend/src/components/maps/PassengerMap.tsx:456`, `frontend/src/lib/busEta.ts:134`). For each bus whose health is `live` or `delayed` (Section 9), and for each stop from `currentStopIndex` onward. For a bus on a dynamic reroute whose `firstStopIndex` is ahead of `currentStopIndex` (stops it had passed were left out, Section 5.3), the stops start at `firstStopIndex` instead: the stops before it are behind the bus and get no estimate, and the dwell counts from the first planned stop (`etaItineraryStartIndex`, issue #659).
 
 ```text
 distance = max(0, stop position - bus position) along the bus's own path

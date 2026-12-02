@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.11 | Current | 2026-12-02 |
+| EKI-GEN-005 | 3.0 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -65,8 +65,8 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `TERMINAL_ARRIVAL_CONFIRMATION_MS` | No | `10000` | Time that reliable stopped fixes at the final stop must span before the ride completes. Values below `1000` or non-numeric values use the default; there is no upper bound. | `services/tripStateReducer.ts` |
 | `LIVE_DEPARTURE_ROUTES_ENABLED` | No | `true` | Enables the billable departure-time Google Routes traffic calculation: one request at arming, reused at departure for up to five minutes. Boolean flag (Section 3.9). | `services/telemetryRouteService.ts`, `lib/booleanEnv.ts` |
 | `REROUTE_MIN_INTERVAL_S` | No | `60` | Minimum seconds between two deviation reroutes of the same ride, counted from the last successful one. The first reroute after a quiet interval and departure routes are never delayed. A whole number; `0` disables the interval (Section 3.9). | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
-| `REROUTE_MAX_PER_LEG` | No | `10` | Deviation reroutes one leg (a session in one direction) may claim; the session total is four times this. A held reroute keeps the last drawn line and the ride stays off route. A whole number; `0` disables both caps. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
-| `REROUTE_TERMINUS_RADIUS_M` | No | `300` | No reroute when only the final stop remains and the bus is within this many metres of it. A whole number; `0` disables the guard. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
+| `REROUTE_MAX_PER_LEG` | No | `10` | Deviation reroutes one leg (a session in one direction) may claim; the session total is four times this. A reroute held by a cap returns a ride that has left its last dynamic line to the configured line, with no Routes call. A whole number; `0` disables both caps. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
+| `REROUTE_TERMINUS_RADIUS_M` | No | `300` | No reroute when only the final stop remains and the bus is within this many metres of it, or has reached it along its road during the leg and drove on. A whole number; `0` disables the guard. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
 | `ABANDONED_RIDE_THRESHOLD_HOURS` | No | `12` | Inactivity after which the worker ends a `pending`, `armed` or `active` session as `interrupted`. Values below `1` use the default. An automatic return that has not departed gets at least 24 hours. | `services/abandonedRideReconciler.ts`, `services/abandonedRideReconciliationLogic.ts` |
 
 ### 3.4 Rate limits and authentication

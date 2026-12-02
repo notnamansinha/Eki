@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 5.25 | Current | 2026-12-03 |
+| EKI-REQ-001 | 6.0 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -474,7 +474,7 @@ These operations have no screen in the admin workspace.
 | FR-SYS-030 | The backend shall match each new sample to the geometry of the ride's direction by distance, heading (only when moving at 3 km/h or more), backward travel and continuity, and publish `matchedLocation` only when the match is unambiguous with confidence 0.45 or more. | `backend/src/services/routeMatching.ts:259-335`, `backend/src/services/telemetryRouteService.ts:56,1146-1173,1237-1253` | T | Implemented |
 | FR-SYS-031 | Against a match at most 10 s old, the backend shall penalise along-route progress that the bus's speed cannot explain, only for candidates that shortcut a loop or turnaround; after a longer gap, a turnaround leg admitted only by the earlier speed shall be reported as ambiguous. | `backend/src/services/routeMatching.ts:15-27,222-269`, `backend/src/services/telemetryRouteService.ts:320,1181-1193` | T | Implemented but not physically accepted |
 | FR-SYS-032 | The route state shall be `ON_ROUTE` for an unambiguous match within 45 m at confidence 0.45 or more, `POSSIBLE_OFF_ROUTE` for an ambiguous match or a bus not reliably moving, and `OFF_ROUTE` after 2 consecutive reliable deviating samples or one at 120 m or more. "Reliably moving" means motion `moving`, at least 3 km/h and HDOP 0 to 4. | `backend/src/services/routeMatching.ts:8-11,347-409`, `backend/src/services/telemetryRouteService.ts:1274-1288` | T | Implemented |
-| FR-SYS-033 | For an active `in_service` ride in `OFF_ROUTE`, the backend shall request a traffic-aware route through the remaining stops with a 3.5 s timeout, publish it only if it starts within 45 m of the bus, treat a `REROUTING` claim older than 60 s as lost, and back off failed attempts from 10 s doubling to 300 s with jitter. | `backend/src/services/telemetryRouteService.ts:288-294,706-852,957-1040`, `backend/src/services/rerouteRetry.ts:1-20`, `backend/src/lib/googleMaps.ts:23-24,51-62` | T | Implemented |
+| FR-SYS-033 | For an active `in_service` ride in `OFF_ROUTE`, the backend shall request a traffic-aware route through the remaining stops, leaving out at most two leading stops the bus has clearly passed along its configured road and never the terminus, with a 3.5 s timeout, publish it only if it starts within 45 m of the bus, treat a `REROUTING` claim older than 60 s as lost, and back off failed attempts from 10 s doubling to 300 s with jitter. | `backend/src/services/telemetryRouteService.ts:288-294,706-852,957-1040`, `backend/src/services/rerouteRetry.ts:1-20`, `backend/src/lib/googleMaps.ts:23-24,51-62` | T | Implemented |
 | FR-SYS-034 | The backend shall stop calling the Routes API for 60 s (doubling to 300 s) after 5 consecutive provider failures, then admit a single probe. | `backend/src/services/rerouteRetry.ts:23-54` | T | Implemented |
 
 #### 3.5.4 Ride sessions and lifecycle

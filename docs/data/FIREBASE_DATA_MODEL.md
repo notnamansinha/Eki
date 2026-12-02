@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 5.1 | Current | 2026-12-03 |
+| EKI-DAT-001 | 5.2 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -158,7 +158,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `mapMatchSeq`, `mapMatchSampledAt`, `mapMatchUpdatedAt` | integer, epoch ms, RTDB server time | Fix identity of the last matching pass |
 | `rerouteRequestId`, `lastRerouteAttemptAt`, `rerouteError`, `rerouteCompletedAt`, `rerouteFailedAt` | string, epoch ms, string, server time, server time | Reroute request state |
 | `rerouteRetry` | object or null | `{context, failures, nextAttemptAt}` backoff |
-| `rerouteGuard` | object | `{sessionId, sessionCount, leg, legCount, notBefore}` success rate guard: reroutes claimed this session and leg, and the earliest epoch ms of the next reroute. Not a route-context field, so a direction reset or an on-route fix does not clear it; a new session replaces it |
+| `rerouteGuard` | object | `{sessionId, sessionCount, leg, legCount, notBefore, terminusReachedAt?}` success rate guard: reroutes claimed this session and leg, the earliest epoch ms of the next reroute, and the epoch ms at which the bus first reached the terminus with only the final stop left (kept for that session and leg only; while set, every reroute in the leg is held, issue #659). Not a route-context field, so a direction reset or an on-route fix does not clear it; a new session replaces it |
 | `routeComputedAt`, `routeTrafficState` | epoch ms; `pending`, `current` or `fallback` | Provider route time and traffic data state |
 | `departureRoute` | object or null | `{context, phase, state, requestId, attempts, nextAttemptAt, computedAt}` departure route request |
 
@@ -174,7 +174,7 @@ Reroute polylines, written once per version so that the live node never carries 
 | `routeId`, `direction`, `sessionId` | string | Owning route, direction and ride |
 | `source` | `dynamic-reroute` | Marker |
 | `routeVersion` | integer | Version, equal to the key |
-| `firstStopIndex` | integer | First stop the geometry covers, at least 1 |
+| `firstStopIndex` | integer | First stop the geometry covers, at least 1. It can be ahead of the node's `currentStopIndex` when the reroute left out stops the bus had already passed (issue #659); readers must not give those stops a position on this geometry |
 | `computedAt`, `createdAt` | epoch ms, RTDB server time | Provider and write times |
 
 | Item | Value |
