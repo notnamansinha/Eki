@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { onSnapshot } from "firebase/firestore";
 import { getAuthVerificationGeneration, waitForAuth } from "@/lib/authState";
-import { rideChatMessagesQuery } from "@/lib/rideChatMessages";
+import { rideChatUnreadQuery } from "@/lib/rideChatMessages";
 import { recordRealtimeWatch } from "@/lib/telemetryTrace";
 
 interface UnreadState {
@@ -12,7 +12,7 @@ interface UnreadState {
   /**
    * Messages from others that the reader has had on screen, or that were
    * already there when the listener first synced. Null until that sync.
-   * IDs, not a count: at the 200-message window a new message evicts an old one.
+   * IDs, not a count: at the 10-message window a new message evicts an old one.
    */
   read: ReadonlySet<string> | null;
   /** Messages from others in the latest snapshot. */
@@ -45,8 +45,9 @@ function withSnapshot(state: UnreadState, latest: readonly string[], fromCache: 
  * was closed and have not been on screen since. Messages that arrive while
  * the chat is open are read, and opening the chat reads everything in it.
  *
- * The listener stays attached while `sessionId` is set, open or closed, and
- * uses the chat panel's own query, so the open panel shares its watch target.
+ * The listener stays attached while `sessionId` is set, open or closed, on its
+ * own query of the latest 10 messages (enough for 1 to 9 and "9+"), apart from
+ * the chat panel's 200-message query, so attaching reads at most 10 documents.
  * Pass only a session the reader may read (a passenger's joined ride);
  * an empty `sessionId` or `userId` detaches it and clears the count.
  */
@@ -71,7 +72,7 @@ export function useRideChatUnread(sessionId: string, userId: string, chatOpen: b
     // never retries (see #47 F1).
     void waitForAuth().then(() => {
       if (!current()) return;
-      unsubscribe = onSnapshot(rideChatMessagesQuery(sessionId), (snapshot) => {
+      unsubscribe = onSnapshot(rideChatUnreadQuery(sessionId), (snapshot) => {
         if (!current()) return;
         const latest = snapshot.docs
           .filter(message => message.data().senderId !== userId)

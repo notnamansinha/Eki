@@ -1,0 +1,141 @@
+# INSTRUCTIONS: verify and close Eki issues #498 #500 #503 #518 #519 #520 #523 #524
+
+Audience: a person (and their Claude Code session) running the remaining live verification for the
+`notnamansinha/Eki` repo. All eight issues are open "blocked verification" items. The code and
+tooling for each already exists on `main`; what is missing is a real run on staging, a real device,
+or a sign-off. Each issue is closed ONLY when its "Done when" criteria are met with recorded evidence.
+
+> Source note: criteria below are taken from the issue bodies. Commands and env vars come from
+> the owner's later issue comments as relayed by an earlier session, so they were NOT re-checked
+> against `main`. The runbook named under each issue is the source of truth; if it disagrees with
+> this file, follow the runbook and tell the issue owner.
+
+## Rules for Claude (read first)
+
+1. Never fabricate or estimate results. If a step was not run, say "not run". A skipped check is not a pass.
+2. Close an issue only after (a) every "Done when" item is met, (b) evidence is attached or linked
+   on the issue, and (c) the person running this confirms. Otherwise leave it open and comment
+   with what was verified and what remains.
+3. Never paste tokens, headers, UIDs of real users, or coordinates into issues, commits or logs.
+   Tokens live in environment variables only.
+4. Run each runner with `--dry-run` first where one exists. Never run a runner against a target other
+   than the one named in its CONFIRM_TARGET variable.
+5. Do NOT dispatch the `deploy_backend` workflow until the decisions in issue #602 are answered.
+6. Use a clean clone of current `main` (staging runners reject a dirty checkout), Node 24, `npm ci`.
+7. Name the serving Cloud Run revision (and for web checks, the latest green Deploy run's `headSha`) in every evidence record.
+8. Use only dedicated test accounts (e.g. UIDs starting `eki-qa-privacy-`). Never touch real user data.
+9. Never merge PRs. You need write/triage access on `notnamansinha/Eki` to comment on or close issues;
+   if you lack it, post the evidence somewhere shareable and ask the assignee to close.
+
+## Shared setup (once, for all runs)
+
+- [ ] #602 answered
+- [ ] Clean clone of `main`, Node 24, `npm ci` (needs several GB free; Docker running for #518)
+- [ ] Tracker: GNSS antenna on a balcony with a clear sky view; `device_01` fully connected and
+      stationary; confirm it posts fixes to staging (`activeBuses/Bus01_route_01` updates ~1/s)
+- [ ] Note the serving Cloud Run revision of the live backend
+- [ ] `gh auth status` OK, and `gh repo view` resolves `notnamansinha/Eki`
+
+---
+
+## #503 Authenticated staging DAST and API schema scans
+Runbook: `docs/qa/DAST.md` (EKI-TST-014)
+Env: `EKI_DAST_PASSENGER_ID_TOKEN`, `EKI_DAST_ADMIN_ID_TOKEN` (dedicated test accounts),
+`EKI_DAST_CONFIRM_TARGET`, `EKI_DAST_EXPECTED_REVISION`
+Run: `npm run qa:dast:staging -- --dry-run`, then `npm run qa:dast:staging`
+Success criteria (from issue): a bounded active scan ran against the approved staging target with
+dedicated test accounts and an OpenAPI-driven API scan; sanitized results are tied to the deployed
+revision; every actionable alert is triaged.
+Evidence to attach: sanitized `artifacts/qa/dast-staging-report.md` and `.json`; triage entries for
+any Low-or-higher alert in `qa/dast-triage.mjs`; the revision.
+Pass: runner finishes, revision unchanged before/after, no untriaged Low+ alert.
+Fail/leave open: runner aborts, revision changed mid-scan, or untriaged alerts exist.
+
+## #518 Load, spike, soak and Toxiproxy fault drills
+Runbook: `qa/LOAD_DRILLS.md` (EKI-TST-015). Docker required.
+Env: `EKI_LOAD_TARGET` (the `eki-backend-*` Cloud Run origin), `EKI_LOAD_CONFIRM_TARGET` (identical),
+`EKI_LOAD_EXPECTED_REVISION`, `EKI_LOAD_K6_VUS` (expected peak: choose and state it),
+`EKI_LOAD_ADMIN_ID_TOKEN` (valid for the whole campaign + 10 min)
+Run: `npm run qa:load:staging -- --dry-run`, then `npm run qa:load:staging`
+Success criteria (from issue): the five k6 profiles (smoke, load, stress, spike, soak) and at least
+latency + partial-partition Toxiproxy runs are recorded against a named deployed revision, within
+thresholds or with a written capacity decision.
+Thresholds: http_req_failed < 1 %, p95 < 800 ms (900 ms at peak), checks > 99 %; 503 SERVER_BUSY
+under shedding; /health exempt from the load limiter.
+Evidence: p50/p95/p99, error rate, 503 ratio, container restarts, lease continuity; compare to
+`docs/context-docs/PERFORMANCE.md`; the capacity decision.
+Note: per-device quota with several devices behind one NAT needs the physical tracker.
+
+## #519 Deployed observability (traces, metrics, logs, alert delivery)
+Runbook: `qa/OBSERVABILITY_DRILL.md`
+Env: `EKI_OBS_OTLP_ENDPOINT` and identical `EKI_OBS_CONFIRM_ENDPOINT` (throwaway HTTPS OTLP
+collector), `EKI_OBS_OTLP_HEADERS` (credentials only here)
+Run: `npm run qa:observability:relay -- --dry-run`, then `npm run qa:observability:relay`
+Manual: trigger the 5xx alert by hand; the harness cannot prove alert delivery.
+Success criteria (from issue): a named deployed revision shows a trace, a metric series, a log line
+and a delivered alert, each with a timestamped link or screenshot, and redaction is spot-checked
+(no tokens, UIDs or coordinates in the aggregator).
+Also check: an error trace is retained (known finding: default 0.1 sampler kept only 3/18 and 1/18
+5xx root traces, so state whether error traces are retained or accept the gap in writing).
+
+## #520 Hosting/CDN cache behaviour and post-deploy invalidation
+Runbook: `qa/CACHE_MATRIX.md`
+Run: `npm run qa:cache:live` (<= 80 read-only GETs) -> save as "before". After the next Hosting
+deploy (#504): run again -> "after". Then `npm run qa:cache:compare -- <before> <after>`.
+Success criteria (from issue): the cache matrix (path x cache header x HIT/MISS x after-deploy) is
+recorded on a named revision; invalidation is observed after a deploy; no URL serves another user's
+or a previous release's HTML.
+Extra: the cross-user check needs two live sessions (not covered by the script); do it by hand.
+The last recorded live run was WARN; list how each finding is resolved or accepted.
+
+## #524 Live privacy, consent and DPDP data rights
+Runbook: `qa/PRIVACY_VERIFICATION.md`; prior evidence `docs/testing/PRIVACY_VERIFICATION_2026_11_24.md` (EKI-EVD-066)
+Env: `EKI_PRIVACY_CONFIRM_PROJECT=bustrack-be165`, `EKI_PRIVACY_EXPECTED_REVISION`,
+`EKI_PRIVACY_TEST_UID` (must start `eki-qa-privacy-`), `EKI_PRIVACY_REQUESTED_AT`
+Run: `npm run qa:privacy:deletion:staging -- --dry-run`, then `npm run qa:privacy:deletion:staging`,
+then `npm run qa:privacy:hosts:live`
+Success criteria (from issue): deletion, retention, redaction and the published notice are verified
+on a named staging revision with evidence linked, OR the gaps are accepted in writing by the data owner.
+Needs a human: the data owner signs off the notice, lawful basis and grievance contact; sub-processor
+disclosure (Google Maps / Firebase) must match request hosts actually loaded.
+
+## #498 Landing-page LCP/TBT budget
+Original miss: LCP 4.09 s desktop / 3.89 s Android vs 2.50 s budget; Android TBT 1,538 ms vs 600 ms.
+Already fixed on main per issue comments (PRs #529, #551); LCP was re-measured within budget,
+TBT improved in lab.
+Method (from PR #551): Playwright Chromium over CDP, 562.5 ms RTT, 1474.56 kbps down, 6x CPU
+(Android profile), cold context, 3 runs per page, pages `/` and `/install` on staging.
+Success criteria (from issue): measured on a clean staging/release build under stable lab conditions;
+traces saved; LCP < 2.5 s and TBT < 600 ms on both pages. Field p75 remains open: close only if
+field p75 is recorded, or the owner accepts it as a follow-up.
+
+## #523 Real-device, screen-reader and visual-baseline pass
+Checklist: `qa/DEVICE_AND_SCREEN_READER_ACCEPTANCE.md` (EKI-TST-020): DEV-01..DEV-13, SR-01..SR-11
+plus a record template. Visual baselines: `npm run qa:visual`, runbook `qa/VISUAL_BASELINES.md`.
+Success criteria (from issue): a real-device matrix with at least one iPhone and one Android phone,
+two screen-reader sessions (e.g. NVDA+Firefox and VoiceOver+Safari or TalkBack) and a reviewed
+visual baseline set, all recorded against a named revision.
+Not replaceable by emulation. Fill in the record template and post it on the issue.
+Open optional findings F4 (double "GPS signal lost" region) and F5 (whole-card button names on
+admin feedback) are being handled in a separate PR (Refs #523).
+
+## #500 Windows release QA reproducible, skipped checks reported
+Already on main: commit b1be298b, #563, docs section "Windows release QA" in
+`docs/testing/TEST_STRATEGY.md` section 4.7.
+Run: clean Windows checkout of `main`, Node 24, `npm ci`, canonical build, then `npm run qa:browser`.
+Success criteria (from issue): clean checkout reproduces or no longer reproduces the Turbopack /
+`next/package.json` failure; startup errors captured; a skipped web/backend contract is visibly
+"SKIPPED (not verified)" and not a pass (`npm run verify:web-backend-contract` fails when
+`NEXT_PUBLIC_BACKEND_URL` is unset or `CI` is set).
+Close if the build and `qa:browser` pass on Windows, or any remaining failure is split into its own issue.
+
+---
+
+## How to record and close an issue
+
+1. Run the steps, saving sanitized reports.
+2. Comment on the issue: revision, date/time (with timezone), commands run, results vs each success
+   criterion, links/screenshots, anything NOT verified.
+3. If every criterion is met: `gh issue close <N> --repo notnamansinha/Eki --comment "<summary + evidence link>"`.
+4. If not: leave it open; comment the gap and who must act.
+5. If a failure is found, open a new bug issue instead of closing, and link it.

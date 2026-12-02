@@ -389,3 +389,64 @@ describe("demo ride boarding", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });
+
+// Bus01 on route_02, 1 Dec 2026: a tracker online with no ride (or no direction yet)
+// showed the old destination dropdown. The bar now takes the trip and boarding waits.
+describe("before the ride starts", () => {
+  const notStarted = { context: "", minutes: {}, unavailable: "Service not started" };
+  const waiting = "Boarding opens when this bus starts its ride.";
+
+  it("docks a trip with no ride session, says why boarding waits, and never checks location or joins", async () => {
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    const joined = vi.fn();
+    const base: Props = { route, tripState: "pre_departure", rideOrderKnown: false, stopEstimates: notStarted, boardingBlockedReason: waiting, onJoined: joined };
+    const view = render(<PassengerBoardingView {...base} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));
+    expect(screen.getByText("Stops in route order")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Alpha" }).textContent).toContain("Service not started");
+    await user.click(screen.getByRole("option", { name: "Alpha" }));
+    await user.click(screen.getByRole("option", { name: "Beta" }));
+    const drawer = await screen.findByRole("group", { name: "Your trip" }, DOCKED);
+    expect(drawer.textContent).toContain("Service not started");
+    expect(screen.getByText(waiting)).toBeTruthy();
+    expect(screen.queryByText(LOCATION_NOTICE)).toBeNull();
+    expect(screen.getByText("Service not started", { selector: '[role="status"] p' })).toBeTruthy();
+    // Even with the bus reported at the boarding stop, nothing is sent without a ride.
+    view.rerender(<PassengerBoardingView {...base} stopEstimates={atAlpha} />);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(gps).not.toHaveBeenCalled(); expect(fetchMock).not.toHaveBeenCalled(); expect(joined).not.toHaveBeenCalled();
+    expect(within(drawer).queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("takes a trip either way round while the direction is unknown", async () => {
+    render(<PassengerBoardingView route={route} tripState="pre_departure" rideOrderKnown={false} stopEstimates={notStarted} boardingBlockedReason={waiting} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));
+    // The terminus can be a boarding stop: the bus may start from it.
+    expect(choosable("Boarding stop")).toEqual(["Alpha", "Beta", "Gamma"]);
+    await user.click(screen.getByRole("option", { name: "Gamma" }));
+    expect(choosable("Destination station")).toEqual(["Alpha", "Beta"]);
+    await user.click(screen.getByRole("option", { name: "Alpha" }));
+    expect([hidden("boarding-stop"), hidden("destination-station")]).toEqual(["gamma", "alpha"]);
+    expect((await screen.findByRole("group", { name: "Your trip" }, DOCKED)).textContent).toContain("Gamma");
+  });
+
+  it("keeps a trip chosen before the ride and boards on it once the ride starts", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    const joined = vi.fn();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="pre_departure" initialBoardingStopId="alpha" destinationStopId="beta" stopEstimates={atAlpha} onJoined={joined} />);
+    expect(screen.getByRole("group", { name: "Your trip" }).textContent).toContain("Alpha");
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ boardingStopId: "alpha", alightingStopId: "beta" });
+  });
+
+  it("says so when the bus turns out to run the other way round the chosen trip", async () => {
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="pre_departure" initialBoardingStopId="gamma" destinationStopId="alpha" stopEstimates={approaching} />);
+    expect(screen.queryByRole("group", { name: "Your trip" })).toBeNull();
+    expect(screen.getByText("This bus reaches Alpha before Gamma. Choose stops in its direction.")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Boarding stop" }).textContent).toContain("Gamma");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
