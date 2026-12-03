@@ -8,9 +8,10 @@ import type { ActiveBusEntry } from "@/lib/activeBusEntries";
 import type { RouteData } from "@/hooks/useRoutes";
 import type { BusLocationData } from "@/hooks/useBusLocations";
 import { fixtureBus, route } from "../../../../e2e/fixtures/state";
-const state = vi.hoisted(() => ({ entries: [] as ActiveBusEntry[], routes: [] as RouteData[], resuming: false, driversLoading: false, busLocations: [] as BusLocationData[], busLocationsError: null as string | null, retryBusLocations: vi.fn(), map: null as null | { panTo: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; getZoom: () => number } }));
+const state = vi.hoisted(() => ({ sessionDocs: [] as unknown[], sessionQueries: [] as unknown[], entries: [] as ActiveBusEntry[], routes: [] as RouteData[], resuming: false, driversLoading: false, busLocations: [] as BusLocationData[], busLocationsError: null as string | null, retryBusLocations: vi.fn(), map: null as null | { panTo: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; getZoom: () => number } }));
 vi.mock("@vis.gl/react-google-maps", () => ({ Map: ({children}: {children: ReactNode}) => <div>{children}</div>, AdvancedMarker: ({ children, position, anchorLeft, anchorTop }: { children: ReactNode; position: unknown; anchorLeft?: string; anchorTop?: string }) => <div data-marker={JSON.stringify(position)} data-anchor={JSON.stringify([anchorLeft, anchorTop])}>{children}</div>, useMap: () => state.map }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ role: "admin", user: {uid: "qa-admin"} }) }));
+vi.mock("@/hooks/useCollection", () => ({ useCollection: (path: string, options: unknown) => { state.sessionQueries.push([path, options]); return { data: state.sessionDocs, loading: false, error: null, retry: vi.fn() }; } }));
 vi.mock("@/hooks/useActiveBuses", () => ({ useActiveBuses: () => state.entries }));
 vi.mock("@/hooks/useBusLocations", () => ({ useBusLocations: () => ({ busLocations: state.busLocations, error: state.busLocationsError, retry: state.retryBusLocations }) }));
 vi.mock("@/hooks/useRTDBResume", () => ({ useRTDBResume: () => ({ isResuming: state.resuming }) }));
@@ -22,7 +23,7 @@ vi.mock("@/components/maps/DirectionsRoute", () => ({ default: () => <div data-t
 vi.mock("@/components/shared/MessagingPanel", () => ({ default: ({ sessionId }: { sessionId: string }) => <p>Chat session {sessionId}</p> }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: {currentUser: {getIdToken: async () => "synthetic-token"}} }));
 vi.mock("@/components/ui/CustomSelect", () => ({default: ({ariaLabel, value, options, onChange, disabled}: {ariaLabel: string; value: string; options: {value: string; label: string}[]; onChange: (value: string) => void; disabled?: boolean}) => <select aria-label={ariaLabel} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>}));
-beforeEach(() => { state.map = null; state.entries = []; state.busLocations = []; state.busLocationsError = null; state.retryBusLocations.mockReset(); state.resuming = false; state.driversLoading = false; state.routes = [{ ...route, stops: [] }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://api.example.test"); });
+beforeEach(() => { state.sessionDocs = []; state.sessionQueries = []; state.map = null; state.entries = []; state.busLocations = []; state.busLocationsError = null; state.retryBusLocations.mockReset(); state.resuming = false; state.driversLoading = false; state.routes = [{ ...route, stops: [] }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://api.example.test"); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const cssColour = (hex: string) => { const probe = document.createElement("div"); probe.style.background = hex; return probe.style.background; };
 const markerColour = (busId: string) => (screen.getByTitle(new RegExp(`^${busId} —`)).firstElementChild as HTMLElement).style.background;
@@ -184,6 +185,28 @@ describe("admin service creation", () => {
     await user.click(screen.getByRole("button", { name: "Open live details for qa-bus" }));
     const drawer = within(screen.getByRole("dialog", { name: "Live details for qa-bus" }));
     expect(drawer.getByText("Next stop").parentElement?.textContent).toBe("Next stop—");
+  });
+  it("lists boarded passengers with From, To and boarded time in Live details", async () => {
+    state.routes = [{ ...route, stops: [{ id: "s1", name: "Campus" }, { id: "s2", name: "Vaishnodevi" }] } as unknown as RouteData];
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    const sessionId = (state.entries[0] as ActiveBusEntry).sessionId;
+    state.sessionDocs = [{ id: sessionId, passengers: { u1: { userId: "u1", userName: "Asha", boardingStopId: "s1", alightingStopId: "s2", joinedAt: Date.UTC(2026, 11, 1, 12, 40) }, u2: { userId: "u2", userName: "Ravi", boardingStopId: "s1", alightingStopId: null, joinedAt: Date.UTC(2026, 11, 1, 12, 50) } } }];
+    const user = userEvent.setup(); render(<DashboardPanel />);
+    await user.click(screen.getByRole("button", { name: "Open live details for qa-bus" }));
+    const list = within(screen.getByRole("region", { name: "Boarded passengers" }));
+    expect(list.getByText("Boarded passengers (2)")).toBeTruthy();
+    const items = list.getAllByRole("listitem");
+    expect(items[0].textContent).toContain("Asha");
+    expect(items[0].textContent).toContain("From: Campus");
+    expect(items[0].textContent).toContain("To: Vaishnodevi");
+    expect(items[1].textContent).toContain("To: Unavailable");
+    expect(state.sessionQueries).toContainEqual(["ride_sessions", { maxResults: 1, whereConstraints: [{ fieldPath: "__name__", op: "==", value: sessionId }] }]);
+  });
+  it("says so when nobody has boarded the active ride", async () => {
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    const user = userEvent.setup(); render(<DashboardPanel />);
+    await user.click(screen.getByRole("button", { name: "Open live details for qa-bus" }));
+    expect(screen.getByText("No passengers boarded yet.")).toBeTruthy();
   });
   it("keeps Live details destructive actions at full height in a separated group", async () => {
     state.entries = [fixtureBus("forward") as ActiveBusEntry];
