@@ -495,3 +495,43 @@ describe("before the ride starts", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("boarding by proximity when stop progress lags (#668)", () => {
+  /** A device that reports its position to the watch, as the passenger stands at Alpha. */
+  function watchAt(latitude: number, longitude: number) {
+    Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
+      getCurrentPosition: gps,
+      watchPosition: vi.fn(success => { success({ coords: { latitude, longitude, accuracy: 10 } }); return 1; }),
+      clearWatch: vi.fn(),
+    } });
+  }
+
+  it("boards a passenger beside the bus at their stop although progress still says approaching, sending one fix", async () => {
+    watchAt(23, 72);
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    const { joined } = await prepare({ busPosition: { lat: 23.0003, lng: 72 } });
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(gps).toHaveBeenCalledOnce();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ boardingStopId: "alpha", lat: 23, lng: 72, accuracy: 10 });
+  });
+
+  it("does not try while the bus is far from the passenger, and offers no on-the-bus button", async () => {
+    watchAt(23, 72);
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    await prepare({ busPosition: { lat: 23.01, lng: 72.01 } });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(gps).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "I\u2019m on the bus" })).toBeNull();
+  });
+
+  it("offers I\u2019m on the bus beside the bus, which joins on demand after a refused attempt", async () => {
+    watchAt(23, 72);
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response('{"error":"x","code":"OTHER"}', { status: 500 }))
+      .mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    const { user, joined } = await prepare({ busPosition: { lat: 23.0003, lng: 72 } });
+    await user.click(await screen.findByRole("button", { name: /Try again|I\u2019m on the bus/ }));
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+  });
+});

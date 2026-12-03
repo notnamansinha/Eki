@@ -13,6 +13,7 @@ import { describeLiveBusHealth, formatUpdateAge, type LiveBusHealth } from "@/li
 import { isBehindBus, stopProgress } from "@/lib/stopProgress";
 import { stopLabel } from "@/lib/stopLabel";
 import { boardDemoRide } from "@/lib/demoRide";
+import { useBoardingProximity } from "@/lib/boardingProximity";
 import StopPickerSheet, { type PickerField, type PickerStop } from "./StopPickerSheet";
 
 /** A trip: where the passenger boards and where they get off. */
@@ -39,6 +40,8 @@ interface Props {
   restoredBoarding?: { boardingStopId: string; alightingStopId: string | null };
   /** Location freshness of this bus; lifecycle alone never means "live". */
   liveHealth?: LiveBusHealth;
+  /** Last known bus position; with the passenger's own, it lets boarding start when stop progress lags. */
+  busPosition?: { lat: number; lng: number };
   /** Boarding needs live tracking; the card stays mounted while it returns. */
   boardingBlockedReason?: string;
   /** The demo ride boards without a location check or a join request. */
@@ -62,7 +65,7 @@ const BOARDING_API_TIMEOUT_MS = 10_000;
 /** The full From → To bar stays up this long after both stops are set, then slides into the drawer. */
 export const TRIP_DOCK_DELAY_MS = 900;
 /** Shown in the drawer until the first join, so it comes before the browser's location prompt. */
-export const LOCATION_NOTICE = "When the bus reaches your stop, Eki checks your location once to mark you on board.";
+export const LOCATION_NOTICE = "While you wait at your stop, Eki compares your location with the bus on your device. It sends your location once, to mark you on board.";
 export const DEMO_NOTICE = "Demo ride: you are marked on board when the bus reaches your stop. Your location is not used.";
 const JOINING_NOTICE = "The bus has reached your stop. Checking your location to mark you on board…";
 const ARRIVING_NOTICE = "The bus is almost at your stop. Checking your location to mark you on board…";
@@ -140,6 +143,7 @@ export default function PassengerBoardingView({
   stopEstimates,
   restoredBoarding,
   liveHealth,
+  busPosition,
   boardingBlockedReason,
   demo = false,
   realWording = false,
@@ -289,7 +293,10 @@ export default function PassengerBoardingView({
   const demoWording = demo && !realWording;
   // A passenger not yet on board gets one attempt per stage; one on board
   // has each change of stops sent once.
-  const sendKey = hasJoined ? trip : `${trip}|${arrivalStage}`;
+  // Beside the bus at their stop, a passenger also boards when stop progress lags (#668).
+  const proximity = useBoardingProximity(
+    !demo && Boolean(sessionId) && stopsChosen && !hasJoined && !boardingBlockedReason, busPosition, boarding);
+  const sendKey = hasJoined ? trip : `${trip}|${arrivalStage}|${proximity.attempt}`;
 
   // Above the drawer: what is happening now, else why boarding waits, else
   // the location notice until the first join (FR-PAS-053). An error, the
@@ -390,7 +397,7 @@ export default function PassengerBoardingView({
       // Still too far while the bus was arriving: explain with a calm notice
       // (not an error), and board when it is at the stop. Only the proximity
       // refusal says so; another 403 (no passenger profile) is an error.
-      if (automatic && !updatingExistingPassenger && stage === "arriving" && error instanceof ApiError && error.status === 403 && error.code === TOO_FAR_FROM_BUS) {
+      if (automatic && !updatingExistingPassenger && (stage === "arriving" || proximity.attempt > 0) && error instanceof ApiError && error.status === 403 && error.code === TOO_FAR_FROM_BUS) {
         setJoinState("idle");
         setTooFarFromBus(true);
         return;
@@ -420,7 +427,7 @@ export default function PassengerBoardingView({
   // Nothing is sent twice for the same key; after a failure, Try again or the
   // bus's next stage (at the stop, then gone) tries again.
   const readyToSend = Boolean(sessionId) && stopsChosen && !boardingBlockedReason && joinState !== "joining" &&
-    (hasJoined || arrivalStage !== undefined);
+    (hasJoined || arrivalStage !== undefined || proximity.attempt > 0);
   const joinLatest = useRef(joinRide);
   useEffect(() => { joinLatest.current = joinRide; });
   useEffect(() => {
@@ -703,11 +710,11 @@ export default function PassengerBoardingView({
           {joinState === "joining" && (
             <Loader2 className="pp-trip-checking size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           )}
-          {canRetry && (
+          {canRetry || (proximity.inRange && joinState !== "joining") ? (
             <button ref={retryRef} type="button" className="pp-trip-board" onClick={() => void joinRide()} aria-describedby={noteId}>
-              Try again
+              {canRetry ? "Try again" : "I\u2019m on the bus"}
             </button>
-          )}
+          ) : null}
         </div>
         </div>
       ) : (
