@@ -11,7 +11,7 @@ import { route, fixtureBus } from "../../../../e2e/fixtures/state";
 const state = vi.hoisted(() => ({
   geometries: new Map(), snapshot: {} as Record<string, unknown>, listener: undefined as undefined | ((value: Record<string, unknown>) => void),
   onReadError: undefined as undefined | ((error: Error) => void),
-  unsubscribe: vi.fn(), arrivals: vi.fn(), panTo: vi.fn(), setZoom: vi.fn(), fitBounds: vi.fn(),
+  unsubscribe: vi.fn(), arrivals: vi.fn(), realSmoother: false, panTo: vi.fn(), setZoom: vi.fn(), fitBounds: vi.fn(),
   markerRenders: new Map<string, number>(),
 }));
 const map = { panTo: state.panTo, setZoom: state.setZoom, fitBounds: state.fitBounds, getDiv: vi.fn<() => HTMLElement | undefined>() };
@@ -31,12 +31,21 @@ vi.mock("@/components/maps/DirectionsRoute", () => ({ default: ({ nextStopIndice
 vi.mock("@/hooks/useDynamicRouteGeometries", () => ({ useDynamicRouteGeometries: () => state.geometries }));
 // Animation has its own real RAF suite; this test isolates map/session routing.
 vi.mock("@/hooks/useSmoothPosition", () => ({ useSmoothPosition: (position: unknown) => position }));
+// The speed-smoothing gate has its own unit suite and one integration test
+// below; elsewhere it passes the bus speed through so ETA tests stay focused.
+vi.mock("@/lib/vehicleEtaSpeed", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/vehicleEtaSpeed")>();
+  return { ...actual, VehicleSpeedSmoother: class {
+    private real = new actual.VehicleSpeedSmoother();
+    update(at: number, kmh: number, now: number) { return state.realSmoother ? this.real.update(at, kmh, now) : kmh; }
+  } };
+});
 vi.mock("@/lib/busEta", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/busEta")>()),
   busStopArrivalTimestamps: state.arrivals,
 }));
 beforeEach(() => {
-  vi.clearAllMocks(); state.listener = undefined; state.onReadError = undefined; state.geometries.clear();
+  vi.clearAllMocks(); state.listener = undefined; state.onReadError = undefined; state.geometries.clear(); state.realSmoother = false;
   map.getDiv.mockReturnValue(undefined);
   state.markerRenders.clear();
   state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 0 } };
@@ -168,6 +177,24 @@ describe("published passenger stop progress", () => {
     expect(screen.getByTitle("qa-bus — last known location")).toBeTruthy();
     act(() => state.listener?.({ bus: { ...bus, timestamp: Date.now(), backendReceivedAt: Date.now() } }));
     expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ unavailable: undefined }));
+  });
+  it("shows no ETA until the smoothed vehicle speed is stable, then a vehicle-based one (#666)", async () => {
+    vi.useFakeTimers();
+    state.realSmoother = true;
+    const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
+    state.arrivals.mockImplementation(busStopArrivalTimestamps);
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1, speed: 40 };
+    const fix = (n: number) => ({ bus: { ...bus, seq: n, timestamp: Date.now(), backendReceivedAt: Date.now() } });
+    state.snapshot = fix(0);
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    expect(changed.mock.lastCall?.[0].minutes).toEqual({});
+    for (const n of [1, 2]) { act(() => { vi.advanceTimersByTime(15_000); }); act(() => state.listener?.(fix(n))); }
+    expect(changed.mock.lastCall?.[0].minutes).toEqual({});
+    act(() => { vi.advanceTimersByTime(15_000); });
+    act(() => state.listener?.(fix(3)));
+    expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    state.realSmoother = false;
   });
   it("keeps the live ETA responsive: the admin's Live Ops delay does not shift it", async () => {
     vi.useFakeTimers();

@@ -282,7 +282,7 @@ export default function PassengerBoardingView({
   // "at" before it departs; the demo bus always stops, so it waits for "at".
   const arrivalStage: ArrivalStage | undefined = boardingVisit === "at" ? "at"
     : isBehindBus(boardingVisit) ? "left"
-    : !demo && boardingVisit === "next" && boardingDetail === "<1 min" ? "arriving"
+    : !demo && boardingVisit === "next" && (boardingDetail === "<1 min" || Boolean(boardingStopId && stopEstimates?.arrivingStopIds?.includes(boardingStopId))) ? "arriving"
     : undefined;
   const trip = `${sessionId}|${boardingStopId}|${alightingStopId}`;
   // The demo ride names itself in its notices; the app tour reads like a real ride.

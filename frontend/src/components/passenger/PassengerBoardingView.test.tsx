@@ -295,6 +295,17 @@ describe("passenger boarding workflow", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("still tries to board a bus at the stop while its ETA is withheld as not yet stable (#666)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}'));
+    vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    // No minutes at all (the smoother returns null), but the bus position says it is at Alpha.
+    arrive({ stopEstimates: { context: "s", minutes: {}, arrivingStopIds: ["alpha"], nextStopIndex: 0 } });
+    expect(screen.queryByText(/\d+ min/)).toBeNull();
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
   it("shows another 403 while the bus is arriving as an error, not as too far", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"error":"An active passenger profile is required."}', { status: 403 }));
     vi.stubGlobal("fetch", fetchMock);
