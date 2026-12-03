@@ -313,6 +313,32 @@ describe("app tour", () => {
     expect(screen.queryByRole("button", { name: "Try the demo ride" })).toBeNull();
   });
 
+  it("keeps the passenger's selected route and stops through a replayed tour", async () => {
+    setScenario("forward");
+    markTourSeen("qa-passenger");
+    render(<PassengerWorkspace />);
+    await userEvent.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await userEvent.click(await screen.findByRole("combobox", { name: "Boarding stop" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Alpha" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Beta" }));
+    expect(screen.getByRole("combobox", { name: "Boarding stop" }).textContent).toContain("Alpha");
+    expect(screen.getByRole("combobox", { name: "Destination station" }).textContent).toContain("Beta");
+
+    await userEvent.click(screen.getByRole("button", { name: "Profile" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Replay app tour" }));
+    await tourCard();
+    // Next on every step: the tour opens its own route and stops, then ends on Profile.
+    for (const label of ["Next", "Next", "Next", "Next", "Next", "Next", "Done"]) {
+      await screen.findByRole("dialog");
+      await next(label);
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The passenger's own route is still the selected one, not blanked by the tour.
+    await userEvent.click(screen.getByRole("button", { name: "Live" }));
+    expect((await screen.findByRole("button", { name: "Track QA route" })).textContent).toContain("Selected");
+  });
+
   it("gives a passenger on a real ride the short tour, so boarding the tour's bus cannot replace their ride", async () => {
     setScenario("forward");
     markTourSeen("qa-passenger");
