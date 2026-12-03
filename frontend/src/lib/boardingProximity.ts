@@ -1,0 +1,78 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { getDistanceMeters } from "@/lib/mapUtils";
+
+type Point = { lat: number; lng: number };
+export type DeviceFix = Point & { accuracy: number };
+
+/** The bus must be this close to the passenger (the server's own boarding radius). */
+export const BUS_RADIUS_M = 150;
+/** The passenger must be this close to their chosen boarding stop (a stop plus a street of slack). */
+export const STOP_RADIUS_M = 300;
+/** Reported fix error that may be forgiven when measuring a distance. */
+export const MAX_ACCURACY_ALLOWANCE_M = 50;
+/** Attempts while in range, one every RETRY_INTERVAL_MS (FR-PAS-053 follow-up, issue #668). */
+export const MAX_PROXIMITY_ATTEMPTS = 6;
+export const RETRY_INTERVAL_MS = 12_000;
+
+/** Distance with the fix's own error forgiven, up to the allowance. Never negative. */
+export function distanceWithAllowance(a: Point, b: Point, accuracy: number): number {
+  const allowance = Math.min(Math.max(accuracy, 0), MAX_ACCURACY_ALLOWANCE_M);
+  return Math.max(0, getDistanceMeters(a, b) - allowance);
+}
+
+/**
+ * Whether to try boarding without waiting for stop progress: the passenger is
+ * at their boarding stop and the bus is beside them. Judged on the device from
+ * a position that is never sent; the join request carries its own single fix.
+ */
+export function isBoardingInRange(fix: DeviceFix | undefined, bus: Point | undefined, boardingStop: Point | undefined): boolean {
+  if (!fix || !bus || !boardingStop) return false;
+  return distanceWithAllowance(fix, boardingStop, fix.accuracy) <= STOP_RADIUS_M &&
+    distanceWithAllowance(fix, bus, fix.accuracy) <= BUS_RADIUS_M;
+}
+
+/**
+ * Watches the device position while `enabled` and counts boarding attempts
+ * while the passenger is in range: one at once, then one per interval, up to
+ * the cap. `attempt` is 0 until in range; each change is a new chance to board.
+ * Positions stay on the device.
+ */
+export function useBoardingProximity(enabled: boolean, bus: Point | undefined, boardingStop: Point | undefined) {
+  const [fix, setFix] = useState<DeviceFix>();
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || typeof navigator === "undefined" || typeof navigator.geolocation?.watchPosition !== "function") return;
+    const watch = navigator.geolocation.watchPosition(
+      position => setFix({ lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy }),
+      () => setFix(undefined),
+      { enableHighAccuracy: true, maximumAge: 10_000 },
+    );
+    return () => navigator.geolocation.clearWatch(watch);
+  }, [enabled]);
+
+  const busLat = bus?.lat;
+  const busLng = bus?.lng;
+  const stopLat = boardingStop?.lat;
+  const stopLng = boardingStop?.lng;
+  const inRange = useMemo(
+    () => enabled && isBoardingInRange(
+      fix,
+      busLat === undefined || busLng === undefined ? undefined : { lat: busLat, lng: busLng },
+      stopLat === undefined || stopLng === undefined ? undefined : { lat: stopLat, lng: stopLng },
+    ),
+    [enabled, fix, busLat, busLng, stopLat, stopLng],
+  );
+
+  useEffect(() => {
+    if (!inRange) return;
+    // Deferred so the first attempt is not a synchronous state change in the effect.
+    const first = setTimeout(() => setAttempt(count => (count === 0 ? 1 : count)), 0);
+    const timer = setInterval(() => setAttempt(count => Math.min(count + 1, MAX_PROXIMITY_ATTEMPTS)), RETRY_INTERVAL_MS);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [inRange]);
+
+  return { inRange, attempt: enabled ? attempt : 0 };
+}
