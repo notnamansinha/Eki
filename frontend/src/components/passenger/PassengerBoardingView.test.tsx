@@ -87,6 +87,10 @@ describe("From → To bar and stop picker", () => {
     expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "1 passed stop" }));
     expect(screen.getByRole("option", { name: "Alpha" }).textContent).toContain("Passed");
+    // The fold collapses again (#675).
+    await user.click(screen.getByRole("button", { name: "Hide 1 passed stop" }));
+    expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "1 passed stop" }));
     view.rerender(<PassengerBoardingView {...props} stopEstimates={{ ...estimates, unavailable: "Signal delayed" }} />);
     expect(screen.getByRole("option", { name: "Beta" }).textContent).toContain("Signal delayed");
     expect(screen.queryByText("3")).toBeNull();
