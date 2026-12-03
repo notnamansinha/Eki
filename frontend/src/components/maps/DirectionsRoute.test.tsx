@@ -46,6 +46,27 @@ it("shows all upcoming road blue, then keeps only confirmed grey road when a det
   expect(visible()).toHaveLength(0);
   view.unmount(); vi.unstubAllGlobals();
 });
+it("dims the road and emphasises only the From to To legs (#675)", () => {
+  state.map = {};
+  vi.stubGlobal("google", { maps: { Polyline: class {
+    constructor(options: google.maps.PolylineOptions) { Object.assign(this, { options, map: options.map }); state.lines.push(this as unknown as ObservedLine); }
+    setMap(map: google.maps.Map | null) { Object.assign(this, { map }); }
+  } } });
+  const stops = [{ lat: 23, lng: 72 }, { lat: 23.01, lng: 72.01 }, { lat: 23.02, lng: 72.02 }, { lat: 23.03, lng: 72.03 }];
+  const props = { stops, polyline: "_ekkC_omvLo}@o}@o}@o}@o}@o}@", direction: "forward" as const };
+  const view = render(<DirectionsRoute {...props} />);
+  const visible = () => state.lines.filter(line => line.map);
+  expect(visible().find(line => line.options.zIndex === 21)?.options.strokeOpacity).toBe(0.8);
+  expect(visible().some(line => line.options.zIndex === 24)).toBe(false);
+  view.rerender(<DirectionsRoute {...props} highlightRange={{ from: 1, to: 2 }} />);
+  expect(visible().find(line => line.options.zIndex === 21)?.options.strokeOpacity).toBe(0.3);
+  const highlight = visible().find(line => line.options.zIndex === 24);
+  expect(highlight?.options.path).toHaveLength(2);
+  expect((highlight?.options.path as google.maps.LatLngLiteral[])[0]).toMatchObject({ lat: stops[1].lat });
+  view.rerender(<DirectionsRoute {...props} highlightRange={{ from: 2, to: 1 }} />);
+  expect(visible().some(line => line.options.zIndex === 24)).toBe(false);
+  view.unmount(); vi.unstubAllGlobals();
+});
 it("reports unavailable geometry, then publishes authenticated repaired road geometry", async () => {
   state.request.mockResolvedValue({ forwardPolyline: "_ekkC_omvLo}@o}@" });
   const ready = vi.fn();

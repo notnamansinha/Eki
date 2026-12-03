@@ -87,6 +87,8 @@ interface DirectionsRouteProps {
   direction: "forward" | "reverse";
   onGeometryReady?: (path: LatLng[]) => void;
   palette?: RoutePalette;
+  /** Stop indices (from < to) of the passenger's From/To trip; only this segment stays emphasised (#675). */
+  highlightRange?: { from: number; to: number };
 }
 
 /**
@@ -94,7 +96,7 @@ interface DirectionsRouteProps {
  * does not call the browser Directions service: rendering a map must not add
  * routing cost, quota pressure, or delay to the live GNSS stream.
  */
-export default function DirectionsRoute({ routeId, stops, polyline, polylineQuality, color, hasBuses = false, nextStopIndices, progressDistanceM, completedStopIndex, hideRemaining = false, progressContext, firstStopIndex = 0, direction, onGeometryReady, palette = DEFAULT_PALETTE }: DirectionsRouteProps) {
+export default function DirectionsRoute({ routeId, stops, polyline, polylineQuality, color, hasBuses = false, nextStopIndices, progressDistanceM, completedStopIndex, hideRemaining = false, progressContext, firstStopIndex = 0, direction, onGeometryReady, palette = DEFAULT_PALETTE, highlightRange }: DirectionsRouteProps) {
   const map = useMap();
   const stopsKey = JSON.stringify(stops);
   const stableStops = useMemo(() => JSON.parse(stopsKey) as LatLng[], [stopsKey]);
@@ -122,6 +124,15 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
       : storedPath;
   }, [repairedPolyline, routeId, stableStops, storedPath]);
   const legs = useMemo(() => routeLegPaths(path, stableStops, firstStopIndex), [path, stableStops, firstStopIndex]);
+  const highlightFrom = highlightRange?.from, highlightTo = highlightRange?.to;
+  const highlightPath = useMemo(() => {
+    if (highlightFrom === undefined || highlightTo === undefined || highlightTo <= highlightFrom) return [];
+    const segment: LatLng[] = [];
+    // legs[i] is the road from stop i-1 to stop i, so From->To is legs From+1..To.
+    for (let index = highlightFrom + 1; index <= highlightTo; index++) segment.push(...(legs.get(index) ?? []));
+    return segment;
+  }, [legs, highlightFrom, highlightTo]);
+  const dimmed = highlightPath.length >= 2;
   // Location ticks do not recreate road overlays or reproject the itinerary.
   const activeIndices = JSON.stringify([...new Set(nextStopIndices?.flatMap(value => {
     const index = publishedStopIndex(value, stableStops.length);
@@ -171,15 +182,24 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
       path,
       strokeColor: baseColor,
       strokeWeight: hasBuses ? 5 : 3,
-      strokeOpacity: hasBuses ? 1 : 0.8,
+      strokeOpacity: dimmed ? 0.3 : hasBuses ? 1 : 0.8,
       zIndex: 21,
       map,
     });
+    const highlight = dimmed ? new google.maps.Polyline({
+      path: highlightPath,
+      strokeColor: activeColor,
+      strokeWeight: 6,
+      strokeOpacity: 1,
+      zIndex: 24,
+      map,
+    }) : null;
     return () => {
       outline.setMap(null);
       line.setMap(null);
+      highlight?.setMap(null);
     };
-  }, [map, path, hasBuses, baseColor, hideRemaining, casing, casingOpacity]);
+  }, [map, path, hasBuses, baseColor, hideRemaining, casing, casingOpacity, dimmed, highlightPath, activeColor]);
 
   useEffect(() => {
     if (!map || path.length < 2) return;
@@ -189,7 +209,7 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
     const overlays: google.maps.Polyline[] = [];
     const add = (section: LatLng[], strokeColor: string, zIndex: number) => {
       if (section.length >= 2) overlays.push(new google.maps.Polyline({ path: section, strokeColor,
-        strokeWeight: hasBuses ? 5 : 3, strokeOpacity: 1, zIndex, map }));
+        strokeWeight: hasBuses ? 5 : 3, strokeOpacity: dimmed ? 0.3 : 1, zIndex, map }));
     };
     if (completedIndex !== undefined && completedIndex > 0) {
       add(confirmedPrefix.current?.sections.completed ?? routeProgressPaths(path, legs, completedIndex).completed, passedColor, 22);
@@ -211,7 +231,7 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
       }
     }
     return () => overlays.forEach(line => line.setMap(null));
-  }, [map, path, hasBuses, legs, activeIndices, singleProgress, progressDistanceM, completedIndex, hideRemaining, progressContext, activeColor, passedColor]);
+  }, [map, path, hasBuses, legs, activeIndices, singleProgress, progressDistanceM, completedIndex, hideRemaining, progressContext, activeColor, passedColor, dimmed]);
 
   return null;
 }
