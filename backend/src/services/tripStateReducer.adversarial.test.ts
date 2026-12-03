@@ -249,20 +249,23 @@ describe("a later stop on a leg the ride has not driven yet (stops-gap-premature
       .toEqual({ state: "completed", unobserved: [] });
   });
 
-  it("does not credit E on the first pass after one HDOP 6 fix with B pinned 40 m off the road", () => {
-    const fixes = [{ p: [20, 3], motion: "moving" }, { p: [28, 3], motion: "moving", hdop: 6 }, ...stem(36, 480, 40)] as Fix[];
+  // B pinned 70 m off the road: well outside the 40 m arrival corridor, so the
+  // bus misses it and E is the first stop it drives through.
+  it("does not credit E on the first pass after one HDOP 6 fix with B pinned 70 m off the road", () => {
+    const fixes = [{ p: [20, 3], motion: "moving" }, { p: [28, 3], motion: "moving", hdop: 6 }, ...stem(36, 480, 70)] as Fix[];
     const { ride, trace } = run(lollipop, fixes, departed);
     expect(ride.currentStopIndex, trace.join("\n")).toBe(1);
   });
 
   it("does not credit E on the first pass while a restart's gap is open", () => {
-    const { ride, trace } = run(lollipop, stem(20, 480, 40), { ...departed, gnssGapSince: 5_000_000 });
+    const { ride, trace } = run(lollipop, stem(20, 480, 70), { ...departed, gnssGapSince: 5_000_000 });
     expect(ride.currentStopIndex, trace.join("\n")).toBe(1);
   });
 
   // Out-and-back on a narrow road: return pins 8 m east of the outbound pins, 5 m to the
-  // outbound lane's offside; F (450 N) has no outbound twin. B is pinned 37 m off the road.
-  const narrow = [at(0), at(300, -37), at(600), at(900), at(750, 8), at(450, 8), at(150, 8)];
+  // outbound lane's offside; F (450 N) has no outbound twin. B is pinned 70 m off the road, well
+  // outside the 40 m arrival corridor, so nothing is observed before F and a restart's gap stays open there.
+  const narrow = [at(0), at(300, -70), at(600), at(900), at(750, 8), at(450, 8), at(150, 8)];
   it("does not credit the untwinned return stop on the outbound pass after one HDOP 6 fix, moving or stopped", () => {
     const outbound = (to: number) => {
       const out: Fix[] = [];
@@ -276,5 +279,7 @@ describe("a later stop on a leg the ride has not driven yet (stops-gap-premature
     const restart = run(narrow, [...outbound(444).map(fix => ({ ...fix, hdop: 1 })),
       ...Array.from({ length: 20 }, (): Fix => ({ p: [450, 3], motion: "stopped" }))], { ...departed, gnssGapSince: 5_000_000 });
     expect(restart.ride.currentStopIndex, restart.trace.join("\n")).toBeLessThanOrEqual(2);
+    // Nothing was observed on the way, so the restart's gap is still open while the bus waits at F.
+    expect(restart.ride.gnssGapSince, restart.trace.join("\n")).toBe(5_000_000);
   });
 });

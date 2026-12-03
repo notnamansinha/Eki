@@ -561,10 +561,13 @@ describe("GNSS gap once telemetry is continuous again (stops-gap-evidence-label)
     }
     return { ride, evidence, gaps };
   }
-  /** 1 Hz fixes every 8 m; within 80 m of each `missed` stop the bus is 40 m off its pin (a stop pinned off the road). */
+  /**
+   * 1 Hz fixes every 8 m; within 80 m of each `missed` stop the bus is 70 m off its pin (a stop pinned off
+   * the road, well outside the 40 m arrival corridor).
+   */
   const road = (from: number, to: number, missed: number[] = []): Fix[] => {
     const out: Fix[] = [];
-    for (let n = from; n <= to; n += 8) out.push({ north: n, east: missed.some(i => Math.abs(n - i * 300) <= 80) ? 40 : 3 });
+    for (let n = from; n <= to; n += 8) out.push({ north: n, east: missed.some(i => Math.abs(n - i * 300) <= 80) ? 70 : 3 });
     return out;
   };
 
@@ -594,7 +597,7 @@ describe("GNSS gap once telemetry is continuous again (stops-gap-evidence-label)
     const fixes = [...road(100, 456, [1, 2, 3, 4]), ...held, ...road(576, 1600, [1, 2, 3, 4])];
     const { ride, evidence, gaps } = drive(fixes);
     const resumed = fixes.findIndex((fix, i) => i > 0 && fixes[i - 1].motion === "uncertain" && fix.motion !== "uncertain");
-    // The 16 s outage could have hidden B and C (within 415 m of the first fix after it and along the
+    // The 16 s outage could have hidden B and C (within 440 m of the first fix after it and along the
     // route), so the gap stays open until F is observed. D and E lie beyond its reach.
     expect(gaps[resumed + 1]).toBeDefined();
     expect(gaps.at(-1)).toBeUndefined();
@@ -619,9 +622,9 @@ describe("GNSS gap once telemetry is continuous again (stops-gap-evidence-label)
 
   it("keeps a restart's gap, whose outage is unknown, open until a stop is observed and labels what it credits skipped", () => {
     const restarted = { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true, gnssGapSince: 1_001_000 } as const;
-    // B (300 m) is observed on fix 21, which closes the gap as before.
-    expect(drive(road(120, 1000), restarted).gaps.slice(0, 21).every(gap => gap === 1_001_000)).toBe(true);
-    // With B and C pinned off the road nothing is observed until D (fix 97). How long the backend was
+    // B (300 m) is observed on fix 18 (264 m, inside its 40 m corridor), which closes the gap as before.
+    expect(drive(road(120, 1000), restarted).gaps.slice(0, 18).every(gap => gap === 1_001_000)).toBe(true);
+    // With B and C pinned off the road nothing is observed until D (fix 93). How long the backend was
     // down is unknown, so either may have been passed then.
     const offRoad = drive(road(120, 1000, [1, 2]), restarted);
     expect(offRoad.gaps[62]).toBe(1_001_000);
@@ -679,10 +682,11 @@ describe("GNSS gap on routes that revisit a stop location", () => {
   it("does not credit a later stop whose location coincides with a passed stop on a segment crossing it", () => {
     // Gap, then a reliable segment running from past B back through B: only the return copy of B matches.
     const next = reduceTripState({ ...afterB, ...north(250), motionState: "moving", gpsHdop: 1, speed: 20,
-      gnssGapSince: 5_000_000, previousPosition: { ...north(350), timestamp: 5_009_000 },
-      timestamp: 5_010_000, now: 5_010_000 });
-    // Telemetry is continuous again from 5_009_000. A 9 s outage before C cannot have hidden the drive
-    // through C and back to the return copy of B, so it hid nothing and the gap ends.
+      gnssGapSince: 5_000_000, previousPosition: { ...north(350), timestamp: 5_006_000 },
+      timestamp: 5_007_000, now: 5_007_000 });
+    // Telemetry is continuous again from 5_006_000. A 6 s outage could have hidden at most 190 m
+    // (6 s at 25 m/s plus the 40 m corridor): not C, 250 m from the first fix after it, let alone the
+    // drive through C and back to the return copy of B. It hid nothing, so the gap ends.
     expect(next).toEqual({ tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true });
   });
 
