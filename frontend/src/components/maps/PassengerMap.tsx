@@ -34,6 +34,7 @@ import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
 import { busStopArrivalTimestamps, StopProjectionCache } from "@/lib/busEta";
+import { VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -278,12 +279,15 @@ function PassengerMapInner({
     sessionId: string | undefined; nextStopIndex: number; stopPositions: ReadonlyMap<string, number | null>;
   }>());
   const stopProjectionCache = useRef(new StopProjectionCache());
+  const etaSpeeds = useRef(new Map<string, VehicleSpeedSmoother>());
   useEffect(() => {
     const selections = etaMarkerSelections.current;
     const inputs = etaSelectionInputs.current;
     const positions = etaBusPositions.current;
     const projections = stopProjectionCache.current;
+    const speeds = etaSpeeds.current;
     return () => {
+      speeds.clear();
       selections.clear();
       inputs.clear();
       positions.clear();
@@ -470,6 +474,7 @@ function PassengerMapInner({
           etaMarkerSelections.current.delete(id);
           etaSelectionInputs.current.delete(id);
           etaBusPositions.current.delete(id);
+          etaSpeeds.current.delete(id);
         }
       }
       const newArrivals: Record<string, number> = {};
@@ -480,6 +485,11 @@ function PassengerMapInner({
         if (health !== "live" && health !== "delayed") continue;
         const nextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
         if (nextStopIndex === undefined) continue;
+        // Vehicle-based only: no ETA until the smoothed speed is stable (#666).
+        let smoother = etaSpeeds.current.get(bus.busId);
+        if (!smoother) etaSpeeds.current.set(bus.busId, smoother = new VehicleSpeedSmoother());
+        const vehicleSpeedKmh = smoother.update(bus.timestamp, bus.speed, now);
+        if (vehicleSpeedKmh === null) continue;
         const remainingStops = route.stops.slice(nextStopIndex);
         if (remainingStops.length === 0) continue;
         // Each bus projects its position and stops along ITS OWN path so a
@@ -523,7 +533,7 @@ function PassengerMapInner({
         const arrivals = busStopArrivalTimestamps({
           busPoint,
           heading: bus.heading,
-          speedKmh: bus.speed,
+          speedKmh: vehicleSpeedKmh,
           path: busPath,
           remainingStops,
           now,
