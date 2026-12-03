@@ -33,7 +33,8 @@ interface Props {
   /** False while the ride's direction is unknown: the stops are in configured order, not ride order. */
   rideOrderKnown?: boolean;
   showPassed: boolean;
-  onShowPassed: () => void;
+  /** Expands or collapses the fold of passed stops. */
+  onTogglePassed: () => void;
   onChoose: (stopId: string) => void;
   onClose: () => void;
 }
@@ -56,7 +57,7 @@ function EtaLabel({ id, detail }: { id?: string; detail: string }) {
  * active option (aria-activedescendant).
  */
 export default function StopPickerSheet({
-  field, listId, optionId, stops, activeIndex, showActive = false, value, boardingStop, boardingIndex, rideOrderKnown = true, showPassed, onShowPassed, onChoose, onClose,
+  field, listId, optionId, stops, activeIndex, showActive = false, value, boardingStop, boardingIndex, rideOrderKnown = true, showPassed, onTogglePassed, onChoose, onClose,
 }: Props) {
   const passed = stops.filter(entry => entry.visit === "passed" || entry.visit === "unobserved");
   const collapsed = !showPassed && passed.length > 0;
@@ -82,10 +83,12 @@ export default function StopPickerSheet({
           </button>
         </div>
         <div className="pp-picker-scroll">
-          {collapsed && (
-            <button type="button" className="pp-picker-row pp-picker-passed" aria-expanded={false} onClick={onShowPassed}>
+          {passed.length > 0 && (
+            <button type="button" className="pp-picker-row pp-picker-passed" aria-expanded={!collapsed} onClick={onTogglePassed}>
               <span className="pp-picker-dot" data-state="passed" aria-hidden="true" />
-              <span className="pp-picker-name">{passed.length} passed {passed.length === 1 ? "stop" : "stops"}</span>
+              <span className="pp-picker-name">
+                {collapsed ? "" : "Hide "}{passed.length} passed {passed.length === 1 ? "stop" : "stops"}
+              </span>
             </button>
           )}
           <ul id={listId} role="listbox" aria-label={label} aria-describedby={`${listId}-title`} className="pp-picker-list">

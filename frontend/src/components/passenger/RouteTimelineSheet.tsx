@@ -8,6 +8,8 @@ import { isBehindBus, stopProgress, stopVisitLabel } from "@/lib/stopProgress";
 interface RouteTimelineSheetProps {
   route: RouteData | null;
   targetStopId: string;
+  /** With a boarding and a destination stop chosen, the timeline focuses on the section between them. */
+  boardingStopId?: string;
   activeBusId?: string | null;
   stopETAs?: Record<string, number>;
   headerContent?: React.ReactNode;
@@ -31,6 +33,7 @@ const ROUTE_COLOR = "#801214";
 export default function RouteTimelineSheet({
   route,
   targetStopId,
+  boardingStopId,
   stopETAs = {},
   bottomControls,
   walkMinutesToTarget,
@@ -43,7 +46,25 @@ export default function RouteTimelineSheet({
   live = false,
 }: RouteTimelineSheetProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [showBefore, setShowBefore] = useState(false);
+  const [showAfter, setShowAfter] = useState(false);
   if (!route || !route.stops || route.stops.length === 0) return null;
+
+  const stops = route.stops;
+  const fromIndex = boardingStopId ? stops.findIndex(stop => stop.id === boardingStopId) : -1;
+  const toIndex = targetStopId ? stops.findIndex(stop => stop.id === targetStopId) : -1;
+  const focused = !preview && fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex;
+  const sectionStart = focused ? Math.min(fromIndex, toIndex) : 0;
+  const sectionEnd = focused ? Math.max(fromIndex, toIndex) : stops.length - 1;
+  const before = sectionStart;
+  const after = stops.length - 1 - sectionEnd;
+  const foldButton = (count: number, word: "before" | "after", open: boolean, toggle: () => void) => count > 0 && (
+    <button type="button" className="pp-picker-row pp-picker-passed mb-4" aria-expanded={open} onClick={toggle}>
+      <span className="pp-picker-name">
+        {open ? "Hide " : ""}{count} {count === 1 ? "stop" : "stops"} {word}
+      </span>
+    </button>
+  );
 
   const nextStopIndex = !preview && !aggregateArrivals
     ? publishedStopIndex(currentStopIndex, route.stops.length) : undefined;
@@ -90,7 +111,9 @@ export default function RouteTimelineSheet({
 
       {/* Timeline */}
       <div className="relative pl-7 pb-4">
+        {focused && foldButton(before, "before", showBefore, () => setShowBefore(open => !open))}
         {route.stops.map((stop, index) => {
+          if (focused && ((index < sectionStart && !showBefore) || (index > sectionEnd && !showAfter))) return null;
           const isTarget = stop.id === targetStopId;
           const isLast = index === route.stops.length - 1;
           const isFirst = index === 0;
@@ -203,6 +226,7 @@ export default function RouteTimelineSheet({
             </div>
           );
         })}
+        {focused && foldButton(after, "after", showAfter, () => setShowAfter(open => !open))}
       </div>
     </BottomSheet>
   );

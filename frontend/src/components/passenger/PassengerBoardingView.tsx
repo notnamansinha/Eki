@@ -742,7 +742,7 @@ export default function PassengerBoardingView({
           boardingIndex={boardingIndex}
           rideOrderKnown={rideOrderKnown}
           showPassed={showPassed}
-          onShowPassed={() => setShowPassed(true)}
+          onTogglePassed={() => setShowPassed(shown => !shown)}
           onChoose={value => choose(picker, value)}
           onClose={closePicker}
         />
