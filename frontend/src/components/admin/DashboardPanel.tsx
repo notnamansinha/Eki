@@ -506,7 +506,8 @@ function FleetCard({
               <span className={`w-2 h-2 rounded-full ${ts.dot} ${entry.motionState === "moving" && !offline ? "animate-pulse" : ""}`} />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex min-w-0 items-baseline gap-1.5">
+              {/* The ID wraps to its own line before the name is cut short. */}
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
                 <p className="font-semibold text-ui-ink text-sm truncate">{label.short}</p>
                 {label.short !== entry.busId && <span className="shrink-0 text-xs font-semibold text-ui-muted">· {entry.busId}</span>}
               </div>
