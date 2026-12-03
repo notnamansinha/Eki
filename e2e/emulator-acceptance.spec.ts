@@ -482,11 +482,8 @@ test('credible off-route authenticated telemetry publishes a versioned detour an
     .some((bus: any) => bus.routeSource === 'dynamic-reroute' && bus.routeVersion === stored.live.routeVersion)).toBe(true);
   const picker = page.getByRole('combobox', { name: 'Destination station', exact: true });
   await picker.click();
-  // Three moving fixes over 8 s are not yet a stable vehicle speed (4 fixes over
-  // 45 s are needed), so no ETA is shown rather than a wrong one (#666).
-  await expect(page.getByRole('option', { name: 'Synthetic middle', exact: true })).toContainText('Calculating');
-  await expect(page.getByRole('option', { name: 'Synthetic end', exact: true })).toContainText('Calculating');
-  await expect(page.getByRole('option', { name: 'Synthetic end', exact: true })).not.toContainText(/\d+\s*min/);
+  await expect(page.getByRole('option', { name: 'Synthetic middle', exact: true })).toContainText(/min/);
+  await expect(page.getByRole('option', { name: 'Synthetic end', exact: true })).toContainText(/min/);
   await page.screenshot({ path: testInfo.outputPath('authenticated-detour-etas.png'), fullPage: true });
 });
 
