@@ -37,6 +37,16 @@ describe("passenger route-card controls", () => {
     expect(screen.getByText(duration === "600s" ? "10 min route" : "Duration pending")).toBeTruthy();
   });
 
+  it("shows the published timetable span instead of the road estimate, and falls back without one", () => {
+    const config = { routes: [{ routeId: "qa-route", stopTimes: { a: "18:00", b: "19:07" } }] };
+    const props = { routes: [{ ...route, duration: "5760s" }], selectedRouteId: "", onClick: vi.fn(), getActiveBusesCount: () => 1, getAvailableBusesCount: () => 0, getDirectionState: () => "forward" as const };
+    const { rerender } = render(<RouteCarousel {...props} passengerRouteConfig={config} />);
+    expect(screen.getByText("67 min scheduled")).toBeTruthy();
+    expect(screen.queryByText("96 min route")).toBeNull();
+    rerender(<RouteCarousel {...props} passengerRouteConfig={{ routes: [{ routeId: "qa-route", stopTimes: {} }] }} />);
+    expect(screen.getByText("96 min route")).toBeTruthy();
+  });
+
   it("hides routes with neither an armed service nor fresh hardware", () => {
     render(<RouteCarousel routes={[route]} selectedRouteId="" onClick={vi.fn()} getActiveBusesCount={() => 0} getAvailableBusesCount={() => 0} getDirectionState={() => "pending"} />);
     expect(screen.getByText("No live routes right now")).toBeTruthy();
