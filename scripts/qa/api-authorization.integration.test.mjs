@@ -187,6 +187,11 @@ await test('a saved real driver token loses database access through HTTP unassig
     const saved = await signIn('qa_other');
     await firestoreRead('ride_sessions/qa_session', saved, 200);
     await firestoreRead('ride_sessions/qa_session/messages/qa_message', saved, 200);
+    // The seeded ride holds this operator's lock, so offboarding is refused until it ends.
+    assert.equal((await request('/api/fleet/drivers/qa_driver', { method: 'PUT', token: admin,
+      body: { name: 'Synthetic operator', authUid: 'qa_other', assignedBusId: null } })).status, 409);
+    assert.equal((await request('/api/fleet/drivers/qa_driver', { method: 'DELETE', token: admin })).status, 409);
+    await db.collection('_active_bus_locks').doc('qa_bus').delete();
     await save('qa_other', null);
     await firestoreRead('ride_sessions/qa_session', saved, 403);
     await save('qa_other');
