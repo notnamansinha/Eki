@@ -1485,6 +1485,24 @@ describe("trip-state engine lifecycle", () => {
       await stop();
     });
 
+    it("keeps the ride unmoved and asks for a replay when settling it fails, then settles it on retry", async () => {
+      vi.mocked(reconcileSilentRide).mockRejectedValueOnce(new Error("firestore unavailable"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const stop = startTripStateEngine();
+      armRoute();
+      const store = makeNodeRef(silent);
+      emit(store);
+      await flushMicrotasks(80);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Failed to settle silent ride"), expect.any(Error));
+      expect(mocks.reduceTripState).not.toHaveBeenCalled();
+      expect(store.nodeValue()).toHaveProperty("rideSilence");
+      emit(store);
+      await flushMicrotasks(80);
+      expect(reconcileSilentRide).toHaveBeenCalledTimes(2);
+      expect(store.nodeValue()).not.toHaveProperty("rideSilence");
+      await stop();
+    });
+
     it("lets a ride the reconciler keeps carry on from the fix after its mark is dropped", async () => {
       vi.mocked(reconcileSilentRide).mockResolvedValueOnce("protected");
       const stop = startTripStateEngine();

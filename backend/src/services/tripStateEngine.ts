@@ -1052,7 +1052,14 @@ export function startTripStateEngine(): () => Promise<void> {
     // Decide whether a ride waking from a long silence was abandoned before
     // this fix can move it or refresh its activity.
     if (rideSilenceSince(data) !== null) {
-      await settleSilentRide(data, snapshot.ref);
+      try {
+        await settleSilentRide(data, snapshot.ref);
+      } catch (error) {
+        // The mark stays so the ride is still not moved by its waking fix;
+        // a replay asks the leader to settle it again instead of leaving it frozen.
+        requestReplay();
+        console.warn(`[TripState] Failed to settle silent ride for ${nodeKey}:`, error);
+      }
       return;
     }
     if (!Number.isFinite(data.lat) || !Number.isFinite(data.lng)) return;
