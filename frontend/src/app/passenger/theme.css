@@ -1104,6 +1104,8 @@
 }
 .pp-trip-drawer-open:hover { background: var(--surface-3); color: var(--text-primary); }
 .pp-trip-drawer-text { display: grid; min-width: 0; flex: 1; padding-right: 0.25rem; }
+/* The location notice sits in the drawer text and wraps. */
+.pp-trip-drawer-note { padding-top: 0.125rem; color: var(--text-secondary); font-size: 0.75rem; line-height: 1.35; }
 .pp-trip-drawer-title { overflow: hidden; color: var(--text-primary); font-size: 0.9375rem; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .pp-trip-drawer-title[data-tone="live"] { color: var(--status-live); }
 .pp-trip-drawer-detail { overflow: hidden; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
