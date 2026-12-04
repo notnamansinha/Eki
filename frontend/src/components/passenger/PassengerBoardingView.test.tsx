@@ -228,6 +228,8 @@ describe("passenger boarding workflow", () => {
     const { rerender } = render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" restoredBoarding={{ boardingStopId: "alpha", alightingStopId: "beta" }} />);
     const drawer = await screen.findByRole("group", { name: "Your trip" });
     expect(drawer.textContent).toContain("On board");
+    // The check mark is CSS-only, so the title text stays exactly "On board".
+    expect(drawer.querySelector(".pp-trip-drawer-title[data-tone=\"live\"]")?.textContent).toBe("On board");
     expect(drawer.textContent).toContain("Beta");
     expect(screen.queryByRole("button", { name: "Board" })).toBeNull();
     expect(screen.queryByLabelText("Boarding code")).toBeNull();

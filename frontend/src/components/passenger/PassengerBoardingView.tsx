@@ -708,7 +708,7 @@ export default function PassengerBoardingView({
           </button>
           {badge(boardingIndex, "origin")}
           <div className="pp-trip-drawer-text">
-            <p className="pp-trip-drawer-title" data-tone={onBoard ? "live" : undefined}>{onBoard ? <>On board <span aria-hidden="true">{"\u2713"}</span></> : boarding.name}</p>
+            <p className="pp-trip-drawer-title" data-tone={onBoard ? "live" : undefined}>{onBoard ? "On board" : boarding.name}</p>
             <p className="pp-trip-drawer-detail">{onBoard ? rideEta(alightingDetail, alighting.name) : busEta(boardingDetail, true)}</p>
           </div>
           {joinState === "joining" && (
