@@ -516,6 +516,23 @@ describe("boarding by proximity when stop progress lags (#668)", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ boardingStopId: "alpha", lat: 23, lng: 72, accuracy: 10 });
   });
 
+  it("tells a waiting passenger how far the bus is, rounded to 10 m", async () => {
+    watchAt(23, 72);
+    await prepare({ busPosition: { lat: 23.01, lng: 72.01 } });
+    expect((await screen.findByText(/^Waiting for the bus \u2014 you\u2019re \d+0 m away\.$/))).toBeTruthy();
+    expect(screen.queryByText(LOCATION_NOTICE)).toBeNull();
+  });
+
+  it("asks the passenger to turn on location when it is denied", async () => {
+    Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
+      getCurrentPosition: gps,
+      watchPosition: vi.fn((_success, failure) => { failure({ code: 1 }); return 1; }),
+      clearWatch: vi.fn(),
+    } });
+    await prepare({ busPosition: { lat: 23.0003, lng: 72 } });
+    expect(await screen.findByText("Turn on location to board.")).toBeTruthy();
+  });
+
   it("does not try while the bus is far from the passenger, and offers no on-the-bus button", async () => {
     watchAt(23, 72);
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
