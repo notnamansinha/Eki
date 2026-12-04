@@ -72,6 +72,8 @@ const ARRIVING_NOTICE = "The bus is almost at your stop. Checking your location 
 const TOO_FAR_NOTICE = "You are not close enough to the bus yet. Eki will check again when it reaches your stop.";
 /** `code` on the join route's 403 when the passenger is beyond the boarding radius (backend API §3.6.1). */
 const TOO_FAR_FROM_BUS = "TOO_FAR_FROM_BUS";
+const LOCATION_OFF_NOTICE = "Turn on location to board.";
+const waitingNotice = (metres: number) => `Waiting for the bus \u2014 you\u2019re ${metres} m away.`;
 const UPDATING_NOTICE = "Updating your stops…";
 const DEMO_JOINING_NOTICE = "The demo bus has reached your stop. Marking you on board…";
 
@@ -309,6 +311,8 @@ export default function PassengerBoardingView({
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
     : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status", inBar: true }
+    : proximity.denied && stopsChosen && !hasJoined ? { text: LOCATION_OFF_NOTICE, tone: "danger", role: "alert", inBar: true }
+    : proximity.distanceM !== undefined && !proximity.inRange && stopsChosen && !hasJoined ? { text: waitingNotice(proximity.distanceM), role: "status", inBar: true }
     : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE }
     : undefined;
 

@@ -33,6 +33,12 @@ export function isBoardingInRange(fix: DeviceFix | undefined, bus: Point | undef
     distanceWithAllowance(fix, bus, fix.accuracy) <= BUS_RADIUS_M;
 }
 
+/** Straight-line distance from the passenger to the bus, rounded to 10 m like the server's own 403 (issue #669). */
+export function roundedBusDistanceM(fix: Point | undefined, bus: Point | undefined): number | undefined {
+  if (!fix || !bus) return undefined;
+  return Math.round(getDistanceMeters(fix, bus) / 10) * 10;
+}
+
 /**
  * Watches the device position while `enabled` and counts boarding attempts
  * while the passenger is in range: one at once, then one per interval, up to
@@ -42,12 +48,16 @@ export function isBoardingInRange(fix: DeviceFix | undefined, bus: Point | undef
 export function useBoardingProximity(enabled: boolean, bus: Point | undefined, boardingStop: Point | undefined) {
   const [fix, setFix] = useState<DeviceFix>();
   const [attempt, setAttempt] = useState(0);
+  const [denied, setDenied] = useState(false);
 
   useEffect(() => {
     if (!enabled || typeof navigator === "undefined" || typeof navigator.geolocation?.watchPosition !== "function") return;
     const watch = navigator.geolocation.watchPosition(
-      position => setFix({ lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy }),
-      () => setFix(undefined),
+      position => {
+        setDenied(false);
+        setFix({ lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy });
+      },
+      error => { setDenied(error.code === 1); setFix(undefined); },
       { enableHighAccuracy: true, maximumAge: 10_000 },
     );
     return () => navigator.geolocation.clearWatch(watch);
@@ -74,5 +84,7 @@ export function useBoardingProximity(enabled: boolean, bus: Point | undefined, b
     return () => { clearTimeout(first); clearInterval(timer); };
   }, [inRange]);
 
-  return { inRange, attempt: enabled ? attempt : 0 };
+  // `distanceM` is undefined until a fix arrives; `denied` means location is off for this site.
+  const distanceM = enabled ? roundedBusDistanceM(fix, bus) : undefined;
+  return { inRange, attempt: enabled ? attempt : 0, distanceM, denied: enabled && denied };
 }
