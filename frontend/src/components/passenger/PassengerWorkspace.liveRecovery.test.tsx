@@ -5,6 +5,7 @@ import PassengerWorkspace from "./PassengerWorkspace";
 import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({
+  attached: {} as Record<string, number>,
   mark: vi.fn(), retryCatalog: vi.fn(), invalidate: vi.fn(), generation: 0,
   listeners: new Map<string, { next: (change: LiveBusChange) => void; error: (error: Error) => void }>(),
   user: { uid: "passenger", role: "passenger" },
@@ -22,6 +23,7 @@ vi.mock("@/hooks/useRTDBResume", () => ({ useRTDBResume: () => ({ isResuming: fa
 vi.mock("@/lib/liveBusStore", () => ({ invalidateLiveBusCache: fixture.invalidate,
   subscribeLiveBusChangesByRoute: (route: string, next: (change: LiveBusChange) => void, error: (error: Error) => void) => {
     const listener = { next, error }; fixture.listeners.set(route, listener);
+    fixture.attached[route] = (fixture.attached[route] ?? 0) + 1;
     return () => { if (fixture.listeners.get(route) === listener) fixture.listeners.delete(route); };
   } }));
 vi.mock("next/dynamic", () => ({ default: (loader: () => Promise<{ default: ComponentType<Record<string, unknown>> }>) => {
@@ -35,12 +37,12 @@ vi.mock("@/components/shared/MessagingPanel", () => ({ default: () => <div>Chat<
 vi.mock("@/components/shared/FeedbackModal", () => ({ default: ({ sessionId }: { sessionId: string }) => <div>Feedback {sessionId}</div> }));
 const bus = (route = "A", session = "joined") => ({ busId: "bus", routeId: route, sessionId: session, driverId: "driver", deviceState: "online", status: "active", tripState: "in_service", direction: "forward", lat: 23, lng: 72, timestamp: Date.now(), motionState: "moving" });
 const deliver = (route: string, value = bus(route)) => fixture.listeners.get(route)!.next({ type: "reset", snapshot: { [`node:bus_${route}`]: value }, source: "listener" });
-beforeEach(() => { localStorage.clear(); fixture.listeners.clear(); fixture.mark.mockClear(); fixture.invalidate.mockClear(); fixture.generation = 0; });
+beforeEach(() => { localStorage.clear(); fixture.attached = {}; fixture.listeners.clear(); fixture.mark.mockClear(); fixture.invalidate.mockClear(); fixture.generation = 0; });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 async function join() {
   render(<PassengerWorkspace />);
-  act(() => deliver("A"));
   fireEvent.click(await screen.findByRole("button", { name: "Track A" }));
+  act(() => deliver("A"));
   fireEvent.click(await screen.findByRole("button", { name: "Join joined" }));
   await act(async () => { await Promise.resolve(); });
 }
@@ -57,7 +59,6 @@ describe("passenger route recovery", () => {
     const pair = (...sessions: string[]) => ({ type: "reset" as const, source: "listener" as const,
       snapshot: Object.fromEntries(sessions.map(session => [`node:${session}_A`, { ...bus("A", session), busId: session }])) });
     render(<PassengerWorkspace />);
-    act(() => fixture.listeners.get("A")?.next(pair("first", "second")));
     fireEvent.click(await screen.findByRole("button", { name: "Track A" }));
     act(() => fixture.listeners.get("A")!.next(pair("first", "second")));
     expect(await screen.findByRole("button", { name: "Join first" })).toBeTruthy();
@@ -82,8 +83,36 @@ describe("passenger route recovery", () => {
     cleanup(); act(() => oldA({ type: "reset", snapshot: { bus: bus() }, source: "listener" }));
     expect(fixture.mark).not.toHaveBeenCalled();
   });
+  it("keeps a joined ride's listener attached across Back and re-entry", async () => {
+    await join();
+    const attached = fixture.attached.A;
+    fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Track A" }));
+    expect(fixture.attached.A).toBe(attached);
+  });
+  it("keeps readiness per route when a joined route delivers after the tracked route", async () => {
+    await join();
+    fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Track B" }));
+    expect(screen.queryByText("Connecting to live bus")).not.toBeNull();
+    act(() => fixture.listeners.get("B")!.next({ type: "reset", snapshot: null, source: "listener" }));
+    expect(screen.queryByText("Connecting to live bus")).toBeNull();
+    act(() => fixture.listeners.get("A")!.next({ type: "upsert", key: "node:bus_A", value: bus(), source: "listener" }));
+    expect(screen.queryByText("Connecting to live bus")).toBeNull();
+  });
+  it("drops a detached route's error while keeping the joined route's", async () => {
+    await join();
+    fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Track B" }));
+    act(() => fixture.listeners.get("B")!.error(new Error("network down")));
+    expect(screen.getByRole("alert").textContent).toContain("Live bus data");
+    fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
   it("shows detail permission denial and retries without treating invalidation as an empty fleet", async () => {
-    render(<PassengerWorkspace />); await act(async () => { await Promise.resolve(); });
+    render(<PassengerWorkspace />); fireEvent.click(await screen.findByRole("button", { name: "Track A" }));
+    await act(async () => { await Promise.resolve(); });
     act(() => fixture.listeners.get("A")!.error(new Error("permission denied")));
     expect(screen.getByRole("alert").textContent).toContain("Live bus data");
     fireEvent.click(screen.getByRole("button", { name: "Retry" })); await waitFor(() => expect(fixture.invalidate).toHaveBeenCalledOnce());

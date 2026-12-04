@@ -141,6 +141,8 @@ export function createLiveBusProjectionWriter(options: {
     },
     /** A recovery pass starts: every route is claimed afresh before its next comparison. */
     beginRecoveryPass() { epoch++; },
+    /** The route's node was removed (a deleted route was pruned): its next publication claims afresh. */
+    forgetRoute(routeId: string) { views.delete(routeId); },
 
     /**
      * Restores a lost revision lineage above `floor` and stamps this

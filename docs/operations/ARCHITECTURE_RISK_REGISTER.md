@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-010 | 5.0 | Current | 2026-11-21 |
+| EKI-OPS-010 | 5.1 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -87,7 +87,7 @@ Of the eleven risks, four are closed, one is accepted, two are open, and four ha
 
 ### 3.7 TRK-01: stop progress is validated on simulated tracks only
 
-- Evidence: stop arrival uses a 15 m corridor and an offside gate for divided roads, a stop missed while telemetry runs is credited `passed_unobserved`, and the route matcher applies a speed-plausibility penalty ([automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md#4-direction-and-stop-progress)). The evidence is 1,500 simulated rides; about 0.6 % still credit a stop early, mostly on spurs where both directions share one road ([passenger field ride repairs](../testing/PASSENGER_FIELD_RIDE_REPAIRS_2026_10_29.md)).
+- Evidence: stop arrival uses a 40 m corridor and an offside gate for divided roads, a stop missed while telemetry runs is credited `passed_unobserved`, and the route matcher applies a speed-plausibility penalty ([automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md#4-direction-and-stop-progress)). The evidence is 1,500 simulated rides; about 0.6 % still credit a stop early, mostly on spurs where both directions share one road ([passenger field ride repairs](../testing/PASSENGER_FIELD_RIDE_REPAIRS_2026_10_29.md)).
 - Impact: on a real route, receiver error or pin placement can still mark a stop early or late, or match the bus to the wrong carriageway near a U-turn; passengers then see wrong progress and ETAs.
 - Open gate: an instrumented ride on the same route, including the divided-road U-turn, recorded with [field capture](FIELD_CAPTURE.md) and compared with an independent position reference.
 

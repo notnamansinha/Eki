@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ORIGIN_DEPARTURE_M, STOP_ARRIVAL_GEOFENCE_M, reduceTripState, type TripStateResult } from "./tripStateReducer";
+import { ORIGIN_DEPARTURE_M, STOP_ARRIVAL_GEOFENCE_M, TERMINAL_COMPLETION_RADIUS_M, reduceTripState, type TripStateResult } from "./tripStateReducer";
 
 const origin = { lat: 23.012441, lng: 72.458011 };
 const about200mNorth = { lat: origin.lat + 0.0018, lng: origin.lng };
@@ -30,10 +30,10 @@ describe("reduceTripState", () => {
   it("does not join an unreliable prior fix into a seemingly precise stop crossing", () => {
     const stops = [origin, about200mNorth, { ...origin, lat: origin.lat + 0.004 }];
     for (const quality of [{ gpsHdop: 10 }, { motionState: "uncertain" as const }]) {
-      // Both fixes are about 33 m from the stop; only the chord between them touches it.
-      expect(reduceTripState(input({ stops, lat: about200mNorth.lat + 0.0003, currentStopIndex: 1,
+      // Both fixes are about 67 m from the stop; only the chord between them touches it.
+      expect(reduceTripState(input({ stops, lat: about200mNorth.lat + 0.0006, currentStopIndex: 1,
         hasDepartedOrigin: true, motionState: "moving",
-        previousPosition: { lat: about200mNorth.lat - 0.0003, lng: origin.lng, ...quality } })).currentStopIndex).toBe(1);
+        previousPosition: { lat: about200mNorth.lat - 0.0006, lng: origin.lng, ...quality } })).currentStopIndex).toBe(1);
     }
   });
   it.each(["pre_departure", "in_service"] as const)("retains the 10m origin departure minimum for short routes in %s", currentTripState => {
@@ -63,7 +63,7 @@ describe("reduceTripState", () => {
     const middle = about200mNorth;
     const terminal = { lat: origin.lat + 0.004, lng: origin.lng };
     for (const stops of [[origin, middle, terminal], [terminal, middle, origin]]) {
-      for (const [distance, expectedIndex] of [[STOP_ARRIVAL_GEOFENCE_M + 0.1, 1], [25, 1],
+      for (const [distance, expectedIndex] of [[STOP_ARRIVAL_GEOFENCE_M + 0.1, 1], [55, 1],
         [STOP_ARRIVAL_GEOFENCE_M - 0.1, 2], [9, 2], [0, 2]] as const) {
         const result = reduceTripState(input({ stops, lat: middle.lat + metersToLatitude(distance),
           currentStopIndex: 1, hasDepartedOrigin: true }));
@@ -88,7 +88,7 @@ describe("reduceTripState", () => {
 
   it("clears terminal confirmation outside the arrival corridor and requires fresh evidence on reentry", () => {
     const terminal = about200mNorth;
-    const outside = reduceTripState(input({ lat: terminal.lat + (STOP_ARRIVAL_GEOFENCE_M + 0.1) / 6_371_000 * 180 / Math.PI,
+    const outside = reduceTripState(input({ lat: terminal.lat + (TERMINAL_COMPLETION_RADIUS_M + 0.1) / 6_371_000 * 180 / Math.PI,
       currentStopIndex: 1, hasDepartedOrigin: true }));
     expect(outside.tripState).toBe("in_service");
     expect(outside.terminalArrival).toBeUndefined();
@@ -324,7 +324,7 @@ describe("reduceTripState", () => {
 });
 
 it("completes 100 stops in both travel orders without skipping an intermediate stop", () => {
-  const natural = Array.from({ length: 100 }, (_, i) => ({ lat: 23 + i * 0.0005, lng: 72 }));
+  const natural = Array.from({ length: 100 }, (_, i) => ({ lat: 23 + i * 0.001, lng: 72 }));
   for (const stops of [natural, [...natural].reverse()]) {
     let state = { tripState: "in_service" as const, currentStopIndex: 0, hasDepartedOrigin: false } as ReturnType<typeof reduceTripState>;
     const start = stops[0];
@@ -465,6 +465,63 @@ describe("stops missed during a GNSS gap", () => {
   it("does not let a stale replay open a gap", () => {
     const result = reduceTripState(fix(900, 90_000, { now: 200_000, previousPosition: { ...north(250), timestamp: 30_000 } }));
     expect(result).toEqual({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
+  });
+
+  describe("firmware stopped heartbeat: 1 Hz for the first 3 s of a stop, then every 3 s (#588)", () => {
+    type Sample = readonly [meters: number, timestamp: number, motion: "moving" | "stopped"];
+    /** Carries reducer state forward like the trip engine does. */
+    const drive = (samples: readonly Sample[], start: TripStateResult) => {
+      let state = start;
+      let previous: Parameters<typeof reduceTripState>[0]["previousPosition"];
+      return samples.map(([meters, timestamp, motionState]) => {
+        state = reduceTripState(fix(meters, timestamp, { motionState, speed: motionState === "stopped" ? 0 : 36,
+          currentTripState: state.tripState, currentStopIndex: state.currentStopIndex,
+          hasDepartedOrigin: state.hasDepartedOrigin, terminalArrival: state.terminalArrival,
+          gnssGapSince: state.gnssGapSince, previousPosition: previous }));
+        previous = { ...north(meters), timestamp, motionState, gpsHdop: 1 };
+        return state;
+      });
+    };
+    /** Stopped fixes at t0, t0+1 s, t0+2 s, then every 3 s from t0+5 s while the stop lasts. */
+    const stoppedAt = (meters: number, t0: number, dwellMs: number): Sample[] => [
+      [meters, t0, "stopped"], [meters, t0 + 1_000, "stopped"], [meters, t0 + 2_000, "stopped"],
+      ...Array.from({ length: Math.floor((dwellMs - 5_000) / 3_000) + 1 }, (_, i) =>
+        [meters, t0 + 5_000 + i * 3_000, "stopped"] as const),
+    ];
+    const movingTo = (from: number, to: number, t0: number): Sample[] =>
+      Array.from({ length: Math.round((to - from) / 10) }, (_, i) => [from + (i + 1) * 10, t0 + (i + 1) * 1_000, "moving"] as const);
+
+    it("dwells at a stop without opening a GNSS gap, then completes the terminal arrival on the 1 Hz settle fixes", () => {
+      // Arrive at C, dwell 60 s at the stopped cadence, drive on, park at the terminal.
+      const atC = stoppedAt(900, 100_000, 60_000);
+      const leaveC = atC[atC.length - 1][1];
+      const toTerminal = movingTo(900, 1200, leaveC);
+      const atTerminal = stoppedAt(1200, toTerminal[toTerminal.length - 1][1] + 1_000, 20_000);
+      const results = drive([...movingTo(800, 890, 90_000), ...atC, ...toTerminal, ...atTerminal],
+        { tripState: "in_service", currentStopIndex: 3, hasDepartedOrigin: true });
+      for (const result of results) {
+        expect(result.gnssGapSince).toBeUndefined();
+        expect(result.skippedStopIndices).toBeUndefined();
+        expect(result.unobservedStopIndices).toBeUndefined();
+      }
+      const terminal = results.slice(-atTerminal.length);
+      const t0 = atTerminal[0][1];
+      expect(terminal[0]).toMatchObject({ tripState: "in_service", currentStopIndex: 4,
+        terminalArrival: { startedAt: t0, lastSampledAt: t0 } });
+      expect(terminal[1]).toMatchObject({ tripState: "in_service", terminalArrival: { startedAt: t0, lastSampledAt: t0 + 1_000 } });
+      // t0 + 2 s: the third 1 Hz settle fix confirms the arrival, as before #588.
+      expect(terminal[2]).toEqual({ tripState: "completed", currentStopIndex: 4, hasDepartedOrigin: true });
+      // The 3 s heartbeats that follow keep the ride completed.
+      for (const result of terminal.slice(3)) expect(result.tripState).toBe("completed");
+    });
+
+    it("still confirms the terminal arrival on the first 3 s heartbeat when the later settle fixes are lost", () => {
+      const [first, , , heartbeat] = stoppedAt(1200, 200_000, 5_000);
+      const [arrived, confirmed] = drive([first, heartbeat],
+        { tripState: "in_service", currentStopIndex: 4, hasDepartedOrigin: true });
+      expect(arrived).toMatchObject({ tripState: "in_service", terminalArrival: { startedAt: 200_000, lastSampledAt: 200_000 } });
+      expect(confirmed).toEqual({ tripState: "completed", currentStopIndex: 4, hasDepartedOrigin: true });
+    });
   });
 });
 
@@ -670,5 +727,37 @@ describe("GNSS gap that really hid a drive round to a revisited stop location", 
     const lollipop = [at(0), at(200), at(400), at(500, 100), at(400)];
     const end = drive(lollipop, inService(2), pastB, parked(at(400), 5_090_000, 6));
     expect(end).toMatchObject({ tripState: "completed", skipped: [2, 3] });
+  });
+});
+
+describe("40 m stop arrival radius (issue #656)", () => {
+  const m = (metres: number) => metres / 6_371_000 * 180 / Math.PI;
+  const road = (north: number, east = 0) => ({ lat: origin.lat + m(north), lng: origin.lng + m(east) / Math.cos(origin.lat * Math.PI / 180) });
+  const base = (stops: ReturnType<typeof road>[], overrides: Partial<Parameters<typeof reduceTripState>[0]>) =>
+    reduceTripState(input({ stops, currentStopIndex: 1, hasDepartedOrigin: true, ...overrides }));
+
+  it("is 40 m", () => expect(STOP_ARRIVAL_GEOFENCE_M).toBe(40));
+
+  it("credits a bus stopped 35 m from a stop pin but not 45 m", () => {
+    const stops = [road(0), road(300), road(600)];
+    expect(base(stops, { ...road(300, 35), terminalArrival: null }).currentStopIndex).toBe(2);
+    expect(base(stops, { ...road(300, 45), terminalArrival: null }).currentStopIndex).toBe(1);
+  });
+
+  it("one stopped fix at a stop 30 m before the next credits only the first", () => {
+    const stops = [road(0), road(300), road(330), road(600)];
+    expect(base(stops, { ...road(300), terminalArrival: null }).currentStopIndex).toBe(2);
+  });
+
+  it("one moving pass that ends at the first of two stops 30 m apart does not credit both", () => {
+    const stops = [road(0), road(300), road(330), road(600)];
+    const res = base(stops, { ...road(305), motionState: "moving", speed: 20, terminalArrival: null,
+      previousPosition: { ...road(285), timestamp: 9_000, motionState: "moving", gpsHdop: 1 } });
+    expect(res.currentStopIndex).toBe(2);
+  });
+
+  it("an out-and-back stop 30 m from its return copy is not credited twice by one dwell", () => {
+    const stops = [road(0), road(300), road(330), road(0, 5)];
+    expect(base(stops, { ...road(300), terminalArrival: null }).currentStopIndex).toBe(2);
   });
 });

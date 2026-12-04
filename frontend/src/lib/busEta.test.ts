@@ -29,6 +29,26 @@ describe("busStopArrivalTimestamps", () => {
       speedKmh: 18, path, remainingStops: [turn, revisit, destination], now: 0, stopPositions: positions });
     expect(arrivals.return - arrivals.turn).toBeGreaterThan(60_000);
   });
+
+  it("keeps itinerary order when the path cannot be cut into legs, so ETAs do not flip between models (#667)", () => {
+    const origin = { id: "origin", lat: 23, lng: 72 };
+    const revisit = { id: "return", lat: 23.001, lng: 72 };
+    const turn = { id: "turn", lat: 23.002, lng: 72 };
+    const destination = { id: "destination", lat: 23, lng: 71.999 };
+    const path = [origin, revisit, turn, revisit, destination];
+    const key = (stop: typeof origin) => JSON.stringify([stop.id, stop.lat, stop.lng]);
+    const ordered = new StopProjectionCache().positions("cut", path, [origin, turn, revisit, destination]);
+    // A second stop on the same point gives a zero-length leg, so leg cutting
+    // fails and the fallback model is used.
+    const twin = { ...revisit, id: "return-twin" };
+    const fallback = new StopProjectionCache().positions("uncut", path, [origin, turn, revisit, twin, destination]);
+    expect(fallback.get(key(revisit))).toBeGreaterThan(fallback.get(key(turn))!);
+    expect(fallback.get(key(twin))).toBeGreaterThanOrEqual(fallback.get(key(revisit))!);
+    // Same positions as the ordered model, not the first road visit (about 111 m).
+    for (const stop of [turn, revisit, destination]) {
+      expect(fallback.get(key(stop))).toBeCloseTo(ordered.get(key(stop))!, 0);
+    }
+  });
   const base = {
     busPoint: { lat: 23, lng: 72 },
     heading: 90,
@@ -60,5 +80,47 @@ describe("busStopArrivalTimestamps", () => {
     // the rerouted bus must have a later arrival than the bus on the straight
     // path. This proves the ETA is keyed to the bus that owns the geometry.
     expect(onDetour.z).toBeGreaterThan(onDirect.z);
+  });
+
+  describe("stops behind, beside or off the bus path", () => {
+    const stops = ["s0", "s1", "s2", "s3"].map((id, n) => ({ id, lat: 23 + n * 0.01, lng: 72 }));
+    const path = stops.map(({ lat, lng }) => ({ lat, lng }));
+    const key = (stop: { id: string; lat: number; lng: number }) => JSON.stringify([stop.id, stop.lat, stop.lng]);
+    const metres = (lat: number) => (lat - 23) * 111_195;
+    const stopPositions: ReadonlyMap<string, number | null> = new Map(stops.map((stop) => [key(stop), metres(stop.lat)] as const));
+    const run = (busPathPosition: number | null, positions = stopPositions) => busStopArrivalTimestamps({
+      busPoint: { lat: 23.015, lng: 72 }, heading: 0, speedKmh: 36, path, remainingStops: stops,
+      now: 0, stopPositions: positions, busPathPosition,
+    });
+
+    it("never gives a stop behind the bus an ETA smaller than a stop ahead", () => {
+      const arrivals = run(metres(23.015));
+      const times = stops.map((stop) => arrivals[stop.id]);
+      for (let i = 1; i < times.length; i += 1) expect(times[i]).toBeGreaterThanOrEqual(times[i - 1] + 45_000);
+      // s1 is behind the bus: it must not be priced as |behind| metres away.
+      expect(arrivals.s1).toBeLessThan(arrivals.s2);
+      expect(arrivals.s0).toBe(0);
+    });
+
+    it("keeps ETAs monotonic when positions are out of order", () => {
+      const scrambled = new Map<string, number | null>(stopPositions);
+      scrambled.set(key(stops[3]), metres(23.016));
+      scrambled.set(key(stops[2]), metres(23.03));
+      const arrivals = run(0, scrambled);
+      expect(arrivals.s3).toBeGreaterThan(arrivals.s2);
+      expect(arrivals.s2).toBeGreaterThan(arrivals.s1);
+    });
+
+    it("omits every stop when the bus has no projection instead of mixing straight-line distances", () => {
+      expect(run(null)).toEqual({});
+    });
+
+    it("omits a stop that cannot be placed on the path", () => {
+      const partial = new Map<string, number | null>(stopPositions);
+      partial.set(key(stops[2]), null);
+      const arrivals = run(0, partial);
+      expect(arrivals).not.toHaveProperty("s2");
+      expect(arrivals.s3).toBeGreaterThan(arrivals.s1);
+    });
   });
 });

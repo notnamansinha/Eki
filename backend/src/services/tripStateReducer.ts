@@ -1,10 +1,17 @@
 import type { LegacyTripState, MotionState, TripState } from "../types";
 import { haversineMeters } from "../lib/geo";
+import { TERMINAL_COMPLETION_RADIUS_M } from "../lib/automaticRideDirection";
 import { GNSS_HDOP_MAX, GNSS_STATIONARY_SPEED_KMH } from "../lib/telemetryMotion";
 
 export interface TerminalArrivalEvidence {
   startedAt: number;
   lastSampledAt: number;
+  /**
+   * When the bus passed within the arrival radius of the terminal, moving in
+   * the route's direction. Until a qualifying stopped fix follows, startedAt
+   * and lastSampledAt equal this time and no stopped streak is running.
+   */
+  passedAt?: number;
 }
 
 interface TripRouteStop {
@@ -72,7 +79,13 @@ export interface TripStateResult {
 // covers a kerb/lane placement offset plus receiver error while staying
 // inside the median of a divided road; the far carriageway and parallel roads
 // remain outside it. Ordered consumption still prevents early credit.
-export const STOP_ARRIVAL_GEOFENCE_M = 15;
+//
+// The 1 Dec 2026 route_02 ride (issue #656) then showed 15 m rejecting real
+// stops: the bus stopped or passed 26 to 45 m from correct pins (a bus bay or
+// service lane beside the pin). 40 m covers that while the offside rule and
+// the route-direction evidence still reject the far carriageway. Two stops
+// closer than twice this (80 m) are treated as one shared location.
+export const STOP_ARRIVAL_GEOFENCE_M = 40;
 export const STOP_GEOFENCE_M = STOP_ARRIVAL_GEOFENCE_M;
 // Two configured stops this close are one physical place: a bus dwelling
 // anywhere inside one corridor can already be inside the other's.
@@ -85,8 +98,7 @@ const SAME_PIN_M = 2.5;
 export const ORIGIN_DEPARTURE_M = 50;
 const MIN_ORIGIN_DEPARTURE_M = 10;
 // A stop missed with continuous telemetry is credited as unobserved only when
-// one of the next few stops is reached in the route's direction of travel.
-export const MAX_UNOBSERVED_RECOVERY_STOPS = 2;
+// any later stop is reached in the route's direction of travel.
 const MIN_DIRECTION_EVIDENCE_M = 3;
 const MAX_RECOVERY_HEADING_DIFFERENCE_DEG = 70;
 // Crediting a stop the bus was not expected at next needs real movement, not
@@ -109,7 +121,8 @@ const MAX_OFFSIDE_ARRIVAL_M = 6;
 const MIN_OFFSIDE_TRAVEL_M = 2;
 const MIN_HEADING_SPEED_KMH = 5;
 const MAX_TELEMETRY_SEGMENT_M = 250;
-// Hardware publishes at 1 Hz. Ten missing heartbeats, an untrusted fix or a
+// Hardware publishes at 1 Hz while moving and every 3 s once stopped. Ten missing
+// 1 Hz fixes (or a few missed stopped heartbeats), an untrusted fix or a
 // segment too long to check can hide a passed stop: that opens a GNSS gap.
 export const GNSS_GAP_MS = 10_000;
 // No bus covers the route faster than this (90 km/h). A shorter gap cannot
@@ -118,8 +131,13 @@ const MAX_REVISIT_SPEED_MPS = 25;
 // Two one-second hardware heartbeats must span this interval. This is arrival
 // confirmation, independent of the post-completion turnaround wait.
 const configuredConfirmationMs = Number(process.env.TERMINAL_ARRIVAL_CONFIRMATION_MS);
+export const DEFAULT_TERMINAL_ARRIVAL_CONFIRMATION_MS = 10_000;
 export const TERMINAL_ARRIVAL_CONFIRMATION_MS = Number.isFinite(configuredConfirmationMs) && configuredConfirmationMs >= 1_000
-  ? Math.floor(configuredConfirmationMs) : 2_000;
+  ? Math.floor(configuredConfirmationMs) : DEFAULT_TERMINAL_ARRIVAL_CONFIRMATION_MS;
+export { TERMINAL_COMPLETION_RADIUS_M };
+
+const hasStoppedStreak = (evidence: TerminalArrivalEvidence) =>
+  !(evidence.passedAt !== undefined && evidence.startedAt === evidence.passedAt && evidence.lastSampledAt === evidence.passedAt);
 
 function distanceToSegmentMeters(
   point: TripRouteStop,
@@ -510,16 +528,21 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     }
     // With continuous reliable telemetry a stop can still be missed (a detour,
     // or a stop pinned off the travelled road). Driving through one of the
-    // next few stops in the route's direction then credits the stops before
+    // later stops in the route's direction then credits the stops before
     // it as passed but unobserved, instead of stranding every later stop. A
     // target sharing a passed stop's location (out-and-back copy, loop
     // terminal) is ambiguous with the passed copy and is never credited here.
+    // The scan has no fixed window, so the same holds for a target sharing
+    // the location of a stop it would skip: a bus on an out-and-back's return
+    // copy that never passed the outbound copy at the same place may just be
+    // driving the road the wrong way, and must not drop the outbound leg.
     let unobservedStopIndices: number[] | undefined;
     if (gnssGap === undefined && nextIndex > 0 && !reachedStop(nextIndex)) {
-      const lastTarget = Math.min(nextIndex + MAX_UNOBSERVED_RECOVERY_STOPS, leavingOrigin ? lastIndex - 1 : lastIndex);
+      const lastTarget = leavingOrigin ? lastIndex - 1 : lastIndex;
       for (let index = nextIndex + 1; index <= lastTarget; index += 1) {
         if (!reachedStop(index) || !travelledThrough(index)) continue;
-        if (atPassedStopLocation(stops[index])) break;
+        if (atPassedStopLocation(stops[index]) || stops.slice(nextIndex, index)
+          .some(skipped => haversineMeters(skipped, stops[index]) <= SHARED_STOP_LOCATION_M)) break;
         unobservedStopIndices = Array.from({ length: index - nextIndex }, (_, offset) => nextIndex + offset);
         nextIndex = index;
         break;
@@ -558,24 +581,45 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
         : 1;
       if (crossing < lastCrossing) break;
       lastCrossing = crossing;
-      if (nextIndex === lastIndex) {
-        const reliableArrival = hasDepartedOrigin && motionState === "stopped" &&
-          typeof input.gpsHdop === "number" && Number.isFinite(input.gpsHdop) &&
-          input.gpsHdop >= 0 && input.gpsHdop <= GNSS_HDOP_MAX &&
-          typeof input.speed === "number" && input.speed >= 0 && input.speed <= GNSS_STATIONARY_SPEED_KMH &&
-          Number.isSafeInteger(input.timestamp) &&
-          haversineMeters(position, stops[lastIndex]) <= STOP_GEOFENCE_M;
-        if (!reliableArrival) return { tripState: "in_service", currentStopIndex: nextIndex, hasDepartedOrigin, ...skipped };
-        const timestamp = input.timestamp!;
-        const prior = input.terminalArrival;
-        const usablePrior = prior && Number.isSafeInteger(prior.startedAt) && Number.isSafeInteger(prior.lastSampledAt) &&
-          prior.startedAt <= prior.lastSampledAt && prior.lastSampledAt <= timestamp && timestamp - prior.lastSampledAt <= 60_000;
-        const evidence = usablePrior ? { ...prior, lastSampledAt: timestamp } : { startedAt: timestamp, lastSampledAt: timestamp };
-        const confirmed = usablePrior && timestamp > prior.lastSampledAt && timestamp - prior.startedAt >= TERMINAL_ARRIVAL_CONFIRMATION_MS;
-        return { tripState: confirmed ? "completed" : "in_service", currentStopIndex: nextIndex, hasDepartedOrigin,
-          ...(!confirmed ? { terminalArrival: evidence } : {}), ...skipped };
-      }
+      if (nextIndex === lastIndex) break;
       nextIndex += 1;
+    }
+    if (nextIndex === lastIndex && nextIndex > 0 && !leavingOrigin) {
+      const terminal = stops[lastIndex];
+      const prior = input.terminalArrival;
+      const priorPassedAt = prior && Number.isSafeInteger(prior.passedAt) && Number.isSafeInteger(prior.startedAt) &&
+        Number.isSafeInteger(prior.lastSampledAt) && prior.passedAt! <= (input.timestamp ?? Infinity) ? prior.passedAt : undefined;
+      const closerThanPrevious = haversineMeters(position, terminal) <= haversineMeters(position, stops[lastIndex - 1]);
+      // Passing through the arrival radius moving the route's way, then
+      // stopping anywhere, is arrival too (the bus parked beyond the pin).
+      // The corridor can reach back to a stop just before the terminal: a bus
+      // rolling up to that stop is not passing the terminal until it is at
+      // least as close to the terminal as to that stop.
+      const passedNow = hasDepartedOrigin && distinguishable(lastIndex) && closerThanPrevious &&
+        reachedStop(lastIndex) && travelledThrough(lastIndex);
+      const passedAt = priorPassedAt ?? (passedNow && Number.isSafeInteger(input.timestamp) ? input.timestamp : undefined);
+      const withinCompletionRadius = distinguishable(lastIndex) && closerThanPrevious &&
+        haversineMeters(position, terminal) <= TERMINAL_COMPLETION_RADIUS_M;
+      const reliableStop = hasDepartedOrigin && motionState === "stopped" &&
+        typeof input.gpsHdop === "number" && Number.isFinite(input.gpsHdop) &&
+        input.gpsHdop >= 0 && input.gpsHdop <= GNSS_HDOP_MAX &&
+        typeof input.speed === "number" && input.speed >= 0 && input.speed <= GNSS_STATIONARY_SPEED_KMH &&
+        Number.isSafeInteger(input.timestamp);
+      const carried = passedAt !== undefined ? { startedAt: passedAt, lastSampledAt: passedAt, passedAt } : undefined;
+      if (!reliableStop || !(withinCompletionRadius || (passedAt !== undefined && passedAt < input.timestamp!))) {
+        return { tripState: "in_service", currentStopIndex: nextIndex, hasDepartedOrigin,
+          ...(carried ? { terminalArrival: carried } : {}), ...skipped };
+      }
+      const timestamp = input.timestamp!;
+      const usablePrior = prior && hasStoppedStreak(prior) && Number.isSafeInteger(prior.startedAt) && Number.isSafeInteger(prior.lastSampledAt) &&
+        prior.startedAt <= prior.lastSampledAt && prior.lastSampledAt <= timestamp && timestamp - prior.lastSampledAt <= 60_000;
+      const evidence: TerminalArrivalEvidence = {
+        ...(usablePrior ? { startedAt: prior.startedAt, lastSampledAt: timestamp } : { startedAt: timestamp, lastSampledAt: timestamp }),
+        ...(passedAt !== undefined ? { passedAt } : {}),
+      };
+      const confirmed = usablePrior && timestamp > prior.lastSampledAt && timestamp - prior.startedAt >= TERMINAL_ARRIVAL_CONFIRMATION_MS;
+      return { tripState: confirmed ? "completed" : "in_service", currentStopIndex: nextIndex, hasDepartedOrigin,
+        ...(!confirmed ? { terminalArrival: evidence } : {}), ...skipped };
     }
     // Observing any stop closes the gap; until then it stays open.
     const openGap = !skippedStopIndices && reanchoredGap !== undefined ? reanchoredGap : gnssGap;

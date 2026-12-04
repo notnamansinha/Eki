@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.8 | Current | 2026-12-02 |
+| EKI-GEN-005 | 2.11 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -62,7 +62,7 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 |---|---|---|---|---|
 | `BUS_STALE_MS` | No | `300000` | Age after which the worker removes a live bus record from `activeBuses`, or marks it `offline` if it carries an active ride. Values below `90000` or non-numeric values use the default. | `services/tripStateEngine.ts`, `services/staleBusSweeper.ts` |
 | `AUTOMATIC_TURNAROUND_DWELL_MS` | No | `30000` | Wait after a confirmed completion before a fresh stopped fix at the terminal can arm the opposite direction. `0` is allowed; negative or non-numeric values use the default. | `services/tripStateEngine.ts` |
-| `TERMINAL_ARRIVAL_CONFIRMATION_MS` | No | `2000` | Time that reliable stopped fixes at the final stop must span before the ride completes. Values below `1000` or non-numeric values use the default; there is no upper bound. | `services/tripStateReducer.ts` |
+| `TERMINAL_ARRIVAL_CONFIRMATION_MS` | No | `10000` | Time that reliable stopped fixes at the final stop must span before the ride completes. Values below `1000` or non-numeric values use the default; there is no upper bound. | `services/tripStateReducer.ts` |
 | `LIVE_DEPARTURE_ROUTES_ENABLED` | No | `true` | Enables the billable departure-time Google Routes traffic calculation: one request at arming, reused at departure for up to five minutes. Boolean flag (Section 3.9). | `services/telemetryRouteService.ts`, `lib/booleanEnv.ts` |
 | `REROUTE_MIN_INTERVAL_S` | No | `60` | Minimum seconds between two deviation reroutes of the same ride, counted from the last successful one. The first reroute after a quiet interval and departure routes are never delayed. A whole number; `0` disables the interval (Section 3.9). | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
 | `REROUTE_MAX_PER_LEG` | No | `10` | Deviation reroutes one leg (a session in one direction) may claim; the session total is four times this. A held reroute keeps the last drawn line and the ride stays off route. A whole number; `0` disables both caps. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
@@ -95,7 +95,8 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `WORKER_INSTANCE_ID` | No | `worker` | Diagnostic label for the lease owner. The backend always appends a process UUID. Do not put credentials or personal data in it. | `services/workerCoordinator.ts` |
 | `RETENTION_SWEEPER_ENABLED` | In production | Disabled | Only `true` (trimmed, any case) enables the daily destructive retention sweep. In production any other value refuses startup. Keep it disabled locally. | `services/retentionSweeper.ts`, `server.ts` |
 | `LEGACY_RTDB_RETIRED` | No | `false` | Exactly `true` lets the retention sweep and `npm run retention:rtdb` remove the retired RTDB `users` and `messages` trees. See [RTDB retention](operations/RTDB_RETENTION.md) first. | `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |
-| `RTDB_RETENTION_DRY_RUN` | No | `false` | Boolean flag (Section 3.9). `true` makes the RTDB part of the retention sweep (superseded route geometry, and legacy trees when retired) report candidates and delete nothing; Firestore categories are unaffected. A dry-run sweep does not move the once-a-day marker. Unset keeps deletion on. | `services/retentionSweeper.ts`, `lib/booleanEnv.ts` |
+| `RTDB_RETENTION_DRY_RUN` | No | `false` | Boolean flag (Section 3.9). `true` makes the RTDB part of the retention sweep (superseded route geometry, and legacy trees when retired) report candidates and delete nothing; Firestore categories are unaffected. A dry-run sweep does not move the once-a-day marker. Unset keeps deletion on. The staging manifest sets `true` for the first deploy of the 24 h geometry period ([issue #590](https://github.com/notnamansinha/Eki/issues/590)). | `services/retentionSweeper.ts`, `lib/booleanEnv.ts` |
+| `GEOMETRY_UNREFERENCED_RETENTION_HOURS` | No | `24` | Hours after a sweep first saw a superseded `activeRouteGeometry` version unreferenced before the sweep deletes it; the current version is always kept. A whole number from `24` (the publisher's one-day freshness limit) to `4320` (180 days); any other value refuses startup. Set `4320` and redeploy to roll back without code. | `services/rtdbRetention.ts`, `services/retentionSweeper.ts`, `rtdbRetentionCli.ts` |
 | `RIDE_SESSION_RETENTION_DAYS` | No | `180` | Age, from `endTime`, after which terminal ride sessions are deleted. | `services/retentionSweeper.ts` |
 | `FEEDBACK_RETENTION_DAYS` | No | `180` | Age after which feedback records are deleted. | `services/retentionSweeper.ts` |
 | `COMPLETED_TRIP_RETENTION_DAYS` | No | `180` | Age, from `completedAt`, after which completed-trip records are deleted. | `services/retentionSweeper.ts` |
@@ -282,7 +283,7 @@ These values are source constants, not environment variables. Changing one is a 
 
 | Value | Constant | Source |
 |---|---|---|
-| Stop arrival corridor: 15 m | `STOP_ARRIVAL_GEOFENCE_M` | `backend/src/services/tripStateReducer.ts` |
+| Stop arrival corridor: 40 m | `STOP_ARRIVAL_GEOFENCE_M` | `backend/src/services/tripStateReducer.ts` |
 | Origin departure radius: at most 50 m, shortened on a short first leg ([rule](design/TRACKING_ALGORITHMS.md#73-origin-departure)) | `ORIGIN_DEPARTURE_M`, `MIN_ORIGIN_DEPARTURE_M` | `backend/src/services/tripStateReducer.ts` |
 | GNSS gap: more than 10 s without a fix | `GNSS_GAP_MS` | `backend/src/services/tripStateReducer.ts` |
 | Endpoint radius for direction inference: 10 m | `ENDPOINT_GEOFENCE_M` | `backend/src/lib/automaticRideDirection.ts` |

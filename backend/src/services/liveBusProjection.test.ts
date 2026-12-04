@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkerFence } from "../lib/workerFence";
-const fixture = vi.hoisted(() => ({ data: {} as Record<string, any>, listeners: new Map<string, (s: any) => void>(), reads: [] as { path: string; limit?: number }[], updates: [] as { path: string; values: Record<string, any> }[], denyLeafWrites: false, beforeUpdate: null as ((path: string) => void) | null, fail: false, gate: null as Promise<void> | null, heldPath: "", holdTransaction: false }));
+const fixture = vi.hoisted(() => ({ data: {} as Record<string, any>, listeners: new Map<string, (s: any) => void>(), reads: [] as { path: string; limit?: number }[], updates: [] as { path: string; values: Record<string, any> }[], denyLeafWrites: false, beforeUpdate: null as ((path: string) => void) | null, fail: false, gate: null as Promise<void> | null, heldPath: "", holdTransaction: false, routes: new Set<string>() }));
 vi.mock("../lib/firebaseAdmin", () => {
   const snapshot = (value: any, key: string | null = null): any => ({ key, val: () => value,
+    exists: () => value !== null && value !== undefined && !(typeof value === "object" && Object.keys(value).length === 0),
     forEach: (fn: (s: any) => void) => Object.entries(value ?? {}).forEach(([k, v]) => fn(snapshot(v, k))) });
   const read = (path: string) => path.split("/").reduce((v, k) => v?.[k], fixture.data) ?? null;
   const write = (path: string, value: any) => {
@@ -10,13 +11,17 @@ vi.mock("../lib/firebaseAdmin", () => {
     for (const part of parts.slice(0, -1)) target = target[part] ??= {};
     target[parts.at(-1)!] = structuredClone(value);
   };
-  const reference = (path: string, after = "", limit?: number): any => ({
+  const reference = (path: string, after = "", limit?: number, match?: { child: string; value?: unknown }): any => ({
     path,
     on: (event: string, fn: (s: any) => void) => fixture.listeners.set(event, fn),
     off: (event: string) => fixture.listeners.delete(event),
-    orderByKey: () => reference(path, after, limit), startAfter: (key: string) => reference(path, key, limit),
-    limitToFirst: (n: number) => reference(path, after, n),
-    once: async () => { fixture.reads.push({ path, limit }); if (!fixture.holdTransaction && fixture.heldPath === path) await fixture.gate; const value = read(path);
+    orderByKey: () => reference(path, after, limit, match), startAfter: (key: string) => reference(path, key, limit, match),
+    limitToFirst: (n: number) => reference(path, after, n, match),
+    orderByChild: (child: string) => reference(path, after, limit, { child }),
+    equalTo: (value: unknown) => reference(path, after, limit, { child: match!.child, value }),
+    once: async () => { fixture.reads.push({ path, limit }); if (!fixture.holdTransaction && fixture.heldPath === path) await fixture.gate;
+      const stored = read(path);
+      const value = match ? Object.fromEntries(Object.entries(stored ?? {}).filter(([, v]: [string, any]) => v?.[match.child] === match.value)) : stored;
       return snapshot(limit ? Object.fromEntries(Object.entries(value ?? {}).filter(([k]) => k > after).sort(([a], [b]) => a.localeCompare(b)).slice(0, limit)) : structuredClone(value)); },
     transaction: async (update: (v: any) => any, _done: any, speculative: boolean) => {
       expect(speculative).toBe(false);
@@ -46,7 +51,10 @@ vi.mock("../lib/firebaseAdmin", () => {
       write(path, next);
     },
   });
-  return { rtdb: { ref: (path: string) => reference(path) }, liveProjectionWriterRtdb: () => ({ ref: (path: string) => reference(path) }) };
+  // Firestore stands in only for the route catalog prune: `routes/{id}` exists when listed in fixture.routes.
+  const db = { collection: (name: string) => ({ doc: (id: string) => ({ id, name }) }),
+    getAll: async (...refs: { id: string; name: string }[]) => refs.map(ref => ({ id: ref.id, exists: ref.name === "routes" && fixture.routes.has(ref.id) })) };
+  return { db, rtdb: { ref: (path: string) => reference(path) }, liveProjectionWriterRtdb: () => ({ ref: (path: string) => reference(path) }) };
 });
 import { gateWouldHold, getLiveBusProjectionStatus, parseGateMs, parsePublicFormat, projectionLeafChanges, publicLiveBus, routeAvailability, startLiveBusProjection } from "./liveBusProjection";
 import { lifecycleIntakeFingerprint } from "./lifecycleIntake";
@@ -56,7 +64,7 @@ const live = (sessionId = "s1") => ({ busId: "bus1", routeId: "route1", sessionI
 const emit = (event: string, value: any) => fixture.listeners.get(event)?.({ key: "bus1_route1", val: () => value });
 async function settle() { for (let n = 0; n < 40; n++) await Promise.resolve(); }
 function start(generation = 1, lifetime = 100_000) { const fence = new WorkerFence("test", generation, performance.now() + lifetime); stop = fence.run(startLiveBusProjection); return fence; }
-beforeEach(() => { vi.useFakeTimers(); fixture.data = {}; fixture.listeners.clear(); fixture.reads = []; fixture.updates = []; fixture.denyLeafWrites = false; fixture.beforeUpdate = null; fixture.fail = false; fixture.gate = null; fixture.heldPath = ""; fixture.holdTransaction = false; });
+beforeEach(() => { vi.useFakeTimers(); fixture.data = {}; fixture.listeners.clear(); fixture.reads = []; fixture.updates = []; fixture.denyLeafWrites = false; fixture.beforeUpdate = null; fixture.fail = false; fixture.gate = null; fixture.heldPath = ""; fixture.holdTransaction = false; fixture.routes = new Set(); });
 afterEach(async () => { await stop?.(); stop = undefined; vi.useRealTimers(); vi.unstubAllEnvs(); });
 const node = "node:bus1_route1", routePath = "publicRouteBuses/route:route1";
 const route = () => fixture.data.publicRouteBuses["route:route1"];
@@ -537,5 +545,53 @@ describe("inline publication of a committed fix", () => {
     await stop!(); stop = undefined;
     expect(getInlinePublisher()).toBeNull();
     expect(fixture.updates).toHaveLength(0); expect(fence).toBeDefined();
+  });
+});
+describe("route catalog prune (issue #577, D6)", () => {
+  const empty = { active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [] };
+  const bus = (busId: string, routeId: string, change: Record<string, unknown> = {}) => ({ ...live(), busId, routeId, ...change });
+  const emitBus = (event: string, key: string, value: any) => fixture.listeners.get(event)?.({ key, val: () => value });
+  it("prunes a deleted route five minutes after start and then hourly, keeping routes that exist or still run a bus", async () => {
+    fixture.routes = new Set(["route1"]);
+    fixture.data.activeBuses = { bus1_route1: live(), bus3_running: bus("bus3", "running") };
+    fixture.data.liveRouteCatalog = { values: { "route:route1": empty, "route:gone": empty, "route:running": empty },
+      revisions: { "route:route1": 1, "route:gone": 4, "route:running": 1 }, generations: { "route:route1": 1, "route:gone": 1, "route:running": 1 } };
+    fixture.data.publicRouteBuses = { "route:gone": { buses: {}, revision: 4, _workerGeneration: 1 } };
+    // The fence must outlive the fake clock.
+    start(1, 3 * 60 * 60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1_000);
+    expect(fixture.data.liveRouteCatalog.values).toHaveProperty("route:gone");
+    await vi.advanceTimersByTimeAsync(1_000); await settle();
+    const catalog = fixture.data.liveRouteCatalog;
+    for (const map of [catalog.values, catalog.revisions, catalog.generations]) {
+      expect(map).not.toHaveProperty("route:gone");
+      expect(map).toHaveProperty("route:route1");
+      // No Firestore document, but a bus still runs on it.
+      expect(map).toHaveProperty("route:running");
+    }
+    expect(fixture.data.publicRouteBuses["route:gone"] ?? null).toBeNull();
+    // A route deleted later is pruned on the hourly run (an hour after start), not before.
+    fixture.data.liveRouteCatalog.values["route:later"] = empty;
+    await vi.advanceTimersByTimeAsync(55 * 60_000 - 1_000);
+    expect(fixture.data.liveRouteCatalog.values).toHaveProperty("route:later");
+    await vi.advanceTimersByTimeAsync(1_000); await settle();
+    expect(fixture.data.liveRouteCatalog.values).not.toHaveProperty("route:later");
+  });
+  it("registers a pruned route afresh when a route with the same ID gets a bus again", async () => {
+    fixture.data.activeBuses = { bus2_gone: bus("bus2", "gone") };
+    start(1, 3 * 60 * 60_000); emitBus("child_changed", "bus2_gone", fixture.data.activeBuses.bus2_gone); await settle();
+    expect(fixture.data.liveRouteCatalog.values).toHaveProperty("route:gone");
+    delete fixture.data.activeBuses.bus2_gone; emitBus("child_removed", "bus2_gone", bus("bus2", "gone")); await settle();
+    expect(fixture.data.publicRouteBuses["route:gone"].buses).toEqual({});
+    await vi.advanceTimersByTimeAsync(5 * 60_000); await settle();
+    expect(fixture.data.liveRouteCatalog.values).not.toHaveProperty("route:gone");
+    // The route is created again and an offline bus appears: its availability
+    // equals the last one published, so only a fresh registration lists it.
+    fixture.routes.add("gone");
+    const offline = bus("bus2", "gone", { deviceState: "offline", sessionId: undefined, status: "offline", tripState: undefined });
+    fixture.data.activeBuses = { bus2_gone: offline };
+    emitBus("child_changed", "bus2_gone", offline); await settle();
+    expect(fixture.data.liveRouteCatalog.values["route:gone"]).toEqual(empty);
+    expect(fixture.data.publicRouteBuses["route:gone"].buses).toHaveProperty("node:bus2_gone");
   });
 });
