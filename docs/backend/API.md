@@ -601,7 +601,7 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 - Caller: user with a profile. The web app does not use this operation: it writes feedback to Firestore directly under equivalent rules ([HTTP contract](../api/HTTP_CONTRACT.md)).
 - Request: `type` (`general` or `ride`), `requestId`, `comment`, `rating`, and for ride feedback `sessionId`, `busId` and `driverId`. Other fields are rejected. The comment has at most 200 words and 2,000 characters; general feedback needs a comment; ride feedback needs a rating from 1 to 5 or a comment.
 - Success: 201 `{"submitted":true}`; 200 for a repeat of the same `requestId` and payload.
-- Errors: 400 invalid payload; 403 no profile, not a passenger of the ride, or ride details do not match; 404 unknown session; 409 ride not yet `completed`, or `requestId` reused; 429 `{"error","retryAfterMs"}` with `Retry-After` within 24 h of the account's previous feedback; 500.
+- Errors: 400 invalid payload; 403 no profile, not a passenger of the ride, or ride details do not match; 404 unknown session; 409 ride not yet `completed` or `interrupted`, or `requestId` reused; 429 `{"error","retryAfterMs"}` with `Retry-After` within 24 h of the account's previous feedback; 500.
 
 #### 3.10.3 List feedback
 

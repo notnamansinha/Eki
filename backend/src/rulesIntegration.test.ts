@@ -442,6 +442,14 @@ rulesDescribe("Firebase security rules integration", () => {
       await seed("direct_outsider");
       await assertFails(submit("direct_outsider", { ...ride, sessionId: "session_1" }));
     });
+    it("accepts ride feedback from a manifest passenger of an interrupted ride but not a failed one (#665)", async () => {
+      const uid = "direct_interrupted"; await seed(uid);
+      const ride = { type: "ride", sessionId: "feedback_session", busId: "bus_1", driverId: "driver_1", rating: 4, comment: "" };
+      await environment.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), "ride_sessions", "feedback_session"), { status: "failed" }));
+      await assertFails(submit(uid, ride));
+      await environment.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), "ride_sessions", "feedback_session"), { status: "interrupted" }));
+      await assertSucceeds(submit(uid, ride));
+    });
   });
 
   it("denies every client write to ride session manifests", async () => {
