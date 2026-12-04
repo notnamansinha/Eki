@@ -60,7 +60,8 @@ for (const sample of nonLatinSamples) {
     await page.getByText("QA controls (synthetic)", { exact: true }).click();
     await page.getByLabel("QA scenario").selectOption("empty");
     await page.getByText("QA controls (synthetic)", { exact: true }).click();
-    await expect(page.getByText("Waiting for live bus data…", { exact: true })).toBeVisible();
+    // #664: a live ride vanishing from the viewed route reads "Service ended" for a few minutes, then "Waiting…".
+    await expect(page.getByText(/^(Waiting for live bus data…|Service ended)/)).toBeVisible();
     await expectReflow(page, "tracking header", [sample.name], 1);
 
     await backToHome(page);
