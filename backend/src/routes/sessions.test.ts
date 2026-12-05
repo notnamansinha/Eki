@@ -155,6 +155,14 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     harness.sessionPassengers = { passenger_1: { userId: "passenger_1", userName: "Retained name" } };
     expect((await join({})).status).toBe(403); expect(harness.updates).toEqual([]);
   });
+  it("refuses a nearby first-time passenger without a profile with a 403 that carries no too-far code", async () => {
+    harness.profileExists = false;
+    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: "An active passenger profile is required." });
+    expect(harness.updates).toEqual([]);
+  });
   it.each([undefined, null, "", "sideways", 123])(
     "keeps unresolved direction %p from creating forward boarding options",
     async (direction) => {
@@ -212,7 +220,9 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     const response = await join({ lat: 23.01, lng: 72.5, accuracy: 20 });
 
     expect(response.status).toBe(403);
-    const body = await response.json() as { error: string };
+    const body = await response.json() as { error: string; code?: string };
+    // The client explains only this 403 as "too far" (#669).
+    expect(body.code).toBe("TOO_FAR_FROM_BUS");
     expect(body.error).toContain("You must be near the bus to board");
     expect(body.error).toContain("about 1110 m away");
     expect(body.error).toContain("150 m or less");
