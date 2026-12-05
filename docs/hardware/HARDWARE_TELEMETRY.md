@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 1.6 | Current | 2026-12-02 |
+| EKI-HW-001 | 2.1 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -78,6 +78,7 @@ The firmware classifies each telemetry response as follows. A delay is the minim
 | `403` | Retry; Wi-Fi stays on | 60 s |
 | `401` | Latch a credential fault: stop publishing, disconnect, switch the Wi-Fi radio off, show three LED pulses. The sample stays queued. | No further attempts until the board restarts |
 | `404` | Drop | 60 s |
+| `400` for a sample that was 55 s old or more when the response arrived | Drop: the sample expired in transit (Section 4.4) | None |
 | Any other status, for example `400`, `413` or `422` | Drop | 30 s |
 | The firmware cannot serialize a complete payload | Drop | 30 s |
 
@@ -95,10 +96,10 @@ A retried sample stays queued only if it will still be fresh after the delay (Se
 | `lng` | number | degrees | -180 to 180 | Longitude |
 | `speed` | number | km/h | 0 to 200; 0 in the GNSS-loss packet | Speed over ground |
 | `heading` | number | degrees | 0 or more, below 360; 0 when the receiver reports no course | Course over ground |
-| `gpsHdop` | number | none | 0 to 4; 99 when the receiver omits HDOP and in the GNSS-loss packet | Horizontal dilution of precision |
+| `gpsHdop` | number | none | 0 to 4; 99 when no GGA sentence of the same receiver epoch arrives (Section 4.2) and in the GNSS-loss packet | Horizontal dilution of precision of the fix's own receiver epoch |
 | `motionState` | string | none | `moving`, `stopped` or `uncertain` | Confirmed motion state (Section 4.3) or GNSS loss |
 | `seq` | integer | none | 1 to 4,294,967,295 | Queue sequence number, assigned at capture |
-| `timestamp` | integer | ms | Epoch time | Capture time: the evaluation that accepted the fix |
+| `timestamp` | integer | ms | Epoch time | Time of the fix's receiver epoch: the disciplined device clock at the arrival of the fix's RMC sentence (Section 4.3) |
 | `deviceSentAt` | integer | ms | Epoch time, not earlier than `timestamp` | Device time read just before the request is serialized |
 
 Example with synthetic values:
@@ -125,7 +126,9 @@ When the evaluated fix becomes invalid (Section 4.2), the firmware queues one GN
 | `heading` | Last captured heading |
 | `gpsHdop` | 99 |
 | `motionState` | `uncertain` |
-| `timestamp` | Time of the evaluation that found the fix invalid |
+| `timestamp` | Time of the evaluation that found the fix invalid, or, when a newer RMC sentence is still waiting for its GGA at that evaluation, 1 ms before that RMC's arrival (see below) |
+
+The packet goes out at the first evaluation that finds the fix invalid. When the HDOP check fails, the receiver can still send status-`A` RMC sentences, and each waits about 80 ms for its GGA (Section 4.2). An evaluation can land in that wait, and the evaluation timer moves only 0 to 5 ms per tick against the receiver, so it could keep landing there for tens of seconds. The firmware therefore does not wait for the pending epoch. It stamps the packet 1 ms before the pending RMC arrived: later than every captured sample, and earlier than the pending epoch's own sample, which carries its RMC arrival time (Section 4.3). If that epoch has a good fix, its sample follows the packet in time and the backend accepts it.
 
 The firmware sends one packet per loss episode and then no telemetry until a valid fix returns; the next loss starts a new episode. The packet follows the normal queue and expiry rules, so after 55 s without delivery it is discarded. The firmware never estimates or extrapolates a position.
 
@@ -197,27 +200,31 @@ Figure 1. Capture on the loop task and delivery on the publisher task.
 
 ### 4.2 Fix acceptance
 
-Each RMC sentence with a valid checksum and status `A` produces a candidate fix. The candidate is valid only if all of these hold at evaluation:
+Each RMC sentence with a valid checksum and status `A` produces a candidate fix with its position, speed and course. Only the GGA sentence carries HDOP, and the receiver sends each epoch's RMC before its GGA, so the candidate waits for the GGA with the same receiver UTC time and takes that GGA's HDOP. The pairing also works when GGA comes first. If no matching GGA arrives within 500 ms, or the next RMC arrives first, the candidate is completed with HDOP unknown and sent with `gpsHdop` 99. An RMC with status `V` invalidates the fix at once. The candidate is valid only if all of these hold at evaluation:
 
 | Check | Rule |
 |---|---|
 | Receiver silence | The latest RMC sentence is at most 2 s old. A stale fix stays invalid even after a `millis()` rollover. |
-| Field age | Location at most 5 s old; HDOP, speed and course, when present, at most 5 s old |
-| HDOP | When present, finite and from 0 to 4 |
+| Field age | Location at most 5 s old; speed and course, when present, at most 5 s old |
+| HDOP | From the same epoch's GGA: finite and from 0 to 4. A GGA without a fix reports 99.99 and fails this check. |
 | Coordinates | Latitude -90 to 90, longitude -180 to 180 |
 | Speed | Finite and from 0 to 200 km/h |
 
-A valid fix is captured only if it is plausible against the last captured fix. The firmware mirrors the backend rule in `backend/src/lib/telemetryMotion.ts`:
+A valid fix is captured only if it is plausible against the last captured fix. The firmware uses these rules, with the constants of `backend/src/lib/telemetryMotion.ts` (`backend/src/lib/telemetryParity.test.ts` keeps them equal):
 
-- Travel envelope: the distance must not exceed an error budget plus travel at the faster of the two reported speeds (capped at 200 km/h) over the whole gap. The firmware computes the error budget with each fix's HDOP and uses the larger value. Each budget is 15 m plus 7 m per HDOP unit (50 m when HDOP is unknown), plus 10 m when both speeds are at most 2.5 km/h, plus 1 m per 2 s of gap beyond 10 s (at most 10 m), bounded to 15 to 50 m.
+- Travel envelope: the distance must not exceed an error budget plus travel at the faster of the two reported speeds (capped at 200 km/h) over the whole gap. The gap is the difference between the two samples' `timestamp` values, the same gap the backend uses. The firmware computes the error budget with each fix's HDOP and uses the larger value. Each budget is 15 m plus 7 m per HDOP unit (50 m when HDOP is unknown), plus 10 m when both speeds are at most 2.5 km/h, plus 1 m per 2 s of gap beyond 10 s (at most 10 m), bounded to 15 to 50 m.
 - Reacquisition: after 5 min without a capture, any valid fix is accepted.
 - Re-anchoring: three consecutive rejected fixes re-anchor the reference (about 3 s). Each must have HDOP from 0 to 4, follow the previous one by 0.5 to 5 s, be plausible against it, and be reachable from the old reference at 200 km/h. A single outlier, or one sentence evaluated twice, never re-anchors.
+
+The backend re-anchors the same way only while its anchor is provisional: the first fix of a node, or the first after more than 5 min, until an ordinary plausible fix more than 60 s later confirms it. A confirmed backend anchor is re-anchored by three coherent fixes only after a gap of more than 60 s, within the reported speeds ([tracking algorithms](../design/TRACKING_ALGORITHMS.md)). So after the first minute a short multipath cluster that re-anchors the firmware is still held by the backend. A cold-start outlier, including one made of several correlated fixes, is replaced on both sides within seconds when the true fixes start inside that minute. If the outlier persists for longer, the backend holds the true fixes until the 5 min rule.
 
 A rejected fix produces no sample and the serial line `[GNSS] Ignoring implausible position jump (<distance>m from last fix).`
 
 ### 4.3 Capture cadence and motion state
 
-The loop task evaluates the latest fix every 1 s. It captures the fix when the fix is valid, the clock is trusted, the fix is plausible, and at least 1 s has passed since the last capture. A change of at least 5 m, 15° or 5 km/h, or of motion state, also triggers a capture. The moving heartbeat is 1 s, so a moving bus produces a sample at every evaluation with a valid fix. The stopped heartbeat is 3 s, a fixed firmware constant (`STOPPED_HEARTBEAT_MS`), which still keeps a parked bus far inside the backend's 60 s freshness requirement for endpoint arrival and automatic turnaround. Two rules keep departure and arrival as fast as at 1 Hz: the first 3 s of every stop (`STOPPED_SETTLE_MS`) keep the 1 s cadence, and a raw speed reading of at least 2.5 km/h is captured at once when the last captured state was stopped, without waiting for the three readings that confirm the motion state. The 2.5 / 1.5 km/h thresholds and the three-reading confirmation are unchanged.
+The loop task evaluates the latest fix every 1 s. It captures the fix when the fix is valid, the clock is trusted, the fix is plausible, its receiver epoch has not been captured yet, and at least 1 s has passed since the last capture. A change of at least 5 m, 15° or 5 km/h, or of motion state, also triggers a capture. The moving heartbeat is 1 s, so a moving bus produces a sample at every evaluation with a valid fix. The stopped heartbeat is 3 s, a fixed firmware constant (`STOPPED_HEARTBEAT_MS`), which still keeps a parked bus far inside the backend's 60 s freshness requirement for endpoint arrival and automatic turnaround. Two rules keep departure and arrival as fast as at 1 Hz: the first 3 s of every stop (`STOPPED_SETTLE_MS`) keep the 1 s cadence, and a raw speed reading of at least 2.5 km/h is captured at once when the last captured state was stopped, without waiting for the three readings that confirm the motion state. The 2.5 / 1.5 km/h thresholds and the three-reading confirmation are unchanged.
+
+The evaluation timer runs independently of the 1 Hz receiver and re-arms 1,000 to 1,005 ms after the previous evaluation, so its phase drifts against the receiver. Each sample is therefore stamped with the time of its receiver epoch, not of the evaluation, and each epoch is captured at most once. When the phase wraps, every few minutes, the loop skips one epoch; the next sample then carries 2 s of travel under a 2 s `timestamp` delta, so neither the firmware nor the backend rejects it. An RMC sentence lost to a checksum error produces no sample instead of a repeat of the previous epoch. The heartbeats are still measured between evaluations.
 
 The motion state changes to `moving` after three consecutive evaluations at 2.5 km/h or more, and to `stopped` after three consecutive evaluations at 1.5 km/h or less. A reading between the two thresholds resets a pending change, so isolated noisy readings cannot complete one.
 
@@ -233,7 +240,7 @@ The motion state changes to `moving` after three consecutive evaluations at 2.5 
 | Order | The publisher always sends the newest sample, so live state recovers first after an outage. |
 | Acknowledgement | `200` or `202` removes the sample and every older sample, and keeps samples captured during the request. |
 
-The 55 s margin keeps every delivered sample inside the backend's 60 s acceptance window. At one capture per second the queue holds about 100 s of samples, of which only the newest 55 s are deliverable. After complete power loss the firmware can restore one sample from the flash checkpoint ([cold power recovery](COLD_POWER_RECOVERY.md)).
+The 55 s margin keeps a delivered sample inside the backend's 60 s acceptance window when the request reuses the open connection or a new connection takes less than 5 s. A new connection can spend up to 12 s on DNS, TCP and the TLS handshake before the backend receives the request, so a sample sent at 48 to 55 s old can arrive too late. The backend then answers `400`. When the sample is 55 s old or more at the response, the firmware drops it with the line `[HTTPS] Sample expired in transit` and schedules no retry delay, so the next fresh sample goes out at once. A `400` for a younger sample is a payload fault and keeps the 30 s pause. At one capture per second the queue holds about 100 s of samples, of which only the newest 55 s are deliverable. After complete power loss the firmware can restore one sample from the flash checkpoint ([cold power recovery](COLD_POWER_RECOVERY.md)).
 
 ### 4.5 Clock discipline
 
@@ -241,9 +248,9 @@ The firmware sends telemetry only while its clock is trusted: no unresolved disa
 
 1. GNSS time is the primary source. An RMC date and time at most 2 s old, with a valid calendar date from 2023 to 2099, is converted without time-zone functions. The firmware uses GNSS time only while the last three distinct RMC epochs advance with the monotonic clock: 0.5 to 3 s apart, each within 250 ms of the expected advance.
 2. After the first application, the firmware corrects the system clock from GNSS at most once per minute and only when the difference is 1.5 s or more.
-3. NTP (`pool.ntp.org`, `time.google.com`) starts when Wi-Fi connects and repeats every 6 h. The firmware vets each NTP result before it changes the time.
+3. NTP (`pool.ntp.org`, `time.google.com`) starts when Wi-Fi connects and repeats every 6 h. The firmware vets each NTP result before it changes the time. After an accepted NTP result it logs the NTP/GNSS divergence when a corroborated RMC arrived in the last 4 s, projecting the held GNSS reference of item 5; otherwise it logs that it awaits a GNSS cross-check.
 4. A correction of more than 10 s against an already trusted clock needs a fresh agreeing peer: an NTP result at most 10 min old, or a GNSS reference. If GNSS and NTP disagree by more than 1.5 s, the firmware pauses new TLS connections and telemetry instead of changing the certificate time, and retries NTP every 60 s.
-5. Sample times come from the latest GNSS reference projected with the monotonic clock while that reference is less than 24 h old, and otherwise from the system clock.
+5. Sample times come from the GNSS reference projected with the monotonic clock while that reference is less than 24 h old, and otherwise from the system clock. Each RMC carries 0 to about 30 ms of output and parsing latency, so the firmware replaces the reference only when a corroborated RMC differs from the projection by more than 50 ms, or the reference is 1 h old. Sample times therefore do not step back on every sentence.
 
 These checks establish consistency between sources, not cryptographic authenticity of GNSS or NTP time.
 
@@ -258,6 +265,8 @@ These checks establish consistency between sources, not cryptographic authentici
 | Receiver silence limit | 2 s |
 | Fix field age limit | 5 s |
 | HDOP limit | 4 |
+| Wait for the epoch's GGA (HDOP) | 500 ms |
+| GNSS clock reference | Replaced when more than 50 ms off the receiver, or 1 h old |
 | Re-anchoring | 3 fixes, 0.5 to 5 s apart |
 | Reacquisition after gap | 5 min |
 | Queue | 100 samples |
@@ -307,7 +316,7 @@ Development builds print traces by default; fleet builds print them only when bu
 | `[TelemetryTrace]` `device_capture` (version 2) | Sequence, sample time, receiver UTC, RMC first-byte and checksum times, evaluation and enqueue monotonic times |
 | `[TelemetryTrace]` `device_http` (version 1) | Sample, send and receive device times, server receive and respond times, HTTP duration, status, attempt |
 | `[TelemetryTrace]` `device_http_complete` (version 2) | Send, header and body-drain monotonic times, whether the response completed |
-| `[NetworkTiming]`, `[TlsResources]`, `[AllocationTiming]`, `[GnssTrace]` | DNS and TLS timing, heap and stack headroom, JSON preparation time, per-RMC receiver state |
+| `[NetworkTiming]`, `[TlsResources]`, `[AllocationTiming]`, `[GnssTrace]` | DNS and TLS timing, heap and stack headroom, JSON preparation time, per-RMC receiver state and receiver UTC, and for each epoch whether its HDOP came from the paired GGA (`epoch=paired`) and how long after the RMC |
 | `[Telemetry] Evidence` (every diagnostics cycle) | Captures, attempts, retries, capture age, accepted age, queue depth, remaining retry delay |
 | `[PowerCheckpoint]`, `[FirmwareResources]`, `[HTTPS]`, `[WiFi]`, `[GNSS]`, `[Clock]` | Health and failure lines |
 
@@ -334,6 +343,8 @@ The cross-clock values are valid only while the device clock is correct.
 
 A capture on 20 October 2026 contained one payload whose `deviceSentAt` preceded its `timestamp` by 30 ms. Replaying that payload produces the backend rejection `invalid_device_sent_at`. The capture establishes the invalid ordering, not the physical cause of the clock adjustment. The send-time check in Section 4.4 drops such a sample before it is sent; the native test `test_send_boundary_rechecks_original_sample_after_clock_rewind` covers the check.
 
+A later analysis of the firmware (2 December 2026) found a mechanism that can produce this ordering. The firmware replaced its GNSS clock reference on every corroborated RMC, so a sentence processed up to about 30 ms later than the previous one stepped the sample clock back by that amount. When such a step fell between the capture and the publisher's read of `deviceSentAt` on the other core, the sample was dropped. The firmware now holds the reference through that jitter (Section 4.5; native test `test_gnss_reference_ignores_sub_jitter_latency_steps`). Whether this caused the 20 October capture is not established.
+
 ## 8. Physical acceptance
 
 A successful build and native tests do not establish physical behaviour. Before fleet use, test on the target hardware:
@@ -342,6 +353,7 @@ A successful build and native tests do not establish physical behaviour. Before 
 - Wi-Fi loss and recovery, backend outage and recovery, and power cycling during an active ride;
 - credential rejection (`401` switches the radio off and shows three pulses) and assignment rejection (`403` keeps the radio on);
 - that no access point or port 80 listener appears during outages, and that a reflash with a different `secrets.h` never reuses old Wi-Fi credentials;
-- every route stop in order and the ride's completion.
+- every route stop in order and the ride's completion;
+- the receiver timing behind Sections 4.2, 4.3 and 4.5: `[GnssTrace] epoch=paired` for nearly every epoch with `rmcToCompleteMs` under 200, one sample per receiver epoch and no device rejections at 65 km/h or more, and no `[HTTPS] Dropping sample outside send-time clock/freshness bounds.` line in 1 h on `esp32dev-quiet`.
 
 Record p50, p95 and p99 display latency, serial reset and failure logs, the source commit, the firmware image hash, route and weather.

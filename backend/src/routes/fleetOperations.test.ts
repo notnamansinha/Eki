@@ -180,6 +180,42 @@ const poll = (id = key) => contractFetch(`${base}/api/v2/fleet-reconciliation-jo
 const waitTerminal = (id = key) => vi.waitFor(() => expect(state.docs.get(`_fleet_reconciliation_jobs/${id}`)?.status).not.toBe("processing"));
 
 describe("fleet operation resources", () => {
+  describe("an operator whose pending ride holds the bus lock (no active_rides yet)", () => {
+    const seedPendingRide = (driverId = "driver_1") => {
+      state.docs.set("_active_bus_locks/bus_1", { busId: "bus_1", routeId: "route_1", driverId, sessionId: "S1", direction: null });
+      state.docs.set("ride_sessions/S1", { id: "S1", busId: "bus_1", routeId: "route_1", driverId, status: "pending", direction: null });
+    };
+    const put = (body: Record<string, unknown>) => contractFetch(`${base}/api/fleet/drivers/driver_1`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Driver", authUid: "auth_uid", ...body }),
+    });
+    beforeEach(() => {
+      state.docs.set("buses/bus_2", { assignedRoutes: ["route_1"] });
+      state.userClaims.set("other_uid", {});
+    });
+
+    it("refuses to unassign, move or re-account the operator a pending ride's bus lock names", async () => {
+      seedPendingRide();
+      for (const body of [{ assignedBusId: null }, { assignedBusId: "bus_2" }, { authUid: "other_uid", assignedBusId: "bus_1" }]) {
+        const response = await put(body);
+        expect(response.status).toBe(409);
+      }
+      expect(state.docs.get("drivers/driver_1")).toMatchObject({ authUid: "auth_uid", assignedBusId: "bus_1" });
+    });
+    it("refuses to delete the operator a pending ride's bus lock names", async () => {
+      seedPendingRide();
+      const response = await contractFetch(`${base}/api/fleet/drivers/driver_1`, { method: "DELETE" });
+      expect(response.status).toBe(409);
+      expect(state.docs.has("drivers/driver_1")).toBe(true);
+    });
+    it("still allows a name-only edit, and ignores locks of other operators and firmware maintenance", async () => {
+      seedPendingRide();
+      expect((await put({ name: "Renamed", assignedBusId: "bus_1" })).status).toBe(200);
+      expect(state.docs.get("drivers/driver_1")?.name).toBe("Renamed");
+      seedPendingRide("driver_2");
+      state.docs.set("_active_bus_locks/bus_2", { busId: "bus_2", kind: "firmware" });
+      expect((await put({ assignedBusId: null })).status).toBe(200);
+    });
+  });
   it("rejects ownership drift between reconciliation discovery and authorization publication", async () => {
     let release!: () => void;
     state.registryReadGate = new Promise(resolve => { release = resolve; });

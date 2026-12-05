@@ -256,3 +256,52 @@ describe("automatic service rearm of a consumed return ride, under races", () =>
     expect(h.live.automaticServiceState).toBe("paused");
   });
 });
+
+describe("automatic service release of an expired, unconsumed return intent, under races", () => {
+  const completedAt = () => Date.now() - 22 * 60 * 60 * 1000;
+  const unconsumed = (sessionId = "ride_a") => ({ terminalJourney: { sessionId, consumedBy: null, busId: "bus", routeId: "route",
+    driverId: "driver", directionEndpointVersion: "route-version", completedAt: completedAt(), turnaroundEligibleAt: completedAt() + 30_000 } });
+
+  beforeEach(() => {
+    world.docs.ride_sessions = { ride_a: { status: "completed", busId: "bus", routeId: "route" } };
+    world.docs.bus_locations.bus = unconsumed();
+    world.bindings = new Map([[scopeKey(0), "ride_a"]]);
+  });
+
+  it("releases the intent in a new generation and starts one new ride", async () => {
+    await admitOnce();
+    expect(world.docs.bus_locations.bus).toEqual({ automaticServiceEpoch: 1 });
+    expect(epochWrites()).toHaveLength(1);
+    expect(world.created).toEqual(["new_ride_1"]);
+    expect(world.starts).toEqual([scopeKey(1)]);
+    expect(h.live.automaticServiceState).toBeUndefined();
+  });
+
+  it("leaves the intent alone when the turnaround consumes it after the caller read it", async () => {
+    world.afterRead = (collection, id) => {
+      if (collection !== "bus_locations" || id !== "bus") return;
+      world.afterRead = undefined;
+      world.docs.ride_sessions.return_ride = { status: "armed", busId: "bus", routeId: "route" };
+      world.docs.bus_locations.bus = { terminalJourney: { ...unconsumed().terminalJourney, consumedBy: "return_ride" } };
+    };
+    await admitOnce();
+    expect(world.docs.bus_locations.bus.terminalJourney.consumedBy).toBe("return_ride");
+    expect(world.commits).toEqual([]);
+    expect(world.created).toEqual([]);
+    expect(h.live.automaticServiceState).toBe("awaiting_return");
+  });
+
+  it("does not release a newer completion's intent written after the caller read the old one", async () => {
+    world.afterRead = (collection, id) => {
+      if (collection !== "bus_locations" || id !== "bus") return;
+      world.afterRead = undefined;
+      world.docs.bus_locations.bus = { terminalJourney: { ...unconsumed("ride_b").terminalJourney,
+        completedAt: Date.now(), turnaroundEligibleAt: Date.now() + 30_000 } };
+    };
+    await admitOnce();
+    expect(world.docs.bus_locations.bus.terminalJourney.sessionId).toBe("ride_b");
+    expect(world.commits).toEqual([]);
+    expect(world.created).toEqual([]);
+    expect(h.live.automaticServiceState).toBe("awaiting_return");
+  });
+});

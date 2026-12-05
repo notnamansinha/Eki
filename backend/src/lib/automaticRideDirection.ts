@@ -19,6 +19,11 @@ export const TERMINAL_COMPLETION_RADIUS_M = 120;
 /** Never below the terminal completion radius, or a ride completed that far out could not turn around. */
 export const TURNAROUND_ARRIVAL_RADIUS_M = Math.max(75, TERMINAL_COMPLETION_RADIUS_M);
 export const TURNAROUND_TELEMETRY_MAX_AGE_MS = 60_000;
+/**
+ * First and last stops this close are one place: the route is a loop. Equal
+ * to the reducer's shared-stop distance (twice the 15 m arrival geofence).
+ */
+export const LOOP_ENDPOINT_M = 30;
 export const DIRECTION_INFERENCE_MAX_HDOP = 4;
 export const DIRECTION_INFERENCE_MAX_FUTURE_MS = 10_000;
 
@@ -93,6 +98,19 @@ export function inferRideDirectionFromTelemetry(
 
 export function oppositeRideDirection(direction: RideDirection): RideDirection {
   return direction === "forward" ? "reverse" : "forward";
+}
+
+/**
+ * Direction of the ride the automatic turnaround arms after a completion. A
+ * linear route turns around; a loop ends where it starts, so its next lap
+ * keeps the direction it was driven in instead of running the loop backwards.
+ */
+export function automaticTurnaroundDirection(stops: readonly Coordinate[], completed: RideDirection): RideDirection {
+  const first = stops[0];
+  const last = stops.at(-1);
+  const loop = stops.length >= 2 && validCoordinate(first) && validCoordinate(last) &&
+    haversineMeters(first, last) <= LOOP_ENDPOINT_M;
+  return loop ? completed : oppositeRideDirection(completed);
 }
 
 interface TurnaroundReadinessInput {

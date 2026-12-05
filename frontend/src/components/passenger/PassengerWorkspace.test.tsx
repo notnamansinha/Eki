@@ -383,6 +383,40 @@ describe("device preview lifecycle", () => {
   });
 });
 
+describe("From → To across route changes", () => {
+  // A/B run 1, N04 and N11 (1 Dec 2026): Back, Profile or the tour, then Track again,
+  // wiped From → To, and the map lost the stops the bar still showed.
+  it("keeps the chosen stops when the same route is opened again, from Live routes or after Profile", async () => {
+    setScenario("forward"); render(<PassengerWorkspace />); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await user.click(await screen.findByRole("button", { name: "QA choose Alpha to Beta" }));
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(trip()).toMatchObject({ from: "a", to: "b" }));
+    expect(screen.getByTestId("tracking-map").getAttribute("data-selected")).toBe("b");
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    await user.click(screen.getByRole("button", { name: "Profile" }));
+    await user.click(await screen.findByRole("button", { name: "Live" }));
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(trip()).toMatchObject({ from: "a", to: "b" }));
+    expect(screen.getByTestId("tracking-map").getAttribute("data-selected")).toBe("b");
+  }, 20_000);
+  it("opens another route with no stops chosen, and gives each route its own trip back", async () => {
+    setScenario("two-routes"); render(<PassengerWorkspace />); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await user.click(await screen.findByRole("button", { name: "QA choose Alpha to Beta" }));
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    await user.click(await screen.findByRole("button", { name: "Track QA route B" }));
+    await waitFor(() => expect(screen.getByText("Boarding qa-session-B")).toBeTruthy());
+    expect(trip()).toMatchObject({ from: "", to: "" });
+    expect((await screen.findByTestId("tracking-map")).getAttribute("data-selected")).toBe("");
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(screen.getByText("Boarding qa-session")).toBeTruthy());
+    expect(trip()).toMatchObject({ from: "a", to: "b" });
+  }, 20_000);
+});
+
 describe("selected bus identity during service start", () => {
   it("keeps the selected device when it acquires a new session alongside another bus", async () => {
     setScenario("mixed"); render(<PassengerWorkspace />); const user=userEvent.setup();

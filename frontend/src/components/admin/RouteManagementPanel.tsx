@@ -635,7 +635,7 @@ function RouteEditor({
                 <button
                   type="button"
                   onClick={swapEndpoints}
-                  className="min-h-9 rounded-lg border border-ui-line bg-ui-soft px-2.5 text-xs font-bold uppercase tracking-wider text-ui-muted hover:bg-ui-hover"
+                  className="min-h-11 rounded-lg border border-ui-line bg-ui-soft px-2.5 text-xs font-bold uppercase tracking-wider text-ui-muted hover:bg-ui-hover"
                   title="Swap route origin and destination"
                 >
                   <ArrowLeftRight className="mr-1 inline h-3 w-3" /> Swap A &amp; B
