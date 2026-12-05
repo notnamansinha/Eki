@@ -5322,7 +5322,7 @@
           "Sessions"
         ],
         "summary": "Join or update the authenticated passenger manifest entry",
-        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence.",
+        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. A valid position with accuracy >100m returns 400 naming the reported accuracy (not the missing-location message); a passenger beyond 150m gets 403 naming the distance to the bus, rounded to 10m, with code TOO_FAR_FROM_BUS (the other 403s carry no code). Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence.",
         "security": [
           {
             "FirebaseBearer": []
@@ -8653,7 +8653,7 @@
           "Sessions"
         ],
         "summary": "Join or update the authenticated passenger manifest entry",
-        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence.",
+        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. A valid position with accuracy >100m returns 400 naming the reported accuracy (not the missing-location message); a passenger beyond 150m gets 403 naming the distance to the bus, rounded to 10m, with code TOO_FAR_FROM_BUS (the other 403s carry no code). Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence.",
         "security": [
           {
             "FirebaseBearer": []

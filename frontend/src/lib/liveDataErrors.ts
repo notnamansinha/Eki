@@ -21,19 +21,22 @@ export function classifyLiveReadFailure(error: unknown): LiveReadFailure {
   return isPermissionDeniedError(error) ? "permission_denied" : "unavailable";
 }
 
-export type LiveDataStatus = "live" | "connecting" | "access_denied" | "read_failed";
+export type LiveDataStatus = "live" | "loading" | "connecting" | "access_denied" | "read_failed";
 
 /**
  * One answer for the admin live-data banners. A denied read never delivers a
  * snapshot, so `isResuming` stays true forever; while the socket is up that
  * is an access problem, not a reconnect.
  */
-export function liveDataStatus({ isConnected, isResuming, readFailure }: {
+export function liveDataStatus({ isConnected, isResuming, isLoading = false, readFailure }: {
   isConnected: boolean;
   isResuming: boolean;
+  /** First snapshot still pending and no disconnect seen: show loading, not an error. */
+  isLoading?: boolean;
   readFailure: LiveReadFailure | null;
 }): LiveDataStatus {
   if (readFailure === "permission_denied" && isConnected) return "access_denied";
+  if (isLoading && !readFailure) return "loading";
   if (isResuming) return "connecting";
   if (readFailure) return "read_failed";
   return "live";

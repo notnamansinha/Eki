@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-001 | 1.3 | Current | 2026-11-25 |
+| EKI-TST-001 | 1.4 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -129,6 +129,7 @@ CI success, a synthetic browser test, a stationary trace, a short moving trace a
 | EKI-EVD-066 | 2026-11-24 | [Privacy verification, 24 November](PRIVACY_VERIFICATION_2026_11_24.md) | Synthetic and live public pages | Passenger deletion against disposable emulators, with a negative control; request hosts of the local export and of the live staging site; staging deletion and legal sign-off not done |
 | EKI-EVD-067 | 2026-11-24 | [Visual baseline review, 24 November](VISUAL_BASELINE_REVIEW_2026_11_24.md) | Browser | First reviewed visual and accessibility-tree baselines (56 each) in the pinned Linux Chromium; emulated, synthetic data; no real device or screen reader |
 | EKI-EVD-068 | 2026-11-21 | [Live projection leaf writes](LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md) | Synthetic | Emulator listener and backend download per fix, whole-route transactions against per-bus leaf writes; replaces the EVD-043 byte figures |
+| EKI-EVD-069 | 2026-12-02 | [Cost plan owner preflight](COST_PLAN_OWNER_PREFLIGHT_2026_12_02.md) | Audit and live cloud operations | Worker-tick identity and leaf-write fallback alert created; backup, deletion, Scheduler and registry steps blocked by a delinquent billing account; no deploy, no physical acceptance |
 
 The `assets/` folder holds images referenced by these records. `simulations/generate-gnss.mjs` is the GNSS profile generator: the backend GNSS property tests that `qa:gnss` runs import it and the acceptance catalog reads its profile list, so it is current code, not evidence.
 

@@ -126,9 +126,27 @@ async function requestAdmin<T>(path: string, init: ApiRequestOptions): Promise<T
 function MapCenter({ center }: { center: { lat: number; lng: number } | null }) {
   const map = useMap();
   useEffect(() => {
-    if (center && map) { map.panTo(center); map.setZoom(15); }
+    if (center && map) {
+      map.panTo(center);
+      if ((map.getZoom() ?? 0) < 15) map.setZoom(15);
+    }
   }, [center, map]);
   return null;
+}
+
+/* Operator-facing wording for internal route-matching values. */
+const ROUTE_STATE_LABELS: Record<NonNullable<ActiveBusEntry["routeState"]>, string> = {
+  ON_ROUTE: "On route",
+  POSSIBLE_OFF_ROUTE: "Checking route",
+  OFF_ROUTE: "Off route",
+  REROUTING: "Rerouting…",
+  ON_NEW_ROUTE: "On new route",
+};
+function routeStateLabel(state: ActiveBusEntry["routeState"]): string {
+  return state ? ROUTE_STATE_LABELS[state] ?? "Pending" : "Pending";
+}
+function routeContextLabel(source: ActiveBusEntry["routeSource"]): string {
+  return source === "dynamic-reroute" ? "Rerouted path" : "Published route";
 }
 
 /* Live ride details */
@@ -164,6 +182,7 @@ function LiveDetailsDrawer({
     messageTimerRef.current = setTimeout(() => setMsg(""), 2000);
   };
 
+  const [showTechnical, setShowTechnical] = useState(false);
   const [showWipeConfirm, setShowWipeConfirm] = useState(false);
   const [isWiping, setIsWiping] = useState(false);
   const dialogRef = useDialogFocus<HTMLDivElement>(true, () => {
@@ -235,7 +254,7 @@ function LiveDetailsDrawer({
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
               <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">Route matching</p>
               <p className="mt-1 text-sm font-semibold text-ui-ink">
-                {directionPending ? "Direction pending" : entry.routeState ?? "Pending"}
+                {directionPending ? "Direction pending" : routeStateLabel(entry.routeState)}
               </p>
             </div>
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
@@ -249,10 +268,13 @@ function LiveDetailsDrawer({
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
               <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">Route context</p>
               <p className="mt-1 text-sm font-semibold text-ui-ink">
-                {directionPending
-                  ? "Direction pending"
-                  : `v${entry.routeVersion ?? "—"} · ${entry.routeSource ?? "configured"}`}
+                {directionPending ? "Direction pending" : routeContextLabel(entry.routeSource)}
               </p>
+              {showTechnical && !directionPending && (
+                <p className="mt-1 font-mono text-xs text-ui-muted">
+                  {`v${entry.routeVersion ?? "—"} · ${entry.routeSource ?? "configured"} · ${entry.routeState ?? "—"}`}
+                </p>
+              )}
             </div>
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
               <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">Distance to route</p>
@@ -264,7 +286,12 @@ function LiveDetailsDrawer({
             </div>
           </div>
 
-          <div className="rounded-xl border border-ui-line bg-ui-paper p-3 text-xs text-ui-muted">
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-xs font-semibold text-ui-muted">
+            <input type="checkbox" checked={showTechnical} onChange={event => setShowTechnical(event.target.checked)} className="w-4 h-4 shrink-0 accent-brand-accent" />
+            Show technical details
+          </label>
+
+          {showTechnical && <div className="rounded-xl border border-ui-line bg-ui-paper p-3 text-xs text-ui-muted">
             <p className="font-bold uppercase tracking-widest text-ui-quiet">Location diagnostics</p>
             <p className="mt-2 font-mono">
               Raw: {entry.rawLocation
@@ -276,7 +303,7 @@ function LiveDetailsDrawer({
                 ? `${entry.matchedLocation.lat.toFixed(6)}, ${entry.matchedLocation.lng.toFixed(6)} · segment ${entry.matchedLocation.segmentIndex}`
                 : "raw fallback"}
             </p>
-          </div>
+          </div>}
 
           {msg && <p className="text-xs text-ui-success font-semibold">{msg}</p>}
 
@@ -286,15 +313,17 @@ function LiveDetailsDrawer({
             or rerouting states fall back to the raw fix. Stop progress remains
             independent of route geometry changes.
           </p>
-          <button disabled={!entry.sessionId} title={entry.sessionId ? undefined : "Messages are available after service starts"} onClick={() => setShowWipeConfirm(true)} className="h-11 flex items-center justify-center gap-1.5 rounded-xl border border-ui-warning/30 bg-ui-warning/10 text-ui-warning text-xs font-bold hover:bg-ui-warning/20 transition-colors">
+          <div data-testid="live-details-destructive-actions" className="flex flex-col gap-4 border-t border-ui-line pt-4">
+          <button disabled={!entry.sessionId} title={entry.sessionId ? undefined : "Messages are available after service starts"} onClick={() => setShowWipeConfirm(true)} className="h-11 shrink-0 flex items-center justify-center gap-1.5 rounded-xl border border-ui-warning/30 bg-ui-warning/10 text-ui-warning text-xs font-bold hover:bg-ui-warning/20 transition-colors">
             <MessageCircle className="w-3.5 h-3.5" /> Clear Messages
           </button>
           {onEndRide && (
             <button type="button" onClick={() => { onClose(); onEndRide(); }}
-              className="h-11 flex items-center justify-center gap-1.5 rounded-xl border border-ui-danger/25 bg-ui-danger/10 text-xs font-bold text-ui-danger hover:bg-ui-danger/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-danger">
+              className="h-11 shrink-0 flex items-center justify-center gap-1.5 rounded-xl border border-ui-danger/25 bg-ui-danger/10 text-xs font-bold text-ui-danger hover:bg-ui-danger/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-danger">
               <X className="size-4" aria-hidden="true" /> End ride early
             </button>
           )}
+          </div>
         </div>
       </div>
 
@@ -573,11 +602,11 @@ function FleetCard({
               ))}
             </div>
             {canEndRide && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 border-t border-ui-line pt-3">
                 <button
                   type="button"
                   onClick={() => onEndRide(entry)}
-                  className="flex min-h-10 items-center gap-2 rounded-xl border border-ui-danger/25 bg-ui-danger/10 px-3 text-xs font-bold text-ui-danger hover:bg-ui-danger/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-danger"
+                  className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-ui-danger/25 bg-ui-danger/10 px-3 text-xs font-bold text-ui-danger hover:bg-ui-danger/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-danger"
                 >
                   <X className="size-4" aria-hidden="true" />
                   End ride early
@@ -608,6 +637,7 @@ export default function DashboardPanel() {
   const {
     isConnected,
     isResuming,
+    isLoading = false,
     connectionGeneration,
     resumeGeneration,
     markSnapshotReceived,
@@ -780,11 +810,12 @@ export default function DashboardPanel() {
   const liveDataUnavailable = isResuming || liveReadFailed;
   // A denied read never delivers a snapshot, so isResuming alone would claim a
   // reconnect forever; say which problem it is.
-  const liveStatus = liveDataStatus({ isConnected, isResuming, readFailure: liveReadFailure });
+  const liveStatus = liveDataStatus({ isConnected, isResuming, isLoading, readFailure: liveReadFailure });
   const liveReconnecting = liveStatus === "connecting";
   const liveAccessDenied = liveStatus === "access_denied";
+  const liveLoading = liveStatus === "loading";
   // One label for the status pill and the empty fleet list while live data is out.
-  const liveUnavailableLabel = liveAccessDenied ? "Live data access denied" : isResuming ? "Live data unavailable" : null;
+  const liveUnavailableLabel = liveAccessDenied ? "Live data access denied" : liveLoading ? "Loading live data..." : isResuming ? "Live data unavailable" : null;
   const chatReceiver = liveChatEntry ?? (liveDataUnavailable ? chatEntry ?? undefined : undefined);
   // A chat whose receiver went offline, or whose ride was replaced, ends instead
   // of reopening later over whatever the admin is doing.
@@ -900,8 +931,8 @@ export default function DashboardPanel() {
         <div className="flex shrink-0 flex-col gap-2 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
           <p className="text-xs font-bold uppercase tracking-[0.25em] text-ui-quiet px-1">Live Fleet</p>
           {activeEntries.length === 0 ? (
-            <div className={`flex flex-col items-center justify-center py-16 text-center gap-2 ${liveUnavailableLabel ? "text-ui-warning" : "text-ui-quiet"}`}>
-              {liveAccessDenied ? <AlertTriangle className="w-8 h-8" aria-hidden="true" /> : isResuming ? <WifiOff className="w-8 h-8" /> : <Wifi className="w-8 h-8" />}
+            <div className={`flex flex-col items-center justify-center py-16 text-center gap-2 ${liveUnavailableLabel && !liveLoading ? "text-ui-warning" : "text-ui-quiet"}`}>
+              {liveAccessDenied ? <AlertTriangle className="w-8 h-8" aria-hidden="true" /> : liveLoading ? <Wifi className="w-8 h-8" aria-hidden="true" /> : isResuming ? <WifiOff className="w-8 h-8" /> : <Wifi className="w-8 h-8" />}
               <p className="text-xs font-semibold uppercase tracking-widest">
                 {liveUnavailableLabel ?? "No buses active"}
               </p>

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  TERMINAL_COMPLETION_RADIUS_M,
+  TURNAROUND_ARRIVAL_RADIUS_M,
   automaticTurnaroundIsReady,
   inferRideDirectionAtEndpoint,
   inferRideDirectionFromTelemetry,
@@ -103,4 +105,19 @@ it("allows a return trip on the first stopped sample when no dwell is configured
   expect(automaticTurnaroundIsReady({ now: 200000, telemetryTimestamp: 200000,
     eligibleAt: 200000, motionState: "stopped", gpsHdop: 1, position: { lat: 23.1, lng: 72.1 },
     destination: { lat: 23.1, lng: 72.1 } })).toBe(true);
+
+});
+
+describe("turnaround after the wider terminal completion radius", () => {
+  it("stays reachable for a ride completed at the edge of the terminal completion radius", () => {
+    expect(TURNAROUND_ARRIVAL_RADIUS_M).toBeGreaterThanOrEqual(TERMINAL_COMPLETION_RADIUS_M);
+    const toDegrees = (m: number) => m / 6_371_000 * 180 / Math.PI;
+    const ready = {
+      now: 200_000, telemetryTimestamp: 199_000, eligibleAt: 180_000, motionState: "stopped", gpsHdop: 1,
+      destination: { lat: 23.1, lng: 72.1 },
+    };
+    const at = (m: number) => ({ lat: 23.1 + toDegrees(m), lng: 72.1 });
+    expect(automaticTurnaroundIsReady({ ...ready, position: at(TERMINAL_COMPLETION_RADIUS_M - 1) })).toBe(true);
+    expect(automaticTurnaroundIsReady({ ...ready, position: at(TERMINAL_COMPLETION_RADIUS_M + 30) })).toBe(false);
+  });
 });
