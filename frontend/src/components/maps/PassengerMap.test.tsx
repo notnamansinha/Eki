@@ -86,6 +86,18 @@ describe("published passenger stop progress", () => {
     render(<PassengerMap route={routeInRideDirection(route,"forward")} targetStop={route.stops[1]} preview />);
     expect(state.fitBounds).toHaveBeenLastCalledWith(expect.any(Object),expect.objectContaining({bottom:224}));
   });
+  it("pads the fit above the From/To dock when it rises higher than the sheet (#673)", () => {
+    state.snapshot = {};
+    const shell=document.createElement("div"),frame=document.createElement("div"),viewport=document.createElement("div"),sheet=document.createElement("div"),dock=document.createElement("div");
+    shell.setAttribute("data-passenger-tracking","");frame.setAttribute("data-passenger-map","");sheet.setAttribute("data-map-sheet","");dock.setAttribute("data-tracking-dock","");
+    frame.append(viewport,sheet);shell.append(frame,dock);
+    viewport.getBoundingClientRect=()=>({top:0,bottom:600,left:0,right:360,width:360,height:600,x:0,y:0,toJSON:()=>({})});
+    sheet.getBoundingClientRect=()=>({top:500,bottom:700,left:0,right:360,width:360,height:200,x:0,y:500,toJSON:()=>({})});
+    dock.getBoundingClientRect=()=>({top:380,bottom:560,left:0,right:360,width:360,height:180,x:0,y:380,toJSON:()=>({})});
+    map.getDiv.mockReturnValue(viewport);
+    render(<PassengerMap route={routeInRideDirection(route,"forward")} targetStop={route.stops[1]} preview />);
+    expect(state.fitBounds).toHaveBeenLastCalledWith(expect.any(Object),expect.objectContaining({bottom:244}));
+  });
   it.each([true, false])("does not move the camera when the header height changes (chat button toggling) with preview=%s", preview => {
     if (preview) state.snapshot = {};
     const observers: Array<() => void> = [];
