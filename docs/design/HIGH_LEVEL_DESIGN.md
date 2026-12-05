@@ -63,7 +63,7 @@ Rules that hold in every state:
 3. `_active_bus_locks/{busId}` admits one non-terminal session per physical bus across all routes.
 4. After a ride completes and the bus dwells stopped at the terminal (30 s by default, `AUTOMATIC_TURNAROUND_DWELL_MS`), the worker creates the return session in the opposite direction as `armed`.
 5. GNSS or network loss changes the device presence (`deviceState`, `signalState`), not the ride status. A ride survives outages until it completes, is ended, or is abandoned.
-6. Ending a ride early pauses automatic start for that bus. Further fixes show the device online but cannot start a ride until an administrator (Resume tracking) or the assigned operator starts the service again.
+6. Ending a ride early pauses automatic start for that bus. Further fixes show the device online but cannot start a ride until the bus next reports from within 100 m of the route's first stop (automatic release), an administrator (Resume tracking) or the assigned operator starts the service again.
 
 ## 5. Roles and authorization
 
