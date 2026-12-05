@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 4.0 | Current | 2026-12-02 |
+| EKI-API-001 | 4.1 | Current | 2026-12-02 |
 
 ## 1. Introduction
 
@@ -127,7 +127,7 @@ Responses are JSON. Errors are an object with a required `error` message and opt
 | Field | Meaning |
 |---|---|
 | `error` | Human-readable message. It never contains stack traces, credentials or upstream response bodies. |
-| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, and on every generic edge error in the table below |
+| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, on the boarding proximity refusal (Section 3.6.1), and on every generic edge error in the table below |
 | `phase` | Stage that failed: `authentication`, `validation`, `routing`, `persistence` or `places` |
 | `retryAfterMs` | Delay before retrying, in milliseconds |
 | `outcomeUnknown` | `true` when the change may or may not have been committed |
@@ -402,7 +402,7 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 - Request: `{"boardingStopId","alightingStopId","lat","lng","accuracy"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. `lat`, `lng` and `accuracy` (0 to 100 m) are required the first time; a passenger already in the manifest may change stops without them. Other fields, including a legacy `boardingCode`, are ignored.
 - Checks on first boarding: the live record belongs to this session, is active, is not offline or `uncertain`, and has a fix from the last 60 s; the passenger is within 150 m of that fix. The location comes from the browser and is not proof of presence.
 - Success: 200 `{"joined":true,"sessionId"}`. Adds or updates only the caller's manifest entry; the name and `joinedAt` are set by the backend.
-- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m); 404 unknown session; 409 session not `armed` or `active`, direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
+- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
 
 #### 3.6.2 Read the legacy boarding code
 

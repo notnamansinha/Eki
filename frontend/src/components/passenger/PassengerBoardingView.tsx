@@ -67,6 +67,8 @@ export const DEMO_NOTICE = "Demo ride: you are marked on board when the bus reac
 const JOINING_NOTICE = "The bus has reached your stop. Checking your location to mark you on board…";
 const ARRIVING_NOTICE = "The bus is almost at your stop. Checking your location to mark you on board…";
 const TOO_FAR_NOTICE = "You are not close enough to the bus yet. Eki will check again when it reaches your stop.";
+/** `code` on the join route's 403 when the passenger is beyond the boarding radius (backend API §3.6.1). */
+const TOO_FAR_FROM_BUS = "TOO_FAR_FROM_BUS";
 const UPDATING_NOTICE = "Updating your stops…";
 const DEMO_JOINING_NOTICE = "The demo bus has reached your stop. Marking you on board…";
 
@@ -290,14 +292,16 @@ export default function PassengerBoardingView({
   const sendKey = hasJoined ? trip : `${trip}|${arrivalStage}`;
 
   // Above the drawer: what is happening now, else why boarding waits, else
-  // the location notice until the first join (FR-PAS-053).
-  const note: { text: string; tone?: "danger"; role?: "alert" | "status" } | undefined =
+  // the location notice until the first join (FR-PAS-053). An error, the
+  // wrong-way note and an `inBar` note (too far) also show above the open bar
+  // or picker, since a check can finish while it is open.
+  const note: { text: string; tone?: "danger"; role?: "alert" | "status"; inBar?: true } | undefined =
     joinState === "error" && joinError ? { text: joinError, tone: "danger", role: "alert" }
     : joinState === "joining" ? { text: demoWording ? DEMO_JOINING_NOTICE : hasJoined ? UPDATING_NOTICE : arrivalStage === "arriving" ? ARRIVING_NOTICE : JOINING_NOTICE, role: "status" }
     : onBoard ? undefined
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
-    : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status" }
+    : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status", inBar: true }
     : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE }
     : undefined;
 
@@ -384,8 +388,9 @@ export default function PassengerBoardingView({
       // must perform the first-boarding proximity check again.
       if (updatingExistingPassenger) setHasJoined(false);
       // Still too far while the bus was arriving: explain with a calm notice
-      // (not an error), and board when it is at the stop.
-      if (automatic && !updatingExistingPassenger && stage === "arriving" && error instanceof ApiError && error.status === 403) {
+      // (not an error), and board when it is at the stop. Only the proximity
+      // refusal says so; another 403 (no passenger profile) is an error.
+      if (automatic && !updatingExistingPassenger && stage === "arriving" && error instanceof ApiError && error.status === 403 && error.code === TOO_FAR_FROM_BUS) {
         setJoinState("idle");
         setTooFarFromBus(true);
         return;
@@ -680,7 +685,7 @@ export default function PassengerBoardingView({
         {progressSummary && <p>{progressSummary}</p>}
         {onBoard && <p>On board</p>}
       </div>
-      {note && !docked && (joinState === "error" || wrongWay) && (
+      {note && !docked && (joinState === "error" || wrongWay || note.inBar) && (
         <p id={noteId} className="pp-trip-note" data-tone={note.tone} role={note.role}>{note.text}</p>
       )}
       {docked && boarding && alighting ? (

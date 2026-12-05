@@ -24,6 +24,10 @@ const disabled = (name: string) => screen.getByRole("option", { name }).getAttri
 const choosable = (listbox: string) => within(screen.getByRole("listbox", { name: listbox })).getAllByRole("option")
   .filter(option => option.getAttribute("aria-disabled") !== "true").map(option => option.getAttribute("aria-label"));
 const hidden = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement).value;
+/** The join route's proximity refusal; only it carries this code. */
+const tooFar = () => new Response('{"error":"You must be near the bus to board.","code":"TOO_FAR_FROM_BUS"}', { status: 403 });
+/** The bus is under a minute from Alpha. */
+const arriving = { context: "s", minutes: { alpha: 0, beta: 4 }, nextStopIndex: 0 };
 /** The bus is on its way to Alpha, then waiting at it. */
 const approaching = { context: "s", minutes: { alpha: 2, beta: 6 }, nextStopIndex: 0 };
 const atAlpha = { context: "s", minutes: { beta: 3 }, nextStopIndex: 1, atStopIndex: 0 };
@@ -274,7 +278,7 @@ describe("passenger boarding workflow", () => {
 
   it("tries while the bus is under a minute away, explains calmly that it is still too far, and boards when it is at the stop", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response('{"error":"You must be near the bus to board."}', { status: 403 }))
+      .mockResolvedValueOnce(tooFar())
       .mockResolvedValue(new Response('{"joined":true}'));
     vi.stubGlobal("fetch", fetchMock);
     const { joined, arrive } = await prepare();
@@ -291,8 +295,35 @@ describe("passenger boarding workflow", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("shows another 403 while the bus is arriving as an error, not as too far", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"error":"An active passenger profile is required."}', { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    arrive({ stopEstimates: arriving });
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "An active passenger profile is required.");
+    expect(screen.queryByText(/not close enough to the bus yet/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(joined).not.toHaveBeenCalled();
+  });
+
+  it("shows the too-far note above the trip bar the passenger has reopened", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(tooFar());
+    vi.stubGlobal("fetch", fetchMock);
+    const { user, arrive } = await prepare();
+    await user.click(screen.getByRole("button", { name: "Show trip" }));
+    expect(screen.getByRole("combobox", { name: "Boarding stop" })).toBeTruthy();
+    arrive({ stopEstimates: arriving });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    expect(await screen.findByText(/not close enough to the bus yet/)).toBeTruthy();
+    // Still the open bar: the note did not wait for the drawer.
+    expect(screen.queryByRole("group", { name: "Your trip" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The location notice stays in the drawer only.
+    expect(screen.queryByText(LOCATION_NOTICE)).toBeNull();
+  });
+
   it("drops the too-far note when the passenger follows another ride", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{"error":"You must be near the bus to board."}', { status: 403 }));
+    const fetchMock = vi.fn().mockResolvedValue(tooFar());
     vi.stubGlobal("fetch", fetchMock);
     const { arrive } = await prepare();
     arrive({ stopEstimates: { context: "s", minutes: { alpha: 0, beta: 4 }, nextStopIndex: 0 } });
