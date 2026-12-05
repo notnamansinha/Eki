@@ -101,7 +101,7 @@
   color: var(--text-primary);
   border-color: var(--border-default);
   font-family: var(--font-ui);
-  font-size: 0.875rem;
+  font-size: 1rem; /* >=16px: iOS Safari zooms on focus below this (#672) */
 }
 .admin-layout :is(input, textarea)::placeholder { color: var(--text-tertiary); }
 .admin-layout :is(input, select, textarea):focus {
