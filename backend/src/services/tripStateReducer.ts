@@ -167,6 +167,15 @@ function distanceToSegmentMeters(
   start: TripRouteStop,
   end: TripRouteStop,
 ): number {
+  return segmentProjection(point, start, end).meters;
+}
+
+/** Distance from a point to a segment, and how far along the segment (0 to 1) its nearest point lies. */
+function segmentProjection(
+  point: TripRouteStop,
+  start: TripRouteStop,
+  end: TripRouteStop,
+): { meters: number; fraction: number } {
   const metersPerLatitudeDegree = 111_320;
   const metersPerLongitudeDegree =
     metersPerLatitudeDegree * Math.cos((point.lat * Math.PI) / 180);
@@ -178,16 +187,19 @@ function distanceToSegmentMeters(
   const deltaY = endY - startY;
   const lengthSquared = deltaX * deltaX + deltaY * deltaY;
 
-  if (lengthSquared === 0) return Math.hypot(startX, startY);
+  if (lengthSquared === 0) return { meters: Math.hypot(startX, startY), fraction: 0 };
 
   const projection = Math.min(
     1,
     Math.max(0, -(startX * deltaX + startY * deltaY) / lengthSquared),
   );
-  return Math.hypot(
-    startX + projection * deltaX,
-    startY + projection * deltaY,
-  );
+  return {
+    meters: Math.hypot(
+      startX + projection * deltaX,
+      startY + projection * deltaY,
+    ),
+    fraction: projection,
+  };
 }
 
 function localVector(from: TripRouteStop, to: TripRouteStop) {
@@ -397,12 +409,15 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     : priorGapUntil ?? (Number.isFinite(previous!.timestamp) && previous!.timestamp! >= gnssGap ? previous!.timestamp : undefined);
   const expectedIndex = Math.min(Math.max(Math.trunc(currentStopIndex), 0), stops.length - 1);
   // The highest stop the outage could have hidden, decided once, when it ends.
-  // A stop it hid was passed within the distance the bus could drive in it:
-  // that far along the route from the next stop, and still that close to the
-  // first fix after it. Stops credited from the gap up to this index are GNSS
-  // gap skips; later ones were missed with telemetry running. Undefined while
-  // the outage lasts, or when it was not measured (a restart's gap starts at
-  // its own first fix): every stop the gap credits then counts as hidden.
+  // A stop it hid was passed during it: within the distance the bus could
+  // drive in it, both along the route from the next stop and in a straight
+  // line from the first fix after it, and no further along the route than
+  // that fix (give or take one arrival corridor). A stop still ahead of the
+  // first fix had not been reached, however close it is. Stops credited from the gap up to this index
+  // are GNSS gap skips; later ones were missed with telemetry running.
+  // Undefined while the outage lasts, or when it was not measured (a restart's
+  // gap starts at its own first fix): every stop the gap credits then counts
+  // as hidden.
   const gapHiddenThrough = ((): number | undefined => {
     if (gnssGap === undefined || gapUntil === undefined) return undefined;
     if (priorGapUntil !== undefined) {
@@ -410,10 +425,32 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     }
     if (gapUntil <= gnssGap) return undefined;
     const reachM = (gapUntil - gnssGap) / 1000 * MAX_REVISIT_SPEED_MPS + STOP_GEOFENCE_M;
+    // Route distance from the start of the leg the bus was on when the outage began.
+    const firstLeg = Math.max(0, expectedIndex - 1);
+    const alongM: number[] = [];
+    alongM[firstLeg] = 0;
+    for (let index = firstLeg + 1; index < stops.length; index += 1) {
+      alongM[index] = alongM[index - 1] + haversineMeters(stops[index - 1], stops[index]);
+    }
+    // Where the first fix after the outage lies along the route: its nearest
+    // point on a leg the bus could have reached. Where the route passes the
+    // same place again (out-and-back, loop), it may be on either pass, so the
+    // latest leg about as near counts, if the fix is not short of its start;
+    // an ambiguous fix never ends the gap.
+    const reachable: { leg: number; meters: number; fraction: number }[] = [];
+    for (let leg = firstLeg; leg < stops.length - 1 && alongM[leg] <= alongM[expectedIndex] + reachM; leg += 1) {
+      reachable.push({ leg, ...segmentProjection(previous!, stops[leg], stops[leg + 1]) });
+    }
+    const nearestM = Math.min(...reachable.map(({ meters }) => meters));
+    let resumedAlongM = Infinity;
+    for (const { leg, meters, fraction } of reachable) {
+      if (meters === nearestM || (fraction > 0 && meters <= nearestM + SHARED_STOP_LOCATION_M)) {
+        resumedAlongM = alongM[leg] + fraction * (alongM[leg + 1] - alongM[leg]);
+      }
+    }
     let through = expectedIndex - 1;
-    for (let index = expectedIndex, alongM = 0; index < stops.length; index += 1) {
-      if (index > expectedIndex) alongM += haversineMeters(stops[index - 1], stops[index]);
-      if (alongM > reachM) break;
+    for (let index = expectedIndex; index < stops.length; index += 1) {
+      if (alongM[index] - alongM[expectedIndex] > reachM || alongM[index] > resumedAlongM + STOP_GEOFENCE_M) break;
       if (haversineMeters(previous!, stops[index]) <= reachM) through = index;
     }
     return through;

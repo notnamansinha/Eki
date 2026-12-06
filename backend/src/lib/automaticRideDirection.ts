@@ -20,8 +20,10 @@ export const TERMINAL_COMPLETION_RADIUS_M = 120;
 export const TURNAROUND_ARRIVAL_RADIUS_M = Math.max(75, TERMINAL_COMPLETION_RADIUS_M);
 export const TURNAROUND_TELEMETRY_MAX_AGE_MS = 60_000;
 /**
- * First and last stops this close are one place: the route is a loop. Equal
- * to the reducer's shared-stop distance (twice the 15 m arrival geofence).
+ * First and last stops this close are one place: the route is a loop. It is
+ * tighter than the reducer's 80 m shared-stop distance (twice the 40 m arrival
+ * corridor; it was 30 m with the old 15 m geofence), so a route whose ends are
+ * 30 to 80 m apart turns around as a linear route.
  */
 export const LOOP_ENDPOINT_M = 30;
 export const DIRECTION_INFERENCE_MAX_HDOP = 4;

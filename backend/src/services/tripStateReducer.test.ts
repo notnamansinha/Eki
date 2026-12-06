@@ -605,6 +605,24 @@ describe("GNSS gap once telemetry is continuous again (stops-gap-evidence-label)
     expect(ride.currentStopIndex).toBeGreaterThanOrEqual(6);
   });
 
+  it("never labels a stop still ahead of the first fix after the outage as skipped, however close to it", () => {
+    // B is observed on the road. Near C the fixes are held as implausible for 15 s, then telemetry is
+    // continuous. C, D and E are pinned off the road; F is the first stop the bus drives through. The 16 s
+    // outage reaches 440 m, and D (900 m) lies within that of the first fix after it (576 m), but the bus
+    // had not got there: D and E were missed with telemetry running. C, 24 m on, is inside the corridor.
+    const hold = (north: number): Fix[] => Array.from({ length: 15 }, () => ({ north, motion: "uncertain" }));
+    const fixes = [...road(220, 456, [2, 3, 4]), ...hold(456), ...road(576, 1600, [2, 3, 4])];
+    const { ride, evidence } = drive(fixes);
+    expect(evidence).toMatchObject({ 1: "observed", 2: "skipped", 3: "unobserved", 4: "unobserved", 5: "observed" });
+    expect(ride.currentStopIndex).toBeGreaterThanOrEqual(6);
+    // Resuming 80 m short of C, the outage hid no stop at all: the gap closes at once and C is unobserved too.
+    const short = [...road(220, 400, [2, 3, 4]), ...hold(400), ...road(520, 1600, [2, 3, 4])];
+    const resumed = short.findIndex((fix, i) => i > 0 && short[i - 1].motion === "uncertain" && fix.motion !== "uncertain");
+    const early = drive(short);
+    expect(early.gaps[resumed + 1]).toBeUndefined();
+    expect(early.evidence).toMatchObject({ 1: "observed", 2: "unobserved", 3: "unobserved", 4: "unobserved", 5: "observed" });
+  });
+
   it("still credits a stop a real 30 s outage hid as skipped when the next stop is reached minutes later", () => {
     // route_02 spacing: stops 1 km apart. The outage hides C (2000 m); D is reached about 2 minutes later.
     const kmStops = Array.from({ length: 6 }, (_, i) => at(i * 1000));

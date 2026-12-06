@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 2.2 | Current | 2026-12-03 |
+| EKI-ARC-004 | 2.3 | Current | 2026-12-05 |
 
 ## 1. Introduction
 
@@ -445,7 +445,12 @@ A later stop on a leg the ride has not driven yet is never the target (Section 7
 Observing any stop closes the gap. Once telemetry is continuous again, the reducer also bounds which stops the outage could have hidden (`tripStateReducer.ts:376`, `tripStateReducer.ts:387`):
 
 1. **Outage end**: the first reliable fix after the outage counts once the next fix forms a continuous segment with it (both reliable, at most 10 s and 250 m apart). Its sample time is stored as `until`. Any later miss clears it, and so does a fix with no earlier fix on record (a restart).
-2. **Outage reach**: when `until` is first set, `hiddenThrough` is the highest stop index, from the next expected stop on, whose route distance from the next expected stop and whose straight-line distance from that first fix are both within `(until - since) x 25 m/s + 40 m`. A stop the outage hid was passed within that distance. `hiddenThrough` is stored with `until`.
+2. **Outage reach**: when `until` is first set, `hiddenThrough` is the highest stop index, from the next expected stop on, that meets three conditions:
+   - its route distance from the next expected stop is within `(until - since) x 25 m/s + 40 m`;
+   - its straight-line distance from that first fix is within the same distance;
+   - it lies no further along the route than that first fix, plus 40 m.
+
+   A stop the outage hid was passed during it, so a stop still ahead of the first fix is never counted, however close it is. The fix's place along the route is its nearest point on a leg the bus could have reached. Where the route passes the same place again (out-and-back or loop), the latest leg about as near counts (within 80 m, and not short of its start), so an ambiguous fix never ends the gap early. `hiddenThrough` is stored with `until`.
 3. **Nothing hidden**: if no stop qualifies, the gap closes at once (`tripStateReducer.ts:403`). Later misses are then credited by Section 7.5.
 4. **Labels**: otherwise the gap stays open until a stop is observed, however long that takes. When the gap search credits stops, those at or below `hiddenThrough` are `skipped_gnss_gap` and those beyond it are `passed_unobserved`. A stop the outage hid keeps the `skipped_gnss_gap` label when the next stop is reached minutes later, and a single bad fix far from any stop no longer turns every later miss into a GNSS-gap skip.
 
