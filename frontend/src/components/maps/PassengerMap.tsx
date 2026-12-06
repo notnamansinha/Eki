@@ -207,13 +207,16 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
     }
     if (isCentered && target && map) {
       // A raw fix followed by its map-matched twin (or a stationary bus) must
-      // not re-pan the camera: skip moves under ~2 m (#674).
+      // not re-pan the camera: skip moves under ~2 m (#674). Starting to follow
+      // always pans, so the zoom lands on the bus: "Center on bus" after the
+      // route overview never cleared lastPanned, as its button is outside the map.
+      const startingFollow = fittedStage.current !== "follow";
       const last = lastPanned.current;
-      if (!last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
+      if (startingFollow || !last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
         map.panTo(target);
         lastPanned.current = { lat: target.lat, lng: target.lng };
       }
-      if (fittedStage.current !== "follow") map.setZoom(16);
+      if (startingFollow) map.setZoom(16);
       fittedStage.current = "follow";
     }
   }, [isCentered, target, map, previewPoints, geometryKey, hasBus]);
