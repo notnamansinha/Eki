@@ -639,6 +639,14 @@ describe("demo ride boarding", () => {
     expect(screen.getByRole("group", { name: "Your trip" }).textContent).toContain("On board");
   });
 
+  it("says the bus has passed the boarding stop in the drawer instead of calculating", async () => {
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service"
+      stopEstimates={{ context: "s", minutes: { gamma: 5 }, nextStopIndex: 2 }} />);
+    const drawer = await chooseStops(userEvent.setup(), "Beta", "Gamma");
+    expect(drawer.textContent).toContain("The bus has passed your stop. Change stops?");
+    expect(drawer.textContent).not.toContain("alculating");
+  });
+
   it("tells a passenger whose stop the demo bus has left to choose one ahead", async () => {
     render(<PassengerBoardingView sessionId="demo-1" route={route} tripState="in_service" demo
       stopEstimates={{ context: "demo", minutes: { gamma: 2 }, nextStopIndex: 2 }} />);

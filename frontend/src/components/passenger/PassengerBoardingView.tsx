@@ -160,6 +160,7 @@ async function locatePassenger(signal: AbortSignal) {
 
 /** "4 min" → "bus in 4 min"; other labels describe the bus at the stop. */
 function busEta(label: string, capital = false): string {
+  if (capital && (label === "Passed" || label.startsWith("Passed ·"))) return "The bus has passed your stop. Change stops?";
   const text = /^(\d+) min$/.test(label) ? `bus in ${label}`
     : label === "<1 min" ? "bus arriving"
     : label === "Bus is here" ? "bus is here"

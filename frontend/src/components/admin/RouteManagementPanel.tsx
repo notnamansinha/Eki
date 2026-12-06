@@ -43,12 +43,18 @@ interface PlacePrediction {
   lng: number;
 }
 
-function PlacesSearchBox({ onPlaceSelect }: { onPlaceSelect: (p: { name: string; lat: number; lng: number }) => void }) {
+function PlacesSearchBox({ onPlaceSelect, biasCenter }: {
+  onPlaceSelect: (p: { name: string; lat: number; lng: number }) => void;
+  biasCenter?: { lat: number; lng: number };
+}) {
   const [value, setValue] = useState("");
   const [predictions, setPredictions] = useState<PlacePrediction[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [searchNotice, setSearchNotice] = useState("");
+
+  const biasLat = biasCenter?.lat;
+  const biasLng = biasCenter?.lng;
 
   useEffect(() => {
     if (value.trim().length < 3) {
@@ -67,8 +73,11 @@ function PlacesSearchBox({ onPlaceSelect }: { onPlaceSelect: (p: { name: string;
       try {
         const token = await currentUser.getIdToken();
         if (controller.signal.aborted) return;
+        const biasParams = biasLat !== undefined && biasLng !== undefined
+          ? `&lat=${biasLat.toFixed(2)}&lng=${biasLng.toFixed(2)}`
+          : "";
         const payload = await apiRequest<{ results?: PlacePrediction[] }>(
-          `/api/places/search?q=${encodeURIComponent(value)}`,
+          `/api/places/search?q=${encodeURIComponent(value)}${biasParams}`,
           {
             headers: { Authorization: `Bearer ${token}` },
             signal: controller.signal,
@@ -94,7 +103,7 @@ function PlacesSearchBox({ onPlaceSelect }: { onPlaceSelect: (p: { name: string;
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [value]);
+  }, [value, biasLat, biasLng]);
 
   const handleSelect = (prediction: PlacePrediction) => {
     setValue("");
@@ -346,6 +355,14 @@ function RouteEditor({
   const [routeIdEdited, setRouteIdEdited] = useState(Boolean(initial.routeId));
   const saveOperationRef = useRef<{ payload: string; saveId: string } | null>(null);
   const editorId = useId();
+  const searchBias = useMemo(() => {
+    const located = state.stops.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng));
+    if (located.length === 0) return undefined;
+    return {
+      lat: located.reduce((sum, s) => sum + s.lat, 0) / located.length,
+      lng: located.reduce((sum, s) => sum + s.lng, 0) / located.length,
+    };
+  }, [state.stops]);
   const draftKey = (draft: EditorState) => JSON.stringify([draft.routeId, draft.name, draft.color, draft.stops]);
   useUnsavedChanges(draftKey(state) !== draftKey(initial));
 
@@ -512,7 +529,7 @@ function RouteEditor({
 
         <div className="flex flex-col gap-1 flex-1 min-w-[220px]">
           <span className="text-xs text-ui-quiet font-bold uppercase tracking-widest px-1">Search Stop</span>
-          <PlacesSearchBox onPlaceSelect={handlePlaceSelect} />
+          <PlacesSearchBox onPlaceSelect={handlePlaceSelect} biasCenter={searchBias} />
         </div>
 
         <div className="flex flex-col gap-1">

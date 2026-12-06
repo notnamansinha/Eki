@@ -19,7 +19,7 @@ import { getAuthVerificationGeneration } from "@/lib/authState";
 import { browserStatusPollerEnv, FatalStatusError, JoinedRideStatusPoller } from "@/lib/joinedRideStatusPoller";
 import { PASSENGER_BUS_START_TIME } from "@/config/passenger";
 import { useSettings } from "@/hooks/useSettings";
-import { formatNoBusesSubMessage } from "@/lib/serviceMessages";
+import { formatNoBusesSubMessage, resolveNoBusesMessage } from "@/lib/serviceMessages";
 import { isAuthoritativeLiveBusDelivery } from "@/lib/liveBusDelivery";
 import {
   passengerLiveBuses,
@@ -1175,7 +1175,7 @@ export default function PassengerWorkspace() {
                     <div className="pp-empty">
                       {announcement}
                       <p className="pp-empty-title">
-                        {settings.noBusesMessage || "No buses running"}
+                        {resolveNoBusesMessage(settings.noBusesMessage)}
                       </p>
                       <p className="pp-empty-detail">
                         {!isConnected
