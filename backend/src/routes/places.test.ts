@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { assertQuery, contractFetch } from "../../test-support/openapi";
 
 const access = vi.hoisted(() => ({ role: "admin" as "admin" | "user" | "none" }));
 
@@ -58,8 +59,16 @@ function mockUpstream(response: Response | ((init: RequestInit) => Promise<Respo
   }));
 }
 
+function searchUrl(query: string, bias: { lat?: string; lng?: string } = {}) {
+  const url = new URL(`${baseUrl}/api/places/search`);
+  url.searchParams.set("q", query);
+  for (const [name, value] of Object.entries(bias)) url.searchParams.set(name, value);
+  return url;
+}
+
+/** Replies are checked against the documented responses; some tests send invalid queries on purpose. */
 async function search(query = "university") {
-  return networkFetch(`${baseUrl}/api/places/search?q=${encodeURIComponent(query)}`);
+  return contractFetch(searchUrl(query));
 }
 
 describe("place search route", () => {
@@ -155,10 +164,16 @@ describe("place search route", () => {
       centers.push((JSON.parse(String(init.body)) as { locationBias: { circle: { center: unknown } } }).locationBias.circle.center);
       return new Response(JSON.stringify({ places: [] }), { status: 200 });
     });
-    const get = (q: string, extra: string) => networkFetch(`${baseUrl}/api/places/search?q=${encodeURIComponent(q)}${extra}`);
-    await get("Gota route bias", "&lat=21.1702&lng=72.8311");
-    await get("Gota far bias", "&lat=51.5&lng=-0.12");
-    await get("Gota partial bias", "&lat=21.17");
+    // Every one of these is a documented request (lat and lng are optional numbers); out-of-India or
+    // partial values fall back to Ahmedabad instead of failing.
+    const get = async (q: string, bias: { lat?: string; lng?: string }) => {
+      const url = searchUrl(q, bias);
+      assertQuery("GET", "/api/places/search", url);
+      expect((await contractFetch(url)).status).toBe(200);
+    };
+    await get("Gota route bias", { lat: "21.1702", lng: "72.8311" });
+    await get("Gota far bias", { lat: "51.5", lng: "-0.12" });
+    await get("Gota partial bias", { lat: "21.17" });
     expect(centers).toEqual([
       { latitude: 21.17, longitude: 72.83 },
       { latitude: 23.0225, longitude: 72.5714 },

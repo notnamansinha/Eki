@@ -1,4 +1,4 @@
-import { contractFetch } from "../../test-support/openapi";
+import { assertSchema, contractFetch, spec } from "../../test-support/openapi";
 import type { Server } from "node:http";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -117,7 +117,7 @@ vi.mock("../lib/firebaseAdmin", () => {
   };
 });
 
-import settingsRouter, { settingsV2Router } from "./settings";
+import settingsRouter, { MIN_NO_BUSES_MESSAGE_LENGTH, settingsV2Router } from "./settings";
 import usersRouter from "./users";
 
 let server: Server;
@@ -339,6 +339,28 @@ describe("settings route", () => {
       expect(harness.settings).toEqual({ noBusesMessage: "No buses running" });
       expect((await save({ noBusesMessage: "  Closed  " }, v2)).status).toBe(200);
       expect(harness.settings.noBusesMessage).toBe("Closed");
+    }
+  });
+
+  it("documents the same no-buses headline rule that both aliases enforce (#687)", async () => {
+    const settingsPatch = { $ref: "#/components/schemas/SettingsPatch" };
+    const documented = (spec.components.schemas.SettingsPatch as { properties: Record<string, { minLength?: number }> })
+      .properties.noBusesMessage;
+    expect(documented.minLength).toBe(MIN_NO_BUSES_MESSAGE_LENGTH);
+    for (const v2 of [false, true]) {
+      for (const junk of ["", "   ", "ab", "TEA", " TEA ", "\tTEA\n", "a".repeat(201), ` ${"a".repeat(199)} `]) {
+        harness.settings = { noBusesMessage: "No buses running" };
+        expect(() => assertSchema(settingsPatch, { noBusesMessage: junk })).toThrow(/schema mismatch/);
+        const response = await save({ noBusesMessage: junk }, v2);
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toEqual({ error: "Invalid value for noBusesMessage." });
+        expect(harness.settings).toEqual({ noBusesMessage: "No buses running" });
+      }
+      for (const headline of ["Gone", "  Closed  ", "a  b", "a".repeat(200)]) {
+        expect(() => assertSchema(settingsPatch, { noBusesMessage: headline })).not.toThrow();
+        expect((await save({ noBusesMessage: headline }, v2)).status).toBe(200);
+        expect(harness.settings.noBusesMessage).toBe(headline.trim());
+      }
     }
   });
 
