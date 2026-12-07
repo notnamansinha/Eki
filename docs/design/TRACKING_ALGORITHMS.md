@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 2.4 | Current | 2026-12-07 |
+| EKI-ARC-004 | 2.5 | Current | 2026-12-07 |
 
 ## 1. Introduction
 
@@ -540,6 +540,8 @@ eta      = max(eta, previous published stop's eta + 45 s)
 Stop positions come from the same ordered itinerary as the route line. When the path cannot be cut into one leg per stop (a stop more than 100 m off the road, or two stops on one point), each stop is still placed at or after the previous stop, so a loop or return road never prices a later stop on an earlier visit. A stop behind or beside the bus is 0 m away, never the size of the gap behind it, and the estimates never fall along the stop list. The bus is placed on the leg to its next stop; when it has run past that stop before `currentStopIndex` moves on, it is placed on the rest of the path, never before that leg. There is no straight-line fallback: when the bus cannot be placed on its path every stop shows "Calculating", and a stop that cannot be placed shows "Calculating" on its own (#667).
 
 The speed is smoothed per bus (`frontend/src/lib/vehicleEtaSpeed.ts`). Fixes under 5 km/h are ignored, so no walking-pace or standstill value is ever used. Until the bus has at least 4 moving fixes spanning at least 45 s, and the last 3 smoothed speeds are within a ratio of 1.2 of each other, the bus publishes no estimate and every stop shows "Calculating" (#666).
+
+Boarding does not wait for that gate. The map still prices each stop from the bus position, at the smoothed speed once it is stable and otherwise at the bus's latest speed with the same 25 km/h floor, and tells the From → To bar, never the passenger, which stops are a minute or less away (`withinMinuteStopIds`) and which the bus has reached on the road (`arrivingStopIds`), both rounded up as the published minutes are. The bar's one-minute boarding attempt and its second try at the stop's point fire on these exactly as on a published 1 or 0 minutes. Neither is sent while estimates are unavailable.
 
 The estimate is responsive only. The delay an administrator sets in Live Ops is not added to it. Admin-set stop times appear only in the Routes tab's published schedule.
 
