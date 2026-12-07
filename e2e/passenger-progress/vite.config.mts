@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: { alias: [
     ...["@/lib/firebaseAuth", "@/lib/authState", "@/lib/liveBusStore", "@/lib/joinedRideStatus", "@/hooks/useDynamicRouteGeometries",
       "@/hooks/useAuth", "@/hooks/useRoutes", "@/hooks/useSettings", "@/hooks/useRTDBResume", "@/hooks/useLiveRouteCatalog", "@/hooks/useRideChatUnread", "@/hooks/usePassengerRouteConfig"].map(find => ({ find, replacement: local("state.ts") })),
+    { find: "@/lib/vehicleEtaSpeed", replacement: local("warmSpeed.ts") },
     { find: "next/dynamic", replacement: local("../fixtures/dynamic.tsx") },
     { find: "@/components/maps/PassengerTrackingMap", replacement: local("../../frontend/src/components/maps/PassengerMap.tsx") },
     { find: "@vis.gl/react-google-maps", replacement: local("maps.tsx") },

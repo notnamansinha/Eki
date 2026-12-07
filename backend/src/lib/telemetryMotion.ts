@@ -11,6 +11,17 @@ export const GNSS_STATIONARY_SPEED_KMH = 2.5;
 export const GNSS_HDOP_MAX = 4;
 export const TELEMETRY_MAX_TRANSITION_GAP_MS = 60_000;
 export const TELEMETRY_REACQUIRE_AFTER_MS = 5 * 60_000;
+// Re-anchoring chain and the reach of a provisional anchor. These match
+// GNSS_REANCHOR_* and the 200 km/h cap of ReacquisitionCandidate in
+// hardware/include/telemetry_policy.h (telemetryParity.test.ts).
+export const REANCHOR_FIXES = 3;
+export const REANCHOR_MIN_SPACING_MS = 500;
+export const REANCHOR_MAX_SPACING_MS = 5_000;
+export const REANCHOR_MAX_SPEED_KMH = 200;
+// An anchor accepted unchecked stays provisional until ordinary fixes have
+// followed it for longer than this, so a cold-start outlier made of several
+// correlated fixes is still replaced as in the firmware.
+export const PROVISIONAL_ANCHOR_CONFIRM_MS = 60_000;
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, value));
@@ -92,7 +103,8 @@ function withinTravelEnvelope(previous: TelemetryMotionSample, next: TelemetryMo
 }
 
 export interface OutageReacquisitionEvidence {
-  count: 1 | 2;
+  /** Coherent fixes seen so far, 1 to REANCHOR_FIXES - 1. */
+  count: number;
   startedAt: number;
 }
 
@@ -109,19 +121,31 @@ function usableReacquisitionFix(sample: QualifiedMotionSample): boolean {
 
 /** A longer travel allowance requires three coherent fixes, never one outlier.
  * Evidence shares the transaction with rawLocation and does not advance the
- * accepted anchor until corroborated. This is a bounded policy, not GNSS proof. */
+ * accepted anchor until corroborated. This is a bounded policy, not GNSS proof.
+ *
+ * A provisional anchor (the first fix of a node or the first after more than
+ * 5 min, until ordinary fixes have followed it for PROVISIONAL_ANCHOR_CONFIRM_MS)
+ * may itself be the outlier. Like
+ * the firmware, it is re-anchored without waiting for a 60 s gap, by fixes
+ * reachable from it at the 200 km/h cap; a confirmed anchor keeps the
+ * reported-speed rule. */
 export function evaluateOutageReacquisition(
   previous: TelemetryMotionSample | null,
   next: QualifiedMotionSample,
   priorRaw: unknown,
   evidence: unknown,
+  options: { provisional?: boolean } = {},
 ): { accepted: boolean; pending?: OutageReacquisitionEvidence } {
   if (!previous || !usableReacquisitionFix(next)) return { accepted: false };
   const gap = next.timestamp - previous.timestamp;
-  if (gap <= TELEMETRY_MAX_TRANSITION_GAP_MS || gap > TELEMETRY_REACQUIRE_AFTER_MS ||
-      !withinTravelEnvelope(previous, next, gap)) return { accepted: false };
+  const reachable = options.provisional === true
+    // The reference's HDOP counts as unknown, as in the firmware.
+    ? withinTravelEnvelope({ ...previous, speed: REANCHOR_MAX_SPEED_KMH, gpsHdop: null },
+      { ...next, speed: REANCHOR_MAX_SPEED_KMH }, gap)
+    : gap > TELEMETRY_MAX_TRANSITION_GAP_MS && withinTravelEnvelope(previous, next, gap);
+  if (gap <= 0 || gap > TELEMETRY_REACQUIRE_AFTER_MS || !reachable) return { accepted: false };
 
-  const first = { accepted: false, pending: { count: 1 as const, startedAt: next.timestamp } };
+  const first = { accepted: false, pending: { count: 1, startedAt: next.timestamp } };
   if (!priorRaw || typeof priorRaw !== "object" || !evidence || typeof evidence !== "object") return first;
   const raw = priorRaw as Record<string, unknown>;
   const pending = evidence as Record<string, unknown>;
@@ -132,14 +156,16 @@ export function evaluateOutageReacquisition(
   const previousCandidate = { lat: raw.lat, lng: raw.lng, speed: raw.speed,
     timestamp: raw.sampledAt, motionState: raw.motionState, gpsHdop: raw.gpsHdop };
   const candidateGap = next.timestamp - previousCandidate.timestamp;
-  if (!usableReacquisitionFix(previousCandidate) || candidateGap < 500 || candidateGap > 5_000 ||
+  const count = pending.count;
+  if (!usableReacquisitionFix(previousCandidate) || candidateGap < REANCHOR_MIN_SPACING_MS ||
+      candidateGap > REANCHOR_MAX_SPACING_MS ||
       !isPlausibleTelemetryTransition(previousCandidate, next) ||
-      (pending.count !== 1 && pending.count !== 2) ||
+      typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count >= REANCHOR_FIXES ||
       typeof pending.startedAt !== "number" || !Number.isSafeInteger(pending.startedAt) ||
       pending.startedAt <= previous.timestamp || pending.startedAt > previousCandidate.timestamp ||
-      (pending.count === 1 && pending.startedAt !== previousCandidate.timestamp) ||
-      (pending.count === 2 && (previousCandidate.timestamp - pending.startedAt < 500 ||
-        previousCandidate.timestamp - pending.startedAt > 5_000))) return first;
-  if (pending.count === 2) return { accepted: true };
-  return { accepted: false, pending: { count: 2, startedAt: pending.startedAt } };
+      // The chain so far spans count - 1 spacings of 0.5 to 5 s each.
+      previousCandidate.timestamp - pending.startedAt < (count - 1) * REANCHOR_MIN_SPACING_MS ||
+      previousCandidate.timestamp - pending.startedAt > (count - 1) * REANCHOR_MAX_SPACING_MS) return first;
+  if (count + 1 >= REANCHOR_FIXES) return { accepted: true };
+  return { accepted: false, pending: { count: count + 1, startedAt: pending.startedAt } };
 }

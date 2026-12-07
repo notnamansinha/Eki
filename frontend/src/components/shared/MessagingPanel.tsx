@@ -245,9 +245,11 @@ export default function MessagingPanel({
             Live chat
           </h3>
           <p className="text-[12px] font-semibold mt-0.5" style={{ color: "var(--text-ghost)" }}>
-            {sessionId
-              ? `Session ${sessionId.substring(0, 8)} · filtered and rate-limited`
-              : "Device online · waiting for ride session"}
+            {/* The short session reference is for matching against History;
+                passengers get no internal ids. */}
+            {!sessionId ? "Device online · waiting for ride session"
+              : currentUserRole === "admin" ? `Session ${sessionId.substring(0, 8)} · filtered and rate-limited`
+              : "Messages are filtered and rate-limited"}
           </p>
         </div>
         {isOverlay && onClose && (

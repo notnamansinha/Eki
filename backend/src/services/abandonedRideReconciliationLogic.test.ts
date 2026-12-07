@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  abandonedRideThresholdMs,
   latestSessionActivity,
   reconciliationDecision,
   timestampMillis,
@@ -105,5 +106,22 @@ describe("abandoned ride reconciliation logic", () => {
       { sessionId: "session-b", timestamp: cutoff + 1 },
       cutoff,
     ).stale).toBe(true);
+  });
+
+  it("dates a ride that woke from a long silence by the fix before the silence, not by the waking fix", () => {
+    const woken = { sessionId: "session-a", timestamp: cutoff + 13 * 3_600_000, receivedAt: cutoff + 13 * 3_600_000,
+      lifecycleUpdatedAt: cutoff + 13 * 3_600_000, rideSilence: { sessionId: "session-a", since: cutoff - 1_000 } };
+    expect(reconciliationDecision("session-a", { status: "active", startTime: cutoff - 20_000 },
+      { sessionId: "session-a", updatedAt: cutoff - 10_000 }, woken, cutoff))
+      .toEqual({ stale: true, lastActivity: cutoff - 1_000, reason: "stale" });
+    // A mark from an earlier session on a reused node is not this ride's evidence.
+    expect(reconciliationDecision("session-a", { status: "active", startTime: cutoff - 20_000 }, null,
+      { ...woken, rideSilence: { sessionId: "older", since: cutoff - 1_000 } }, cutoff).reason).toBe("recent");
+  });
+
+  it("reads the configured abandoned-ride threshold with a one-hour floor", () => {
+    expect(abandonedRideThresholdMs("13")).toBe(13 * 3_600_000);
+    expect(abandonedRideThresholdMs("0.5")).toBe(12 * 3_600_000);
+    expect(abandonedRideThresholdMs(undefined)).toBe(12 * 3_600_000);
   });
 });

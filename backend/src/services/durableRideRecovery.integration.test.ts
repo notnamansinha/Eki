@@ -34,6 +34,8 @@ vi.mock("./telemetryRouteService", () => ({ scheduleTelemetryRouteProcessing: ()
 import { drainDurableRideRecovery, restoreDurableRide } from "./durableRideRecovery";
 import { hashDeviceSecret, ingestDeviceTelemetry } from "./deviceTelemetryService";
 import type { TelemetryPayload } from "./telemetryPayload";
+import { endpointSnapshotVersion } from "../lib/endpointSnapshotVersion";
+import { AUTOMATIC_RETURN_WINDOW_MS, returnIntentExpired, returnIntentHolds } from "./durableRideRecoveryPolicy";
 
 let sequence = 0;
 beforeEach(() => { store.documents.clear(); store.nodes.clear(); store.reads = []; store.writes = []; store.beforePublish = undefined; store.beforeRead = undefined; });
@@ -145,5 +147,71 @@ describe("durable return-session recovery", () => {
     const older: TelemetryPayload = { lat: 24, lng: 73, speed: 10, heading: 90, gpsHdop: 1, motionState: "moving", timestamp: 9_000, seq: 9, deviceSentAt: 9_000 };
     await expect(restoreDurableRide(context.assignment, older, context.newSession)).resolves.toBe(true);
     expect(store.nodes.get(`activeBuses/${context.key}`)).toMatchObject({ lat: 23, lng: 72, timestamp: 10_000, seq: 10, motionState: "uncertain", signalState: "gnss_lost" });
+  });
+});
+
+describe("durable terminal-intent recovery and the return window", () => {
+  const stops = [{ id: "start", lat: 23, lng: 72 }, { id: "end", lat: 23.1, lng: 72.1 }];
+  function completedWithIntent(completedAt: number) {
+    const assignment = { busId: `bus_terminal_${++sequence}`, routeId: "route" };
+    store.documents.set(`bus_locations/${assignment.busId}`, { terminalJourney: {
+      ...assignment, driverId: "driver", sessionId: `evening_${sequence}`, direction: "forward",
+      directionEndpointVersion: endpointSnapshotVersion(stops), completedAt, turnaroundEligibleAt: completedAt + 30_000,
+      turnaroundSampledAt: completedAt + 30_000, consumedBy: null, currentStopIndex: 1, hasDepartedOrigin: true,
+      originStopId: "start", destinationStopId: "end",
+    } });
+    store.documents.set(`ride_sessions/evening_${sequence}`, { ...assignment, driverId: "driver", status: "completed", terminalArrivalConfirmedAt: completedAt });
+    store.documents.set("drivers/driver", { assignedBusId: assignment.busId });
+    store.documents.set(`buses/${assignment.busId}`, { assignedRoutes: ["route"] });
+    store.documents.set("routes/route", { stops });
+    return { assignment, key: `${assignment.busId}_route` };
+  }
+  const fixAt = (lat: number, lng: number): TelemetryPayload => ({ lat, lng, speed: 0, heading: 0, gpsHdop: 1,
+    motionState: "stopped", timestamp: Date.now(), seq: 1, deviceSentAt: Date.now() });
+
+  it("restores a recent intent wherever the bus reappears, so a short RTDB loss keeps the turnaround", async () => {
+    const ride = completedWithIntent(Date.now() - 2 * 60_000);
+    await expect(restoreDurableRide(ride.assignment, fixAt(23, 72))).resolves.toBe(true);
+    expect(store.nodes.get(`activeBuses/${ride.key}`)).toMatchObject({ tripState: "completed" });
+  });
+
+  it("does not restore an intent past its window for a bus that reappears away from the terminal", async () => {
+    const ride = completedWithIntent(Date.now() - (22 * 60 + 47) * 60_000);
+    await expect(restoreDurableRide(ride.assignment, fixAt(23, 72))).resolves.toBe(false);
+    expect(store.writes).toHaveLength(0);
+  });
+
+  it("still restores an intent past its window for a bus that reappears at the terminal", async () => {
+    const ride = completedWithIntent(Date.now() - 24 * 60 * 60_000);
+    await expect(restoreDurableRide(ride.assignment, fixAt(23.1, 72.1))).resolves.toBe(true);
+    expect(store.nodes.get(`activeBuses/${ride.key}`)).toMatchObject({ tripState: "completed" });
+  });
+});
+
+const terminalPin = { lat: 23.1455, lng: 72.5326 };
+const gatePin = { lat: 23.0386, lng: 72.5522 };
+
+describe("unconsumed return intent policy", () => {
+  it("measures the return window from the end of the turnaround wait", () => {
+    const eligibleAt = 1_000_000;
+    expect(returnIntentExpired({ turnaroundEligibleAt: eligibleAt }, eligibleAt + AUTOMATIC_RETURN_WINDOW_MS)).toBe(false);
+    expect(returnIntentExpired({ turnaroundEligibleAt: eligibleAt }, eligibleAt + AUTOMATIC_RETURN_WINDOW_MS + 1)).toBe(true);
+    expect(returnIntentExpired({ completedAt: eligibleAt }, eligibleAt + AUTOMATIC_RETURN_WINDOW_MS + 1)).toBe(true);
+    // An intent with no usable time can never be bounded, so it cannot hold the bus.
+    expect(returnIntentExpired({}, eligibleAt)).toBe(true);
+  });
+
+  it("holds inside its window wherever the bus is", () => {
+    const now = 10_000_000;
+    expect(returnIntentHolds({ turnaroundEligibleAt: now - 60_000 }, now, gatePin, terminalPin)).toBe(true);
+  });
+
+  it("holds past its window only for a bus back at the completed destination", () => {
+    const now = 100_000_000;
+    const nextEvening = { turnaroundEligibleAt: now - (22 * 60 + 47) * 60_000 };
+    expect(returnIntentHolds(nextEvening, now, { lat: terminalPin.lat + 0.0003, lng: terminalPin.lng }, terminalPin)).toBe(true);
+    expect(returnIntentHolds(nextEvening, now, gatePin, terminalPin)).toBe(false);
+    expect(returnIntentHolds(nextEvening, now, undefined, terminalPin)).toBe(false);
+    expect(returnIntentHolds(nextEvening, now, terminalPin, null)).toBe(false);
   });
 });

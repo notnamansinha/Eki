@@ -182,6 +182,11 @@ await test('a saved real driver token loses database access through HTTP unassig
       assert.equal((await request('/api/fleet/drivers/qa_driver', { method: 'PUT', token: admin,
         body: { name: 'Synthetic operator', authUid: uid, assignedBusId: bus } })).status, 200);
     };
+    // The seeded ride holds this operator's lock, so reassignment and deletion are refused until it ends.
+    assert.equal((await request('/api/fleet/drivers/qa_driver', { method: 'PUT', token: admin,
+      body: { name: 'Synthetic operator', authUid: 'qa_other', assignedBusId: 'qa_bus' } })).status, 409);
+    assert.equal((await request('/api/fleet/drivers/qa_driver', { method: 'DELETE', token: admin })).status, 409);
+    await db.collection('_active_bus_locks').doc('qa_bus').delete();
     await save('qa_other');
     await db.collection('ride_sessions').doc('qa_session/messages/qa_message').set({ text: 'synthetic' });
     const saved = await signIn('qa_other');

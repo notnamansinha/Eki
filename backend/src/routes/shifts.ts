@@ -5,6 +5,7 @@ import { requireAuth } from "../middleware/requireAuth";
 import { requireAdmin } from "../middleware/requireAdmin";
 import { db, rtdb } from "../lib/firebaseAdmin";
 import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
+import { MANUAL_END_EARLY_PAUSE_REASON } from "../lib/manualPauseRelease";
 import { newerJourneyLocation } from "../services/journeyLocation";
 import { singleRouteParam } from "../lib/requestParams";
 import { hasCurrentAdminAuthority } from "../middleware/adminAuthority";
@@ -328,6 +329,9 @@ router.post("/stop", requireAuth, async (req: AuthenticatedRequest, res: Respons
       }
       if (pauseAutomaticService) transaction.set(db.collection("bus_locations").doc(assignment.busId), {
         automaticServicePaused: true,
+        // Released by the bus next reporting from the first stop (manualPauseRelease.ts).
+        automaticPauseReason: MANUAL_END_EARLY_PAUSE_REASON,
+        automaticPausedAt: endedAt,
       }, { merge: true });
       return current.status === "interrupted"
         ? "already-interrupted" as const
@@ -364,7 +368,8 @@ router.post("/stop", requireAuth, async (req: AuthenticatedRequest, res: Respons
         if (typeof currentValue !== "object") return;
         const current = currentValue as Record<string, unknown>;
         if (current.sessionId !== sessionId) return;
-        // An operator ended this ride: keep the bus paused until Resume.
+        // An operator ended this ride: keep the bus paused until it is back at
+        // its first stop (manualPauseRelease.ts) or Resume tracking.
         return retireRideLifecycle(current, { pause: true });
       });
     } catch (error) {

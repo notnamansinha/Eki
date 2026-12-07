@@ -10,7 +10,7 @@ import { LIVE_DELAYED_MS, SIGNAL_LOST_MS } from "@/lib/liveBusFreshness";
 import { route, fixtureBus } from "../../../../e2e/fixtures/state";
 const state = vi.hoisted(() => ({
   geometries: new Map(), snapshot: {} as Record<string, unknown>, listener: undefined as undefined | ((value: Record<string, unknown>) => void),
-  unsubscribe: vi.fn(), arrivals: vi.fn(), renders: 0,
+  unsubscribe: vi.fn(), arrivals: vi.fn(), realSmoother: false, renders: 0,
 }));
 const map = { panTo: vi.fn(), setZoom: vi.fn(), fitBounds: vi.fn(), getDiv: vi.fn<() => HTMLElement | undefined>() };
 vi.mock("@vis.gl/react-google-maps", () => ({
@@ -24,6 +24,15 @@ vi.mock("@/lib/liveBusStore", () => ({ subscribeLiveBusesByRoute: (_routeId: str
 vi.mock("@/components/maps/DirectionsRoute", () => ({ default: () => <div data-testid="road" /> }));
 vi.mock("@/hooks/useDynamicRouteGeometries", () => ({ useDynamicRouteGeometries: () => state.geometries }));
 vi.mock("@/hooks/useSmoothPosition", () => ({ useSmoothPosition: (position: unknown) => position }));
+// The speed-smoothing gate has its own unit suite and one integration test
+// below; elsewhere it passes the bus speed through so ETA tests stay focused.
+vi.mock("@/lib/vehicleEtaSpeed", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/vehicleEtaSpeed")>();
+  return { ...actual, VehicleSpeedSmoother: class {
+    private real = new actual.VehicleSpeedSmoother();
+    update(at: number, kmh: number, now: number) { return state.realSmoother ? this.real.update(at, kmh, now) : kmh; }
+  } };
+});
 vi.mock("@/lib/busEta", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/busEta")>()),
   busStopArrivalTimestamps: state.arrivals,

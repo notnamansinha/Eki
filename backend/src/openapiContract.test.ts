@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertResponse, assertSchema, spec } from "../test-support/openapi";
+import { assertQuery, assertResponse, assertSchema, spec } from "../test-support/openapi";
 import { parseTelemetryValue } from "./services/telemetryPayload";
 import { BoundedKeyedExecutor } from "./lib/boundedKeyedExecutor";
 
@@ -58,6 +58,17 @@ describe("published OpenAPI contract boundaries", () => {
     expect(() => assertSchema({ $ref: "#/components/schemas/LatencySummary" }, {
       samples: 0, average: null, p50: null, p95: null, p99: null,
     })).not.toThrow();
+  });
+
+  it("checks request queries against the documented parameters", () => {
+    const search = (query: string) => () => assertQuery("GET", "/api/places/search", `http://127.0.0.1/api/places/search?${query}`);
+    expect(search("q=Gota")).not.toThrow();
+    expect(search("q=Gota&lat=23.03&lng=72.55")).not.toThrow();
+    expect(search("q=Gota&radius=5")).toThrow(/Undocumented query parameter radius/);
+    expect(search("lat=23.03&lng=72.55")).toThrow(/Missing required query parameter q/);
+    expect(search("q=Go")).toThrow(/schema mismatch/);
+    expect(search("q=Gota&lat=north")).toThrow(/schema mismatch/);
+    expect(search("q=Gota&lng=")).toThrow(/schema mismatch/);
   });
 
   it("rejects undocumented statuses and malformed actual response bodies", async () => {

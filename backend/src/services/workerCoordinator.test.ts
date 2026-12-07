@@ -67,6 +67,25 @@ describe("worker leadership expiry", () => {
     await stop();
   });
 
+  it("orderly shutdown stops leader work before revoking its fence", async () => {
+    const { bindWorkerContext, assertWorkerLeadership } = await import("../lib/workerFence");
+    let observed = "not stopped";
+    let leaderCallback: (() => void) | null = null;
+    mocks.tripStart.mockImplementation(() => {
+      leaderCallback = bindWorkerContext(() => assertWorkerLeadership());
+      // The engine's shutdown flush writes through the fence, like this hook.
+      return bindWorkerContext(async () => {
+        try { assertWorkerLeadership(); observed = "fence valid"; } catch { observed = "fence revoked"; }
+      });
+    });
+    const stop = startWorkerCoordinator();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await stop();
+    expect(observed).toBe("fence valid");
+    // Once the flush settles, the fence is revoked.
+    expect(leaderCallback).toThrow();
+  });
+
   it("does not activate a lease whose transaction reply arrives after its expiry", async () => {
     let complete!: () => void;
     mocks.transaction.mockImplementation(() => new Promise(resolve => { complete = () => resolve({

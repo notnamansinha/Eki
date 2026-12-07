@@ -142,20 +142,34 @@ notice, a pending direction or missing data. A From → To bar
 (`PassengerBoardingView`) sits in the thumb zone above the timeline peek.
 Choosing opens the route timeline as the comboboxes' listbox
 (`StopPickerSheet`): the same rail and live ETAs, passed stops folded behind
-"N passed stops", stops that cannot be chosen kept as disabled options. With
+"N passed stops" (a toggle that folds them away again, 2026-12-02), stops
+that cannot be chosen kept as disabled options. With
 both stops set the bar shows the trip for 0.9 s, then slides into a drawer on
 the right edge with the stop and the bus ETA; ‹ pulls it back out, and
 a tap on the map or Escape tucks it away. The timeline peek names the next
 stop or the stop the bus is at, with a Live chip; the ride status stays in a
 visually hidden polite live region. Keep the combobox names ("Boarding stop",
-"Destination station"), the location notice above the drawer before the first
-join, 44 px targets and the focus moves in FR-PAS-058.
+"Destination station"), the location notice inside the drawer before the first
+join (with the distance to the bus, or "Turn on location to board.", under it,
+2026-12-07), 44 px targets and the focus moves in FR-PAS-058.
 
 The drawer has no Board button. The passenger is boarded once the bus has reached the boarding stop: under a minute away (the
 origin may not be marked "at" before departure), at the stop, or already past
 it, since a passenger on board is still within the 150 m check. Each stage is
 one attempt; a failed check offers Try again rather than retrying by itself
 (FR-PAS-052).
+
+Field replay fixes (2026-12-02): published ETAs round up, so "under a minute"
+is an ETA of 1 min, and the bus reaching the stop's point on the road (under
+1 min) is one more quiet try. Once the bus has also passed the destination,
+nothing is checked or sent ("This bus has passed your stops. Choose stops
+ahead of it."). The reopened bar shows a failed check's reason with Try again
+too. While boarding is held (GPS signal or live tracking lost) Try again is
+hidden, so the note says why boarding waits instead of the failed check. An open location prompt gets a minute, not the 10 s location bound. The
+From → To of each real route comes back when that route is opened again
+(Back, another route, Profile, the app tour), and "On board" survives a look
+at another route. The workspace keeps what the bar already tried on each ride
+(`attempts`), so the bar mounted again does not repeat a stage.
 
 Before the ride (2026-12-01): a reporting bus with no ride session, or a ride
 whose direction is pending, gets the same From → To bar, never a dropdown in
@@ -165,10 +179,14 @@ Boarding waits with a note ("Boarding opens when this bus starts its ride." /
 Until the direction is known the stops are in configured order, so either
 order is a trip. The chosen stops carry into the ride, and a trip the resolved
 direction runs backwards gets "This bus reaches X before Y" (FR-PAS-018).
-A bus whose automatic service is paused ("End ride early" until Resume) is not
-one of these: it says "Tracking paused" and offers no stops. Read the pause
-with `isAutomaticServicePaused`, since a bus without a ride carries it only as
-`automaticServiceState: "paused"` (FR-PAS-015).
+A bus whose automatic service is paused ("End ride early", until the bus is
+back at its first stop or Resume tracking is pressed) is not one of these:
+passengers never see it (#664, 2026-12-07). The passenger feed
+drops it, so it has no card, stop choice or chat; only the admin views say
+"Tracking paused". Read the pause with `isAutomaticServicePaused`, since a bus
+without a ride carries it only as `automaticServiceState: "paused"`
+(FR-PAS-015). The route catalog does not count it either way, so Live routes
+never lists it as available (2026-12-02).
 
 ## Passenger ETAs (2026-11-30)
 

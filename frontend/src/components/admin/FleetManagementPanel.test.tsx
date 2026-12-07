@@ -146,9 +146,64 @@ describe("fleet and personnel controls", () => {
   it("validates empty vehicle and operator forms before any API call", async () => {
     const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock); render(<FleetManagementPanel />); const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Add Vehicle" })); expect(screen.getByText("Vehicle ID is required.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Dismiss error" }));
     await user.click(screen.getByRole("button", { name: "Add Operator" })); expect(screen.getByText("Operator ID is required.")).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("announces and focuses vehicle validation in the vehicle form", async () => {
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add Vehicle" }));
+    const error = screen.getByRole("alert");
+    expect(error.textContent).toContain("Vehicle ID is required.");
+    expect(error.parentElement?.textContent).toContain("Register new vehicle");
+    expect(document.activeElement).toBe(error);
+    expect(screen.getByLabelText("New vehicle Bus ID").getAttribute("aria-describedby")).toBe(error.id);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("keeps a server vehicle error beside the vehicle form", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"error":"vehicle already exists"}', { status: 409 })));
+    render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+    await user.type(screen.getByLabelText("New vehicle Bus ID"), "qa-bus-new");
+    await user.type(screen.getByLabelText("New vehicle display name"), "QA duplicate");
+    await user.click(screen.getByRole("checkbox", { name: "QA route" }));
+    await user.click(screen.getByRole("button", { name: "Add Vehicle" }));
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("vehicle already exists");
+    expect(error.parentElement?.textContent).toContain("Register new vehicle");
+    expect(document.activeElement).toBe(error);
+  });
+  it.each([["vehicle QA Bus", "Vehicle"], ["operator QA Driver", "Operator"]])("announces why deleting %s failed", async (target, kind) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"error":"Still bound to an active ride."}', { status: 409 })));
+    render(<FleetManagementPanel />); const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: `Delete ${target}` }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^Delete/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain(`Failed to delete ${kind}: Still bound to an active ride.`);
+  }, 15_000);
+  it("names the vehicle and operator by display name and ID in the delete dialogs", async () => {
+    render(<FleetManagementPanel />); const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Delete vehicle QA Bus" }));
+    expect(screen.getByRole("dialog").textContent).toContain('"QA Bus" (qa-bus)');
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Delete operator QA Driver" }));
+    expect(screen.getByRole("dialog").textContent).toContain('"QA Driver" (qa-driver)');
+  });
+  it.each([
+    ["in service", { tripState: "in_service", direction: "forward" }],
+    ["with its direction pending", { tripState: "in_service", direction: null }],
+  ])("warns that a vehicle on a ride %s can be deleted only after the ride ends", async (_label, ride) => {
+    live.entries = [{ busId: "qa-bus", routeId: "qa-route", driverId: "qa-driver", sessionId: "qa-session", status: "active", deviceState: "online", timestamp: Date.now(), ...ride } as ActiveBusEntry];
+    render(<FleetManagementPanel />); const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Delete vehicle QA Bus" }));
+    expect(screen.getByRole("dialog").textContent).toContain("QA Bus is on a ride now. It can be deleted only after the ride ends.");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Delete operator QA Driver" }));
+    expect(screen.getByRole("dialog").textContent).toContain("QA Driver is on a ride now. It can be deleted only after the ride ends.");
+  });
+  it("does not warn about a ride for a vehicle that only reports its position", async () => {
+    live.entries = [{ busId: "qa-bus", routeId: "qa-route", status: "offline", deviceState: "online", timestamp: Date.now() } as ActiveBusEntry];
+    render(<FleetManagementPanel />); const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Delete vehicle QA Bus" }));
+    expect(screen.getByRole("dialog").textContent).not.toContain("on a ride now");
   });
   it.each(["vehicle QA Bus", "operator QA Driver"])("cancels deletion of %s without a write", async target => {
     const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock); render(<FleetManagementPanel />); const user = userEvent.setup();

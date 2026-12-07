@@ -1,0 +1,18 @@
+import { VehicleSpeedSmoother as RealSmoother } from "../../frontend/src/lib/vehicleEtaSpeed";
+import { DEMO_SPEED_KMH } from "../../frontend/src/lib/demoRide";
+
+export * from "../../frontend/src/lib/vehicleEtaSpeed";
+
+/**
+ * The real smoother, started with the history of a bus that has already been
+ * driving for 45 s at the demo speed (four moving fixes over more than 45 s,
+ * counting the first live one). The demo bus is scripted as already in service,
+ * and the passenger ETA is hidden until the smoothed speed is stable (#666).
+ */
+export class VehicleSpeedSmoother extends RealSmoother {
+  constructor() {
+    super();
+    const now = Date.now();
+    for (const age of [50_000, 35_000, 20_000]) this.update(now - age, DEMO_SPEED_KMH, now);
+  }
+}
