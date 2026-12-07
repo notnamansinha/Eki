@@ -64,9 +64,11 @@ export default function BoardedPassengers({ sessionId, routeStops }: {
     <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">
       Boarded passengers{!loading && !error ? ` (${passengers.length})` : ""}
     </p>
-    {error ? <p role="alert" className="mt-2 text-xs text-ui-warning">
-      Boarded passengers unavailable. <button type="button" className="underline" onClick={retry}>Retry boarded passengers</button>
-    </p> : loading ? <p role="status" className="mt-2 text-xs text-ui-muted">Loading boarded passengers…</p>
+    {error ? <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ui-warning">
+      <span>Boarded passengers unavailable.</span>
+      <button type="button" onClick={retry}
+        className="min-h-11 rounded-lg bg-brand-accent px-4 text-xs font-semibold text-ui-on-accent hover:bg-ui-accent-hover">Retry boarded passengers</button>
+    </div> : loading ? <p role="status" className="mt-2 text-xs text-ui-muted">Loading boarded passengers…</p>
       : passengers.length === 0 ? <p className="mt-2 text-xs italic text-ui-quiet">No passengers boarded yet.</p>
       : <ul className="mt-2 space-y-2">{passengers.map((passenger, index) => <li key={`${passenger.userId ?? "passenger"}-${index}`} className="rounded border border-ui-line bg-ui-soft px-3 py-2 text-xs text-ui-muted">
         <p className="truncate text-sm font-medium text-ui-ink">{typeof passenger.userName === "string" && passenger.userName ? passenger.userName : "Unknown passenger"}</p>
