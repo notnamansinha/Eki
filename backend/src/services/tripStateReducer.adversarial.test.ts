@@ -203,10 +203,13 @@ describe("offside gate on reverse rides (stops-offside-reverse)", () => {
       .toEqual({ state: "completed", unobserved: [], skipped: [] });
   });
 
-  it("still refuses the same far-kerb passes on a forward ride and when no direction is given", () => {
+  it("credits the same far-kerb passes on a forward ride, or with no direction, as passed but unobserved, never as arrivals", () => {
+    // The offside gate still refuses each pin as an arrival. Once the bus is past it, the stop is
+    // credited as passed but unobserved (#743), so the ride is not stranded at stop 1.
     for (const direction of ["forward", undefined] as const) {
-      const { ride, unobserved } = run(reverse, southbound(), departed, 5_000_000, direction);
-      expect({ index: ride.currentStopIndex, unobserved }, String(direction)).toEqual({ index: 1, unobserved: [] });
+      const { ride, unobserved, skipped, trace } = run(reverse, southbound(), departed, 5_000_000, direction);
+      expect({ state: ride.tripState, unobserved, skipped }, `${String(direction)}\n${trace.slice(-6).join("\n")}`)
+        .toEqual({ state: "completed", unobserved: [1, 2, 3], skipped: [] });
     }
   });
 
@@ -250,11 +253,12 @@ describe("a later stop on a leg the ride has not driven yet (stops-gap-premature
   });
 
   // B pinned 70 m off the road: well outside the 40 m arrival corridor, so the
-  // bus misses it and E is the first stop it drives through.
+  // bus misses it and E is the first stop it drives through. B is credited as
+  // passed but unobserved once the bus is past it (#743); E never is.
   it("does not credit E on the first pass after one HDOP 6 fix with B pinned 70 m off the road", () => {
     const fixes = [{ p: [20, 3], motion: "moving" }, { p: [28, 3], motion: "moving", hdop: 6 }, ...stem(36, 480, 70)] as Fix[];
-    const { ride, trace } = run(lollipop, fixes, departed);
-    expect(ride.currentStopIndex, trace.join("\n")).toBe(1);
+    const { ride, unobserved, trace } = run(lollipop, fixes, departed);
+    expect({ index: ride.currentStopIndex, unobserved }, trace.join("\n")).toEqual({ index: 2, unobserved: [1] });
   });
 
   it("does not credit E on the first pass while a restart's gap is open", () => {
