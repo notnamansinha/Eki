@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-014 | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-014 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -28,7 +28,7 @@ Devices cannot register an RTDB `onDisconnect` handler, so the worker sweeps the
 2. A page holds at most 25 children ordered by `timestamp`, with numeric timestamps from 0 to the cutoff. The next page continues after the last `(timestamp, key)` pair, so ties are not skipped even when earlier records were deleted. Records without a numeric timestamp are never returned.
 3. The sweep runs at most four transactions at a time. Each transaction compares `timestamp`, `seq`, `backendReceivedAt`, `busId`, `routeId`, `driverId`, `sessionId`, `status` and `tripState` with the page value and aborts if any differ, so a fresh fix, a new session or a lifecycle transition wins.
 4. An active ride (`status: active` with `tripState` `pre_departure` or `in_service`) keeps its live record and checkpoint; the record is marked `deviceState: offline` and `signalState: lost`. An active ride that is already offline is skipped. Every other stale live record is deleted. A record whose timestamp equals the cutoff is not changed.
-5. After a short final page the cycle ends and the next cycle waits `BUS_STALE_MS`.
+5. After a short final page the cycle ends and the next cycle waits `BUS_STALE_MS` or 60 s, whichever is shorter. Because a cycle freezes its cutoff, a record that goes stale just after it is caught by the next cycle: the worst-case detection is `BUS_STALE_MS` plus 60 s, plus one tick per 25 records of backlog. Waiting a full `BUS_STALE_MS` would make it almost twice `BUS_STALE_MS`.
 
 An empty local SDK cache makes the transaction retry against the server value. The transactions run under the worker lease and generation checks described in [worker leadership](WORKER_LEADERSHIP.md).
 
@@ -55,6 +55,7 @@ When the trip engine starts, for example after a restart or a leadership change,
 | Concurrent sweep transactions | 4 | `backend/src/services/staleBusSweeper.ts:5` |
 | Retry after a failed page | 1 s, doubling to 30 s | `backend/src/services/staleBusSweeper.ts:18` |
 | Sweep tick | 1 s | `backend/src/services/tripStateEngine.ts:1367` |
+| Wait between cycles | `BUS_STALE_MS` or 60 s (`STALE_SWEEP_MAX_INTERVAL_MS`), whichever is shorter; an idle cycle is one page read | `backend/src/services/staleBusSweeper.ts` |
 | `BUS_STALE_MS` | Default 300,000 ms; a value below 90,000 ms or not a number uses the default | `backend/src/services/tripStateEngine.ts:110` |
 | RTDB index | `activeBuses` `.indexOn` includes `timestamp` | `database.rules.json:8` |
 
@@ -74,7 +75,7 @@ When the trip engine starts, for example after a restart or a leadership change,
 |---|---|
 | Bounded search equals a full scan, including randomized differential cases and invalid-bound fallback | `backend/src/services/routeMatchingSearch.test.ts`, `backend/src/services/routeMatching.test.ts` |
 | Progress rule after a GNSS gap and near a turnaround | `backend/src/services/routeMatchingGapBraking.integration.test.ts` |
-| Sweep cursor, ties, partial-page failure and stale generations | `backend/src/services/staleBusSweeper.test.ts` |
+| Sweep cursor, ties, partial-page failure, stale generations and detection within `BUS_STALE_MS` plus 60 s | `backend/src/services/staleBusSweeper.test.ts` |
 | Sweep against a real RTDB emulator | `backend/src/staleBusSweeper.integration.test.ts`, run by `npm run test:rules` |
 | Replay of a swept-offline record after an engine restart: no activity refresh, unchanged signal-loss time | `backend/src/services/routingLifecycle.integration.test.ts` |
 

@@ -9,6 +9,38 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 const PLACES_TIMEOUT_MS = 5_000;
 const searchCache = new Map<string, { expiresAt: number; results: PlaceResult[] }>();
 
+// Default bias: Ahmedabad, the service area. Google caps locationBias circle
+// radius at 50 km. A bias only ranks results; it does not drop distant ones.
+const DEFAULT_BIAS = { lat: 23.0225, lng: 72.5714 };
+const BIAS_RADIUS_METERS = 50_000;
+// Rough India bounding box; a caller-supplied bias center outside it is ignored.
+const INDIA_BOUNDS = { minLat: 6, maxLat: 37.5, minLng: 68, maxLng: 98 };
+
+export function resolveBiasCenter(latRaw: unknown, lngRaw: unknown): { lat: number; lng: number } {
+  const lat = typeof latRaw === "string" && latRaw.trim() ? Number(latRaw) : NaN;
+  const lng = typeof lngRaw === "string" && lngRaw.trim() ? Number(lngRaw) : NaN;
+  const inIndia = Number.isFinite(lat) && Number.isFinite(lng)
+    && lat >= INDIA_BOUNDS.minLat && lat <= INDIA_BOUNDS.maxLat
+    && lng >= INDIA_BOUNDS.minLng && lng <= INDIA_BOUNDS.maxLng;
+  return inIndia
+    ? { lat: Math.round(lat * 100) / 100, lng: Math.round(lng * 100) / 100 }
+    : DEFAULT_BIAS;
+}
+
+export function buildSearchTextBody(query: string, center: { lat: number; lng: number }) {
+  return {
+    textQuery: query,
+    maxResultCount: 5,
+    regionCode: "IN",
+    locationBias: {
+      circle: {
+        center: { latitude: center.lat, longitude: center.lng },
+        radius: BIAS_RADIUS_METERS,
+      },
+    },
+  };
+}
+
 interface PlaceResult {
   name: string;
   address?: string;
@@ -49,7 +81,8 @@ router.get("/search", requireAdmin, placeSearchLimiter, async (req: Request, res
     return;
   }
 
-  const cacheKey = query.toLowerCase();
+  const center = resolveBiasCenter(req.query.lat, req.query.lng);
+  const cacheKey = `${query.toLowerCase()}|${center.lat},${center.lng}`;
   const cached = searchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     res.json({ results: cached.results });
@@ -77,7 +110,7 @@ router.get("/search", requireAdmin, placeSearchLimiter, async (req: Request, res
         "X-Goog-Api-Key": apiKey,
         "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.location",
       },
-      body: JSON.stringify({ textQuery: query, maxResultCount: 5 }),
+      body: JSON.stringify(buildSearchTextBody(query, center)),
       signal: timeoutController.signal,
     });
     if (!response.ok) {

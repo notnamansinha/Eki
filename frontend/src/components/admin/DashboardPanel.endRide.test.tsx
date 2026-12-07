@@ -57,27 +57,27 @@ describe("End ride early", () => {
   it("drawer End ride is keyboard reachable and Cancel returns focus to the live-details opener", async () => {
     state.entries = [{ ...fixtureBus("forward") } as ActiveBusEntry];
     const user = userEvent.setup(); render(<DashboardPanel />);
-    const opener = screen.getByRole("button", { name: "Open live details for qa-bus" });
+    const opener = screen.getByRole("button", { name: "Open live details for QA bus (qa-bus)" });
     await user.click(opener);
-    const drawer = screen.getByRole("dialog", { name: "Live details for qa-bus" });
+    const drawer = screen.getByRole("dialog", { name: "Live details for QA bus (qa-bus)" });
     const endRide = within(drawer).getByRole("button", { name: "End ride early" });
     for (let i = 0; i < 6 && document.activeElement !== endRide; i++) await user.tab();
     expect(document.activeElement).toBe(endRide);
     await user.keyboard("{Enter}");
-    expect(screen.queryByRole("dialog", { name: "Live details for qa-bus" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Live details for QA bus (qa-bus)" })).toBeNull();
     await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Keep running"));
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "End ride early?" })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open live details for qa-bus" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open live details for QA bus (qa-bus)" }));
   });
 
   it("drawer hides End ride once the ride completes while the drawer is open", async () => {
     state.entries = [{ ...fixtureBus("forward") } as ActiveBusEntry];
     const user = userEvent.setup(); const view = render(<DashboardPanel />);
-    await user.click(screen.getByRole("button", { name: "Open live details for qa-bus" }));
+    await user.click(screen.getByRole("button", { name: "Open live details for QA bus (qa-bus)" }));
     state.entries = [{ ...fixtureBus("forward"), tripState: "completed" } as ActiveBusEntry];
     view.rerender(<DashboardPanel />);
-    const drawer = screen.getByRole("dialog", { name: "Live details for qa-bus" });
+    const drawer = screen.getByRole("dialog", { name: "Live details for QA bus (qa-bus)" });
     expect(within(drawer).queryByRole("button", { name: "End ride early" })).toBeNull();
   });
 

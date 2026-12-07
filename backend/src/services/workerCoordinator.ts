@@ -51,9 +51,17 @@ export function startWorkerCoordinator(): () => Promise<void> {
   let transition = 0;
   let fleetInFlight: Promise<void> | null = null;
 
-  /** Stops every leader-owned worker and waits for lifecycle cleanup. */
-  const stopWork = async (): Promise<void> => {
-    fence?.revoke();
+  /**
+   * Stops every leader-owned worker and waits for lifecycle cleanup. Lease
+   * loss revokes the fence first. An orderly shutdown still holds the lease,
+   * so it drains first: the engine's shutdown flush (completion retirement,
+   * queued lifecycle writes) writes through the fence and is otherwise lost.
+   * The fence's own deadline still bounds those writes.
+   */
+  const stopWork = async (drainBeforeRevoke = false): Promise<void> => {
+    const draining = drainBeforeRevoke && active ? fence : null;
+    if (!draining) fence?.revoke();
+    // HTTP requests stop writing as the leader at once; only the draining engine keeps the fence.
     setLeaderFence(null);
     fence = null;
     if (expiryTimer) clearTimeout(expiryTimer);
@@ -86,6 +94,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
         Promise.resolve().then(() => stopPrivacyDeletionNow?.()),
         Promise.resolve().then(() => stopRideReconciliationNow?.()),
       ]);
+      draining?.revoke();
       for (const result of results) {
         if (result.status === "rejected") {
           console.warn("[Worker] Background worker shutdown failed:", result.reason);
@@ -226,7 +235,7 @@ export function startWorkerCoordinator(): () => Promise<void> {
     stopped = true;
     transition += 1;
     clearInterval(timer);
-    await stopWork();
+    await stopWork(true);
     // Neither shutdown nor revocation may wait for an unbounded renewal.
     // A dispatched lease commit can settle late; its response is fenced above.
     if (renewInFlight || !releaseLease) return;

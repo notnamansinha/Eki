@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   failTransaction: 0,
   raceWinner: null as Record<string, unknown> | null,
   nextId: 0,
+  allowBatch: false,
 }));
 
 vi.mock("../lib/firebaseAdmin", () => {
@@ -40,7 +41,15 @@ vi.mock("../lib/firebaseAdmin", () => {
       writes.forEach(apply => apply());
       return result;
     },
-    batch: () => { throw new Error("unexpected batch"); },
+    batch: () => {
+      if (!state.allowBatch) throw new Error("unexpected batch");
+      const writes: Array<() => void> = [];
+      return {
+        set: (r: { collection: string; id: string }, data: Record<string, unknown>, options?: { merge?: boolean }) =>
+          writes.push(() => write(r.collection, r.id, data, options?.merge)),
+        commit: async () => writes.forEach(apply => apply()),
+      };
+    },
   };
   const rtdb = {
     ref: (path: string) => {
@@ -75,6 +84,7 @@ describe("lost RTDB claim after creating a session", () => {
     state.failTransaction = 0;
     state.nextId = 0;
     state.raceWinner = { busId: "bus1", routeId: "route1", driverId: "driver2", sessionId: "winner", status: "active", tripState: "pre_departure" };
+    state.allowBatch = false;
   });
 
   it("never leaves the bus lock owned by a failed session after a transient release failure", async () => {
@@ -95,5 +105,35 @@ describe("lost RTDB claim after creating a session", () => {
     const sessions = Object.values(state.docs.ride_sessions ?? {});
     expect(sessions).toHaveLength(1);
     expect(sessions[0]).toMatchObject({ status: "failed", failureReason: "shift_conflict" });
+  });
+});
+
+// Telemetry arms a pending session once its direction is known (BRD-04); the
+// worker writes active_rides later, and not at all while WORKER_ENABLED=false.
+describe("start retry for a session telemetry has armed", () => {
+  beforeEach(() => {
+    state.docs = {
+      routes: { route1: { stops: [
+        { id: "a", name: "A", lat: 23.0, lng: 72.5 },
+        { id: "b", name: "B", lat: 23.1, lng: 72.6 },
+      ] } },
+      _active_bus_locks: { bus1: { busId: "bus1", routeId: "route1", driverId: "driver1", sessionId: "armed1", direction: "forward" } },
+      ride_sessions: { armed1: { id: "armed1", busId: "bus1", routeId: "route1", driverId: "driver1", status: "armed",
+        direction: "forward", directionState: "resolved", armedAt: 1, originStopId: "a", destinationStopId: "b" } },
+    };
+    // The live record is not an active ride (a stale-bus sweep, say), so the start claims it again.
+    state.live = { bus1_route1: { busId: "bus1", routeId: "route1", status: "offline", lat: 23.0, lng: 72.5, timestamp: Date.now() } };
+    state.transactions = 0;
+    state.failTransaction = 0;
+    state.nextId = 0;
+    state.raceWinner = null;
+    state.allowBatch = true;
+  });
+
+  it("resumes it before the worker has written its ride record, as it resumed the pending session", async () => {
+    await expect(startAssignedService(assignment, { principalScope: "driver:driver1" }))
+      .resolves.toMatchObject({ sessionId: "armed1", resumed: true, created: false, direction: "forward" });
+    expect(state.docs.active_rides?.bus1_route1).toMatchObject({ sessionId: "armed1", currentStopIndex: 0, hasDepartedOrigin: false });
+    expect(state.live.bus1_route1).toMatchObject({ sessionId: "armed1", status: "active" });
   });
 });
