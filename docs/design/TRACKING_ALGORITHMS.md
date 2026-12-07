@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 2.5 | Current | 2026-12-07 |
+| EKI-ARC-004 | 2.6 | Current | 2026-12-07 |
 
 ## 1. Introduction
 
