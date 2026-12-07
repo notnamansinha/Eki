@@ -29,6 +29,9 @@ export interface RouteGeometryOptions {
   /** Travel heading at the origin (degrees). Without it a live reroute can
    * start on the opposite carriageway or with a U-turn, then go off-route. */
   originHeading?: number;
+  /** Called once for each Google Routes request actually sent, with its outcome.
+   * A long itinerary is split into several requests, each billed and reported. */
+  onRequest?: (outcome: "success" | "failure") => void;
 }
 
 /**
@@ -110,6 +113,7 @@ export async function computeRouteGeometry(
     : ROUTE_GEOMETRY_TIMEOUT_MS;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  let geometry: RouteGeometry;
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -134,14 +138,20 @@ export async function computeRouteGeometry(
     }
 
     const route = data.routes[0];
-    return {
+    geometry = {
       encodedPolyline: route.polyline.encodedPolyline,
       distanceMeters: route.distanceMeters,
       duration: route.duration,
       polylineQuality: "HIGH_QUALITY",
       ...(data.fallbackInfo ? { trafficFallback: true } : {}),
     };
+  } catch (error) {
+    // The request was sent (and billed) whatever went wrong after it.
+    options.onRequest?.("failure");
+    throw error;
   } finally {
     clearTimeout(timeoutId);
   }
+  options.onRequest?.("success");
+  return geometry;
 }

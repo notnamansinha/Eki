@@ -37,11 +37,39 @@ export function recordSuccessfulJoin(
   return { ...ride, hasJoined: true };
 }
 
+/**
+ * How a ride the passenger followed ended. `interrupted` covers a ride that
+ * ended early (operator ended it, the shift was re-armed, the terminus was not
+ * detected); the passenger-side signal is the joined-ride status "interrupted"
+ * or a followed session that vanished without ever completing.
+ */
+export type RideEndOutcome = "completed" | "interrupted";
+
+/** `ride`: full "Rate your ride" prompt. `light`: lighter "How was this ride?" prompt. */
+export type PostRideFeedbackPrompt = "ride" | "light";
+
+/**
+ * Who is asked for feedback once a ride has ended (#665):
+ * - boarded (joined) passengers: the full prompt when the ride completed OR
+ *   ended early;
+ * - passengers who only tracked the ride (chose From/To, no successful join):
+ *   the lighter prompt, since the backend does not hold them as passengers;
+ * - nobody when the ride has not ended.
+ * Profile -> Send feedback stays the fallback for everyone else.
+ */
+export function postRideFeedbackPrompt(
+  ride: TrackedRide,
+  outcome: RideEndOutcome | undefined,
+): PostRideFeedbackPrompt | null {
+  if (outcome !== "completed" && outcome !== "interrupted") return null;
+  return ride.hasJoined ? "ride" : "light";
+}
+
 export function isPostRideFeedbackEligible(
   ride: TrackedRide,
-  lastTripState: RideTripState | undefined,
+  outcome: RideEndOutcome | undefined,
 ): boolean {
-  return ride.hasJoined && lastTripState === "completed";
+  return postRideFeedbackPrompt(ride, outcome) !== null;
 }
 
 export type RideTrackingAction =

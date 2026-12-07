@@ -15,6 +15,7 @@ interface Props {
   busId?: string; // If provided, this is a ride feedback. Otherwise, general suggestion.
   driverId?: string; // Links precise operational data to specific admins
   sessionId?: string; // Required for Firestore ride/passenger eligibility checks
+  lightPrompt?: boolean; // Lighter "How was this ride?" wording for general feedback after a ride the passenger did not board
   draft?: string; // Unsent comment kept by the opener across close/reopen
   onDraftChange?: (comment: string) => void;
   onClose: () => void;
@@ -50,7 +51,7 @@ const readStoredCooldownUntil = (storageKey: string) => {
   }
 };
 
-export default function FeedbackModal({ userId, busId, driverId, sessionId, draft, onDraftChange, onClose }: Props) {
+export default function FeedbackModal({ userId, busId, driverId, sessionId, lightPrompt, draft, onDraftChange, onClose }: Props) {
   const [rating, setRating] = useState(0);
   const [hoverRating, setHoverRating] = useState(0);
   const [comment, setCommentState] = useState(draft ?? "");
@@ -214,7 +215,7 @@ export default function FeedbackModal({ userId, busId, driverId, sessionId, draf
             </span>
             <div className="min-w-0">
               <h2 id={titleId} className="pp-dialog-title">
-                {busId ? "Rate your ride" : "Send feedback"}
+                {busId ? "Rate your ride" : lightPrompt ? "How was this ride?" : "Send feedback"}
               </h2>
               {busId && (
                 <p className="pp-dialog-subtitle">

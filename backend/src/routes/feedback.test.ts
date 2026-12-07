@@ -237,6 +237,13 @@ describe("feedback routes", () => {
     expect((await submit({ requestId: "feedback_request_2" })).status).toBe(409);
   });
 
+  it("accepts ride feedback from a manifest passenger of an interrupted ride (#665)", async () => {
+    harness.session.status = "interrupted";
+    expect((await submit({ requestId: "feedback_request_interrupted" })).status).toBe(201);
+    harness.session.status = "failed";
+    expect((await submit({ requestId: "feedback_request_failed" })).status).toBe(409);
+  });
+
   it("rejects client-supplied identity and nonnumeric ratings", async () => {
     expect((await submit({ userName: "Impostor" })).status).toBe(400);
     expect((await submit({ rating: "5" })).status).toBe(400);

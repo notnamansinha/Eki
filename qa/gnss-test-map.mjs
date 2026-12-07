@@ -31,7 +31,7 @@ export const gnssTestMap = [
   ['GNSS22', rejectedRecovery, '499/500/5000/5001ms candidate intervals reset or advance bounded evidence.'],
   ['GNSS23', rejectedRecovery, 'Poor/unknown HDOP and uncertain motion excluded from recovery; state trace rejects repeated/order violations.'],
   ['GNSS24', rejectedRecovery, 'Candidate beyond full-outage travel is rejected independently of short-gap policy.'],
-  ['GNSS25', rejectedRecovery, '60000/60001/300000/300001ms recovery boundaries kept distinct.'],
+  ['GNSS25', rejectedRecovery, '60000/60001/300000/300001ms recovery boundaries kept distinct for a confirmed anchor. A provisional anchor (new node, or first fix after >300 s) is the exception: it re-anchors inside 60 s (GNSS20 critical-source links).'],
 ].map(([caseId, title, scope]) => ({ caseId, scope,
   sourcePaths: ['backend/src/services/telemetryPayload.ts', 'backend/src/lib/telemetryMotion.ts'],
   tests: [{ path: payloadPath, name: `${payloadSuite} > ${title}`, level: 'L1', semantics: scope }] }));

@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 
 type Operation = {
+  parameters?: { name: string; in: string; required?: boolean; schema: { type?: string } }[];
   responses: Record<string, {
     content?: Record<string, { schema: object }>;
     headers?: Record<string, { schema: object }>;
@@ -23,6 +24,30 @@ export function assertSchema(schema: object, value: unknown): void {
     validators.set(key, validate);
   }
   if (!validate(value)) throw new Error(`OpenAPI schema mismatch: ${ajv.errorsText(validate.errors)}`);
+}
+
+/**
+ * Assert that every query parameter on a concrete URL is documented for the
+ * operation and matches its schema (numeric types are parsed from the string),
+ * and that required ones are present. Opt-in: contractFetch validates only
+ * responses, because negative tests deliberately send undocumented queries.
+ */
+export function assertQuery(method: string, template: string, input: string | URL): void {
+  const operation = spec.paths[template]?.[method.toLowerCase()];
+  if (!operation) throw new Error(`Undocumented operation ${method} ${template}`);
+  const declared = new Map((operation.parameters ?? []).filter(parameter => parameter.in === "query").map(parameter => [parameter.name, parameter]));
+  const { searchParams } = new URL(input);
+  for (const [name, raw] of searchParams) {
+    const parameter = declared.get(name);
+    if (!parameter) throw new Error(`Undocumented query parameter ${name} for ${method} ${template}`);
+    // Ajv runs non-strict, so NaN would pass as a number; a non-numeric string stays a string and fails.
+    const numeric = parameter.schema.type === "number" || parameter.schema.type === "integer";
+    const parsed = raw.trim() ? Number(raw) : Number.NaN;
+    assertSchema(parameter.schema, numeric && Number.isFinite(parsed) ? parsed : raw);
+  }
+  for (const [name, parameter] of declared) {
+    if (parameter.required && !searchParams.has(name)) throw new Error(`Missing required query parameter ${name} for ${method} ${template}`);
+  }
 }
 
 /** Validate real HTTP responses without consuming the body used by assertions. */

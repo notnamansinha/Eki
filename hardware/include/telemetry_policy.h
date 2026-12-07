@@ -372,6 +372,123 @@ struct ReacquisitionCandidate {
   }
 };
 
+/**
+ * The receiver produces one fix per 1 Hz epoch, but the loop evaluates on its
+ * own timer, which re-arms 1000..1005 ms after the previous evaluation. Its
+ * phase against the receiver drifts, so it sometimes sees one epoch twice or
+ * skips one. A sample is therefore stamped with the device clock at its RMC's
+ * arrival, not at the evaluation, and each receiver epoch is captured at most
+ * once. A skipped epoch then carries its 2 s of travel under a 2 s timestamp
+ * delta instead of 1 s, and the travel envelope uses that same delta, as the
+ * backend does.
+ */
+inline int64_t receiverEpochTimestampMs(
+  int64_t deviceEpochNowMs,
+  uint32_t nowMs,
+  uint32_t rmcArrivedAtMs
+) {
+  return deviceEpochNowMs - static_cast<int64_t>(static_cast<uint32_t>(nowMs - rmcArrivedAtMs));
+}
+
+struct CapturedEpoch {
+  bool has = false;
+  uint32_t rmcAt = 0;
+  int64_t timestamp = 0;
+
+  // RMC arrival time identifies the epoch: a lost or late RMC leaves the
+  // previous one in place, and it must not be sent again with +1 s and 0 m.
+  bool alreadyCaptured(uint32_t latestRmcAtMs) const {
+    return has && latestRmcAtMs == rmcAt;
+  }
+
+  uint32_t travelGapMs(int64_t sampleTimestampMs) const {
+    if (!has || sampleTimestampMs <= timestamp) return 0;
+    const int64_t gapMs = sampleTimestampMs - timestamp;
+    return gapMs > static_cast<int64_t>(UINT32_MAX)
+      ? UINT32_MAX
+      : static_cast<uint32_t>(gapMs);
+  }
+
+  void remember(uint32_t latestRmcAtMs, int64_t sampleTimestampMs) {
+    has = true;
+    rmcAt = latestRmcAtMs;
+    timestamp = sampleTimestampMs;
+  }
+};
+
+/**
+ * HDOP arrives only in GGA, and u-blox receivers send each epoch's RMC before
+ * its GGA. A fix completed when the RMC commits would therefore be judged and
+ * labelled with the previous epoch's HDOP. The RMC fix waits for the GGA with
+ * the same receiver time (TinyGPS++ time.value(), hhmmsscc), in either order.
+ * When no matching GGA arrives within GNSS_GGA_PAIRING_TIMEOUT_MS, or the next
+ * RMC comes first, the fix is completed with HDOP unknown (99).
+ */
+constexpr uint32_t GNSS_GGA_PAIRING_TIMEOUT_MS = 500;
+
+struct GnssEpochHdop {
+  bool rmcPending = false;
+  uint32_t rmcTime = 0;
+  uint32_t rmcAt = 0;
+  bool ggaSeen = false;
+  uint32_t ggaTime = 0;
+  bool ggaHdopValid = false;
+  double ggaHdop = 99.0;
+
+  // Returns true when this epoch's GGA has already committed, so the fix can
+  // be completed now with ggaHdop. Otherwise the RMC waits for its GGA.
+  bool observeRmc(uint32_t receiverTime, uint32_t arrivedAtMs) {
+    rmcTime = receiverTime;
+    rmcAt = arrivedAtMs;
+    rmcPending = !(ggaSeen && ggaTime == receiverTime);
+    return !rmcPending;
+  }
+
+  // Returns true when this GGA completes the waiting RMC of the same epoch.
+  bool observeGga(uint32_t receiverTime, bool hdopValid, double hdop) {
+    ggaSeen = true;
+    ggaTime = receiverTime;
+    ggaHdopValid = hdopValid;
+    ggaHdop = hdop;
+    if (!rmcPending || receiverTime != rmcTime) return false;
+    rmcPending = false;
+    return true;
+  }
+
+  // Returns true once when the waiting RMC must be completed without HDOP.
+  bool expire(uint32_t nowMs) {
+    if (!rmcPending || static_cast<uint32_t>(nowMs - rmcAt) <= GNSS_GGA_PAIRING_TIMEOUT_MS) {
+      return false;
+    }
+    rmcPending = false;
+    return true;
+  }
+
+  void cancel() { rmcPending = false; }
+};
+
+/**
+ * The GNSS-loss packet goes out at the first evaluation that finds the latest
+ * completed fix invalid. The receiver can keep sending status-A RMCs while the
+ * HDOP gate fails, and each RMC then waits about 80 ms for its GGA, so that
+ * evaluation can land while the next epoch is pending. Waiting for it could
+ * hold the packet back for tens of evaluations, because the timer's phase
+ * moves only 0..5 ms per tick against the receiver. The packet is queued at
+ * once instead. While an RMC is pending, it is stamped 1 ms before that RMC's
+ * arrival: still after every captured epoch, and before the pending epoch's
+ * own sample, which is stamped with its RMC arrival.
+ */
+inline int64_t gnssLossTimestampMs(
+  int64_t deviceEpochNowMs,
+  uint32_t nowMs,
+  bool rmcPending,
+  uint32_t pendingRmcAtMs
+) {
+  return rmcPending
+    ? receiverEpochTimestampMs(deviceEpochNowMs, nowMs, pendingRmcAtMs) - 1
+    : deviceEpochNowMs;
+}
+
 inline uint32_t retryDelayMs(uint8_t consecutiveFailures, uint32_t jitter) {
   const uint8_t exponent = std::min<uint8_t>(consecutiveFailures, 5);
   const uint32_t exponentialDelay = HTTPS_RETRY_BASE_MS << exponent;
@@ -521,6 +638,16 @@ inline uint32_t minimumHttpRetryDelayMs(
   return httpResponseAction(responseCode) == HttpResponseAction::DropSample
     ? HTTPS_REJECTED_SAMPLE_RETRY_MS
     : 0;
+}
+
+// The send-time check keeps a sample under 55 s old, but a cold connect can
+// spend up to 12 s on DNS, TCP and TLS before the backend stamps receipt, so
+// the backend's 60 s window can reject it with 400. That 400 is the sample's
+// own expiry, not a payload fault: drop it without the 30 s rejected-sample
+// pause, which would otherwise hold back the fresh fix behind it. A 400 for a
+// fresh sample still pauses.
+inline bool sampleExpiredInTransit(int responseCode, int64_t sampleAgeAtResponseMs) {
+  return responseCode == 400 && sampleAgeAtResponseMs >= TELEMETRY_FRESHNESS_MARGIN_MS;
 }
 
 inline bool retryKeepsSampleFresh(

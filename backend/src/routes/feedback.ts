@@ -164,7 +164,7 @@ router.post("/", requireAuth, async (req: AuthenticatedRequest, res: Response) =
       }
       const rideContext = {
         isSessionPassenger: hasManifestPassenger(sessionData?.passengers, uid),
-        sessionCompleted: sessionData?.status === "completed",
+        sessionEnded: sessionData?.status === "completed" || sessionData?.status === "interrupted",
         busMatches: sessionData?.busId === normalizedRide.busId,
         driverMatches: sessionData?.driverId === normalizedRide.driverId,
       };
