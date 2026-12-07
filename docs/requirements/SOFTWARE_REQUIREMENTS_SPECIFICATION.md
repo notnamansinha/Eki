@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 7.1 | Current | 2026-12-07 |
+| EKI-REQ-001 | 7.2 | Current | 2026-12-07 |
 
 ## 1. Introduction
 
