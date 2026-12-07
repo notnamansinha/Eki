@@ -654,17 +654,16 @@ export default function PassengerWorkspace() {
       ? { title: "Live tracking paused", detail: `${PASSENGER_LIVE_ACCESS_DENIED_MESSAGE} The last known location is shown.` }
     : isResuming || liveDataError
       ? { title: "Live tracking paused", detail: "Live bus data is not available right now. The last known location is shown; live ETAs and boarding resume when it returns." }
-      : isAutomaticServicePaused(activeBusOnRoute)
-        ? { title: "Tracking paused", detail: "Service is paused for this bus. Its location is shown, but there is no live ride to board." }
-        : activeBusHealth && activeBusHealth.state !== "live" && activeBusHealth.state !== "delayed"
-          ? { ...describeLiveBusHealth(activeBusHealth), fromBusHealth: true as const }
-          : { title: "Live tracking paused", detail: "Location updates are unavailable. The last known location is shown; live ETAs and boarding resume when tracking returns." };
+      // A bus whose automatic service is paused never reaches this view (#664): busesOnRoute drops it.
+      : activeBusHealth && activeBusHealth.state !== "live" && activeBusHealth.state !== "delayed"
+        ? { ...describeLiveBusHealth(activeBusHealth), fromBusHealth: true as const }
+        : { title: "Live tracking paused", detail: "Location updates are unavailable. The last known location is shown; live ETAs and boarding resume when tracking returns." };
   // The map already announces a bus's health (GPS lost, tracking lost, offline) in its own status
   // region, so the card repeats that text without a live region: one announcement, not two (#523 F4).
   const pausedNoticeIsBusHealth = "fromBusHealth" in pausedNotice;
   // Chat is between passenger and driver; it needs the connection and a
   // reporting bus, not a GPS fix. A GNSS blip must not close or reset it.
-  const chatAvailable = isConnected && !isResuming && !liveDataError && !isAutomaticServicePaused(activeBusOnRoute) &&
+  const chatAvailable = isConnected && !isResuming && !liveDataError &&
     !trackingSimulated &&
     (activeBusHealth?.state === "live" || activeBusHealth?.state === "delayed" || activeBusHealth?.state === "gnss_lost");
   const chatShown = (view: ViewState) => view === "tracking" && isMessagingOpen && chatAvailable && Boolean(activeSessionId) &&
