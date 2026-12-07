@@ -33,7 +33,7 @@ import { useSmoothPosition } from "@/hooks/useSmoothPosition";
 import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
-import { busStopArrivalTimestamps, StopProjectionCache } from "@/lib/busEta";
+import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -144,12 +144,23 @@ const BusMarker = memo(function BusMarker({
 function measureBottomInset(map: google.maps.Map): number {
   const viewport = map.getDiv?.();
   if (!viewport) return 160;
-  const sheet = viewport.closest<HTMLElement>("[data-passenger-map]")?.querySelector<HTMLElement>("[data-map-sheet]");
   const bounds = viewport.getBoundingClientRect();
-  const overlay = sheet?.getBoundingClientRect();
-  const overlap = overlay ? Math.max(0, bounds.bottom - Math.max(bounds.top, overlay.top)) : 0;
+  // The sheet and the thumb-zone dock (From/To bar) both float over the map; the
+  // dock lives outside [data-passenger-map], so look it up from the tracking shell (#673).
+  const shell = viewport.closest<HTMLElement>("[data-passenger-tracking]");
+  const overlays = [
+    viewport.closest<HTMLElement>("[data-passenger-map]")?.querySelector<HTMLElement>("[data-map-sheet]"),
+    shell?.querySelector<HTMLElement>("[data-tracking-dock]"),
+  ];
+  let coveredTop = Infinity;
+  for (const overlay of overlays) {
+    const rect = overlay?.getBoundingClientRect();
+    if (rect && rect.height > 0) coveredTop = Math.min(coveredTop, rect.top);
+  }
+  const overlap = Number.isFinite(coveredTop) ? Math.max(0, bounds.bottom - Math.max(bounds.top, coveredTop)) : 0;
   return Math.round(Math.min(bounds.height * 0.65, overlap + 24));
 }
+const FOLLOW_PAN_EPSILON_DEG = 0.00002;
 function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset }: {
   target: { lat: number; lng: number } | null;
   isCentered: boolean;
@@ -166,6 +177,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   const topInsetRef = useRef(topInset);
   useEffect(() => { topInsetRef.current = topInset; }, [topInset]);
   const fittedStage = useRef<string | null>(null);
+  const lastPanned = useRef<{ lat: number; lng: number } | null>(null);
   // Content identity, not array identity: a rebuilt but identical path must not
   // refit over a manual drag, while an edited route path must refit.
   const geometryKey = useMemo(() => {
@@ -176,7 +188,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   }, [previewPoints]);
   useEffect(() => {
     if (!map) return;
-    if (!isCentered) { fittedStage.current = null; return; }
+    if (!isCentered) { fittedStage.current = null; lastPanned.current = null; return; }
     if (previewPoints) {
       // Fit once for the route, and once when its first GPS fix arrives.
       // Subsequent fixes must not repeatedly zoom or override a manual drag.
@@ -194,7 +206,13 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
       return;
     }
     if (isCentered && target && map) {
-      map.panTo(target);
+      // A raw fix followed by its map-matched twin (or a stationary bus) must
+      // not re-pan the camera: skip moves under ~2 m (#674).
+      const last = lastPanned.current;
+      if (!last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
+        map.panTo(target);
+        lastPanned.current = { lat: target.lat, lng: target.lng };
+      }
       if (fittedStage.current !== "follow") map.setZoom(16);
       fittedStage.current = "follow";
     }
@@ -478,15 +496,20 @@ function PassengerMapInner({
         // Only a live (or briefly delayed) trustworthy fix earns a precise ETA.
         const health = liveBusHealth(bus, now).state;
         if (health !== "live" && health !== "delayed") continue;
-        const nextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
-        if (nextStopIndex === undefined) continue;
-        const remainingStops = route.stops.slice(nextStopIndex);
-        if (remainingStops.length === 0) continue;
+        const publishedNextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
+        if (publishedNextStopIndex === undefined) continue;
         // Each bus projects its position and stops along ITS OWN path so a
         // dynamic reroute on one bus never shifts another bus's ETA. Dynamic
         // geometry is fetched once per route version; until it resolves the
         // bus falls back to the shared configured path.
         if (bus.routeSource === "dynamic-reroute" && !dynamicGeometries.has(bus.busId)) continue;
+        const dynamicFirstStopIndex = bus.routeSource === "dynamic-reroute"
+          ? dynamicGeometries.get(bus.busId)?.firstStopIndex : undefined;
+        // A reroute that left out stops the bus had passed starts its line, and
+        // its ETAs and dwell count, at its own first stop (#659).
+        const nextStopIndex = etaItineraryStartIndex(publishedNextStopIndex, dynamicFirstStopIndex);
+        const remainingStops = route.stops.slice(nextStopIndex);
+        if (remainingStops.length === 0) continue;
         const busPath = busEtaPath(bus.busId, dynamicGeometries, roadPath);
         if (busPath.length < 2) continue;
         const previousSelection = etaMarkerSelections.current.get(bus.busId);
@@ -503,7 +526,7 @@ function PassengerMapInner({
         const projectionKey = JSON.stringify([...geometryKey, route.rideDirection, route.configVersion]);
         const stopPositions = stopProjectionCache.current.positions(
           projectionKey, busPath, route.stops,
-          bus.routeSource === "dynamic-reroute" ? dynamicGeometries.get(bus.busId)?.firstStopIndex ?? 0 : 0,
+          dynamicFirstStopIndex ?? 0,
         );
         const cachedPosition = etaBusPositions.current.get(bus.busId);
         // The same coordinate/heading can belong to another loop visit.
