@@ -81,7 +81,7 @@ describe("live routing publication", () => {
     await drainTelemetryRouteProcessing();
     expect(state.compute).toHaveBeenCalledTimes(1);
     expect(state.compute).toHaveBeenCalledWith(ordered[0], ordered[99], ordered.slice(1, -1),
-      { routingPreference: "TRAFFIC_AWARE_OPTIMAL", timeoutMs: 3500 });
+      { routingPreference: "TRAFFIC_AWARE_OPTIMAL", timeoutMs: 3500, onRequest: expect.any(Function) });
     const live = state.values.get(key)!;
     expect(live).toMatchObject({ direction, routeDirection: direction, routeSource: "dynamic-reroute", routeTrafficState: "current", tripState: "pre_departure" });
     expect(live.routeComputedAt).toEqual(expect.any(Number));
@@ -209,6 +209,42 @@ describe("live routing publication", () => {
     const geometryPath = `activeRouteGeometry/bus_long-route/${live.routeVersion}`;
     expect(state.values.get(geometryPath)?.polyline).toBe(polyline);
     expect(state.writes.indexOf(geometryPath)).toBeLessThan(state.writes.lastIndexOf(key));
+  });
+
+  it("plans a deviation reroute through the stops ahead of the bus, not back to stops it has passed (#659)", async () => {
+    // The next stop is s4 (lng 72.004), but the bus is 220 m off the road abeam of s7 and heading on east:
+    // s4 and s5 are 300 and 200 m behind it along the road; s6 is only 100 m behind.
+    state.compute.mockImplementation(async (origin, destination, intermediates) => ({
+      encodedPolyline: encodePolyline([origin, ...intermediates, destination]), distanceMeters: 10000, duration: "1000s" }));
+    publish({ ...sample(1), lng: 72.007 }); await drainTelemetryRouteProcessing();
+    expect(state.compute).toHaveBeenCalledTimes(1);
+    expect(state.compute.mock.calls[0][1]).toEqual(stops[99]);
+    expect(state.compute.mock.calls[0][2]).toEqual(stops.slice(6, 99));
+    const live = state.values.get(key)!;
+    // Stop progress is untouched; only the drawn line starts at the first stop ahead.
+    expect(live).toMatchObject({ routeSource: "dynamic-reroute", currentStopIndex: 4 });
+    expect(state.values.get(`activeRouteGeometry/bus_long-route/${live.routeVersion}`)).toMatchObject({ firstStopIndex: 6 });
+    expect(getRouteProcessingStatus().rerouting.guard.passedStopsSkipped).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps passed stops in the itinerary when the bus is heading back along the road", async () => {
+    state.compute.mockRejectedValue(new Error("mock provider outage"));
+    publish({ ...sample(1), lng: 72.007, heading: 270 }); await drainTelemetryRouteProcessing();
+    expect(state.compute).toHaveBeenCalledTimes(1);
+    expect(state.compute.mock.calls[0][2]).toEqual(stops.slice(4, 99));
+  });
+
+  it("still fences publication on the live next stop when progress changes during a reroute that left stops out", async () => {
+    let resolve!: (value: unknown) => void;
+    state.compute.mockImplementation(() => new Promise(done => { resolve = done; }));
+    publish({ ...sample(1), lng: 72.007 });
+    await vi.waitFor(() => expect(state.compute).toHaveBeenCalledTimes(1));
+    expect(state.compute.mock.calls[0][2][0]).toEqual(stops[6]);
+    state.values.set(key, { ...state.values.get(key), currentStopIndex: 5 });
+    resolve({ encodedPolyline: encodePolyline([{ lat: 23.002, lng: 72.007 }, ...stops.slice(6)]), distanceMeters: 10000, duration: "1000s" });
+    await drainTelemetryRouteProcessing();
+    expect(state.values.get(key)).toMatchObject({ currentStopIndex: 5, routeState: "OFF_ROUTE" });
+    expect(state.values.get(key)?.routeSource).not.toBe("dynamic-reroute");
   });
 
   it("requests geometry from a moving bus with its heading, and from a stopped bus without one", async () => {

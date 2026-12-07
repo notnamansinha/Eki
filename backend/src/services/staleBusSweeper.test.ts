@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Reference } from "firebase-admin/database";
 import { WorkerFence } from "../lib/workerFence";
-import { createStaleBusSweeper } from "./staleBusSweeper";
-function fixture(values: Record<string, any>) {
+import { createStaleBusSweeper, STALE_SWEEP_MAX_INTERVAL_MS } from "./staleBusSweeper";
+function fixture(values: Record<string, any>, staleMs = 1000) {
   const data = structuredClone(values); const reads: any[] = [];
   const state = { beforeWrite: ((_key: string) => { void _key; }), failKey: "", cold: false, readFail: false };
   const errors = vi.fn(); let now = 100_000;
@@ -29,8 +29,8 @@ function fixture(values: Record<string, any>) {
     },
   });
   const source = { orderByChild: vi.fn((field: string) => { expect(field).toBe("timestamp"); return query(); }) } as unknown as Reference;
-  const sweeper = createStaleBusSweeper(source, 1000, errors, () => now);
-  return { data, reads, state, errors, sweeper, advance: (ms: number) => { now += ms; } };
+  const sweeper = createStaleBusSweeper(source, staleMs, errors, () => now);
+  return { data, reads, state, errors, sweeper, now: () => now, advance: (ms: number) => { now += ms; } };
 }
 afterEach(() => vi.restoreAllMocks());
 describe("bounded indexed stale scan", () => {
@@ -94,5 +94,21 @@ describe("bounded indexed stale scan", () => {
     const f = fixture({ bus: { timestamp: 1, status: "offline" } });
     const pending = f.sweeper.tick(); f.sweeper.stop(); await pending;
     expect(f.data.bus).toBeDefined(); await f.sweeper.tick(); expect(f.reads).toHaveLength(1);
+  });
+  it("marks a silent ride offline within BUS_STALE_MS plus one sweep interval, whatever the silence's phase", async () => {
+    const staleMs = 300_000;
+    for (const silentAfterS of [601, 750, 880, 899]) {
+      const f = fixture({ bus: { timestamp: 100_000, status: "active", tripState: "in_service", sessionId: "s", deviceState: "online" } }, staleMs);
+      let lastFix = f.now(); let detectedAt: number | null = null;
+      // The worker ticks the sweeper every second while a 1 Hz tracker reports, then goes silent.
+      for (let second = 0; second < 1_800 && detectedAt === null; second++) {
+        if (second < silentAfterS) { lastFix = f.now(); f.data.bus.timestamp = lastFix; }
+        await f.sweeper.tick();
+        if (f.data.bus.deviceState === "offline") detectedAt = f.now();
+        f.advance(1_000);
+      }
+      expect(detectedAt).not.toBeNull();
+      expect(detectedAt! - lastFix).toBeLessThanOrEqual(staleMs + STALE_SWEEP_MAX_INTERVAL_MS + 1_000);
+    }
   });
 });

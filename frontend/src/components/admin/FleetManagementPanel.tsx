@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType, type Ref } from "react";
 import { useBuses, BusData } from "@/hooks/useBuses";
 import { useDrivers, DriverData } from "@/hooks/useDrivers";
 import { useRoutes } from "@/hooks/useRoutes";
@@ -49,9 +49,9 @@ const TRIP_STATE_CONFIG: Record<string, { label: string; color: string; bg: stri
   completed:     { label: "Completed",   color: "text-brand-accent",     bg: "bg-brand-accent/10",    Icon: CheckCircle2 },
 };
 
-function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+function ErrorBanner({ message, onDismiss, bannerRef }: { message: string; onDismiss: () => void; bannerRef?: Ref<HTMLDivElement> }) {
   return (
-    <div className="flex items-center gap-2 bg-ui-danger/10 border border-ui-danger/30 text-ui-danger rounded-xl px-3 py-2 text-xs font-semibold animate-slide-up">
+    <div ref={bannerRef} role="alert" tabIndex={-1} className="flex items-center gap-2 bg-ui-danger/10 border border-ui-danger/30 text-ui-danger rounded-xl px-3 py-2 text-xs font-semibold animate-slide-up">
       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
       <span className="flex-1">{message}</span>
       <button onClick={onDismiss} aria-label="Dismiss error" className="shrink-0 hover:text-ui-ink transition-colors">
@@ -113,6 +113,17 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
 
   // ── Error state ──────────────────────────────────────────────────────────
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // A user action's failure is announced and focused where it shows; a live read
+  // failure arrives on its own and is only announced.
+  const errorBannerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (errorMsg) errorBannerRef.current?.focus();
+  }, [errorMsg]);
+  const [vehicleError, setVehicleError] = useState<string | null>(null);
+  const vehicleErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (vehicleError) vehicleErrorRef.current?.focus();
+  }, [vehicleError]);
   const [operatorError, setOperatorError] = useState<string | null>(null);
   const operatorErrorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -177,7 +188,8 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
   const handleAddBus = async () => {
     const validationError = validateVehicleInput(newBusId, newBusName, newBusRoutes);
     if (validationError) {
-      setErrorMsg(validationError);
+      setVehicleError(validationError);
+      vehicleErrorRef.current?.focus();
       return;
     }
     // PUT is an upsert: registering a taken ID would silently overwrite it.
@@ -187,9 +199,11 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
         ? `Vehicle ID "${newBusId.trim()}" already exists. Edit the saved vehicle instead.`
         : null;
     if (existingVehicleError) {
-      setErrorMsg(existingVehicleError);
+      setVehicleError(existingVehicleError);
+      vehicleErrorRef.current?.focus();
       return;
     }
+    setVehicleError(null);
     try {
       await runSave(async () => {
         await fleetRequest(`/buses/${encodeURIComponent(newBusId.trim())}`, "PUT", {
@@ -197,7 +211,7 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
         });
         setNewBusId(""); setNewBusName(""); setNewBusRoutes([]);
       });
-    } catch (error: unknown) { setErrorMsg("Failed to add Vehicle: " + errorMessage(error)); }
+    } catch (error: unknown) { setVehicleError("Failed to add Vehicle: " + errorMessage(error)); }
   };
 
   const handleDeleteBus = (id: string) => {
@@ -338,6 +352,19 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
   );
   const liveDrivers = drivers.filter((d) => liveDriverIds.has(d.id));
 
+  // The backend refuses to delete a vehicle or operator with a ride session
+  // (direction pending included); say so before the admin confirms. A bound
+  // device is refused too, but this panel cannot read devices.
+  const onRide = (match: (entry: (typeof filteredActiveEntries)[number]) => boolean) =>
+    filteredActiveEntries.some((entry) => match(entry) && !["not_armed", "completed"].includes(rideServiceState(entry)));
+  const deleteDescription = (kind: "vehicle" | "operator", id: string | null, name: string | undefined, riding: boolean) => {
+    const label = name?.trim() || id;
+    return [
+      `Are you sure you want to delete ${kind} "${label}"${label === id ? "" : ` (${id})`}? This action cannot be undone.`,
+      riding ? `${label} is on a ride now. It can be deleted only after the ride ends.` : "",
+    ].filter(Boolean).join(" ");
+  };
+
   // â”€â”€ Fleet summary stats â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   if (busesError || routesError || driversError) {
     return (
@@ -367,7 +394,7 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
 
       {/* â”€â”€ Global error banner â”€â”€ */}
       {errorMsg && (
-        <ErrorBanner message={errorMsg} onDismiss={() => setErrorMsg(null)} />
+        <ErrorBanner message={errorMsg} onDismiss={() => setErrorMsg(null)} bannerRef={errorBannerRef} />
       )}
 
 
@@ -392,16 +419,23 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
           {/* Add form */}
           <div className="panel-rc p-6 flex flex-col gap-4">
             <p className="text-xs text-ui-quiet font-bold uppercase tracking-[0.2em]">Register new vehicle</p>
+            {vehicleError && (
+              <div ref={vehicleErrorRef} id="vehicle-create-error" role="alert" tabIndex={-1} className="rounded-xl border border-ui-danger/30 bg-ui-danger/10 p-3 text-sm text-ui-danger focus:outline-2 focus:outline-red-300">
+                {vehicleError}
+              </div>
+            )}
             <input
               value={newBusId} onChange={(e) => setNewBusId(e.target.value)}
               placeholder="Bus ID (e.g. bus_01)"
               aria-label="New vehicle Bus ID"
+              aria-describedby={vehicleError ? "vehicle-create-error" : undefined}
               className="w-full h-11 bg-brand-dark/60 border border-ui-line rounded-xl px-3 text-sm text-ui-ink focus:border-ui-control outline-none transition-colors placeholder:text-ui-quiet font-semibold"
             />
             <input
               value={newBusName} onChange={(e) => setNewBusName(e.target.value)}
               placeholder="Display Name (e.g. Red Line Express)"
               aria-label="New vehicle display name"
+              aria-describedby={vehicleError ? "vehicle-create-error" : undefined}
               className="w-full h-11 bg-brand-dark/60 border border-ui-line rounded-xl px-3 text-sm text-ui-ink focus:border-ui-control outline-none transition-colors placeholder:text-ui-quiet font-semibold"
             />
             <div className="flex flex-col gap-1.5">
@@ -784,7 +818,8 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
       <ConfirmModal
         isOpen={Boolean(confirmDeleteBusId)}
         title="Delete Vehicle?"
-        description={`Are you sure you want to delete vehicle "${confirmDeleteBusId}"? This action cannot be undone.`}
+        description={deleteDescription("vehicle", confirmDeleteBusId, buses.find((bus) => bus.id === confirmDeleteBusId)?.name,
+          onRide((entry) => entry.busId === confirmDeleteBusId))}
         confirmText="Delete Vehicle"
         cancelText="Cancel"
         variant="danger"
@@ -796,7 +831,8 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
       <ConfirmModal
         isOpen={Boolean(confirmDeleteDriverId)}
         title="Delete Operator?"
-        description={`Are you sure you want to delete operator "${confirmDeleteDriverId}"? This action cannot be undone.`}
+        description={deleteDescription("operator", confirmDeleteDriverId, drivers.find((driver) => driver.id === confirmDeleteDriverId)?.name,
+          onRide((entry) => entry.driverId === confirmDeleteDriverId))}
         confirmText="Delete Operator"
         cancelText="Cancel"
         variant="danger"

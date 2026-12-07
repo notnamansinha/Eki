@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../lib/firebaseAdmin", () => ({ db: {}, rtdb: {} }));
-import { runAbandonedRideReconciliation } from "./abandonedRideReconciler";
+import { reconcileSilentRide, runAbandonedRideReconciliation } from "./abandonedRideReconciler";
 
 const now = 1_800_000_000_000;
 const old = now - 13 * 60 * 60 * 1000;
@@ -102,5 +102,39 @@ describe("abandoned reconciler recovery", () => {
     const summary = await runAbandonedRideReconciliation({ ...s, now });
     expect(summary.protectedIds).toEqual(["s1"]);
     expect(docs.ride_sessions.s1.status).toBe("active");
+  });
+
+  describe("a ride whose tracker wakes the backend after a silence beyond the threshold", () => {
+    const wokenLive = () => ({ bus1_r1: { sessionId: "s1", tripState: "in_service", currentStopIndex: 10,
+      timestamp: now - 1000, receivedAt: now - 1000, rideSilence: { sessionId: "s1", since: old } } } as any);
+    const openRide = () => ({ ride_sessions: { s1: session("bus1") }, _active_bus_locks: { bus1: { sessionId: "s1" } },
+      active_rides: { bus1_r1: { sessionId: "s1", updatedAt: old } } } as any);
+
+    it("closes the ride when the waking fix landed before the reconciler pass", async () => {
+      const docs = openRide(); const live = wokenLive();
+      const summary = await runAbandonedRideReconciliation({ ...store(docs, live), now });
+      expect(summary.interruptedIds).toEqual(["s1"]);
+      expect(docs.ride_sessions.s1).toMatchObject({ status: "interrupted", interruptionReason: "abandoned_session_timeout", endTime: old });
+      expect(docs._active_bus_locks.bus1).toBeUndefined();
+      expect(docs.active_rides.bus1_r1).toBeUndefined();
+      expect(live.bus1_r1).toBeUndefined();
+    });
+
+    it("lets the leader close that one ride as soon as it sees the waking fix", async () => {
+      const docs = openRide(); const live = wokenLive();
+      await expect(reconcileSilentRide("s1", { ...store(docs, live), now })).resolves.toBe("interrupted");
+      expect(docs.ride_sessions.s1.status).toBe("interrupted");
+      expect(live.bus1_r1).toBeUndefined();
+    });
+
+    it("keeps an unused automatic return inside its one-day retention", async () => {
+      const docs: any = { ride_sessions: { s1: session("bus1", { status: "armed", automaticTurnaround: true, armedAt: old, startTime: null }) },
+        _active_bus_locks: { bus1: { sessionId: "s1" } },
+        active_rides: { bus1_r1: { sessionId: "s1", updatedAt: old, tripState: "pre_departure", hasDepartedOrigin: false } } };
+      const live = wokenLive(); live.bus1_r1.tripState = "pre_departure";
+      await expect(reconcileSilentRide("s1", { ...store(docs, live), now })).resolves.toBe("protected");
+      expect(docs.ride_sessions.s1.status).toBe("armed");
+      expect(live.bus1_r1).toBeDefined();
+    });
   });
 });

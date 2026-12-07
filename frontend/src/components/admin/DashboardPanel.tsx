@@ -105,6 +105,19 @@ function headingLabel(d?: number): string {
   const dirs = ["N","NE","E","SE","S","SW","W","NW","N"];
   return dirs[Math.round(d / 45) % 8] + ` ${Math.round(d)}°`;
 }
+/**
+ * One bus, one name: the fleet display name (`short`), and for accessible names
+ * and messages the name with its ID (`full`), because display names need not be
+ * unique. Before the fleet list loads, both are the ID.
+ */
+interface BusLabel { short: string; full: string }
+function busLabel(busId: string, buses: readonly { id: string; name?: string }[]): BusLabel {
+  const short = buses.find(bus => bus.id === busId)?.name?.trim() || busId;
+  return { short, full: short === busId ? busId : `${short} (${busId})` };
+}
+function minutesText(minutes: number): string {
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
 
 
 
@@ -153,6 +166,7 @@ function routeContextLabel(source: ActiveBusEntry["routeSource"]): string {
 /* Live ride details */
 function LiveDetailsDrawer({
   entry,
+  label,
   routeName,
   routeStops,
   nextStopIndex,
@@ -160,6 +174,7 @@ function LiveDetailsDrawer({
   onEndRide,
 }: {
   entry: ActiveBusEntry;
+  label: BusLabel;
   routeName: string;
   routeStops: readonly { id: string; name: string }[];
   nextStopIndex: number | undefined;
@@ -213,12 +228,15 @@ function LiveDetailsDrawer({
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Live details for ${entry.busId}`} className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div role="dialog" aria-modal="true" aria-label={`Live details for ${label.full}`} className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={dialogRef} tabIndex={-1} className="w-full max-w-md bg-ui-paper border border-ui-line rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden animate-slide-up">
         <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-ui-line">
           <div>
             <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">Live Details</p>
-            <p className="font-bold text-ui-ink">{entry.busId}</p>
+            <p className="font-bold text-ui-ink">
+              {label.short}
+              {label.short !== entry.busId && <span className="ml-1.5 text-xs font-semibold text-ui-muted">· {entry.busId}</span>}
+            </p>
             <p className="text-xs text-ui-muted">{routeName}</p>
           </div>
           <button onClick={onClose} aria-label="Close live details" className="w-11 h-11 rounded-full bg-ui-soft flex items-center justify-center hover:bg-ui-hover transition-colors">
@@ -335,7 +353,7 @@ function LiveDetailsDrawer({
       <ConfirmModal
         isOpen={showWipeConfirm}
         title="Clear Messages?"
-        description={`Clear all shift messages for ${entry.busId}?`}
+        description={`Clear all shift messages for ${label.full}?`}
         confirmText="Clear Messages"
         cancelText="Cancel"
         variant="danger"
@@ -350,9 +368,11 @@ function LiveDetailsDrawer({
 /* â”€â”€ Live bus map marker â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 function BusMarker({
   entry,
+  label,
   onClick,
 }: {
   entry: ActiveBusEntry;
+  label: BusLabel;
   onClick: (position: { lat: number; lng: number }) => void;
 }) {
   const ts = servicePresentation(entry);
@@ -382,7 +402,7 @@ function BusMarker({
     <AdvancedMarker position={markerPoint} anchorLeft="-50%" anchorTop="-50%" onClick={() => onClick(markerPoint)}>
       <div
         style={{ position: "relative", width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
-        title={`${entry.busId} — ${ts.label}${markerSelection.decision === "match_pending" ? " — updating route position" : markerSelection.uncertain ? " — approximate GNSS position" : ""}`}
+        title={`${label.full} — ${ts.label}${markerSelection.decision === "match_pending" ? " — updating route position" : markerSelection.uncertain ? " — approximate GNSS position" : ""}`}
       >
         <div style={{
           width: 36, height: 36, borderRadius: 18,
@@ -408,8 +428,8 @@ function BusMarker({
           position: "absolute", top: 40, left: "50%", transform: "translateX(-50%)", padding: "2px 6px", borderRadius: 5,
           background: "var(--surface-1)", border: "1px solid var(--border-subtle)",
           color: "var(--text-primary)", fontSize: 12, whiteSpace: "nowrap", fontWeight: 700,
-          letterSpacing: "0.08em",
-        }}>{entry.busId}</div>
+          letterSpacing: "0.08em", maxWidth: "10rem", overflow: "hidden", textOverflow: "ellipsis",
+        }}>{label.short}</div>
       </div>
     </AdvancedMarker>
   );
@@ -436,7 +456,7 @@ function FleetCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const bus = buses.find(b => b.id === entry.busId);
+  const label = busLabel(entry.busId, buses);
   const route = routes.find(r => r.id === entry.routeId);
   const directionState = normalizeRideDirection(entry.direction);
   const directedRoute = routeInRideDirectionState(route, directionState);
@@ -466,6 +486,7 @@ function FleetCard({
       {detailsOpen && (
         <LiveDetailsDrawer
           entry={entry}
+          label={label}
           routeName={route?.name ?? entry.routeId ?? "—"}
           routeStops={route?.stops ?? []}
           nextStopIndex={nextStopIndex}
@@ -491,7 +512,11 @@ function FleetCard({
               <span className={`w-2 h-2 rounded-full ${ts.dot} ${entry.motionState === "moving" && !offline ? "animate-pulse" : ""}`} />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="font-semibold text-ui-ink text-sm truncate">{bus?.name ?? entry.busId}</p>
+              {/* The ID wraps to its own line before the name is cut short. */}
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                <p className="font-semibold text-ui-ink text-sm truncate">{label.short}</p>
+                {label.short !== entry.busId && <span className="shrink-0 text-xs font-semibold text-ui-muted">· {entry.busId}</span>}
+              </div>
               <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                 <span className={`text-xs font-bold uppercase tracking-wider ${ts.color}`}>{ts.label}</span>
                 {locationDelayed && <span className="text-xs font-semibold text-ui-warning">{offline ? `Last seen ${timeSince(liveBusFreshnessTimestamp(entry))}` : "Live location updates delayed"}</span>}
@@ -507,9 +532,9 @@ function FleetCard({
           <button
             type="button"
             onClick={() => setDetailsOpen(true)}
-            className="w-9 h-9 shrink-0 rounded-lg bg-ui-soft flex items-center justify-center hover:bg-brand-accent/20 hover:text-brand-accent transition-colors"
+            className="size-11 shrink-0 rounded-lg bg-ui-soft flex items-center justify-center hover:bg-brand-accent/20 hover:text-brand-accent transition-colors"
             title="Live details"
-            aria-label={`Open live details for ${entry.busId}`}
+            aria-label={`Open live details for ${label.full}`}
           >
             <Eye className="w-3.5 h-3.5 text-ui-muted" />
           </button>
@@ -518,9 +543,9 @@ function FleetCard({
               type="button"
               disabled={!canChat}
               onClick={() => onOpenChat(entry)}
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-ui-soft px-2.5 text-xs font-bold text-ui-ink transition-colors hover:bg-brand-accent/20 hover:text-brand-accent disabled:opacity-40"
+              className="flex h-11 shrink-0 items-center gap-1.5 rounded-lg bg-ui-soft px-2.5 text-xs font-bold text-ui-ink transition-colors hover:bg-brand-accent/20 hover:text-brand-accent disabled:opacity-40"
               title={entry.sessionId ? "Open live chat" : "Device online; chat will unlock when a ride is armed"}
-              aria-label={`Open live chat for ${entry.busId}`}
+              aria-label={`Open live chat for ${label.full}`}
             >
               <MessageCircle className="size-3.5" />
               Chat
@@ -600,8 +625,8 @@ function FleetCard({
                     !entry.driverId
                   }
                   onClick={() => onChangeDelay(entry, delta)}
-                  className="min-h-9 min-w-9 rounded-lg border border-ui-line bg-ui-soft px-2 text-xs font-bold text-ui-ink disabled:opacity-40"
-                  aria-label={`${delta > 0 ? "Increase" : "Decrease"} delay by ${Math.abs(delta)} minutes for ${entry.busId}`}
+                  className="min-h-11 min-w-11 rounded-lg border border-ui-line bg-ui-soft px-2 text-xs font-bold text-ui-ink disabled:opacity-40"
+                  aria-label={`${delta > 0 ? "Increase" : "Decrease"} delay by ${minutesText(Math.abs(delta))} for ${label.full}`}
                 >
                   {delta > 0 ? `+${delta}` : delta}
                 </button>
@@ -663,7 +688,8 @@ export default function DashboardPanel() {
   const { buses, error: busesError, retry: retryBuses } = useBuses();
   const { drivers, error: driversError, retry: retryDrivers, loading: driversLoading } = useDrivers();
   const { routes, error: routesError, retry: retryRoutes } = useRoutes();
-  const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
+  // One bus can have a record per route, so a card is selected by bus and route.
+  const [selectedEntry, setSelectedEntry] = useState<{ busId: string; routeId?: string } | null>(null);
   const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number } | null>(null);
   const [, setFreshnessNow] = useState(() => serverNow());
   const [armStatus, setArmStatus] = useState("");
@@ -704,7 +730,8 @@ export default function DashboardPanel() {
     entry: ActiveBusEntry,
     displayedPosition?: { lat: number; lng: number },
   ) => {
-    setSelectedBusId(prev => prev === entry.busId ? null : entry.busId);
+    setSelectedEntry(prev => prev?.busId === entry.busId && prev.routeId === entry.routeId
+      ? null : { busId: entry.busId, routeId: entry.routeId });
     const markerPoint = displayedPosition ?? (
       hasValidBusCoordinates(entry.lat, entry.lng)
         ? { lat: entry.lat as number, lng: entry.lng as number }
@@ -730,7 +757,7 @@ export default function DashboardPanel() {
         validateResponse: value => isApiRecord(value) && typeof value.sessionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value.sessionId),
       });
       resumeKeys.current.delete(identity);
-      setArmStatus(`Automatic tracking resumed for ${entry.busId}.`);
+      setArmStatus(`Automatic tracking resumed for ${busLabel(entry.busId, buses).full}.`);
     } catch (error) { setArmStatus(errorMessage(error)); }
     finally { resumeInFlight.current = false; setResumePending(false); }
   };
@@ -752,7 +779,7 @@ export default function DashboardPanel() {
           delayMinutes,
         }),
       });
-      setArmStatus(`Delay updated to ${delayMinutes} minutes for ${entry.busId}.`);
+      setArmStatus(`Delay updated to ${minutesText(delayMinutes)} for ${busLabel(entry.busId, buses).full}.`);
     } catch (error) {
       setArmStatus(errorMessage(error));
     } finally {
@@ -848,6 +875,7 @@ export default function DashboardPanel() {
             <BusMarker
               key={`${entry.busId}_${entry.routeId}`}
               entry={entry}
+              label={busLabel(entry.busId, buses)}
               onClick={(position) => handleSelectBus(entry, position)}
             />
           ))}
@@ -909,9 +937,9 @@ export default function DashboardPanel() {
           <p className="mt-2 text-pretty text-xs text-ui-muted">Services start automatically when an assigned receiver sends a fresh, reliable GPS fix. Direction resolves at an endpoint or after a qualified departure.</p>
           <p className="mt-2 text-pretty text-xs text-ui-quiet">An offline session is retained for recovery. Movement, stop arrivals and return services follow GNSS evidence.</p>
           {activeEntries.filter(entry => (entry.automaticServicePaused || entry.automaticServiceState === "paused") && devicePresence(entry) === "online").map(entry => <button key={`${entry.busId}_${entry.routeId}`} type="button"
-            aria-label={`Resume automatic tracking for ${entry.busId}`} disabled={resumePending}
+            aria-label={`Resume automatic tracking for ${busLabel(entry.busId, buses).full}`} disabled={resumePending}
             onClick={() => void resumeAutomaticService(entry)}
-            className="mt-3 rounded-lg bg-brand-accent px-3 py-2 text-xs font-semibold text-ui-on-accent disabled:opacity-50">Resume tracking · {entry.busId}</button>)}
+            className="mt-3 rounded-lg bg-brand-accent px-3 py-2 text-xs font-semibold text-ui-on-accent disabled:opacity-50">Resume tracking · {busLabel(entry.busId, buses).full}</button>)}
           {armStatus && <p className="mt-2 text-xs text-ui-muted" role="status">{armStatus}</p>}
         </section>
         {/* Stats row */}
@@ -951,7 +979,7 @@ export default function DashboardPanel() {
                 buses={buses}
                 routes={routes}
                 drivers={drivers}
-                selected={selectedBusId === entry.busId}
+                selected={selectedEntry?.busId === entry.busId && selectedEntry.routeId === entry.routeId}
                 onSelect={() => handleSelectBus(entry)}
                 onChangeDelay={(ride, delta) => void changeDelay(ride, delta)}
                 delayPending={delayPending.has(`${entry.busId}_${entry.routeId}`)}
@@ -980,7 +1008,9 @@ export default function DashboardPanel() {
       <ConfirmModal
         isOpen={Boolean(endRideEntry)}
         title="End ride early?"
-        description="This immediately ends the current service, removes it from passenger tracking, and saves the partial ride in history."
+        description={endRideEntry
+          ? `End the ride of ${busLabel(endRideEntry.busId, buses).full} on ${routes.find(route => route.id === endRideEntry.routeId)?.name ?? endRideEntry.routeId ?? "its route"} now? Passengers stop seeing this ride, the partial ride is saved in History, and automatic tracking for this bus stays paused until you press Resume tracking.`
+          : ""}
         confirmText="End ride"
         cancelText="Keep running"
         variant="warning"
