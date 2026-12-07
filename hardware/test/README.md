@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-005 | 1.1 | Current | 2026-11-07 |
+| EKI-PKG-005 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -31,7 +31,7 @@ Each suite is a folder with a `test_main.cpp` that includes production headers f
 
 | Suite | Covers |
 |---|---|
-| `test_telemetry_policy` | First diagnostics delay across `millis()` rollover and diagnostics retry backoff; distance and heading maths; fix freshness, coordinate, speed and HDOP checks; receiver silence across `millis()` rollover; motion hysteresis; timing constants; retry backoff and `Retry-After`; HTTP outcome classification; retry and send-time freshness; configuration validation, including the unedited template failing at boot; GNSS UTC conversion, clock corroboration and large corrections that need a fresh agreeing peer; Wi-Fi retry, including after a stale connected status, and LED codes; capture decisions; travel envelope, re-anchoring and outlier rejection; queue ordering, acknowledgement, overflow, expiry and RTC integrity |
+| `test_telemetry_policy` | First diagnostics delay across `millis()` rollover and diagnostics retry backoff; distance and heading maths; fix freshness, coordinate, speed and HDOP checks; receiver silence across `millis()` rollover; motion hysteresis; timing constants; retry backoff and `Retry-After`; HTTP outcome classification; retry and send-time freshness, and no retry pause for a sample that expired in transit; configuration validation, including the unedited template failing at boot; GNSS UTC conversion, clock corroboration, large corrections that need a fresh agreeing peer, a GNSS clock reference held through RMC latency jitter, and an NTP cross-check that still compares with that held reference; Wi-Fi retry, including after a stale connected status, and LED codes; capture decisions; one capture per receiver epoch, stamped with its RMC arrival, against the drifting evaluation timer; HDOP paired with the GGA of the same epoch, and a GNSS-loss packet queued at once even while an RMC waits for its GGA; travel envelope, re-anchoring and outlier rejection; queue ordering, acknowledgement, overflow, expiry and RTC integrity |
 | `test_checkpoint_journal` | Cold-boot recovery with the original sequence, torn writes at every byte offset, interrupted page erase, ring and generation wraparound, corruption and identity mismatch, unknown write outcomes, read and codec failures, and precedence of a warm RTC queue. It uses a deterministic codec stand-in, not AES-GCM. |
 | `test_firmware_update_policy` | Manifest validation, signed version and sequence binding, update gates, check schedule and abort on motion, a stale fix or fix loss |
 | `test_http_response` | Accepted-body length rules, fragmented and zero-length bodies, peer close, framing that prevents reuse, trailing bytes, the single drain deadline, slow drip, rollover and stream failures |
@@ -50,7 +50,7 @@ Use the runner output for the number of cases at a given commit.
 | Program | Checks |
 |---|---|
 | `crypto/checkpoint_crypto.cpp` | The production AES-256-GCM checkpoint codec with real Mbed TLS: round trip, rejection of every single-byte tamper, key and configuration isolation, fresh nonces, journal recovery of the previous authenticated record, and refusal to write while the radio is off |
-| `nmea/nmea_parser.cpp` | Pinned TinyGPSPlus with the production freshness policy: fragmented GN RMC and GGA sentences, bad checksums, no-fix expiry and reacquisition, `millis()` rollover |
+| `nmea/nmea_parser.cpp` | Pinned TinyGPSPlus with the production freshness policy: fragmented GN RMC and GGA sentences, bad checksums, no-fix expiry and reacquisition, `millis()` rollover; each RMC fix completed with the HDOP of its own epoch's GGA, including the first fixed epoch after a no-fix GGA and an epoch whose GGA is lost |
 | `tls/tls_profile.cpp` | The production `src/tls_profile.cpp` with real Mbed TLS: the ECDHE-RSA, AES-GCM and P-256 restriction with certificate verification kept, distinct single-use prepared keys, and fallback to normal ECDH |
 
 Radio entropy and FreeRTOS task identity are deterministic host adapters. ESP32 hardware acceleration, certificate and hostname handling in `WiFiClientSecure`, and physical flash writes still need board acceptance.

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-001 | 2.9 | Current | 2026-12-02 |
+| EKI-ARC-001 | 2.10 | Current | 2026-12-07 |
 
 ## 1. Introduction
 
@@ -254,7 +254,7 @@ sequenceDiagram
 
 Figure 6. Administrator command.
 
-Ride commands follow this pattern: bearer-token verification, a fresh check of the caller's authority, a Firestore transaction guarded by the session ID, then a guarded RTDB transaction. The pause stops further fixes from starting a new ride until an administrator (Resume tracking) or the assigned operator starts the ride again.
+Ride commands follow this pattern: bearer-token verification, a fresh check of the caller's authority, a Firestore transaction guarded by the session ID, then a guarded RTDB transaction. The pause stops further fixes from starting a new ride until the bus is back at its route's first stop, an administrator uses Resume tracking, or the assigned operator starts the ride again.
 
 ## 7. Quality attributes
 

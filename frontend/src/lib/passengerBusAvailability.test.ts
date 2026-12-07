@@ -25,10 +25,9 @@ describe("passenger bus availability", () => {
     )).toMatchObject({ busId: "bus_1", routeId: "route_1", speed: 0, deviceState: "online" });
   });
 
-  // Bus01, 1 Dec 2026: the pause was dropped here, so passengers read "service not started".
-  it.each([{ automaticServiceState: "paused" }, { automaticServicePaused: true }])("keeps a paused automatic service as the paused state: %o", paused => {
-    expect(normalizePassengerBusAvailability("bus_1_route_1", onlineDevice(paused), now))
-      .toMatchObject({ busId: "bus_1", automaticServiceState: "paused" });
+  // Bus01, 1 Dec 2026 (#664): a paused bus is out of service, so passengers no longer see it.
+  it.each([{ automaticServiceState: "paused" }, { automaticServicePaused: true }])("hides a bus whose automatic service is paused from passengers: %o", paused => {
+    expect(normalizePassengerBusAvailability("bus_1_route_1", onlineDevice(paused), now)).toBeNull();
   });
 
   it("keeps no other automatic service state or leftover lifecycle field", () => {

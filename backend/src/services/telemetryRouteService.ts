@@ -17,6 +17,7 @@ import {
   stopsInRideDirection,
 } from "../lib/rideDirection";
 import { inferRideDirectionFromTelemetry } from "../lib/automaticRideDirection";
+import { rideSilenceSince } from "./abandonedRideReconciliationLogic";
 import { haversineMeters } from "../lib/geo";
 import { departureSamples, inferDepartureDirection } from "./departureDirection";
 import {
@@ -41,13 +42,20 @@ import {
   decideRerouteClaim,
   getRerouteGuardStatus,
   guardAfterSuccessfulReroute,
+  guardAfterTerminusReached,
   readRerouteGuardConfig,
+  recordPassedStopsSkipped,
+  recordRerouteCapReached,
   recordRerouteHeld,
   recordRoutesCall,
+  rerouteHoldLastsLeg,
   rerouteLegKey,
+  terminusHoldsReroute,
   withinTerminusRadius,
+  type RerouteGuardConfig,
   type RerouteHeldReason,
 } from "../lib/rerouteGuard";
+import { STOP_ARRIVAL_GEOFENCE_M } from "./tripStateReducer";
 import { routeDocumentVersion, routeGeometryVersion } from "../lib/routeSaveContract";
 import { readRerouteRetry, rerouteBackoffMs, RerouteProviderCircuit } from "./rerouteRetry";
 import type { DeviceAssignment } from "./deviceTelemetryService";
@@ -383,7 +391,10 @@ function directionResolutionIsEligible(
     live.busId !== assignment.busId ||
     live.routeId !== assignment.routeId ||
     live.tripState === "completed" ||
-    (typeof live.sessionId === "string" && resolvedDirection(live.direction))
+    (typeof live.sessionId === "string" && resolvedDirection(live.direction)) ||
+    // The leader first decides whether a ride waking from a long silence was
+    // abandoned; a direction write would refresh its session activity.
+    rideSilenceSince(live) !== null
   ) {
     return false;
   }
@@ -432,7 +443,13 @@ async function persistResolvedSessionDirection(
       return false;
     }
     const lockData = lock.data();
+    // A known direction before departure is `armed` (RIDE_SESSION_CONTRACT §3),
+    // so origin passengers can board and the operator can chat while the bus
+    // waits. Only the trip state engine makes a ride `active`, on departure,
+    // where it records startTime and activatedAt.
+    const arm = sessionData?.status === "pending";
     const alreadySynchronized =
+      !arm &&
       sessionDirection === direction &&
       sessionData?.directionState === "resolved" &&
       sessionData?.directionEndpointVersion === route.endpointVersion &&
@@ -441,6 +458,7 @@ async function persistResolvedSessionDirection(
       lockData?.direction === direction;
     if (alreadySynchronized) return true;
     transaction.set(sessionRef, {
+      ...(arm ? { status: "armed" } : {}),
       direction,
       directionState: "resolved",
       directionEndpointVersion: route.endpointVersion,
@@ -706,19 +724,151 @@ function trustworthyMatch(value: unknown): unknown {
     ? undefined : value ?? undefined;
 }
 
+function firstRemainingStopIndex(stopCount: number, currentStopIndex: number): number {
+  const safeIndex = Math.max(
+    0,
+    Math.min(Math.trunc(currentStopIndex), stopCount - 1),
+  );
+  // In service, index zero is the origin. A moving off-route bus should route
+  // toward the next required stop, not turn back to its completed origin.
+  return safeIndex === 0 && stopCount > 1 ? 1 : safeIndex;
+}
+
 export function remainingRerouteStops(
   stops: readonly RouteStop[],
   direction: "forward" | "reverse",
   currentStopIndex: number,
 ): RouteStop[] {
   const ordered = stopsInRideDirection(stops, direction);
-  const safeIndex = Math.max(
-    0,
-    Math.min(Math.trunc(currentStopIndex), ordered.length - 1),
-  );
-  // In service, index zero is the origin. A moving off-route bus should route
-  // toward the next required stop, not turn back to its completed origin.
-  return ordered.slice(safeIndex === 0 && ordered.length > 1 ? 1 : safeIndex);
+  return ordered.slice(firstRemainingStopIndex(ordered.length, currentStopIndex));
+}
+
+/** A leading stop more than this far behind the bus along its configured road has been passed. */
+const PASSED_STOP_BEHIND_M = 150;
+/** Farther than this from the configured road, the bus's place along it is not evidence. */
+const PASSED_STOP_MAX_ROAD_OFFSET_M = 500;
+/** The bus must be travelling along the road, not across or against it. */
+const PASSED_STOP_MAX_HEADING_DIFFERENCE_DEG = 45;
+
+/**
+ * The first stop a reroute plans through (#659). A stop the reducer has not yet
+ * credited is left out only when the bus, travelling along its configured road,
+ * is clearly past it: an unambiguous projection of the fix and of each stop,
+ * the stop more than 150 m behind along the road, behind the bus's heading on
+ * the ground and outside its arrival corridor. At most
+ * REROUTE_MAX_PASSED_STOPS are left out per reroute, so one bad projection can
+ * drop little; the reducer still credits them as passed (unobserved) when the
+ * bus reaches a later stop. The terminus is never left out. Stop progress is
+ * untouched: currentStopIndex stays the reducer's.
+ */
+export const REROUTE_MAX_PASSED_STOPS = 2;
+export function rerouteFirstStopIndex(
+  stops: readonly RouteStop[],
+  direction: "forward" | "reverse",
+  configuredPath: readonly LatLng[],
+  fix: LatLng,
+  headingDegrees: number | undefined,
+  currentStopIndex: number,
+): number {
+  const ordered = stopsInRideDirection(stops, direction);
+  const required = firstRemainingStopIndex(ordered.length, currentStopIndex);
+  const lastSkippable = Math.min(ordered.length - 1, required + REROUTE_MAX_PASSED_STOPS);
+  if (headingDegrees === undefined || required >= lastSkippable) return required;
+  const bus = matchRoutePosition(fix, configuredPath, headingDegrees);
+  if (!bus || bus.isAmbiguous || bus.distanceToRouteM > PASSED_STOP_MAX_ROAD_OFFSET_M ||
+      bus.headingDifference === null || bus.headingDifference > PASSED_STOP_MAX_HEADING_DIFFERENCE_DEG) return required;
+  let first = required;
+  let previousAlongM = Number.NEGATIVE_INFINITY;
+  while (first < lastSkippable) {
+    const stop = ordered[first];
+    // A stop on a shared road (loop, out-and-back) projects ambiguously: keep it.
+    const projection = matchRoutePosition(stop, configuredPath);
+    // The stop must also lie behind the bus on the ground, so a projection onto
+    // the wrong leg of a shared road can never drop a stop still ahead.
+    const bearing = haversineMeters(fix, stop) > STOP_ARRIVAL_GEOFENCE_M ? trajectoryHeading([fix, stop], 0) : undefined;
+    if (!projection || projection.isAmbiguous || projection.alongRouteDistanceM < previousAlongM ||
+        bus.alongRouteDistanceM - projection.alongRouteDistanceM <= PASSED_STOP_BEHIND_M ||
+        bearing === undefined || Math.abs(((bearing - headingDegrees + 540) % 360) - 180) <= 90) break;
+    previousAlongM = projection.alongRouteDistanceM;
+    first++;
+  }
+  return first;
+}
+
+/** Itinerary from rerouteFirstStopIndex; counts the stops it left out. */
+function rerouteItinerary(
+  route: StoredRoute, direction: "forward" | "reverse", sample: TelemetryPayload, currentStopIndex: number,
+): { firstStopIndex: number; stops: RouteStop[] } {
+  const ordered = stopsInRideDirection(route.stops, direction);
+  const firstStopIndex = rerouteFirstStopIndex(route.stops, direction, encodedGeometry(route, direction).path,
+    { lat: sample.lat, lng: sample.lng }, movingHeading(sample), currentStopIndex);
+  recordPassedStopsSkipped(firstStopIndex - firstRemainingStopIndex(ordered.length, currentStopIndex));
+  return { firstStopIndex, stops: ordered.slice(firstStopIndex) };
+}
+
+/**
+ * Being near the terminus pin is not being at it: the road can pass close by
+ * and only return later (a loop, ring road or flyover, or a two-stop loop whose
+ * origin is beside its terminus). The bus has reached the terminus only when,
+ * travelling along its configured road with an unambiguous place on it, the
+ * road left to the terminus is within the radius, or the bus is past it.
+ */
+function reachedTerminusAlongRoad(
+  route: StoredRoute, direction: "forward" | "reverse", sample: TelemetryPayload, terminus: LatLng, radiusM: number,
+): boolean {
+  const heading = movingHeading(sample);
+  if (heading === undefined) return false;
+  const path = encodedGeometry(route, direction).path;
+  const bus = matchRoutePosition({ lat: sample.lat, lng: sample.lng }, path, heading);
+  const end = matchRoutePosition(terminus, path);
+  if (!bus || !end || bus.isAmbiguous || end.isAmbiguous || bus.headingDifference === null ||
+      bus.headingDifference > PASSED_STOP_MAX_HEADING_DIFFERENCE_DEG) return false;
+  return end.alongRouteDistanceM - bus.alongRouteDistanceM <= radiusM;
+}
+
+/**
+ * The first reliable fix at the terminus (within its radius, and there along
+ * the configured road) with only the final stop left is remembered for the
+ * leg, on route or not, so a drive-through that does not complete the ride
+ * still holds later reroutes (#659).
+ */
+function terminusReachedGuard(
+  live: Record<string, unknown>, route: StoredRoute, direction: "forward" | "reverse",
+  sample: TelemetryPayload, config: RerouteGuardConfig, now: number,
+): Record<string, unknown> | null {
+  if (typeof live.sessionId !== "string" || live.status !== "active" || live.tripState !== "in_service" ||
+      sample.motionState === "uncertain" || typeof sample.gpsHdop !== "number" || !Number.isFinite(sample.gpsHdop) ||
+      sample.gpsHdop < 0 || sample.gpsHdop > GNSS_HDOP_MAX) return null;
+  const remaining = remainingRerouteStops(route.stops, direction,
+    Number.isInteger(live.currentStopIndex) ? Number(live.currentStopIndex) : 0);
+  if (!withinTerminusRadius(remaining, sample, config)) return null;
+  const guard = guardAfterTerminusReached(live.rerouteGuard, live.sessionId, rerouteLegKey(live.sessionId, direction), now);
+  return guard && reachedTerminusAlongRoad(route, direction, sample, remaining[0], config.terminusRadiusM)
+    ? { rerouteGuard: guard } : null;
+}
+
+/**
+ * A cap holds for the rest of the leg: leave a dynamic line the bus has left
+ * for the configured line, as a new route version, with no Routes call. The
+ * next fix is matched against it from scratch.
+ */
+function configuredRouteFallback(
+  live: Record<string, unknown>, routeId: string, direction: "forward" | "reverse",
+): Record<string, unknown> {
+  return {
+    ...live,
+    activeRouteId: `${routeId}:configured:${direction}`,
+    routeVersion: Number(live.routeVersion) + 1,
+    routeSource: "configured",
+    routeComputedAt: null,
+    routeTrafficState: "fallback",
+    routeState: "POSSIBLE_OFF_ROUTE",
+    offRouteSampleCount: 0,
+    matchedLocation: null,
+    routeMatchAnchor: null,
+    matchConfidence: 0,
+    distanceToActiveRoute: null,
+  };
 }
 
 export function rerouteContextIsCurrent(
@@ -754,6 +904,8 @@ async function activateReroute(
   cacheGeneration: number,
   departure?: { context: string; phase: string },
   expectedStopIndex?: number,
+  /** First stop of the itinerary; may be ahead of expectedStopIndex, which stays the lease (#659). */
+  firstStopIndex = expectedStopIndex,
 ): Promise<boolean> {
   // A new session must never reuse a cached geometry version from an earlier ride.
   const nextVersion = Math.max(expectedVersion + 1, Date.now());
@@ -787,7 +939,7 @@ async function activateReroute(
     computedAt: publicationCreatedAt,
     routeVersion: nextVersion,
     // Dynamic geometry starts at the bus; this boundary never follows later progress.
-    firstStopIndex: departure?.phase === "ready" ? 1 : Math.max(1, expectedStopIndex ?? 1),
+    firstStopIndex: departure?.phase === "ready" ? 1 : Math.max(1, firstStopIndex ?? 1),
     createdAt: { ".sv": "timestamp" },
   });
   const publication = await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
@@ -916,19 +1068,21 @@ async function refreshDepartureRoute(
     const live = claim.snapshot.val() as Record<string, unknown>;
     try {
       const ordered = stopsInRideDirection(route.stops, direction);
-      const remaining = claimedPlan.phase === "ready" ? ordered.slice(1)
-        : remainingRerouteStops(route.stops, direction, Number(live.currentStopIndex) || 0);
+      const itinerary = claimedPlan.phase === "ready" ? null
+        : rerouteItinerary(route, direction, sample, Number(live.currentStopIndex) || 0);
+      const remaining = itinerary?.stops ?? ordered.slice(1);
       const origin = claimedPlan.phase === "ready" ? ordered[0] : { lat: Number(live.lat), lng: Number(live.lng) };
       if (!origin || !remaining.length || !validLatLng(origin)) throw new Error("No departure itinerary");
       const originHeading = claimedPlan.phase === "ready" ? undefined : movingHeading(sample);
       const geometry = await computeRouteGeometry(origin, remaining.at(-1)!, remaining.slice(0, -1), {
         routingPreference: "TRAFFIC_AWARE_OPTIMAL", timeoutMs: LIVE_REROUTE_TIMEOUT_MS,
         ...(originHeading === undefined ? {} : { originHeading }),
-      }).then(result => { finishProvider(true); recordRoutesCall("departure", "success"); return result; },
-        error => { finishProvider(false); recordRoutesCall("departure", "failure"); throw error; });
+        onRequest: outcome => recordRoutesCall("departure", outcome),
+      }).then(result => { finishProvider(true); return result; },
+        error => { finishProvider(false); throw error; });
       const published = await activateReroute(nodeKey, requestId, expectedVersion, sessionId, direction,
         assignment.routeId, sample, geometry, route.cacheGeneration, claimedPlan,
-        Number.isInteger(live.currentStopIndex) ? Number(live.currentStopIndex) : undefined);
+        Number.isInteger(live.currentStopIndex) ? Number(live.currentStopIndex) : undefined, itinerary?.firstStopIndex);
       if (!published) throw new Error("Departure context changed");
     } catch {
       await nodeRef.transaction(current => {
@@ -941,6 +1095,29 @@ async function refreshDepartureRoute(
       }, undefined, false);
     }
   } finally { finishProvider(); }
+}
+
+/**
+ * Records a ride that hit its per-ride reroute cap as `rerouteCapReached` on
+ * the private live node (`activeBuses`), once per session, plus one
+ * `reroute_cap_reached` log line and the `ridesCapped` health counter. The
+ * public projection does not copy the flag and no admin API or screen reads it.
+ */
+async function flagRerouteCapReached(nodeKey: string, sessionId: string, limit: number, leg: string): Promise<void> {
+  const flag = { first: false };
+  try {
+    await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
+      if (current === null) return null;
+      const live = current as Record<string, unknown>;
+      const flagged = live.rerouteCapReached as { sessionId?: unknown } | undefined;
+      if (live.sessionId !== sessionId || flagged?.sessionId === sessionId) return;
+      flag.first = true;
+      return { ...live, rerouteCapReached: { sessionId, limit, at: { ".sv": "timestamp" } } };
+    }, undefined, false);
+    if (flag.first) recordRerouteCapReached(leg);
+  } catch (error) {
+    console.warn("reroute_cap_flag_failed", { event: "reroute_cap_flag_failed", error: error instanceof Error ? error.message : "unknown" });
+  }
 }
 
 async function requestReroute(
@@ -969,6 +1146,7 @@ async function requestReroute(
     const started = await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
       // An empty local SDK cache must retry against the authoritative server value.
       if (current === null) return null;
+      hold.reason = null;
       const live = current as Record<string, unknown> | null;
       const retry = readRerouteRetry(live?.rerouteRetry, context);
       if (
@@ -987,7 +1165,12 @@ async function requestReroute(
       // last drawn line; telemetry is never blocked. Counted at claim time.
       const decision = decideRerouteClaim(live.rerouteGuard, expectedSessionId, leg, now, guardConfig);
       hold.reason = decision.held;
-      if (decision.held) return;
+      if (decision.held) {
+        // No reroute for the rest of the leg: a dynamic line the bus has left
+        // would otherwise stay drawn, and the ride OFF_ROUTE, for the whole leg.
+        return rerouteHoldLastsLeg(decision.held) && live.routeSource === "dynamic-reroute"
+          ? configuredRouteFallback(live, assignment.routeId, direction) : undefined;
+      }
       return {
         ...live,
         rerouteGuard: decision.guard,
@@ -1003,10 +1186,12 @@ async function requestReroute(
         },
       };
     }, undefined, false);
-    if (!started.committed) {
-      if (hold.reason) recordRerouteHeld(hold.reason, leg);
-      return;
+    if (hold.reason) {
+      recordRerouteHeld(hold.reason, leg);
+      // Flag the ride whether or not the hold also saved the configured-line fallback.
+      if (hold.reason === "session_cap") await flagRerouteCapReached(nodeKey, expectedSessionId, guardConfig.maxPerSession, leg);
     }
+    if (!started.committed || hold.reason) return;
 
     const live = started.snapshot.val() as Record<string, unknown>;
     const retryCurrentRequest = async (message: string) => {
@@ -1038,11 +1223,9 @@ async function requestReroute(
       if (typeof live.sessionId !== "string") {
         throw new Error("Active trip has no rerouting session.");
       }
-      const remainingStops = remainingRerouteStops(
-        route.stops,
-        direction,
-        Number.isInteger(live.currentStopIndex) ? Number(live.currentStopIndex) : 0,
-      );
+      const currentStopIndex = Number.isInteger(live.currentStopIndex) ? Number(live.currentStopIndex) : 0;
+      // Never plan a U-turn back to a stop the bus has clearly passed (#659).
+      const { firstStopIndex, stops: remainingStops } = rerouteItinerary(route, direction, sample, currentStopIndex);
       if (remainingStops.length === 0 || remainingStops.length > 100) {
         throw new Error("Active trip has no valid rerouting itinerary.");
       }
@@ -1058,9 +1241,11 @@ async function requestReroute(
           routingPreference: "TRAFFIC_AWARE",
           timeoutMs: LIVE_REROUTE_TIMEOUT_MS,
           ...(originHeading === undefined ? {} : { originHeading }),
+          // One routes_call per Google request: a long itinerary sends several.
+          onRequest: outcome => recordRoutesCall("reroute", outcome),
         },
-      ).then(result => { finishProvider(true); recordRoutesCall("reroute", "success"); return result; },
-        error => { finishProvider(false); recordRoutesCall("reroute", "failure"); throw error; });
+      ).then(result => { finishProvider(true); return result; },
+        error => { finishProvider(false); throw error; });
       if (!telemetryRouteSnapshotIsCurrent(assignment.routeId, route.cacheGeneration)) {
         throw new Error("Route configuration changed while rerouting.");
       }
@@ -1075,7 +1260,9 @@ async function requestReroute(
         geometry,
         route.cacheGeneration,
         undefined,
+        // The lease stays the reducer's next stop; the itinerary may start later.
         Number.isInteger(live.currentStopIndex) ? Number(live.currentStopIndex) : undefined,
+        firstStopIndex,
       );
       // A successful provider response can still lose its publication lease
       // when stop progress changes. Release only this request so telemetry can
@@ -1097,6 +1284,9 @@ async function processTelemetryRoute(
   const initialLive = snapshot.val() as Record<string, unknown> | null;
   if (!telemetryIsCurrent(initialLive, sample)) return;
   if (initialLive?.tripState === "completed") return;
+  // A ride waking from a silence beyond the abandoned-ride threshold is not
+  // matched, rerouted or given a direction until the leader settles it.
+  if (rideSilenceSince(initialLive) !== null) return;
   // Pending and resolved directions share the watcher-versioned catalog.
   const route = await loadStoredRoute(assignment.routeId);
   if (
@@ -1138,15 +1328,15 @@ async function processTelemetryRoute(
   const missingDynamicGeometry = !contextChanged && live.routeSource === "dynamic-reroute" && geometry.source === "configured";
   const matchingContextChanged = contextChanged || missingDynamicGeometry;
   if (missingDynamicGeometry) routeVersion++;
-  const anchor = live?.plausibilityAnchor as Record<string, unknown> | undefined;
-  const anchorTimestamp = Number(anchor?.timestamp);
-  const requiresReacquisition = Number.isFinite(anchorTimestamp) &&
-    sample.timestamp - anchorTimestamp > TELEMETRY_REACQUIRE_AFTER_MS;
-  // The anchor is the last trustworthy match; a GNSS-loss packet never replaces it.
-  const progressAnchor = live?.routeMatchAnchor ?? trustworthyMatch(live?.matchedLocation);
-  const prior = matchingContextChanged || requiresReacquisition
-    ? null
-    : previousMatch(progressAnchor, routeVersion, sample.timestamp);
+  // The last trustworthy match bounds progress; a GNSS-loss packet never
+  // replaces it. Matching starts afresh after a route context change or more
+  // than 5 min since the plausibility anchor. Ingestion drops routeMatchAnchor
+  // and matchedLocation when it replaces a provisional anchor, which may have
+  // been a cold-start outlier, so the prior never pins a match to that outlier.
+  // See routeMatchPrior at the end of this file.
+  const { progressAnchor, prior } = routeMatchPrior(
+    live, sample, routeVersion, matchingContextChanged,
+  );
   const acceptedPoint = {
     lat: Number(live?.lat),
     lng: Number(live?.lng),
@@ -1222,6 +1412,8 @@ async function processTelemetryRoute(
     isReliableMovingSample(acceptedSample),
   );
   const departurePlan = matchingContextChanged ? null : departureRoutePlan(live, route, Date.now());
+  const guardConfig = readRerouteGuardConfig();
+  const matchedAt = Date.now();
 
   const transaction = await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
     // An empty local SDK cache must retry against the authoritative server value.
@@ -1236,7 +1428,9 @@ async function processTelemetryRoute(
     })) return;
     // A reroute can finish while this sample is being matched. Do not replace it with the old path.
     if (currentLive?.routeVersion !== live?.routeVersion) return;
+    const terminusGuard = currentLive ? terminusReachedGuard(currentLive, route, direction, acceptedSample, guardConfig, matchedAt) : null;
     return nextMatchedTelemetryValue(currentLive, sample, {
+      ...terminusGuard,
       activeRouteId:
         geometry.source === "configured"
           ? `${assignment.routeId}:configured:${direction}`
@@ -1283,13 +1477,14 @@ async function processTelemetryRoute(
     committed?.status === "active" &&
     committed?.tripState === "in_service"
   ) {
-    const guardConfig = readRerouteGuardConfig();
     const remaining = guardConfig.terminusRadiusM > 0
       ? remainingRerouteStops(route.stops, direction,
         Number.isInteger(committed.currentStopIndex) ? Number(committed.currentStopIndex) : 0)
       : [];
-    if (typeof committed.sessionId === "string" && withinTerminusRadius(remaining, acceptedSample, guardConfig)) {
-      // Only the final stop remains and the bus is at it: a reroute would redraw metres.
+    if (typeof committed.sessionId === "string" && terminusHoldsReroute(remaining, acceptedSample, guardConfig,
+      committed.rerouteGuard, committed.sessionId, rerouteLegKey(committed.sessionId, direction))) {
+      // Only the final stop remains and the bus is at it, or has been and drove
+      // on: a reroute would redraw metres or plan back to it.
       recordRerouteHeld("terminus", rerouteLegKey(committed.sessionId, direction));
     } else if (typeof committed.sessionId === "string") {
       rerouteScheduler.schedule(nodeKey, { assignment, sample: acceptedSample, route, direction, routeVersion, sessionId: committed.sessionId });
@@ -1405,4 +1600,28 @@ const rerouteScheduler = createLatestPendingScheduler<string, {
 export async function drainTelemetryRouteProcessing(): Promise<void> {
   await routeProcessingScheduler.drain();
   await rerouteScheduler.drain();
+}
+
+/**
+ * The previous match that bounds this fix's progress, or null when matching
+ * must start afresh: a changed route context, or more than 5 min since the
+ * plausibility anchor. Ingestion drops routeMatchAnchor and matchedLocation
+ * when it replaces a provisional anchor, which may have been an outlier.
+ */
+export function routeMatchPrior(
+  live: Record<string, unknown> | null,
+  sample: TelemetryPayload,
+  routeVersion: number,
+  matchingContextChanged: boolean,
+): { progressAnchor: unknown; prior: PreviousRouteMatch | null } {
+  const anchor = live?.plausibilityAnchor as Record<string, unknown> | undefined;
+  const anchorTimestamp = Number(anchor?.timestamp);
+  const requiresReacquisition = Number.isFinite(anchorTimestamp) &&
+    sample.timestamp - anchorTimestamp > TELEMETRY_REACQUIRE_AFTER_MS;
+  // The anchor is the last trustworthy match; a GNSS-loss packet never replaces it.
+  const progressAnchor = live?.routeMatchAnchor ?? trustworthyMatch(live?.matchedLocation);
+  const prior = matchingContextChanged || requiresReacquisition
+    ? null
+    : previousMatch(progressAnchor, routeVersion, sample.timestamp);
+  return { progressAnchor, prior };
 }

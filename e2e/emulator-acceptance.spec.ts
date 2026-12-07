@@ -680,7 +680,8 @@ test('admin live service controls admit a qualified receiver without a manual st
   const starts:string[]=[];
   page.on('request',req=>{if(req.method()==='POST'&&req.url().endsWith('/api/v2/ride-sessions'))starts.push(req.url());});
   await page.goto('/?panel=ops');await login(page,'qa_admin');
-  await expect(page.getByText('Synthetic automatic bus',{exact:true})).toBeVisible();
+  // The fleet card names the bus; the map marker carries the same name.
+  await expect(page.getByRole('button',{name:'Open live details for Synthetic automatic bus (qa_auto_bus)',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Start service',exact:true})).toHaveCount(0);
   // Device presence can render before the asynchronous protected-session commit.
   await expect.poll(async()=>(await evidence(request)).sessions.filter((session:{busId:string})=>session.busId==='qa_auto_bus').length,{timeout:15000}).toBe(1);
@@ -711,12 +712,12 @@ test('admin live service controls persist bounded delay and interrupt safely bef
     const stored = await evidence(request);
     expect(response.status(), JSON.stringify({ acknowledgement: result, live: stored.live })).toBe(200);
     expect(result).toMatchObject({ saved: true, delayMinutes });
-    await expect(page.getByText(`Delay updated to ${delayMinutes} minutes for qa_bus.`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`Delay updated to ${delayMinutes} minute${delayMinutes === 1 ? '' : 's'} for Synthetic bus (qa_bus).`, { exact: true })).toBeVisible();
     expect(stored.live.delayMinutes).toBe(delayMinutes);
   };
-  await saveDelay('Decrease delay by 1 minutes for qa_bus', 0);
-  await saveDelay('Increase delay by 1 minutes for qa_bus', 1);
-  await saveDelay('Decrease delay by 1 minutes for qa_bus', 0);
+  await saveDelay('Decrease delay by 1 minute for Synthetic bus (qa_bus)', 0);
+  await saveDelay('Increase delay by 1 minute for Synthetic bus (qa_bus)', 1);
+  await saveDelay('Decrease delay by 1 minute for Synthetic bus (qa_bus)', 0);
   // Passengers board without a code since 2026-10-25, so the live card no
   // longer offers one. The endpoint stays only for older clients.
   await expect(page.getByRole('button', { name: 'Boarding code', exact: true })).toHaveCount(0);
@@ -756,14 +757,14 @@ test('admin live service controls persist bounded delay and interrupt safely bef
   const startAcknowledgement = page.waitForResponse(response =>
     response.url() === 'http://127.0.0.1:3116/api/v2/ride-sessions'
       && response.request().method() === 'POST', { timeout: 15_000 });
-  await page.getByRole('button', { name: 'Resume automatic tracking for qa_bus', exact: true }).click();
+  await page.getByRole('button', { name: 'Resume automatic tracking for Synthetic bus (qa_bus)', exact: true }).click();
   const startResponse = await startAcknowledgement;
   const startResult = await startResponse.json();
   const startEvidence = startResponse.ok() ? null : await evidence(request);
   expect(startResponse.ok(), JSON.stringify({ acknowledgement: startResult, live: startEvidence?.live, lock: startEvidence?.lock })).toBe(true);
   expect(startResult.sessionId).toEqual(expect.any(String));
   expect(startResult.resumed).not.toBe(true);
-  await expect(page.getByText('Automatic tracking resumed for qa_bus.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Automatic tracking resumed for Synthetic bus (qa_bus).', { exact: true })).toBeVisible();
   const restarted = await evidence(request);
   const fresh = restarted.sessions.find((ride: { id: string }) => ride.id !== 'qa_session');
   expect(fresh.id).toBe(startResult.sessionId);

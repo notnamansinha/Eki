@@ -7,7 +7,18 @@ const harness = vi.hoisted(() => ({
   invalidationError: undefined as ((error: Error) => void) | undefined,
   connected: true,
   connectedListener: undefined as ((snapshot: { val(): unknown }) => void) | undefined,
+  liveNode: null as Record<string, unknown> | null,
+  releaseChecks: [] as unknown[][],
 }));
+
+vi.mock("./automaticServiceAdmission", () => ({
+  scheduleAutomaticServiceAdmission: vi.fn(),
+  invalidateAutomaticServiceAdmission: vi.fn(),
+  isAutomaticServiceAdmissionDeferred: () => false,
+  scheduleManualPauseRelease: (...args: unknown[]) => { harness.releaseChecks.push(args); },
+}));
+vi.mock("./durableRideRecovery", () => ({ restoreDurableRide: vi.fn(async () => undefined) }));
+vi.mock("./inlinePublish", () => ({ tryInlinePublish: () => null }));
 
 vi.mock("../lib/firebaseAdmin", () => ({
   db: {
@@ -33,6 +44,16 @@ vi.mock("../lib/firebaseAdmin", () => ({
       },
       off: () => undefined,
       set: async () => undefined,
+      transaction: async (update: (current: unknown) => unknown) => {
+        // Only the live bus node is stored; other paths (rate limiting) start empty.
+        if (!path.startsWith("activeBuses/")) {
+          const other = update(null);
+          return { committed: other !== undefined, snapshot: { val: () => other ?? null } };
+        }
+        const next = update(harness.liveNode);
+        if (next !== undefined) harness.liveNode = JSON.parse(JSON.stringify(next)) as Record<string, unknown>;
+        return { committed: next !== undefined, snapshot: { val: () => harness.liveNode } };
+      },
     }),
   },
 }));
@@ -44,6 +65,7 @@ import {
   evaluateDeviceRateLimit,
   freshestDelayMinutes,
   hashDeviceSecret,
+  ingestDeviceTelemetry,
   initialDevicePresenceState,
   invalidateDeviceCredentialCache,
   nextTelemetryValue,
@@ -616,5 +638,49 @@ describe("previous telemetry HDOP", () => {
   it("prefers finite anchor HDOP, including a legitimate zero", () => {
     expect(previousTelemetryGpsHdop({ gpsHdop: 1.2 }, { gpsHdop: 4 })).toBe(1.2);
     expect(previousTelemetryGpsHdop({ gpsHdop: 0 }, { gpsHdop: 4 })).toBe(0);
+  });
+});
+
+describe("telemetry after End ride early", () => {
+  const now = 1_800_000_000_000;
+  const pausedNode = (extra: Record<string, unknown> = {}) => ({
+    busId: "bus_1", routeId: "route_1", status: "offline", automaticServicePaused: true,
+    automaticServiceState: "paused", automaticPauseReason: "manual_end_early",
+    automaticPauseDeparted: true, automaticPausedAt: now - 60_000, timestamp: now - 30_000, seq: 1, ...extra,
+  });
+  async function ingest(seq = 2) {
+    const secret = "valid-device-secret-with-enough-entropy";
+    harness.collections.set("devices", new Map([["device_1", {
+      busId: "bus_1", routeId: "route_1", enabled: true, secretHash: await hashDeviceSecret(secret),
+    }]]));
+    harness.collections.set("buses", new Map([["bus_1", { assignedRoutes: ["route_1"] }]]));
+    harness.collections.set("routes", new Map([["route_1", {}]]));
+    const parsed = parseTelemetryValue({ deviceSentAt: now - 100, gpsHdop: 1, heading: 0, lat: 23, lng: 72,
+      motionState: "stopped", seq, speed: 0, timestamp: now - 200 }, now);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    return ingestDeviceTelemetry("device_1", secret, parsed.value, now);
+  }
+  beforeEach(() => { harness.liveNode = null; harness.releaseChecks = []; invalidateDeviceCredentialCache("device_1"); });
+
+  it("hands the committed manual pause state and fix to the release check", async () => {
+    harness.liveNode = pausedNode();
+    await expect(ingest()).resolves.toEqual({ ok: true, duplicate: false });
+    expect(harness.releaseChecks).toHaveLength(1);
+    const [assignment, sample, state] = harness.releaseChecks[0] as [Record<string, unknown>, Record<string, unknown>, unknown];
+    expect(assignment).toMatchObject({ busId: "bus_1", routeId: "route_1", deviceId: "device_1" });
+    expect(sample).toMatchObject({ lat: 23, lng: 72, seq: 2 });
+    expect(state).toEqual({ departed: true, pausedAt: now - 60_000 });
+    // The pause itself is left in place for the release check to decide.
+    expect(harness.liveNode).toMatchObject({ automaticServicePaused: true, automaticPauseReason: "manual_end_early" });
+  });
+
+  it("does not check for release when the pause is not from End ride early, a ride is live, or the fix is a duplicate", async () => {
+    harness.liveNode = pausedNode({ automaticPauseReason: undefined });
+    await ingest();
+    harness.liveNode = pausedNode({ sessionId: "session_1", status: "active", tripState: "in_service" });
+    await ingest(3);
+    harness.liveNode = pausedNode({ timestamp: now, seq: 50 });
+    await expect(ingest(4)).resolves.toEqual({ ok: true, duplicate: true });
+    expect(harness.releaseChecks).toEqual([]);
   });
 });

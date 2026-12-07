@@ -5670,7 +5670,7 @@
           "Feedback"
         ],
         "summary": "Submit authorized feedback with cooldown and replay protection",
-        "description": "General feedback requires nonempty comment; ride feedback requires completed session membership and matching bus/driver, plus rating 1 to 5 or nonempty comment. Comments <=200 words and <=2000 trimmed characters. Identity/name derived from token/profile. General feedback ignores rating/ride identifiers after type checks.",
+        "description": "General feedback requires nonempty comment; ride feedback requires completed or interrupted session membership and matching bus/driver, plus rating 1 to 5 or nonempty comment. Comments <=200 words and <=2000 trimmed characters. Identity/name derived from token/profile. General feedback ignores rating/ride identifiers after type checks.",
         "security": [
           {
             "FirebaseBearer": []
@@ -11497,7 +11497,7 @@
               "routeProcessing": {
                 "type": "object",
                 "additionalProperties": true,
-                "description": "Bounded latest-position matching (8 active, 256 waiting keys) and rerouting (2 active, 64 waiting keys), including coalesced/rejected/expired counts and queue age. One replaceable follow-up per active key; undispatched age is at most 5 seconds. rerouting.guard counts Routes calls by trigger and outcome and held reroutes by reason (interval, leg_cap, session_cap, terminus)."
+                "description": "Bounded latest-position matching (8 active, 256 waiting keys) and rerouting (2 active, 64 waiting keys), including coalesced/rejected/expired counts and queue age. One replaceable follow-up per active key; undispatched age is at most 5 seconds. rerouting.guard counts Routes calls per Google request by trigger and outcome, held reroutes by reason (interval, leg_cap, session_cap, terminus), passed stops left out of reroute itineraries (passedStopsSkipped) and rides that hit the per-ride reroute cap (ridesCapped)."
               },
               "metricWindow": {
                 "type": "object",
