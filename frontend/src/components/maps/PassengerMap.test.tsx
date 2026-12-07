@@ -221,6 +221,31 @@ describe("published passenger stop progress", () => {
     expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
     state.realSmoother = false;
   });
+  it("still tells boarding, from the bus position alone, which stops it is a minute or less from or at while ETAs are withheld (#666)", async () => {
+    vi.useFakeTimers();
+    state.realSmoother = true;
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1, speed: 40 };
+    const away = (ms: number) => state.arrivals.mockImplementation(({ now }: { now: number }) => ({ b: now + ms }));
+    const fix = (seq: number) => act(() => state.listener?.({ bus: { ...bus, seq, timestamp: Date.now(), backendReceivedAt: Date.now() } }));
+    away(90_000);
+    state.snapshot = { bus };
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    // Two minutes out (rounded up): no ETA yet, and nothing for boarding either.
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: {}, unavailable: undefined });
+    expect(changed.mock.lastCall?.[0].withinMinuteStopIds).toBeUndefined();
+    away(45_000); fix(2);
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: {}, withinMinuteStopIds: ["b"] });
+    expect(changed.mock.lastCall?.[0].arrivingStopIds).toBeUndefined();
+    away(0); fix(3);
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: {}, withinMinuteStopIds: ["b"], arrivingStopIds: ["b"] });
+    // A bus whose tracking is lost tells boarding nothing.
+    await act(async () => { await vi.advanceTimersByTimeAsync(SIGNAL_LOST_MS + 50); });
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: {}, unavailable: "Live tracking lost" });
+    expect(changed.mock.lastCall?.[0].withinMinuteStopIds).toBeUndefined();
+    expect(changed.mock.lastCall?.[0].arrivingStopIds).toBeUndefined();
+    state.realSmoother = false;
+  });
   it("keeps the live ETA responsive: the admin's Live Ops delay does not shift it", async () => {
     vi.useFakeTimers();
     const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
