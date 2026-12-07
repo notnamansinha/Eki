@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-004 | 1.1 | Current | 2026-11-07 |
+| EKI-PKG-004 | 1.2 | Current | 2026-12-02 |
 
 ## 1. Purpose
 
@@ -22,9 +22,9 @@ The value rules and the procedure that fills `secrets.h` are in the [hardware gu
 
 | Header | Contents | Native suite |
 |---|---|---|
-| `telemetry_policy.h` | Timing constants, fix freshness and range checks, HDOP limit, adaptive travel envelope, re-anchoring, motion hysteresis, capture decision, HTTP outcome classification, retry and `Retry-After` delays, retry freshness, diagnostics retry | `test_telemetry_policy` |
+| `telemetry_policy.h` | Timing constants, fix freshness and range checks, HDOP limit, RMC/GGA same-epoch HDOP pairing (`GnssEpochHdop`, `GNSS_GGA_PAIRING_TIMEOUT_MS`), receiver-epoch sample stamps (`receiverEpochTimestampMs`) and one capture per epoch (`CapturedEpoch`), GNSS-loss packet stamp (`gnssLossTimestampMs`), adaptive travel envelope, re-anchoring, motion hysteresis, capture decision, HTTP outcome classification, retry and `Retry-After` delays, retry freshness, in-transit expiry of a `400` sample (`sampleExpiredInTransit`), diagnostics retry | `test_telemetry_policy` |
 | `telemetry_queue.h` | `NewestFirstTelemetryQueue`: the 100-sample RTC ring with newest-first delivery, acknowledgement compaction, stale-sample expiry and integrity check | `test_telemetry_policy`, `test_checkpoint_journal` |
-| `clock_policy.h` | Calendar-safe UTC conversion, GNSS epoch corroboration, correction thresholds and monotonic projection | `test_telemetry_policy` |
+| `clock_policy.h` | Calendar-safe UTC conversion, GNSS epoch corroboration, correction thresholds, monotonic projection, GNSS reference hysteresis (`shouldReplaceGnssReference`, `GNSS_REFERENCE_JITTER_MS`, `GNSS_REFERENCE_REFRESH_MS`) and the NTP cross-check projection gated on recent corroboration (`projectCorroboratedGnssEpochMs`) | `test_telemetry_policy` |
 | `connectivity_policy.h` | Wi-Fi link check and retry backoff, SSID and passphrase validation, fault codes and LED pulse patterns | `test_telemetry_policy` |
 | `firmware_update_policy.h` | OTA manifest and signed-version validation, update gates, check schedule and the 5 min rollback deadline | `test_firmware_update_policy` |
 | `http_response.h` | Reuse guard for the persistent telemetry socket, accepted-body length check and bounded body drain | `test_http_response`, `test_http_reuse_guard` |

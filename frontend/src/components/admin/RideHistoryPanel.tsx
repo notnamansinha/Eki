@@ -225,7 +225,7 @@ function RideHistoryMessages({ sessionId }: { sessionId: string }) {
         <p className="text-xs text-ui-muted">{message.senderName || message.from || "Unknown sender"} · {formatServiceTime(message.timestamp)}</p>
         <p className="whitespace-pre-wrap break-words">{message.text}</p>
       </li>)}</ol>
-      {(live.data.length === messageLimit || archive.data.length === messageLimit) && <button type="button" className="mt-3 min-h-10 text-sm text-sky-300" onClick={() => setMessageLimit(limit => limit + 100)}>Load older messages</button>}
+      {(live.data.length === messageLimit || archive.data.length === messageLimit) && <button type="button" className="mt-3 min-h-11 text-sm text-sky-300" onClick={() => setMessageLimit(limit => limit + 100)}>Load older messages</button>}
     </>}
   </section>;
 }
@@ -417,9 +417,9 @@ export default function RideHistoryPanel({ pageSize = RIDE_HISTORY_PAGE_SIZE }: 
           />
         ))
       )}
-      {loadingOlderRides ? <p role="status" className="min-h-10 text-sm text-ui-muted">Loading older rides…</p>
+      {loadingOlderRides ? <p role="status" className="min-h-11 text-sm text-ui-muted">Loading older rides…</p>
         : (armedSessions.length === historyLimit || startedSessions.length === historyLimit) && <button
-        type="button" className="min-h-10 text-sm text-sky-300" onClick={() => {
+        type="button" className="min-h-11 text-sm text-sky-300" onClick={() => {
           setRidesBeforeOlderPage(sessions);
           setHistoryLimit(limit => limit + pageSize);
         }}>
@@ -653,7 +653,7 @@ const RideHistoryRow = memo(function RideHistoryRow({
                   type="button"
                   disabled={deleteState !== "idle"}
                   onClick={() => onOpenDelete(session.id)}
-                  className="flex min-h-10 items-center justify-center gap-2 rounded-lg border border-ui-danger/30 bg-ui-danger/10 px-3 py-2 text-xs font-semibold text-ui-danger hover:bg-ui-danger/20"
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-ui-danger/30 bg-ui-danger/10 px-3 py-2 text-xs font-semibold text-ui-danger hover:bg-ui-danger/20"
                 >
                   <Trash2 className="size-4" aria-hidden="true" />
                   Delete ride history

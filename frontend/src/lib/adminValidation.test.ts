@@ -48,6 +48,8 @@ describe("admin form validation", () => {
     };
     expect(validateSettingsInput(valid)).toBeNull();
     expect(validateSettingsInput({ ...valid, noBusesMessage: " " })).toBe("No-buses headline is required.");
+    expect(validateSettingsInput({ ...valid, noBusesMessage: "TEA" })).toMatch(/at least 4 characters/);
+    expect(validateSettingsInput({ ...valid, noBusesMessage: " Closed " })).toBeNull();
     expect(validateSettingsInput({ ...valid, announcementText: "x".repeat(501) })).toBe("Announcement text must be 500 characters or fewer.");
   });
 

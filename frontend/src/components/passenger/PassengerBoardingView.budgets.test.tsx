@@ -22,7 +22,7 @@ beforeEach(() => {
   gps = vi.fn((success: PositionCallback, failure: PositionErrorCallback) => callbacks.push({ success, failure }));
   Object.defineProperty(navigator, "geolocation", { configurable: true, value: { getCurrentPosition: gps } });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); Reflect.deleteProperty(navigator, "permissions"); });
 async function flush() { await act(async () => { await Promise.resolve(); }); }
 async function advance(ms: number) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
 function fix(index = 0) {
@@ -149,6 +149,27 @@ describe("boarding preparation and API budgets", () => {
     const fetchMock = delayedFetch(1); await prepare().board(); await advance(10_000);
     expect(screen.getByRole("alert").textContent).toContain("Location acquisition timed out");
     act(() => fix()); await flush(); expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // The browser's location prompt first appears as the bus reaches the stop; the
+  // API's own timeout starts only once location is allowed (field replay, 1 Dec 2026).
+  it("gives an open location prompt a minute, so a passenger who answers it after 11 s still boards", async () => {
+    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: vi.fn(async () => ({ state: "prompt" })) } });
+    const fetchMock = delayedFetch(1); const view = prepare(); await view.board();
+    await advance(11_000); expect(screen.queryByRole("alert")).toBeNull();
+    act(() => fix()); await flush(); await advance(1);
+    expect(fetchMock).toHaveBeenCalledOnce(); expect(view.joined).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("bounds an unanswered location prompt at a minute, with Try again and no HTTP request", async () => {
+    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: vi.fn(async () => ({ state: "prompt" })) } });
+    const fetchMock = delayedFetch(1); await prepare().board();
+    await advance(59_999); expect(screen.queryByRole("alert")).toBeNull();
+    await advance(1);
+    expect(screen.getByRole("alert").textContent).toContain("Location acquisition timed out");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("discards token completion after unmount", async () => {

@@ -185,10 +185,34 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
     expect(state.docs.get(`ride_sessions/${f.sessionId}`)).toMatchObject({ direction: "forward", directionState: "resolved" });
     await f.send(23.0012, 15_000);
     expect(f.live()).toMatchObject({ tripState: "in_service", currentStopIndex: 1 });
+    expect(state.docs.get(`ride_sessions/${f.sessionId}`)).toMatchObject({ status: "active", startTime: expect.any(Number) });
     await f.send(f.stops[1].lat - 2.4 / 6_371_000 * 180 / Math.PI, 25_000);
     expect(f.live()).toMatchObject({ tripState: "in_service", currentStopIndex: 2 });
     expect(Object.values(state.docs.get(`ride_sessions/${f.sessionId}`).stopsReached)
       .filter((record: any) => record.stopId === f.stops[1].id)).toHaveLength(1);
+  });
+  // A pending ride whose direction an endpoint fix resolves while the bus waits at the
+  // origin is armed (RIDE_SESSION_CONTRACT §3), so origin passengers can board and the
+  // operator can chat before departure. Departure alone makes it active.
+  it("arms a pending ride when an endpoint fix resolves its direction before departure, then activates it on departure", async () => {
+    const f = await fixture();
+    Object.assign(state.docs.get(`ride_sessions/${f.sessionId}`), { status: "pending", direction: null, directionState: "pending" });
+    Object.assign(f.live(), { direction: null, directionState: "pending", tripState: "pre_departure" });
+    // Stopped within the endpoint geofence of stop 0.
+    await f.send(23 + 5 / 6_371_000 * 180 / Math.PI, 0, "stopped");
+    expect(f.live()).toMatchObject({ direction: "forward", directionResolutionSource: "endpoint_fix", tripState: "pre_departure", directionFirestoreSynced: true });
+    const armed = state.docs.get(`ride_sessions/${f.sessionId}`);
+    expect(armed).toMatchObject({ status: "armed", direction: "forward", directionState: "resolved", originStopId: "s0", destinationStopId: "s2" });
+    expect(armed.startTime).toBeUndefined();
+    expect(armed.activatedAt).toBeUndefined();
+    // Another fix at the origin keeps it armed.
+    await f.send(23, 5_000, "stopped");
+    expect(state.docs.get(`ride_sessions/${f.sessionId}`).status).toBe("armed");
+    await f.send(23.0006, 10_000);
+    await f.send(23.0012, 15_000);
+    expect(f.live()).toMatchObject({ tripState: "in_service", currentStopIndex: 1 });
+    expect(state.docs.get(`ride_sessions/${f.sessionId}`)).toMatchObject({ status: "active", startTime: expect.any(Number) });
+    expect(state.docs.get(`ride_sessions/${f.sessionId}`).activatedAt).toBeDefined();
   });
   it("publishes the next stop and its history only after entering the arrival corridor", async () => {
     const f = await fixture();

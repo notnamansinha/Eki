@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 3.0 | Current | 2026-12-02 |
+| EKI-API-003 | 3.2 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -39,7 +39,7 @@ stateDiagram-v2
     [*] --> armed: direction known, not yet in service
     [*] --> active: manual start at a route endpoint
     pending --> active: direction resolved and bus departed
-    pending --> armed: resumed before departure
+    pending --> armed: direction resolved before departure, or resumed
     armed --> active: bus departed the origin
     active --> completed: final stop confirmed
     pending --> interrupted: End ride or inactivity
@@ -58,18 +58,19 @@ The events in Figure 1:
 | Event | Source | Result |
 |---|---|---|
 | Automatic start | A qualified fix from an enabled, assigned device | New session, `pending` or `armed` |
-| Manual start | `POST /api/shifts/start` or `POST /api/v2/ride-sessions` | New session, or the operator's live session resumed. A fresh fix at a route endpoint gives the direction; the session then starts `active` at stop 0, or `armed` if automatic service was paused for the bus. Without a direction it starts `pending`. |
-| Direction resolved | Telemetry at an endpoint, or departure evidence on the first leg | Direction written to the session and active bus lock; never chosen by a client |
+| Manual start | `POST /api/shifts/start` or `POST /api/v2/ride-sessions` | New session, or the operator's live session resumed. A fresh fix at a route endpoint gives the direction; the session then starts `active` at stop 0, or `armed` if automatic service was paused for the bus. Without a direction it starts `pending`. An `armed` session that has no `active_rides` record yet (telemetry armed it before the worker wrote one) resumes as a `pending` one does. |
+| Direction resolved | Telemetry at an endpoint, or departure evidence on the first leg | Direction written to the session and active bus lock; never chosen by a client. A `pending` session becomes `armed`, so passengers at the origin can board and the operator can chat before departure; only Departure makes it `active` |
 | Departure | Telemetry leaves the origin | `active`, `startTime` set |
 | Completion | Telemetry confirms the stopped arrival at the final stop | `completed` |
-| Turnaround | A fresh stopped fix at the destination at least `AUTOMATIC_TURNAROUND_DWELL_MS` (default 30 s) after completion | New `armed` session in the opposite direction with `automaticTurnaround: true` and `previousSessionId` |
+| Turnaround | A fresh stopped fix at the destination at least `AUTOMATIC_TURNAROUND_DWELL_MS` (default 30 s) after completion; up to 30 min later, or later still while the bus is back within 75 m of the destination | New `armed` session in the opposite direction (the same direction on a loop route, whose first and last stops are within 30 m) with `automaticTurnaround: true` and `previousSessionId` |
+| Return window passed | No turnaround 30 min after the dwell and the bus is away from the destination; at once when the route's stop pins changed since completion; or another operator or route assignment, found by automatic admission or by the next turnaround attempt | The completed session is unchanged; its unconsumed return intent is dropped and the next qualified fix starts a new automatic service |
 | End ride early | `POST /api/shifts/stop` (Section 5) | `interrupted`, `interruptionReason: "manual_end_early"` |
-| Inactivity | Hourly abandoned-ride reconciler: no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h); 24 h for a turnaround session that never departed | `interrupted`, `interruptionReason: "abandoned_session_timeout"`; the matching active bus lock and progress records are released |
+| Inactivity | Hourly abandoned-ride reconciler: no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h); 24 h for a turnaround session that never departed. The same decision runs at once in the worker leader when the receiver reports again after such a silence | `interrupted`, `interruptionReason: "abandoned_session_timeout"`; the matching active bus lock and progress records are released |
 | Lost race | Two starts for the same bus; the loser created its session but could not claim the live record | `failed`, `failureReason: "shift_conflict"`; its active bus lock is released |
 
 A session's direction never changes once resolved, and a session restored after a backend or device outage keeps its stored direction.
 
-The abandoned-ride reconciler takes the latest timestamp on the session, its `active_rides` record and its live record as the ride's last activity. When the trip state engine starts or takes over leadership, it reads every live record again. For an offline receiver whose last fix differs from the server clock by more than 60 s in either direction, the engine skips the progress checkpoint, so the replay does not count as activity and a silent ride still reaches the inactivity timeout ([`tripStateEngine.ts`](../../backend/src/services/tripStateEngine.ts)).
+The abandoned-ride reconciler takes the latest timestamp on the session, its `active_rides` record and its live record as the ride's last activity. When the trip state engine starts or takes over leadership, it reads every live record again. For an offline receiver whose last fix differs from the server clock by more than 60 s in either direction, the engine skips the progress checkpoint, so the replay does not count as activity and a silent ride still reaches the inactivity timeout ([`tripStateEngine.ts`](../../backend/src/services/tripStateEngine.ts)). A receiver that reports again after a silence longer than the threshold does not refresh the ride either. Ingest marks its first fix with `rideSilence` (the session ID and the last fix time before the silence), and the reconciler dates the live record by that time instead of the new fix. While the marker is set, ingest schedules no durable restore, map matching, direction resolution or reroute for the fix, so nothing refreshes the session's activity first. Before the engine applies a marked fix, the worker leader runs the reconciler's decision for that one session: an abandoned ride is interrupted and its live record removed, so the next fix goes to automatic admission; any other ride drops the marker and continues ([`deviceTelemetryService.ts`](../../backend/src/services/deviceTelemetryService.ts), [`abandonedRideReconciler.ts`](../../backend/src/services/abandonedRideReconciler.ts)).
 
 After its abandoned-session pages, the same hourly reconciler run reads `activeBuses` once and retires every live record that still carries a `sessionId` whose session is `interrupted`, `completed`, `failed` or missing, once that session has been over for 10 minutes (the grace keeps the pass from racing the End ride early request itself; a missing session is timed from the record's last activity). A failed abandoned-session page does not skip this pass. A `pending`, `armed` or `active` session is never touched, and a retired record is skipped on the next pass. The retirement marks automatic service paused (`automaticServicePaused: true`) only when the session ended with `interruptionReason: "manual_end_early"`, as End ride early itself does; any other retirement leaves the pause fields as they were, so cleanup alone never holds the bus paused. One pass reads at most 200 sessions, in key order starting after the last key the previous pass checked, so N candidate records are all checked within N / 200 passes, rounded up; a new worker leader starts again from the first key. Each pass logs `[RideReconciliation] Stale live nodes` with the retired keys in `liveNodeKeysRetired`, or `[RideReconciliation] Stale live node pass failed` on an error. To confirm a retirement after a deploy, look for the key in the `Stale live nodes` entry: the `liveNodeKeysRetired` of `[RideReconciliation] Page complete` lists only live records removed with an abandoned session.
 
