@@ -31,7 +31,15 @@ vi.mock("next/dynamic", () => ({ default: (loader: () => Promise<{ default: Comp
   const Loaded = lazy(loader);
   return function TestDynamic(props: Record<string, unknown>) { return <Suspense><Loaded {...props} /></Suspense>; };
 } }));
-vi.mock("@/components/maps/PassengerTrackingMap", () => ({ default: ({ targetStop, selectedDestinationStopId, route, selectedBusKey, onStopEstimatesChange }: PassengerMapProps) => <div data-testid="tracking-map" data-target={targetStop.id} data-selected={selectedDestinationStopId ?? ""}>QA map<button onClick={() => route && onStopEstimatesChange?.({ context: stopEstimateContext(route, selectedBusKey), minutes: { b: 3 } })}>Publish estimates</button></div> }));
+vi.mock("@/components/maps/PassengerTrackingMap", () => ({ default: ({ targetStop, selectedDestinationStopId, route, selectedBusKey, onStopEstimatesChange }: PassengerMapProps) => {
+  const publish = (more: Omit<PassengerStopEstimates, "context">) => route && onStopEstimatesChange?.({ context: stopEstimateContext(route, selectedBusKey), ...more });
+  return <div data-testid="tracking-map" data-target={targetStop.id} data-selected={selectedDestinationStopId ?? ""}>QA map
+    <button onClick={() => publish({ minutes: { b: 3 } })}>Publish estimates</button>
+    <button onClick={() => publish({ minutes: {} })}>Publish withheld estimates</button>
+    <button onClick={() => publish({ minutes: {}, withinMinuteStopIds: ["a"] })}>Publish a bus a minute out</button>
+    <button onClick={() => publish({ minutes: {}, withinMinuteStopIds: ["a"], arrivingStopIds: ["a"] })}>Publish a bus at the stop</button>
+  </div>;
+} }));
 type QaBoardingProps = {
   sessionId?: string; stopEstimates?: PassengerStopEstimates; boardingBlockedReason?: string; initialBoardingStopId?: string;
   destinationStopId?: string; rideOrderKnown?: boolean; onJoined?: () => void;
@@ -41,6 +49,7 @@ type QaBoardingProps = {
 vi.mock("@/components/passenger/PassengerBoardingView", () => ({ default: ({ sessionId, stopEstimates, boardingBlockedReason, initialBoardingStopId, destinationStopId, rideOrderKnown = true, onJoined, onBoardingStopChange, onDestinationStopChange }: QaBoardingProps) => <>
   <div>Boarding {sessionId ?? "before the ride"}</div>
   <span data-testid="boarding-eta">{stopEstimates?.minutes.b ?? "unknown"}</span>
+  <span data-testid="boarding-signals" data-within={stopEstimates?.withinMinuteStopIds?.join(",") ?? ""} data-at={stopEstimates?.arrivingStopIds?.join(",") ?? ""} />
   <span data-testid="boarding-trip" data-blocked={boardingBlockedReason ?? ""} data-from={initialBoardingStopId ?? ""} data-to={destinationStopId ?? ""} data-ordered={String(rideOrderKnown)} />
   <button onClick={() => onJoined?.()}>QA join {sessionId ?? "none"}</button>
   <button onClick={() => { onBoardingStopChange?.("a"); onDestinationStopChange?.("b"); }}>QA choose Alpha to Beta</button>
@@ -222,6 +231,19 @@ describe("passenger workspace navigation", () => {
     await user.click(screen.getByRole("option", { name: "Bus qa-bus-2 · B → A" }));
     await screen.findByText("Boarding qa-session-2");
     expect(screen.getByTestId("boarding-eta").textContent).toBe("unknown");
+  });
+  it("passes boarding a bus a minute out, or at the stop, while the minutes are withheld (#666)", async () => {
+    setScenario("multiple"); render(<PassengerWorkspace />); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await screen.findByText("Boarding qa-session");
+    const signals = () => screen.getByTestId("boarding-signals").dataset;
+    await user.click(await screen.findByRole("button", { name: "Publish withheld estimates" }));
+    expect(signals()).toMatchObject({ within: "", at: "" });
+    // Only the position-based lists change; the bar must still get the update.
+    await user.click(screen.getByRole("button", { name: "Publish a bus a minute out" }));
+    expect(signals()).toMatchObject({ within: "a", at: "" });
+    await user.click(screen.getByRole("button", { name: "Publish a bus at the stop" }));
+    expect(signals()).toMatchObject({ within: "a", at: "a" });
   });
   it("keeps Routes on the list when tapped repeatedly", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();

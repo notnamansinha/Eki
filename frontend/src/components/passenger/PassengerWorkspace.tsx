@@ -268,6 +268,9 @@ export default function PassengerWorkspace() {
     setMapEstimates(current => current?.context === next.context && current.nextStopIndex === next.nextStopIndex &&
       current.atStopIndex === next.atStopIndex &&
       (current.unobservedStopIndices ?? []).join(",") === (next.unobservedStopIndices ?? []).join(",") &&
+      // Boarding reads these while the minutes are withheld (#666).
+      JSON.stringify(current.arrivingStopIds ?? []) === JSON.stringify(next.arrivingStopIds ?? []) &&
+      JSON.stringify(current.withinMinuteStopIds ?? []) === JSON.stringify(next.withinMinuteStopIds ?? []) &&
       current.unavailable === next.unavailable && Object.keys(current.minutes).length === Object.keys(next.minutes).length &&
       Object.entries(next.minutes).every(([id, minutes]) => current.minutes[id] === minutes) ? current : next);
   }, []);
