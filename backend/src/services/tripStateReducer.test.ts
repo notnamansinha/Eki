@@ -590,18 +590,19 @@ describe("GNSS gap once telemetry is continuous again (stops-gap-evidence-label)
   });
 
   it("labels as skipped only the stops the outage of a held fix could have hidden; later misses are unobserved (replay variant)", () => {
-    // B (pinned off the road) was missed before the outage. Near C the receiver's fixes are held as
-    // implausible for 15 s (the position stays put), then telemetry is continuous for minutes. C, D and E
-    // are all pinned off the road; F is the first stop the bus drives through.
+    // B (pinned off the road) was missed before the outage, so it is credited as passed but unobserved
+    // once the bus is past it (#743). Near C the receiver's fixes are held as implausible for 15 s (the
+    // position stays put), then telemetry is continuous for minutes. C, D and E are all pinned off the
+    // road; F is the first stop the bus drives through.
     const held: Fix[] = Array.from({ length: 15 }, () => ({ north: 456, motion: "uncertain" }));
     const fixes = [...road(100, 456, [1, 2, 3, 4]), ...held, ...road(576, 1600, [1, 2, 3, 4])];
     const { ride, evidence, gaps } = drive(fixes);
     const resumed = fixes.findIndex((fix, i) => i > 0 && fixes[i - 1].motion === "uncertain" && fix.motion !== "uncertain");
-    // The 16 s outage could have hidden B and C (within 440 m of the first fix after it and along the
-    // route), so the gap stays open until F is observed. D and E lie beyond its reach.
+    // The 16 s outage could have hidden C (within 440 m of the first fix after it, and no further along
+    // the route than it plus 40 m), so the gap stays open until F is observed. D and E lie beyond it.
     expect(gaps[resumed + 1]).toBeDefined();
     expect(gaps.at(-1)).toBeUndefined();
-    expect(evidence).toMatchObject({ 1: "skipped", 2: "skipped", 3: "unobserved", 4: "unobserved", 5: "observed" });
+    expect(evidence).toMatchObject({ 1: "unobserved", 2: "skipped", 3: "unobserved", 4: "unobserved", 5: "observed" });
     expect(ride.currentStopIndex).toBeGreaterThanOrEqual(6);
   });
 
