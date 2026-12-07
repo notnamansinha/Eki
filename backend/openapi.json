@@ -4154,7 +4154,7 @@
           "Places"
         ],
         "summary": "Search bounded place candidates using the server key",
-        "description": "Trims query to 3 to 200 characters; server-key Places field mask returns at most five normalized candidates. Empty results are valid. Redacted structured errors include code/phase; upstream 429 maps to 503.",
+        "description": "Trims query to 3 to 200 characters; server-key Places field mask returns at most five normalized candidates with regionCode IN and a 50 km locationBias around lat/lng (when both are valid and inside India) or Ahmedabad. The bias only ranks results. Empty results are valid. Redacted structured errors include code/phase; upstream 429 maps to 503.",
         "security": [
           {
             "FirebaseBearer": []
@@ -4169,6 +4169,24 @@
               "type": "string",
               "maxLength": 200,
               "minLength": 3
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "description": "Bias centre latitude in decimal degrees. Used, rounded to two decimals, only with lng when both are finite and inside India (lat 6 to 37.5, lng 68 to 98); otherwise the Ahmedabad centre (23.0225, 72.5714) is used. Never rejected.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "in": "query",
+            "required": false,
+            "description": "Bias centre longitude in decimal degrees. Used, rounded to two decimals, only with lat when both are finite and inside India (lat 6 to 37.5, lng 68 to 98); otherwise the Ahmedabad centre (23.0225, 72.5714) is used. Never rejected.",
+            "schema": {
+              "type": "number"
             }
           }
         ],
@@ -6540,7 +6558,7 @@
           "Settings"
         ],
         "summary": "Apply a validated partial global settings update",
-        "description": "One or more allowed bounded strings/announcementActive boolean, rejects unknown keys. Non-announcement strings must be nonblank. Shares validation and Firestore merge/audit logic with legacy PUT.",
+        "description": "One or more allowed bounded strings/announcementActive boolean, rejects unknown keys. Non-announcement strings must be nonblank; noBusesMessage needs at least 4 characters after trimming and is saved trimmed. Shares validation and Firestore merge/audit logic with legacy PUT.",
         "security": [
           {
             "FirebaseBearer": []
@@ -12215,7 +12233,9 @@
           "noBusesMessage": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1
+            "minLength": 4,
+            "pattern": "^\\s*\\S[\\s\\S]{2,}\\S\\s*$",
+            "description": "At most 200 characters as sent and at least 4 after trimming leading and trailing whitespace. Saved trimmed."
           },
           "noBusesSubMessage": {
             "type": "string",
