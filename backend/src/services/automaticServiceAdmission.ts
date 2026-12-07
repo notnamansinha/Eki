@@ -8,6 +8,9 @@ import { returnIntentHolds } from "./durableRideRecoveryPolicy";
 import { normalizeRideDirection, stopsInRideDirection } from "../lib/rideDirection";
 import type { DeviceAssignment } from "./deviceTelemetryService";
 import type { TelemetryPayload } from "./telemetryPayload";
+import {
+  MANUAL_PAUSE_CHECK_INTERVAL_MS, decideManualPauseRelease, MANUAL_END_EARLY_PAUSE_REASON, type ManualPauseState,
+} from "../lib/manualPauseRelease";
 
 type AdmissionState = "assignment_required" | "paused" | "awaiting_return" | "setup_pending";
 class AdmissionBlocked extends Error {
@@ -40,7 +43,8 @@ type Rearm="rearmed"|"raced"|"refused";
  * A ride cut short without an operator pause (abandoned-ride cleanup, failure)
  * must not hold the bus paused. Moving to a fresh epoch releases the start key
  * pinned to that ride, so the next admission creates a new service. An admin's
- * "End ride early" sets automaticServicePaused and still requires Resume.
+ * "End ride early" sets automaticServicePaused, which holds until the bus is
+ * back at its first stop (scheduleManualPauseRelease) or Resume tracking.
  *
  * This is a compare-and-swap on the epoch (and the return marker, when one is being released) the caller read.
  * "raced" means another replica or writer already moved that state, so the caller must re-read it rather than
@@ -209,4 +213,62 @@ export function invalidateAutomaticServiceAdmission(deviceId:string):void {
   for(const key of retryAt.keys()) if(key.split("/")[2]===deviceId) retryAt.delete(key);
   for(const key of errorFailures.keys()) if(key.split("/")[2]===deviceId) errorFailures.delete(key);
   for(const key of pending.keys()) if(key.split("/")[2]===deviceId) invalidated.add(key);
+}
+
+const manualPauseCheckedAt=new Map<string,number>();
+
+/**
+ * "End ride early" pauses only that ride. The pause is released by the bus
+ * reporting from near the first stop of its route afterwards (issue #663), so
+ * a paused bus is never stranded. Resume tracking stays as a manual override.
+ * Bounded: one check per bus per MANUAL_PAUSE_CHECK_INTERVAL_MS, run through
+ * the same keyed executor as admission. The next accepted fix then admits the new ride.
+ */
+export function scheduleManualPauseRelease(assignment:DeviceAssignment,sample:TelemetryPayload,state:ManualPauseState):void {
+  const now=Date.now();
+  if (now-sample.timestamp>60000 || sample.timestamp>now+10000 || typeof sample.gpsHdop!=="number" ||
+      !Number.isFinite(sample.gpsHdop) || sample.gpsHdop<0 || sample.gpsHdop>4 || sample.motionState==="uncertain") return;
+  const key=`${assignment.busId}/${assignment.routeId}`;
+  if (now-(manualPauseCheckedAt.get(key)??0)<MANUAL_PAUSE_CHECK_INTERVAL_MS) return;
+  if (manualPauseCheckedAt.size>=1000) manualPauseCheckedAt.delete(manualPauseCheckedAt.keys().next().value!);
+  manualPauseCheckedAt.set(key,now);
+  const run=async()=>{
+    const route=(await db.collection("routes").doc(assignment.routeId).get()).data();
+    const first=Array.isArray(route?.stops)?route.stops[0]:undefined;
+    if (!first || !Number.isFinite(first.lat) || !Number.isFinite(first.lng)) return;
+    const decision=decideManualPauseRelease(state,sample,{lat:Number(first.lat),lng:Number(first.lng)},now);
+    const nodeRef=rtdb.ref(`activeBuses/${assignment.busId}_${assignment.routeId}`);
+    if (decision==="mark_departed") {
+      await nodeRef.transaction(value=>{
+        if (!value || value.sessionId || value.automaticServicePaused!==true || value.automaticPauseReason!==MANUAL_END_EARLY_PAUSE_REASON) return;
+        return {...value,automaticPauseDeparted:true};
+      },undefined,false);
+      return;
+    }
+    if (decision!=="release") return;
+    const locationRef=db.collection("bus_locations").doc(assignment.busId);
+    const released=await db.runTransaction(async transaction=>{
+      const data=(await transaction.get(locationRef)).data();
+      if (data?.automaticServicePaused!==true || data?.automaticPauseReason!==MANUAL_END_EARLY_PAUSE_REASON) return false;
+      transaction.set(locationRef,{automaticServicePaused:false,automaticServiceEpoch:FieldValue.increment(1),
+        automaticPauseReason:FieldValue.delete(),automaticPausedAt:FieldValue.delete()},{merge:true});
+      return true;
+    });
+    if (!released) return;
+    await nodeRef.transaction(value=>{
+      if (!value || value.sessionId || value.automaticServicePaused!==true) return;
+      const rest={...value};
+      delete rest.automaticPauseReason;delete rest.automaticPauseDeparted;delete rest.automaticPausedAt;
+      return {...rest,automaticServicePaused:false,automaticServiceState:null};
+    },undefined,false);
+  };
+  try {
+    executor.run(assignment.busId,run).catch(error=>{
+      manualPauseCheckedAt.delete(key);
+      recordBackgroundFailure("devices.manualPauseRelease","Manual pause release","[Devices] Manual pause release failed:",error);
+    });
+  } catch(error) {
+    manualPauseCheckedAt.delete(key);
+    recordBackgroundFailure("devices.manualPauseRelease","Manual pause release","[Devices] Manual pause release rejected:",error);
+  }
 }
