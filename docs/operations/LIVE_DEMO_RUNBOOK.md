@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-005 | 1.7 | Current | 2026-12-02 |
+| EKI-OPS-005 | 1.9 | Current | 2026-12-07 |
 
 ## 1. Purpose
 
@@ -23,7 +23,7 @@ Prerequisites: the repository set up as in [getting started](../GETTING_STARTED.
 ## 3. Freeze the demo data
 
 1. Choose one bus ID, one device ID, one route and one operator record. Expected: the four IDs are written down.
-2. In the admin Routes tab, create the route with the real stops in the order the bus visits them. Place each pin on the kerb where the bus stops, on the bus's left for its direction of travel, and place stop 1 and the final stop within 10 m of where the bus parks, so that a stopped fix there resolves the direction. Expected: the route shows the stops in order with road geometry.
+2. In the admin Routes tab, create the route with the real stops in the order the bus visits them. Place each pin on the kerb where the bus stops, on the bus's left for the forward direction (a reverse ride uses the same pins and is not refused for passing them on its right), and place stop 1 and the final stop within 10 m of where the bus parks, so that a stopped fix there resolves the direction. Expected: the route shows the stops in order with road geometry.
 3. Keep consecutive stops more than 100 m apart. The bus leaves stop 1 after 50 m only when stop 2 is at least 100 m away, and stops within 30 m of each other count as one place.
 4. In Fleet & People, assign the route to the bus and exactly one operator to the bus. Expected: the bus lists the route and one operator.
 5. Drive or walk the route once and move any pin that is more than a few metres off the kerb. Expected: arrivals register at each stop in the rehearsal (Section 7).
@@ -109,7 +109,7 @@ Carry a spare ESP32, USB cable and power lead, a second hotspot, a charger, a pr
 |---|---|
 | Public `/health` fails | Restart the ngrok agent with the same `--url`; then the backend ([ngrok tunnel](NGROK_TUNNEL.md#9-troubleshooting)) |
 | Live Ops shows `Assignment required` | Check the bus route and the single operator in Fleet & People |
-| Live Ops shows `Tracking paused` | The ride was ended early; select `Resume tracking` ([automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md#6-ending-pausing-and-resuming-a-service)) |
+| Live Ops shows `Tracking paused` | The ride was ended early. Tracking restarts when the bus is back at its first stop; to restart sooner, select `Resume tracking` ([automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md#6-ending-pausing-and-resuming-a-service)) |
 | No fix | Move the bus to open sky; wait for a fix with HDOP of 4 or less |
 
 ## 10. After the demonstration

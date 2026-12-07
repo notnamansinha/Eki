@@ -4,7 +4,8 @@ import { db, rtdb } from "../lib/firebaseAdmin";
 import { withoutLiveRouteContext } from "../lib/liveRouteContext";
 import type { DeviceAssignment } from "./deviceTelemetryService";
 import type { TelemetryPayload } from "./telemetryPayload";
-import { durableLifecycle, durableTerminalLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
+import { durableLifecycle, durableTerminalLifecycle, freshestDelayMinutes, returnIntentHolds, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
+import { normalizeRideDirection, stopsInRideDirection } from "../lib/rideDirection";
 import { endpointSnapshotVersion } from "../lib/endpointSnapshotVersion";
 
 const misses = new Map<string, { expiresAt: number; claimId: string | null; recoverTerminal: boolean }>();
@@ -82,6 +83,10 @@ async function performDurableRideRestore(
         !Number.isFinite(record.terminalArrivalConfirmedAt) ||
         driver.data()?.assignedBusId !== assignment.busId || !Array.isArray(routes) || !routes.includes(assignment.routeId) ||
         !Array.isArray(route.data()?.stops) || endpointSnapshotVersion(route.data()!.stops) !== value.directionEndpointVersion) return null;
+      // Past its window an intent is restored only for a bus back at the completed destination.
+      const direction = normalizeRideDirection(value.direction);
+      const destination = direction ? stopsInRideDirection(route.data()!.stops as Array<Record<string, unknown>>, direction).at(-1) : null;
+      if (!returnIntentHolds(value, Date.now(), sample, destination)) return null;
       return value;
     }
     if (!lock.exists || !session.exists || !owner || !record || owner.sessionId !== value.sessionId ||

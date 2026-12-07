@@ -25,16 +25,20 @@ let now: number;
 let sequence: number;
 const stops = [{ id: "A", lat: 23, lng: 72 }, { id: "B", lat: 23.1, lng: 72.1 }];
 // Provider geometry starts where the bus is, like a real deviation reroute.
-const fromBus = async (origin: LatLng, destination: LatLng, intermediates: LatLng[] = []) => ({
-  encodedPolyline: encodePolyline([origin, ...intermediates, destination]), distanceMeters: 1000, duration: "100s" });
+// It reports its one Google request, as computeRouteGeometry does.
+const fromBus = async (origin: LatLng, destination: LatLng, intermediates: LatLng[] = [],
+  options?: { onRequest?: (outcome: "success" | "failure") => void }) => {
+  options?.onRequest?.("success");
+  return { encodedPolyline: encodePolyline([origin, ...intermediates, destination]), distanceMeters: 1000, duration: "100s" };
+};
 const key = (bus = "bus") => `activeBuses/${bus}_route`;
 function initial(bus = "bus") {
   state.values.set(key(bus), { busId: bus, routeId: "route", sessionId: "s1", direction: "forward",
     routeDirection: "forward", routeSessionId: "s1", routeGeometryVersion: 1,
     routeVersion: 1, routeSource: "configured", status: "active", tripState: "in_service", currentStopIndex: 1 });
 }
-async function tick(bus = "bus", point = { lat: 24, lng: 73 }) {
-  const sample: TelemetryPayload = { ...point, speed: 30, heading: 45, motionState: "moving", gpsHdop: 1,
+async function tick(bus = "bus", point = { lat: 24, lng: 73 }, heading = 45) {
+  const sample: TelemetryPayload = { ...point, speed: 30, heading, motionState: "moving", gpsHdop: 1,
     seq: ++sequence, timestamp: now, deviceSentAt: now };
   state.values.set(key(bus), { ...state.values.get(key(bus)), ...sample });
   service.scheduleTelemetryRouteProcessing({ busId: bus, routeId: "route" }, sample);
@@ -121,6 +125,7 @@ describe("reroute success rate guard", () => {
   it("gives a new direction a fresh leg count but still applies the session total", async () => {
     vi.stubEnv("REROUTE_MIN_INTERVAL_S", "0");
     vi.stubEnv("REROUTE_MAX_PER_LEG", "1");
+    vi.stubEnv("REROUTE_MAX_PER_RIDE", "4");
     state.compute.mockImplementation(fromBus);
     const directions = ["forward", "reverse", "forward", "reverse", "forward"] as const;
     const callsAfterLeg: number[] = [];
@@ -132,6 +137,15 @@ describe("reroute success rate guard", () => {
     expect(callsAfterLeg).toEqual([1, 2, 3, 4, 4]);
     expect(bus().rerouteGuard).toMatchObject({ sessionCount: 4 });
     expect(service.getRouteProcessingStatus().rerouting.guard.held.session_cap).toBeGreaterThan(0);
+    expect(bus().rerouteCapReached).toMatchObject({ sessionId: "s1", limit: 4 });
+    expect(service.getRouteProcessingStatus().rerouting.guard.ridesCapped).toBe(1);
+  });
+
+  it("starts the interval at the claim, so a failed reroute is also spaced", async () => {
+    state.compute.mockRejectedValue(new Error("provider down"));
+    await storm(30);
+    expect(state.compute).toHaveBeenCalledTimes(1);
+    expect((bus().rerouteGuard as { notBefore: number }).notBefore).toBeGreaterThan(now - 30_000);
   });
 
   it("keeps the guard through a process restart and starts fresh for a new session", async () => {
@@ -180,7 +194,9 @@ describe("reroute success rate guard", () => {
   });
 
   it("counts one Routes call per provider request by trigger and outcome in the health status", async () => {
-    state.compute.mockRejectedValueOnce(new Error("provider unavailable")).mockImplementation(fromBus);
+    state.compute.mockImplementationOnce(async (_o: LatLng, _d: LatLng, _i: LatLng[], options?: { onRequest?: (outcome: string) => void }) => {
+      options?.onRequest?.("failure"); throw new Error("provider unavailable");
+    }).mockImplementation(fromBus);
     await tick();
     now += 60_000; await tick();
     const status = service.getRouteProcessingStatus().rerouting.guard;
@@ -192,8 +208,115 @@ describe("reroute success rate guard", () => {
     ]);
   });
 
+  it("counts each Google request of a split itinerary, with its own outcome", async () => {
+    // A long itinerary goes out as several requests (googleMaps.ts); each one is billed.
+    state.compute.mockImplementationOnce(async (_origin: LatLng, _destination: LatLng, _intermediates: LatLng[],
+      options?: { onRequest?: (outcome: "success" | "failure") => void }) => {
+      options?.onRequest?.("success"); options?.onRequest?.("failure"); throw new Error("second chunk failed");
+    }).mockImplementation(async (origin: LatLng, destination: LatLng, intermediates: LatLng[] = [],
+      options?: { onRequest?: (outcome: "success" | "failure") => void }) => {
+      options?.onRequest?.("success");
+      return fromBus(origin, destination, intermediates, options);
+    });
+    await tick();
+    now += 60_000; await tick();
+    expect(state.compute).toHaveBeenCalledTimes(2);
+    expect(service.getRouteProcessingStatus().rerouting.guard.routesCalls.reroute).toEqual({ success: 3, failure: 1 });
+    expect(vi.mocked(console.info).mock.calls.filter(call => call[0] === "routes_call")).toHaveLength(4);
+  });
+
+  it("holds every reroute once the bus has been at the terminus with only it left, and drives on", async () => {
+    // #659 / TERM-10: the ride is not completed at the terminus (no stopped fix within 15 m), the bus
+    // passes 100 m beyond the pin, then drives away for 30 minutes. Each reroute would plan back to it.
+    state.compute.mockImplementation(fromBus);
+    for (let n = 0; n < 2; n++) { await tick("bus", { lat: 23.1009, lng: 72.1 }); now += 10_000; }
+    expect(service.getRouteProcessingStatus().rerouting.guard.held.terminus).toBeGreaterThan(0);
+    for (let n = 1; n <= 180; n++) { await tick("bus", { lat: 23.1009 + n * 0.001, lng: 72.1 }); now += 10_000; }
+    expect(state.compute).not.toHaveBeenCalled();
+    expect(bus().rerouteGuard).toMatchObject({ sessionId: "s1", terminusReachedAt: expect.any(Number) });
+  });
+
+  it("remembers a drive-through at the terminus that stayed on route", async () => {
+    state.compute.mockImplementation(fromBus);
+    // On the configured line into the final stop, then on past it and away.
+    for (let k = 6; k >= 0; k--) { await tick("bus", { lat: 23.1 - k * 0.0005, lng: 72.1 - k * 0.0005 }); now += 5_000; }
+    expect(bus().routeState).toBe("ON_ROUTE");
+    for (let n = 1; n <= 60; n++) { await tick("bus", { lat: 23.1 + n * 0.001, lng: 72.1 }); now += 10_000; }
+    expect(state.compute).not.toHaveBeenCalled();
+  });
+
+  it("does not carry the terminus latch into a new session", async () => {
+    state.compute.mockImplementation(fromBus);
+    for (let n = 0; n < 2; n++) { await tick("bus", { lat: 23.1009, lng: 72.1 }); now += 10_000; }
+    state.values.set(key(), { ...bus(), sessionId: "s2", routeSessionId: "s2", routeState: "ON_ROUTE", offRouteSampleCount: 0 });
+    for (let n = 5; n <= 8; n++) { await tick("bus", { lat: 23.1009 + n * 0.001, lng: 72.1 }); now += 10_000; }
+    expect(state.compute).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the configured line once the leg cap holds, without a Routes call", async () => {
+    vi.stubEnv("REROUTE_MAX_PER_LEG", "1");
+    state.compute.mockImplementation(fromBus);
+    // On the configured line A-B (heading 45), the bus takes a road about 220 m to the east of it.
+    const onLine = (t: number) => ({ lat: 23 + t * 0.1, lng: 72 + t * 0.1 });
+    const east = (t: number) => ({ ...onLine(t), lng: onLine(t).lng + 0.003 });
+    await tick("bus", east(0.3)); now += 5_000;
+    expect(state.compute).toHaveBeenCalledTimes(1);
+    expect(bus()).toMatchObject({ routeSource: "dynamic-reroute", routeState: "ON_NEW_ROUTE" });
+    const dynamicVersion = Number(bus().routeVersion);
+    // Within the interval the driver is back on the configured road and drives it.
+    const states: string[] = [];
+    for (let n = 1; n <= 20; n++) { await tick("bus", onLine(0.3 + n * 0.0005)); states.push(String(bus().routeState)); now += 5_000; }
+    expect(state.compute).toHaveBeenCalledTimes(1);
+    expect(bus()).toMatchObject({ routeSource: "configured", activeRouteId: "route:configured:forward", routeState: "ON_ROUTE" });
+    expect(Number(bus().routeVersion)).toBeGreaterThan(dynamicVersion);
+    expect(states.filter(routeState => routeState === "OFF_ROUTE")).toHaveLength(0);
+    expect(states.slice(1).every(routeState => routeState === "ON_ROUTE")).toBe(true);
+    expect(service.getRouteProcessingStatus().rerouting.guard.held.leg_cap).toBeGreaterThan(0);
+  });
+
+  it("keeps the last line while only the interval holds", async () => {
+    state.compute.mockImplementation(fromBus);
+    const onLine = (t: number) => ({ lat: 23 + t * 0.1, lng: 72 + t * 0.1 });
+    await tick("bus", { ...onLine(0.3), lng: onLine(0.3).lng + 0.003 }); now += 5_000;
+    for (let n = 1; n <= 3; n++) { await tick("bus", onLine(0.3 + n * 0.0005)); now += 5_000; }
+    expect(bus()).toMatchObject({ routeSource: "dynamic-reroute", routeState: "OFF_ROUTE" });
+    expect(service.getRouteProcessingStatus().rerouting.guard.held.interval).toBeGreaterThan(0);
+  });
+
+  it("does not record the terminus for a road that only passes near it before the final approach", async () => {
+    // S0 -> S1 -> T. The road passes 245 m south of T, runs 1.5 km east and only later loops back into T.
+    const T = { lat: 23.02, lng: 72.0 };
+    const path = [{ lat: 23.0, lng: 72.0 }, { lat: 23.01, lng: 72.0 }, { lat: 23.0178, lng: 72.0 },
+      { lat: 23.0178, lng: 72.015 }, { lat: 23.03, lng: 72.015 }, { lat: 23.03, lng: 72.0 }, T];
+    state.route = { stops: [{ id: "S0", ...path[0] }, { id: "S1", ...path[1] }, { id: "T", ...T }], geometryVersion: 1,
+      forwardPolyline: encodePolyline(path), reversePolyline: encodePolyline([...path].reverse()) };
+    state.values.set(key(), { ...bus(), currentStopIndex: 2 });
+    state.compute.mockImplementation(fromBus);
+    for (let lat = 23.012; lat <= 23.0178; lat += 0.0004) { await tick("bus", { lat, lng: 72.0 }, 0); now += 5_000; }
+    for (let lng = 72.001; lng <= 72.008; lng += 0.0004) { await tick("bus", { lat: 23.0178, lng }, 90); now += 5_000; }
+    expect(bus().routeState).toBe("ON_ROUTE");
+    expect((bus().rerouteGuard as Record<string, unknown> | undefined)?.terminusReachedAt).toBeUndefined();
+    // A real detour 400 m north of the road, about 1 km from T, is still rerouted.
+    for (let n = 0; n < 6; n++) { await tick("bus", { lat: 23.0215 + n * 0.0003, lng: 72.009 }, 0); now += 5_000; }
+    expect(state.compute).toHaveBeenCalled();
+  });
+
+  it("does not record the terminus of a two-stop loop at departure from an origin beside it", async () => {
+    // The origin gate and the terminus gate are 100 m apart; the loop between them is about 17 km.
+    const gateA = { lat: 23, lng: 72 }; const gateB = { lat: 23.0009, lng: 72 };
+    const path = [gateA, { lat: 23, lng: 72.04 }, { lat: 23.04, lng: 72.04 }, { lat: 23.04, lng: 72.0 }, gateB];
+    state.route = { stops: [{ id: "gateA", ...gateA }, { id: "gateB", ...gateB }], geometryVersion: 1,
+      forwardPolyline: encodePolyline(path), reversePolyline: encodePolyline([...path].reverse()) };
+    state.compute.mockImplementation(fromBus);
+    for (let n = 0; n < 3; n++) { await tick("bus", { lat: 23, lng: 72.0002 + n * 0.0004 }, 90); now += 5_000; }
+    expect((bus().rerouteGuard as Record<string, unknown> | undefined)?.terminusReachedAt).toBeUndefined();
+    // Off the loop, kilometres from the terminus: rerouted, not held as "terminus".
+    for (let n = 0; n < 3; n++) { await tick("bus", { lat: 23.02 + n * 0.0004, lng: 72.06 }, 0); now += 5_000; }
+    expect(state.compute).toHaveBeenCalled();
+  });
+
   it("restores unguarded behaviour when every setting is 0", async () => {
-    vi.stubEnv("REROUTE_MIN_INTERVAL_S", "0"); vi.stubEnv("REROUTE_MAX_PER_LEG", "0"); vi.stubEnv("REROUTE_TERMINUS_RADIUS_M", "0");
+    vi.stubEnv("REROUTE_MIN_INTERVAL_S", "0"); vi.stubEnv("REROUTE_MAX_PER_LEG", "0"); vi.stubEnv("REROUTE_MAX_PER_RIDE", "0"); vi.stubEnv("REROUTE_TERMINUS_RADIUS_M", "0");
     state.compute.mockImplementation(fromBus);
     await storm(300);
     expect(state.compute.mock.calls.length).toBeGreaterThan(10);

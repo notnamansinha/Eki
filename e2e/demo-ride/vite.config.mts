@@ -33,6 +33,7 @@ export default defineConfig({
     { find: "@/components/shared/MessagingPanel", replacement: local("../fixtures/panels.tsx") },
     ...["@/components/shared/RoleGuard", "@/components/shared/WorkspacePrefetch"].map(find => ({ find, replacement: local("../fixtures/passthrough.tsx") })),
     { find: /^next\/link$/, replacement: local("../fixtures/next-stubs.tsx") },
+    { find: "@/lib/vehicleEtaSpeed", replacement: local("warmSpeed.ts") },
     { find: "next/dynamic", replacement: local("../fixtures/dynamic.tsx") },
     ...(realMaps ? [] : [{ find: "@vis.gl/react-google-maps", replacement: local("maps.tsx") }]),
     { find: "@", replacement: local("../../frontend/src") },
