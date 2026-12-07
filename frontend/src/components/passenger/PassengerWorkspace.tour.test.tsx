@@ -169,7 +169,7 @@ describe("app tour", () => {
     expect(await screen.findByRole("heading", { name: "Your trip" })).toBeTruthy();
     expect((await screen.findByRole("group", { name: "Your trip", hidden: true })).textContent).toContain("Thaltej Char Rasta");
     // The boarding note reads as it does on a live ride.
-    expect(await screen.findByText("While you wait at your stop, Eki compares your location with the bus on your device. It sends your location once, to mark you on board.")).toBeTruthy();
+    expect(await screen.findByText("While you wait at your stop, Eki compares your location with the bus on your device. Your location is sent only when Eki tries to mark you on board.")).toBeTruthy();
     expectNoDemoWording();
 
     // Steps with nothing to try move on with Next. Chat sits where it does on a live ride.
@@ -312,6 +312,42 @@ describe("app tour", () => {
     expect(await tourRouteCard()).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try the demo ride" })).toBeNull();
   });
+
+  // A/B run 1, N04 (1 Dec 2026): Replay app tour wiped the From → To chosen on route_02.
+  it("gives a real route its From → To back after a replayed tour, whether or not Next opened the tour's route", async () => {
+    setScenario("forward");
+    markTourSeen("qa-passenger");
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    const hidden = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement | null)?.value;
+    const trip = () => [hidden("boarding-stop"), hidden("destination-station")];
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await user.click(await screen.findByRole("combobox", { name: "Boarding stop" }));
+    await user.click(await screen.findByRole("option", { name: "Alpha" }));
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    await screen.findByRole("group", { name: "Your trip" });
+    const replay = async () => {
+      await user.click(screen.getByRole("button", { name: "Back to home" }));
+      await user.click(screen.getByRole("button", { name: "Profile" }));
+      await user.click(await screen.findByRole("button", { name: "Replay app tour" }));
+      await tourCard();
+    };
+    // Next on the first step opens the tour's route, which starts with no stops.
+    await replay();
+    await next();
+    expect(await screen.findByRole("heading", { name: "Choose your stops" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("Vaishnodevi Circle"));
+    expect(trip()).toEqual(["", ""]);
+    await user.click(screen.getByRole("button", { name: "Skip tour" }));
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("QA route"));
+    await waitFor(() => expect(trip()).toEqual(["a", "b"]));
+    // Skipped on the first step: the route is opened again from Live routes.
+    await replay();
+    await user.click(screen.getByRole("button", { name: "Skip tour" }));
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(trip()).toEqual(["a", "b"]));
+  }, 20_000);
 
   it("gives a passenger on a real ride the short tour, so boarding the tour's bus cannot replace their ride", async () => {
     setScenario("forward");

@@ -103,6 +103,119 @@ describe("bounded outage reacquisition", () => {
   });
 });
 
+describe("provisional anchor after more than 5 min of silence (field replay, 2 Dec 2026)", () => {
+  // The first fix of a new node, or the first after more than 5 min, is accepted
+  // unchecked. When it is a cold-start outlier the firmware re-anchors after three
+  // coherent fixes reachable at 200 km/h (ReacquisitionCandidate in
+  // hardware/include/telemetry_policy.h) and streams the true position; the live
+  // node must follow it instead of holding the outlier as "GPS lost" for 5 min.
+  const MORNING = 1_000_000 + 14 * 3_600_000;
+  const north = (metres: number) => 23 + metres / 6_371_000 * 180 / Math.PI;
+  const parked = (timestamp: number, metres: number, seq: number, overrides: Partial<TelemetryPayload> = {}) =>
+    fix(timestamp, 72, seq, { lat: north(metres), speed: 0, motionState: "stopped", gpsHdop: 0.8, ...overrides });
+
+  it("replaces a stationary 100 m or 600 m outlier on the third coherent true fix", () => {
+    for (const [metres, gpsHdop, firstTrueS] of [[100, 2, 3], [600, 2.5, 11]]) {
+      let current = ingest(initial(), parked(MORNING, metres, 2, { gpsHdop }));
+      expect(current).toMatchObject({ lat: north(metres), signalState: "connected" });
+      expect(current.plausibilityAnchor).toMatchObject({ lat: north(metres), provisionalSince: MORNING });
+      for (let i = 0; i < 3; i++) {
+        current = ingest(current, parked(MORNING + (firstTrueS + i) * 1_000, 0, 3 + i));
+        if (i < 2) expect(current).toMatchObject({ lat: north(metres), signalState: "gnss_lost", motionState: "uncertain" });
+      }
+      expect(current).toMatchObject({ lat: 23, lng: 72, signalState: "connected", motionState: "stopped" });
+      // The new anchor stays provisional for the rest of the first minute.
+      expect(current.plausibilityAnchor).toEqual({ lat: 23, lng: 72, speed: 0, gpsHdop: 0.8,
+        timestamp: MORNING + (firstTrueS + 2) * 1_000, provisionalSince: MORNING });
+      expect(current).not.toHaveProperty("plausibilityReacquisition");
+    }
+  });
+
+  it("follows a bus that departs away from a 600 m outlier within seconds", () => {
+    let current = ingest(initial(), parked(MORNING, 600, 2, { gpsHdop: 2.5 }));
+    // The true stream starts at the depot 11 s later and heads south at 20 km/h.
+    for (let s = 11; s <= 60; s++) {
+      const truth = -(s - 11) * 20 / 3.6;
+      current = ingest(current, parked(MORNING + s * 1_000, truth, s, { speed: 20, motionState: "moving" }));
+      if (s >= 13) expect(current).toMatchObject({ lat: north(truth), signalState: "connected", motionState: "moving" });
+    }
+  });
+
+  it("treats an outlier as the first fix of a new node the same way", () => {
+    let current = nextTelemetryValue(null, assignment, parked(MORNING, 100, 2, { gpsHdop: 2 }), MORNING)!;
+    expect(current.plausibilityAnchor).toMatchObject({ provisionalSince: MORNING });
+    for (let i = 0; i < 3; i++) current = ingest(current, parked(MORNING + (3 + i) * 1_000, 0, 3 + i));
+    expect(current).toMatchObject({ lat: 23, signalState: "connected", motionState: "stopped" });
+  });
+
+  it("treats a node created by a GNSS-loss packet as provisional, so the true fixes replace it", () => {
+    // The loss packet repeats stale coordinates 300 m away with HDOP 99.
+    let current = nextTelemetryValue(null, assignment,
+      parked(MORNING, 300, 2, { gpsHdop: 99, motionState: "uncertain" }), MORNING)!;
+    expect(current.plausibilityAnchor).toMatchObject({ lat: north(300), provisionalSince: MORNING });
+    for (let i = 0; i < 3; i++) {
+      current = ingest(current, parked(MORNING + (5 + i) * 1_000, 0, 3 + i));
+      if (i < 2) expect(current).toMatchObject({ lat: north(300), signalState: "gnss_lost" });
+    }
+    expect(current).toMatchObject({ lat: 23, signalState: "connected", motionState: "stopped" });
+  });
+
+  it("replaces a cold-start outlier of two correlated fixes, as the firmware does", () => {
+    let current = ingest(initial(), parked(MORNING, 100, 2, { gpsHdop: 2 }));
+    // The second outlier fix is ordinarily plausible against the first.
+    current = ingest(current, parked(MORNING + 1_000, 97, 3, { gpsHdop: 2 }));
+    expect(current).toMatchObject({ lat: north(97), signalState: "connected" });
+    expect(current.plausibilityAnchor).toMatchObject({ lat: north(97), provisionalSince: MORNING });
+    for (let i = 0; i < 3; i++) {
+      current = ingest(current, parked(MORNING + (4 + i) * 1_000, 0, 4 + i));
+      if (i < 2) expect(current).toMatchObject({ lat: north(97), signalState: "gnss_lost" });
+    }
+    expect(current).toMatchObject({ lat: 23, lng: 72, signalState: "connected", motionState: "stopped" });
+  });
+
+  it("confirms the anchor once ordinary fixes have followed it for more than 60 s, so a 3-fix 100 m cluster is held again", () => {
+    let current = ingest(initial(), parked(MORNING, 0, 2));
+    for (let s = 1; s <= 60; s++) current = ingest(current, parked(MORNING + s * 1_000, 0, 2 + s));
+    expect(current.plausibilityAnchor).toMatchObject({ provisionalSince: MORNING });
+    current = ingest(current, parked(MORNING + 61_000, 0, 63));
+    expect(current.plausibilityAnchor).not.toHaveProperty("provisionalSince");
+    for (let i = 0; i < 4; i++) {
+      current = ingest(current, parked(MORNING + (62 + i) * 1_000, 100, 64 + i, { gpsHdop: 2 }));
+      expect(current).toMatchObject({ lat: 23, signalState: "gnss_lost", motionState: "uncertain" });
+    }
+    expect(current).not.toHaveProperty("plausibilityReacquisition");
+  });
+
+  it("keeps a fix out of reach at 200 km/h held, and the anchor provisional", () => {
+    let current = ingest(initial(), parked(MORNING, 0, 2));
+    for (let i = 0; i < 5; i++) {
+      current = ingest(current, parked(MORNING + (5 + i) * 1_000, 2_000, 3 + i));
+      expect(current).toMatchObject({ lat: 23, signalState: "gnss_lost", motionState: "uncertain" });
+    }
+    expect(current.plausibilityAnchor).toMatchObject({ lat: 23, timestamp: MORNING, provisionalSince: MORNING });
+    expect(current).not.toHaveProperty("plausibilityReacquisition");
+  });
+
+  it("drops map-matching continuity built on a replaced provisional anchor", () => {
+    const outlierMatch = { lat: north(150), lng: 72, segmentIndex: 3, alongRouteDistanceM: 150,
+      sampledAt: MORNING, routeVersion: 1, speed: 0, matchConfidence: 0.843 };
+    let current: Record<string, unknown> = { ...ingest(initial(), parked(MORNING, 150, 2, { gpsHdop: 2 })),
+      routeVersion: 1, routeMatchAnchor: outlierMatch, matchedLocation: outlierMatch,
+      routeMatchHistory: [{ lat: north(150), lng: 72, seq: 2, sampledAt: MORNING }] };
+    for (let i = 0; i < 2; i++) current = ingest(current, parked(MORNING + (3 + i) * 1_000, 0, 3 + i));
+    expect(current.routeMatchAnchor).toEqual(outlierMatch);
+    current = ingest(current, parked(MORNING + 5_000, 0, 5));
+    expect(current).toMatchObject({ lat: 23, signalState: "connected", routeVersion: 1 });
+    expect(current).not.toHaveProperty("routeMatchAnchor");
+    expect(current).not.toHaveProperty("matchedLocation");
+    expect(current).not.toHaveProperty("routeMatchHistory");
+    // An ordinary fix keeps the continuity it extends.
+    current = { ...current, routeMatchAnchor: outlierMatch };
+    current = ingest(current, parked(MORNING + 6_000, 0, 6));
+    expect(current.routeMatchAnchor).toEqual(outlierMatch);
+  });
+});
+
 describe("GNSS-loss packet and the plausibility anchor (break-it review, 29 Oct 2026)", () => {
   it("keeps the last good fix as the anchor, so GPS recovers while the bus slows into a stop", () => {
     // Moving at 30 km/h, then the firmware's single loss packet: same coordinates, speed 0, HDOP 99.
@@ -115,5 +228,34 @@ describe("GNSS-loss packet and the plausibility anchor (break-it review, 29 Oct 
     current = ingest(current, fix(1_042_000, 72.00332, 4, { speed: 4 }));
     expect(current).toMatchObject({ motionState: "moving", signalState: "connected" });
     expect(current.lng).toBeCloseTo(72.00332, 7);
+  });
+});
+
+describe("open ride waking after a silence beyond the abandoned-ride threshold", () => {
+  const hour = 60 * 60 * 1000;
+  const ride = (timestamp: number, extra: Record<string, unknown> = {}) => ({ ...initial(), timestamp, lat: 23, lng: 72,
+    sessionId: "evening", tripState: "in_service", status: "active", deviceState: "offline", ...extra });
+  const wake = (current: Record<string, unknown>, at: number) =>
+    nextTelemetryValue(current, assignment, fix(at, 72, 99, { speed: 0, motionState: "stationary" }), at)!;
+
+  it("marks the waking fix with the last fix before a silence longer than the threshold, and keeps the mark", () => {
+    const last = 1_800_000_000_000;
+    const woken = wake(ride(last), last + 13 * hour);
+    expect(woken.rideSilence).toEqual({ sessionId: "evening", since: last });
+    expect(woken.timestamp).toBe(last + 13 * hour);
+    expect(wake(woken, last + 13 * hour + 1000).rideSilence).toEqual({ sessionId: "evening", since: last });
+  });
+
+  it("does not mark an overnight gap under the threshold, a ride-less node or a completed ride", () => {
+    const last = 1_800_000_000_000;
+    expect(wake(ride(last), last + 10 * hour)).not.toHaveProperty("rideSilence");
+    expect(wake(ride(last, { sessionId: undefined, tripState: undefined }), last + 13 * hour)).not.toHaveProperty("rideSilence");
+    expect(wake(ride(last, { tripState: "completed" }), last + 13 * hour)).not.toHaveProperty("rideSilence");
+  });
+
+  it("drops a mark left by an earlier session", () => {
+    const last = 1_800_000_000_000;
+    const reused = ride(last + 13 * hour, { sessionId: "next", rideSilence: { sessionId: "evening", since: last } });
+    expect(wake(reused, last + 13 * hour + 1000)).not.toHaveProperty("rideSilence");
   });
 });

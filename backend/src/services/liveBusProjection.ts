@@ -94,7 +94,10 @@ export function routeAvailability(buses: Record<string, Record<string, unknown>>
     const sample = typeof bus.timestamp === "number" ? bus.timestamp : NaN;
     const received = bus.backendReceivedAt;
     const at = typeof received === "number" && Number.isFinite(received) && received - sample >= -10_000 && received - sample <= 60_000 ? received : sample;
-    if (bus.deviceState !== "online" || bus.automaticServicePaused === true || !Number.isFinite(at) || at > now + 10_000 || now - at > 90_000) continue;
+    // Paused either way passengers read it (FR-PAS-015): a node recreated after
+    // the stale sweep carries the pause only as automaticServiceState.
+    const paused = bus.automaticServicePaused === true || bus.automaticServiceState === "paused";
+    if (bus.deviceState !== "online" || paused || !Number.isFinite(at) || at > now + 10_000 || now - at > 90_000) continue;
     // Conservative 30s leases expire 60–90s after the last fix. Unlike a raw
     // receipt on every fix, this bounds catalog heartbeat writes to 2/min/bus.
     // A durable ride/session alone must never advertise live availability.

@@ -10,7 +10,9 @@ import { LruCache } from "./lruCache";
  * ride, a cap per leg (one session and direction) and a cap per session. The
  * state lives on the live node (`rerouteGuard`) so a restart cannot reset it.
  * A held reroute never blocks telemetry: the claim simply declines and the ride
- * stays OFF_ROUTE with its last drawn line.
+ * stays OFF_ROUTE with its last drawn line. A cap holds for the rest of the leg,
+ * so a ride that has left its last dynamic line then goes back to the configured
+ * line (no Routes call) instead of staying off route on a stale one.
  */
 export const DEFAULT_REROUTE_MIN_INTERVAL_S = 60;
 export const DEFAULT_REROUTE_MAX_PER_LEG = 10;
@@ -33,6 +35,11 @@ export interface RerouteGuardState {
   leg: string;
   legCount: number;
   notBefore: number;
+  /**
+   * Set once per leg when the bus has been within the terminus radius with only
+   * the final stop left. A later reroute would plan back to a stop it has been at.
+   */
+  terminusReachedAt?: number;
 }
 
 export type RerouteHeldReason = "interval" | "leg_cap" | "session_cap" | "terminus";
@@ -90,12 +97,14 @@ export function readRerouteGuard(value: unknown, sessionId: string, leg: string)
   if (!stored || stored.sessionId !== sessionId) {
     return { sessionId, sessionCount: 0, leg, legCount: 0, notBefore: 0 };
   }
+  const terminusReachedAt = stored.leg === leg ? count(stored.terminusReachedAt) : 0;
   return {
     sessionId,
     sessionCount: count(stored.sessionCount),
     leg,
     legCount: stored.leg === leg ? count(stored.legCount) : 0,
     notBefore: count(stored.notBefore),
+    ...(terminusReachedAt > 0 ? { terminusReachedAt } : {}),
   };
 }
 
@@ -106,10 +115,16 @@ export function decideRerouteClaim(
   stored: unknown, sessionId: string, leg: string, now: number, config: RerouteGuardConfig,
 ): RerouteClaimDecision {
   const guard = readRerouteGuard(stored, sessionId, leg);
-  if (config.minIntervalMs > 0 && now < guard.notBefore) return { held: "interval" };
+  // A cap outlasts the interval, so it is the reason a capped leg is held.
   if (config.maxPerLeg > 0 && guard.legCount >= config.maxPerLeg) return { held: "leg_cap" };
   if (config.maxPerSession > 0 && guard.sessionCount >= config.maxPerSession) return { held: "session_cap" };
+  if (config.minIntervalMs > 0 && now < guard.notBefore) return { held: "interval" };
   return { held: null, guard: { ...guard, legCount: guard.legCount + 1, sessionCount: guard.sessionCount + 1 } };
+}
+
+/** A cap holds for the rest of the leg (or session); the interval only delays. */
+export function rerouteHoldLastsLeg(reason: RerouteHeldReason | null): boolean {
+  return reason === "leg_cap" || reason === "session_cap";
 }
 
 /** Starts the interval after a successful deviation reroute; counts are untouched. */
@@ -130,9 +145,34 @@ export function withinTerminusRadius(
     haversineMeters(fix, remainingStops[0]) <= config.terminusRadiusM;
 }
 
+/**
+ * The first time this leg's bus is at its terminus (see withinTerminusRadius),
+ * the guard records it; null when it is already recorded.
+ */
+export function guardAfterTerminusReached(
+  stored: unknown, sessionId: string, leg: string, now: number,
+): RerouteGuardState | null {
+  const guard = readRerouteGuard(stored, sessionId, leg);
+  return guard.terminusReachedAt ? null : { ...guard, terminusReachedAt: Math.max(1, Math.trunc(now)) };
+}
+
+/**
+ * Hold a reroute when only the final stop remains and the bus is at it now, or
+ * has been during this leg and drove on (it was not completed there). Either
+ * way a reroute would only plan back to the terminus.
+ */
+export function terminusHoldsReroute(
+  remainingStops: readonly { lat: number; lng: number }[], fix: { lat: number; lng: number }, config: RerouteGuardConfig,
+  stored: unknown, sessionId: string, leg: string,
+): boolean {
+  return withinTerminusRadius(remainingStops, fix, config) || (config.terminusRadiusM > 0 &&
+    remainingStops.length === 1 && readRerouteGuard(stored, sessionId, leg).terminusReachedAt !== undefined);
+}
+
 const stats = {
   routesCalls: { reroute: { success: 0, failure: 0 }, departure: { success: 0, failure: 0 } },
   held: { interval: 0, leg_cap: 0, session_cap: 0, terminus: 0 } as Record<RerouteHeldReason, number>,
+  passedStopsSkipped: 0,
 };
 // Bounded so a long-lived process cannot grow one entry per leg forever.
 const loggedHolds = new LruCache<string, true>(1_000);
@@ -144,6 +184,11 @@ const loggedHolds = new LruCache<string, true>(1_000);
 export function recordRoutesCall(trigger: RoutesCallTrigger, outcome: RoutesCallOutcome): void {
   stats.routesCalls[trigger][outcome]++;
   console.info("routes_call", { event: "routes_call", trigger, outcome });
+}
+
+/** Counts stops a reroute itinerary left out because the bus had already passed them (#659). */
+export function recordPassedStopsSkipped(stops: number): void {
+  if (Number.isSafeInteger(stops) && stops > 0) stats.passedStopsSkipped += stops;
 }
 
 /** Counts every held reroute; logs at most one line per leg and reason. */
@@ -161,6 +206,7 @@ export function getRerouteGuardStatus() {
       reroute: { ...stats.routesCalls.reroute }, departure: { ...stats.routesCalls.departure },
     },
     held: { ...stats.held },
+    passedStopsSkipped: stats.passedStopsSkipped,
     resetsOnRestart: true,
   };
 }
@@ -169,5 +215,6 @@ export function getRerouteGuardStatus() {
 export function resetRerouteGuardStatsForTests(): void {
   for (const trigger of ["reroute", "departure"] as const) stats.routesCalls[trigger] = { success: 0, failure: 0 };
   for (const reason of Object.keys(stats.held) as RerouteHeldReason[]) stats.held[reason] = 0;
+  stats.passedStopsSkipped = 0;
   loggedHolds.clear();
 }
