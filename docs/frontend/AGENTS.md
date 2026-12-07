@@ -178,11 +178,14 @@ Boarding waits with a note ("Boarding opens when this bus starts its ride." /
 Until the direction is known the stops are in configured order, so either
 order is a trip. The chosen stops carry into the ride, and a trip the resolved
 direction runs backwards gets "This bus reaches X before Y" (FR-PAS-018).
-A bus whose automatic service is paused ("End ride early" until Resume) is not
-one of these: it says "Tracking paused" and offers no stops. Read the pause
-with `isAutomaticServicePaused`, since a bus without a ride carries it only as
-`automaticServiceState: "paused"` (FR-PAS-015). The route catalog does not
-count it either way, so Live routes never lists it as available (2026-12-02).
+A bus whose automatic service is paused ("End ride early", until the bus is
+back at its first stop or Resume tracking is pressed) is not one of these:
+passengers never see it (#664, 2026-12-07). The passenger feed
+drops it, so it has no card, stop choice or chat; only the admin views say
+"Tracking paused". Read the pause with `isAutomaticServicePaused`, since a bus
+without a ride carries it only as `automaticServiceState: "paused"`
+(FR-PAS-015). The route catalog does not count it either way, so Live routes
+never lists it as available (2026-12-02).
 
 ## Passenger ETAs (2026-11-30)
 

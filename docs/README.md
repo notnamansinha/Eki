@@ -53,7 +53,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-001 | [Eki Campus Bus Tracking](../README.md) | 1.4 | Current | 2026-11-27 |
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.9 | Current | 2026-12-02 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
-| EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 2.3 | Current | 2026-11-08 |
+| EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 3.0 | Current | 2026-12-07 |
 | EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 3.1 | Current | 2026-12-07 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 3.3 | Current | 2026-12-03 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
@@ -95,7 +95,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 4.2 | Current | 2026-12-03 |
+| EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 5.0 | Current | 2026-12-07 |
 | EKI-API-002 | [HTTP Contract](api/HTTP_CONTRACT.md) | 2.3 | Current | 2026-11-07 |
 | EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 3.3 | Current | 2026-12-07 |
 | EKI-API-004 | [Operation Resources](api/OPERATION_RESOURCES.md) | 1.0 | Current | 2026-10-30 |
