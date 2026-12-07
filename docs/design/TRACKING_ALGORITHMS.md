@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 2.6 | Current | 2026-12-07 |
+| EKI-ARC-004 | 2.7 | Current | 2026-12-08 |
 
 ## 1. Introduction
 
@@ -543,7 +543,7 @@ The speed is smoothed per bus (`frontend/src/lib/vehicleEtaSpeed.ts`). Fixes und
 
 Boarding does not wait for that gate. The map still prices each stop from the bus position, at the smoothed speed once it is stable and otherwise at the bus's latest speed with the same 25 km/h floor, and tells the From → To bar, never the passenger, which stops are a minute or less away (`withinMinuteStopIds`) and which the bus has reached on the road (`arrivingStopIds`), both rounded up as the published minutes are. The bar's one-minute boarding attempt and its second try at the stop's point fire on these exactly as on a published 1 or 0 minutes. Neither is sent while estimates are unavailable.
 
-The estimate is responsive only. The delay an administrator sets in Live Ops is not added to it. Admin-set stop times appear only in the Routes tab's published schedule.
+The estimate is responsive only. The delay an administrator sets in Live Ops is not added to it. No admin-set stop time feeds it: individual stop times appear only in the Routes tab's published schedule, and a Live routes card may show only the timetable's span as the route's duration.
 
 | Rule | Value | Source |
 |---|---|---|

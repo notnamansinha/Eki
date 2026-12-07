@@ -1152,6 +1152,7 @@ export default function PassengerWorkspace() {
   ) : null;
   // The demo ride and the tour's ride always have their one bus, travelling forward.
   const routeCarouselProps = {
+    passengerRouteConfig,
     selectedRouteId,
     onClick: handleRouteSelect,
     getActiveBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 1 : routeCatalog[routeId]?.active ?? 0,

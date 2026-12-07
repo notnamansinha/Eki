@@ -7,6 +7,7 @@ import {
 } from '@/lib/rideDirection';
 import { routeLineLabel } from '@/lib/routeLineLabel';
 import { isDemoRouteId } from '@/lib/demoRide';
+import { publishedTimetableMinutes, type PassengerRouteConfig } from '@/lib/passengerRouteSchedule';
 
 interface RouteCarouselProps {
   routes: RouteData[];
@@ -15,9 +16,11 @@ interface RouteCarouselProps {
   getActiveBusesCount: (routeId: string) => number;
   getAvailableBusesCount: (routeId: string) => number;
   getDirectionState: (routeId: string) => RideDirectionState | "unknown";
+  /** Published timetable; when a route has timed stops its card shows that span, not the road estimate. */
+  passengerRouteConfig?: PassengerRouteConfig;
 }
 
-export default function RouteCarousel({ routes, selectedRouteId, onClick, getActiveBusesCount, getAvailableBusesCount, getDirectionState }: RouteCarouselProps) {
+export default function RouteCarousel({ routes, selectedRouteId, onClick, getActiveBusesCount, getAvailableBusesCount, getDirectionState, passengerRouteConfig }: RouteCarouselProps) {
   const idBase = useId();
   const liveRoutes = routes.filter((route) =>
     getActiveBusesCount(route.id) > 0 || getAvailableBusesCount(route.id) > 0
@@ -45,6 +48,11 @@ export default function RouteCarousel({ routes, selectedRouteId, onClick, getAct
     const durationSeconds = Number.parseFloat(directedRoute?.duration ?? route.duration ?? "");
     const durationMins = Number.isFinite(durationSeconds) && durationSeconds > 0
       ? Math.max(1, Math.round(durationSeconds / 60)) : null;
+    // Span the timetable in the order the card shows the stops. The published times
+    // follow the route's stored order, so a bus running in reverse gets no span and
+    // keeps the road label rather than the other direction's timetable.
+    const approval = passengerRouteConfig?.routes.find(entry => entry.routeId === route.id);
+    const timetableMins = publishedTimetableMinutes(stops, approval?.stopTimes);
     const selected = route.id === selectedRouteId;
     // The demo ride is simulated in this browser; say so on its card.
     const demo = isDemoRouteId(route.id);
@@ -93,7 +101,7 @@ export default function RouteCarousel({ routes, selectedRouteId, onClick, getAct
                 <div className="pp-route-meta-text">
                   <span>{stops.length ? `${stops.length} stops` : "Stops pending"}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{demo ? "Practice choosing stops and boarding" : durationMins ? `${durationMins} min route` : "Duration pending"}</span>
+                  <span>{demo ? "Practice choosing stops and boarding" : timetableMins ? `${timetableMins} min scheduled` : durationMins ? `${durationMins} min route` : "Duration pending"}</span>
                 </div>
               </div>
 
