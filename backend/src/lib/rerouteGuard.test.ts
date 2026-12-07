@@ -21,14 +21,21 @@ const config = readRerouteGuardConfig({});
 const leg = rerouteLegKey("s1", "forward");
 
 describe("reroute guard settings", () => {
-  it("defaults to 60 s, 10 per leg, 40 per session and 300 m", () => {
-    expect(config).toEqual({ minIntervalMs: 60_000, maxPerLeg: 10, maxPerSession: 40, terminusRadiusM: 300 });
+  it("defaults to 60 s, 10 per leg, 20 per ride and 300 m", () => {
+    expect(config).toEqual({ minIntervalMs: 60_000, maxPerLeg: 10, maxPerSession: 20, terminusRadiusM: 300 });
   });
 
   it("reads trimmed whole numbers, treats blank as the default and 0 as disabled", () => {
-    expect(readRerouteGuardConfig({ REROUTE_MIN_INTERVAL_S: " 30 ", REROUTE_MAX_PER_LEG: "20", REROUTE_TERMINUS_RADIUS_M: "0" }))
-      .toEqual({ minIntervalMs: 30_000, maxPerLeg: 20, maxPerSession: 80, terminusRadiusM: 0 });
+    expect(readRerouteGuardConfig({ REROUTE_MIN_INTERVAL_S: " 30 ", REROUTE_MAX_PER_LEG: "20", REROUTE_MAX_PER_RIDE: "7", REROUTE_TERMINUS_RADIUS_M: "0" }))
+      .toEqual({ minIntervalMs: 30_000, maxPerLeg: 20, maxPerSession: 7, terminusRadiusM: 0 });
     expect(readRerouteGuardConfig({ REROUTE_MIN_INTERVAL_S: "  " }).minIntervalMs).toBe(60_000);
+  });
+
+  it("keeps the per-ride cap when only the per-leg cap is disabled", () => {
+    const noLegCap = readRerouteGuardConfig({ REROUTE_MAX_PER_LEG: "0" });
+    expect(noLegCap).toMatchObject({ maxPerLeg: 0, maxPerSession: 20 });
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 20, leg, legCount: 20, notBefore: 0 }, "s1", leg, 1, noLegCap))
+      .toEqual({ held: "session_cap" });
   });
 
   it("refuses startup on a malformed value without echoing it", () => {
@@ -44,7 +51,9 @@ describe("reroute guard settings", () => {
 describe("reroute guard decision", () => {
   it("counts a claim and holds inside the interval after a successful reroute", () => {
     const first = decideRerouteClaim(undefined, "s1", leg, 1_000, config);
-    expect(first).toMatchObject({ held: null, guard: { legCount: 1, sessionCount: 1, notBefore: 0 } });
+    expect(first).toMatchObject({ held: null, guard: { legCount: 1, sessionCount: 1, notBefore: 61_000 } });
+    // A failed attempt is spaced too: the interval starts at the claim.
+    expect(decideRerouteClaim((first as { guard: unknown }).guard, "s1", leg, 60_999, config)).toEqual({ held: "interval" });
     const stored = guardAfterSuccessfulReroute((first as { guard: unknown }).guard, "s1", leg, 5_000, config);
     expect(stored).toMatchObject({ notBefore: 65_000, legCount: 1 });
     expect(decideRerouteClaim(stored, "s1", leg, 64_999, config)).toEqual({ held: "interval" });
@@ -54,14 +63,14 @@ describe("reroute guard decision", () => {
   it("holds at the per-leg cap and the per-session cap", () => {
     expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 10, leg, legCount: 10, notBefore: 0 }, "s1", leg, 1, config))
       .toEqual({ held: "leg_cap" });
-    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 40, leg: "other", legCount: 3, notBefore: 0 }, "s1", leg, 1, config))
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 20, leg: "other", legCount: 3, notBefore: 0 }, "s1", leg, 1, config))
       .toEqual({ held: "session_cap" });
   });
 
   it("reports a reached cap rather than the interval, since the cap lasts the leg", () => {
     expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 10, leg, legCount: 10, notBefore: 9e12 }, "s1", leg, 1, config))
       .toEqual({ held: "leg_cap" });
-    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 40, leg, legCount: 1, notBefore: 9e12 }, "s1", leg, 1, config))
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 20, leg, legCount: 1, notBefore: 9e12 }, "s1", leg, 1, config))
       .toEqual({ held: "session_cap" });
   });
 
@@ -78,7 +87,7 @@ describe("reroute guard decision", () => {
   });
 
   it("holds nothing when every setting is 0", () => {
-    const off = readRerouteGuardConfig({ REROUTE_MIN_INTERVAL_S: "0", REROUTE_MAX_PER_LEG: "0", REROUTE_TERMINUS_RADIUS_M: "0" });
+    const off = readRerouteGuardConfig({ REROUTE_MIN_INTERVAL_S: "0", REROUTE_MAX_PER_LEG: "0", REROUTE_MAX_PER_RIDE: "0", REROUTE_TERMINUS_RADIUS_M: "0" });
     expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 999, leg, legCount: 999, notBefore: 9e12 }, "s1", leg, 1, off))
       .toMatchObject({ held: null });
     expect(guardAfterSuccessfulReroute(undefined, "s1", leg, 1, off).notBefore).toBe(0);
