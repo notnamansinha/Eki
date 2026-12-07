@@ -94,6 +94,22 @@ it("focuses on the From to To section and folds the rest behind collapsible coun
   expect(rows().join("|")).toContain("Epsilon");
 });
 
+it("keeps the bus's stop in view while it is still on its way to From (#675)", async () => {
+  const names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
+  const stops = names.map((name, i) => ({ ...route.stops[0], id: `s${i}`, name, shortName: name[0] }));
+  const props = { route: { ...route, stops }, boardingStopId: "s3", targetStopId: "s5", stopETAs: {} };
+  const view = render(<RouteTimelineSheet {...props} currentStopIndex={1} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Route timeline" }));
+  const rows = () => [...document.querySelectorAll(".pp-stop-row")].map(row => row.textContent);
+  expect(screen.getByText("Next stop").parentElement!.textContent).toContain("Beta");
+  // From the bus to To, with only the stop behind the bus folded away.
+  expect(rows().join("|")).toMatch(/^Next stopBeta.*\|Gamma.*\|Delta.*\|Epsilon.*\|Zeta/);
+  expect(screen.getByRole("button", { name: "1 stop before" })).toBeTruthy();
+  view.rerender(<RouteTimelineSheet {...props} currentStopIndex={2} atStopIndex={1} />);
+  expect(screen.getByText("Bus is here").parentElement!.textContent).toContain("Beta");
+  expect(rows()[0]).toContain("Beta");
+});
+
 it("lists every stop until both From and To are chosen (#675)", async () => {
   render(<RouteTimelineSheet route={route} boardingStopId="a" targetStopId="" stopETAs={{}} />);
   await userEvent.setup().click(screen.getByRole("button", { name: "Route timeline" }));

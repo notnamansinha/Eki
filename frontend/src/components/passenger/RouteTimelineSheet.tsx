@@ -50,12 +50,20 @@ export default function RouteTimelineSheet({
   const [showAfter, setShowAfter] = useState(false);
   if (!route || !route.stops || route.stops.length === 0) return null;
 
+  const nextStopIndex = !preview && !aggregateArrivals
+    ? publishedStopIndex(currentStopIndex, route.stops.length) : undefined;
+  const progress = nextStopIndex === undefined ? undefined
+    : stopProgress(route.stops.length, { currentStopIndex: nextStopIndex, atStopIndex, unobservedStopIndices });
+
   const stops = route.stops;
   const fromIndex = boardingStopId ? stops.findIndex(stop => stop.id === boardingStopId) : -1;
   const toIndex = targetStopId ? stops.findIndex(stop => stop.id === targetStopId) : -1;
   const focused = !preview && fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex;
-  const sectionStart = focused ? Math.min(fromIndex, toIndex) : 0;
-  const sectionEnd = focused ? Math.max(fromIndex, toIndex) : stops.length - 1;
+  // The stop the bus is at, or else heading to, stays in the section: a
+  // passenger waiting at From still sees the bus coming (#675).
+  const busIndex = progress?.atStopIndex ?? progress?.nextStopIndex;
+  const sectionStart = focused ? Math.min(fromIndex, toIndex, busIndex ?? fromIndex) : 0;
+  const sectionEnd = focused ? Math.max(fromIndex, toIndex, busIndex ?? toIndex) : stops.length - 1;
   const before = sectionStart;
   const after = stops.length - 1 - sectionEnd;
   const foldButton = (count: number, word: "before" | "after", open: boolean, toggle: () => void) => count > 0 && (
@@ -65,11 +73,6 @@ export default function RouteTimelineSheet({
       </span>
     </button>
   );
-
-  const nextStopIndex = !preview && !aggregateArrivals
-    ? publishedStopIndex(currentStopIndex, route.stops.length) : undefined;
-  const progress = nextStopIndex === undefined ? undefined
-    : stopProgress(route.stops.length, { currentStopIndex: nextStopIndex, atStopIndex, unobservedStopIndices });
 
   // The peek says where the bus is without opening the sheet (FR-PAS-040).
   const peekStop = progress?.atStopIndex !== undefined ? { prefix: "At", stop: route.stops[progress.atStopIndex] }
