@@ -2,6 +2,7 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DirectionsRoute from "./DirectionsRoute";
+import { preparePolylineDistanceIndex } from "@/lib/polylineDistance";
 interface ObservedLine { options: google.maps.PolylineOptions; map: google.maps.Map | null | undefined }
 const state = vi.hoisted(() => ({ request: vi.fn(), map: null as unknown, lines: [] as ObservedLine[] }));
 vi.mock("@vis.gl/react-google-maps", () => ({ useMap: () => state.map }));
@@ -66,6 +67,64 @@ it("dims the road and emphasises only the From to To legs (#675)", () => {
   view.rerender(<DirectionsRoute {...props} highlightRange={{ from: 2, to: 1 }} />);
   expect(visible().some(line => line.options.zIndex === 24)).toBe(false);
   view.unmount(); vi.unstubAllGlobals();
+});
+it("keeps the road the bus has covered grey inside the From to To highlight (#675)", () => {
+  state.map = {};
+  vi.stubGlobal("google", { maps: { Polyline: class {
+    constructor(options: google.maps.PolylineOptions) { Object.assign(this, { options, map: options.map }); state.lines.push(this as unknown as ObservedLine); }
+    setMap(map: google.maps.Map | null) { Object.assign(this, { map }); }
+  } } });
+  const stops = [{ lat: 23, lng: 72 }, { lat: 23.01, lng: 72.01 }, { lat: 23.02, lng: 72.02 }, { lat: 23.03, lng: 72.03 }];
+  const at = preparePolylineDistanceIndex(stops).cumulative;
+  const props = { stops, polyline: "_ekkC_omvLo}@o}@o}@o}@o}@o}@", direction: "forward" as const, progressContext: "session:one", hasBuses: true };
+  const visible = () => state.lines.filter(line => line.map);
+  const highlight = () => visible().find(line => line.options.zIndex === 24);
+  // Covered road drawn over the highlight, so it reads as passed rather than still to come.
+  const coveredInTrip = () => visible().filter(line => line.options.strokeColor === "#71717a" &&
+    (line.options.zIndex ?? 0) > (highlight()?.options.zIndex ?? Infinity));
+  const ends = (line?: ObservedLine) => {
+    const path = line?.options.path as google.maps.LatLngLiteral[];
+    return [path[0], path.at(-1)!];
+  };
+  // On board between From (stop 1) and To (stop 3), halfway to stop 2.
+  const view = render(<DirectionsRoute {...props} highlightRange={{ from: 1, to: 3 }} nextStopIndices={[2]} progressDistanceM={(at[1] + at[2]) / 2} />);
+  expect(highlight()).toBeDefined();
+  expect(coveredInTrip()).toHaveLength(1);
+  const [covered] = coveredInTrip();
+  expect(covered.options.strokeOpacity).toBe(1);
+  expect(covered.options.strokeWeight).toBeGreaterThanOrEqual(highlight()!.options.strokeWeight!);
+  const [start, end] = ends(covered);
+  expect(start.lat).toBeCloseTo(stops[1].lat, 6); expect(start.lng).toBeCloseTo(stops[1].lng, 6);
+  expect(end.lat).toBeCloseTo(23.015, 4); expect(end.lng).toBeCloseTo(72.015, 4);
+  // Outside the trip the covered road keeps the dimmed look.
+  const before = visible().find(line => line.options.strokeColor === "#71717a" && line.options.zIndex === 22);
+  expect(before?.options.strokeOpacity).toBe(0.3);
+  // Before From nothing in the trip is covered yet.
+  view.rerender(<DirectionsRoute {...props} highlightRange={{ from: 1, to: 3 }} nextStopIndices={[1]} progressDistanceM={at[1] / 2} />);
+  expect(coveredInTrip()).toHaveLength(0);
+  // Past To the whole trip is covered, and no further.
+  view.rerender(<DirectionsRoute {...props} highlightRange={{ from: 1, to: 2 }} nextStopIndices={[3]} progressDistanceM={(at[2] + at[3]) / 2} />);
+  expect(coveredInTrip()).toHaveLength(1);
+  const [tripStart, tripEnd] = ends(coveredInTrip()[0]);
+  expect(tripStart.lat).toBeCloseTo(stops[1].lat, 6);
+  expect(tripEnd.lat).toBeCloseTo(stops[2].lat, 6); expect(tripEnd.lng).toBeCloseTo(stops[2].lng, 6);
+  view.unmount(); vi.unstubAllGlobals();
+});
+it("does not dim the covered road during a reroute, which has no highlight (#675)", () => {
+  state.map = {};
+  vi.stubGlobal("google", { maps: { Polyline: class {
+    constructor(options: google.maps.PolylineOptions) { Object.assign(this, { options, map: options.map }); state.lines.push(this as unknown as ObservedLine); }
+    setMap(map: google.maps.Map | null) { Object.assign(this, { map }); }
+  } } });
+  const stops = [{ lat: 23, lng: 72 }, { lat: 23.01, lng: 72.01 }, { lat: 23.02, lng: 72.02 }, { lat: 23.03, lng: 72.03 }];
+  const props = { stops, polyline: "_ekkC_omvLo}@o}@o}@o}@o}@o}@", direction: "forward" as const, progressContext: "session:one", hasBuses: true, highlightRange: { from: 1, to: 3 } };
+  render(<DirectionsRoute {...props} nextStopIndices={[]} completedStopIndex={2} hideRemaining />);
+  const visible = state.lines.filter(line => line.map);
+  expect(visible.some(line => line.options.zIndex === 24)).toBe(false);
+  expect(visible).toHaveLength(1);
+  expect(visible[0].options.strokeColor).toBe("#71717a");
+  expect(visible[0].options.strokeOpacity).toBe(1);
+  vi.unstubAllGlobals();
 });
 it("reports unavailable geometry, then publishes authenticated repaired road geometry", async () => {
   state.request.mockResolvedValue({ forwardPolyline: "_ekkC_omvLo}@o}@" });

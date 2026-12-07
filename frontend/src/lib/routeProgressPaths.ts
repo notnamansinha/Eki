@@ -22,7 +22,7 @@ export function sliceRoadPath(path: readonly LatLng[], from: number, to: number)
 
 /** Bound partial-leg paint to the server's next stop; a visual projection cannot skip a stop. */
 export function routeProgressPaths(path: readonly LatLng[], legs: ReadonlyMap<number, LatLng[]>, nextIndex: number,
-  matchedDistance?: number): { completed: LatLng[]; active: LatLng[]; matchedDistanceM?: number } {
+  matchedDistance?: number): { completed: LatLng[]; active: LatLng[]; matchedDistanceM?: number; completedDistanceM?: number } {
   let start = 0;
   for (const [index, leg] of legs) {
     const distances = preparePolylineDistanceIndex(leg).cumulative;
@@ -31,10 +31,23 @@ export function routeProgressPaths(path: readonly LatLng[], legs: ReadonlyMap<nu
       const validMatch = typeof matchedDistance === "number" && Number.isFinite(matchedDistance) &&
         matchedDistance >= start && matchedDistance <= end;
       const split = validMatch ? matchedDistance : start;
-      return { completed: sliceRoadPath(path, 0, split), active: sliceRoadPath(path, split, end),
+      return { completed: sliceRoadPath(path, 0, split), active: sliceRoadPath(path, split, end), completedDistanceM: split,
         ...(validMatch ? { matchedDistanceM: matchedDistance } : {}) };
     }
     start = end;
   }
   return { completed: [], active: [] };
+}
+
+/** Road distances where the trip from stop `from` to stop `to` starts and ends, measured on the same legs (#675). */
+export function routeTripRange(legs: ReadonlyMap<number, LatLng[]>, from: number, to: number): { start: number; end: number } | undefined {
+  let distance = 0, start: number | undefined, end: number | undefined;
+  // legs[i] is the road from stop i-1 to stop i, so the trip is legs from+1..to.
+  for (const [index, leg] of legs) {
+    if (index > from && start === undefined) start = distance;
+    const distances = preparePolylineDistanceIndex(leg).cumulative;
+    distance += distances[distances.length - 1];
+    if (index > from && index <= to) end = distance;
+  }
+  return start !== undefined && end !== undefined && end - start >= 0.01 ? { start, end } : undefined;
 }
