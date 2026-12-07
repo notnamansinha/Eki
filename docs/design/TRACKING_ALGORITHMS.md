@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 2.3 | Current | 2026-12-05 |
+| EKI-ARC-004 | 2.4 | Current | 2026-12-07 |
 
 ## 1. Introduction
 
@@ -398,7 +398,7 @@ The stops come from the engine's route cache, filled by a watcher on `routes` or
 
 A stop is reached when the fix lies within 40 m of the stop, or when the straight segment from the previous reliable fix (at most 250 m long and at most 10 s earlier) passes within 40 m of it (`tripStateReducer.ts:225`, `tripStateReducer.ts:345`). The 40 m corridor covers a stop pin placed in a bay or lane beside the road plus receiver error (issue #656: the bus stopped or passed 26 to 45 m from correct pins); the offside gate and the route-direction evidence still reject the far carriageway. Two stops closer than 80 m (`SHARED_STOP_LOCATION_M`) count as one shared location, and a fix between them credits only the one it is at least as close to.
 
-On a forward ride, a moving bus does not reach a stop that lies more than 6 m to its offside (`tripStateReducer.ts:497`). Traffic keeps left in India, so stops are pinned on the forward bus's left (`tripStateReducer.ts:126`). A reverse ride visits the same pins in the opposite order (Section 6.4), so on a divided road every pin is on its far kerb. The gate does not apply to a reverse ride; the engine passes the ride's direction to the reducer for this (`tripStateEngine.ts:989`). The direction of travel comes from the last two fixes when they are at least 2 m apart, else from the receiver heading when speed is at least 5 km/h; with neither, the gate does not apply (`tripStateReducer.ts:210`).
+On a forward ride, a moving bus does not reach a stop that lies more than 6 m to its offside (`tripStateReducer.ts:497`). Traffic keeps left in India, so stops are pinned on the forward bus's left (`tripStateReducer.ts:126`). A reverse ride visits the same pins in the opposite order (Section 6.4), so on a divided road every pin is on its far kerb. The gate does not apply to a reverse ride; the engine passes the ride's direction to the reducer for this (`tripStateEngine.ts:989`). The direction of travel comes from the last two fixes when they are at least 2 m apart, else from the receiver heading when speed is at least 5 km/h; with neither, the gate does not apply (`tripStateReducer.ts:210`). A stop the gate refuses is still not stranded: once the bus has driven on past it, it is credited as `passed_unobserved`, never as an arrival (Section 7.5).
 
 | Constant | Value | Source |
 |---|---|---|
@@ -426,6 +426,14 @@ Only the next expected stop can advance the ride (`tripStateReducer.ts:645`). Th
 With continuous telemetry a bus can still miss a corridor (a detour, or a pin off the travelled road). When no GNSS gap is open and the next stop is not reached, the reducer checks every later stop in order (no fixed window, so any number of consecutive missed stops can be recovered). The first one that is reached **and** travelled through in the route's direction credits every stop before it as `passed_unobserved` (`tripStateReducer.ts:615`).
 
 "Travelled through" means: the previous fix is reliable and `moving`, this fix is `moving`, the bus moved at least 4 m, and the movement lies within 70 degrees of the leg arriving at or leaving that stop (`tripStateReducer.ts:440`, `tripStateReducer.ts:166`). A target within 80 m (twice the arrival corridor) of a stop already passed, or of a stop it would skip (an out-and-back copy), is never credited this way: a bus on the return copy that never passed the outbound copy at the same place may be driving the road the wrong way. A `passed_unobserved` stop is never an arrival.
+
+When no later stop explains the miss, the next stop alone is credited as `passed_unobserved` once the bus has driven on past it (`progressedPastStop`, `tripStateReducer.ts:726`). This needs all of the following:
+
+- a moving pass, from a reliable `moving` fix, within 70 degrees of the leg leaving the stop;
+- at least 60 m along that leg from the stop (`MIN_PROGRESS_PAST_STOP_M`, 20 m beyond the corridor) and short of the following stop;
+- within 100 m of that leg (`MAX_PROGRESS_LATERAL_M`).
+
+It never applies to the origin or the terminal, to a stop where the route turns back, to a stop within 80 m of another stop (passed or not), while the bus is within 40 m of another stop, or while a GNSS gap is open. This also credits a forward ride's pass of pins on its far kerb, which the offside gate refuses as arrivals (Section 7.2).
 
 A target pinned along a leg the ride has not driven yet is skipped, and the search goes on to later stops (`tripStateReducer.ts:522`). Such a pin lies within 80 m of the middle of a straight leg between two stops, and more than 80 m from both ends of that leg. The legs checked run from the leg ending at the next expected stop to the leg ending two stops before the target. Examples are a lollipop's return stop on the outbound road, or a return stop across a narrow road. The target is skipped while the bus travels within 70 degrees of that leg, or while it shows no direction (stopped, or no moving segment and no receiver heading): the bus is passing the pin on the way out, not arriving from the stop before it. The GNSS-gap search uses the same rule (Section 7.6).
 
@@ -493,7 +501,7 @@ The node stores `atStop: {sessionId, index}`; the public projection exposes `atS
 | (absent) | Legacy entry, or stop 0 recorded at an `in_service` start | `Passed` |
 | `recovered_checkpoint` | Index restored from `active_rides` after a restart; the time is the repair time | `Passed` |
 | `skipped_gnss_gap` | Credited while a GNSS gap was open (Section 7.6); not observed | `Passed · not confirmed` |
-| `passed_unobserved` | Missed with telemetry running; credited by a later stop | `Passed · not confirmed` |
+| `passed_unobserved` | Missed with telemetry running; credited by a later stop, or once the bus has driven past it | `Passed · not confirmed` |
 
 The live node also carries `unobservedStops: {sessionId, indices}` with both unobserved kinds, published as `unobservedStopIndices` (at most 500 entries) (`tripStateEngine.ts:1030`, `liveBusProjection.ts:62`). Browsers derive the per-stop state `passed`, `unobserved`, `at`, `next` or `upcoming` from `currentStopIndex`, `atStopIndex` and `unobservedStopIndices` only, never from proximity (`frontend/src/lib/stopProgress.ts:25`).
 
@@ -620,7 +628,7 @@ When the stale sweep marks a ride's node offline, or a ride's node is removed, t
 
 | Decision | Reason |
 |---|---|
-| 40 m arrival corridor | Stop pins sit in bays or lanes beside the road and receiver error is several metres (a 15 m corridor missed stops 26 to 45 m away on the 2026-12-01 ride). In the field ride of 2026-10-29 a 2.5 m corridor was never entered ([evidence](../testing/PASSENGER_FIELD_RIDE_REPAIRS_2026_10_29.md)). Ordered consumption and the offside gate prevent early or far-kerb credit. |
+| 40 m arrival corridor | Stop pins sit in bays or lanes beside the road and receiver error is several metres (a 15 m corridor missed stops 26 to 45 m away on the 2026-12-01 ride). In the field ride of 2026-10-29 a 2.5 m corridor was never entered ([evidence](../testing/PASSENGER_FIELD_RIDE_REPAIRS_2026_10_29.md)). Ordered consumption prevents early credit, and the offside gate keeps a far-kerb pass from counting as an arrival. |
 | Offside gate on forward rides only | A route has one set of pins, placed on the forward bus's near kerb. A reverse ride passes them from the other carriageway, so gating it would refuse every drive-past on a divided road and strand the ride. |
 | A GNSS gap labels as skipped only the stops its outage could have hidden | One untrusted fix (HDOP 6) far from any stop opened a gap, and stops missed minutes later with continuous 1 Hz telemetry were labelled `skipped_gnss_gap` (synthetic case). In a variant of the rebuilt 2026-12-01 field ride with a 15 s implausible hold injected near Sidharth Icon, the gap stayed open for 15 min and labelled 9 stops `skipped_gnss_gap`; the field ride itself recorded no `skipped_gnss_gap`. A time limit on the gap would mislabel a stop that a real outage hid whenever the next stop is reached more than that time later, so the label follows the outage's reach instead. |
 | Unobserved credits never count as arrivals | A passenger or report must be able to tell an observed arrival from an inference. |
