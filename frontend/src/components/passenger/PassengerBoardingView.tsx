@@ -97,7 +97,12 @@ const TOO_FAR_NOTICE = "You are not close enough to the bus yet. Eki will check 
 /** `code` on the join route's 403 when the passenger is beyond the boarding radius (backend API §3.6.1). */
 const TOO_FAR_FROM_BUS = "TOO_FAR_FROM_BUS";
 const LOCATION_OFF_NOTICE = "Turn on location to board.";
-const waitingNotice = (metres: number) => `Waiting for the bus \u2014 you\u2019re ${metres} m away.`;
+/** "850 m", or from 1 km "1.2 km": "12340 m" is hard to read at a glance. */
+export function formatBusDistance(metres: number): string {
+  return metres < 1_000 ? `${metres} m` : `${Number((metres / 1_000).toFixed(1))} km`;
+}
+const WAITING_STATUS = "Waiting for the bus";
+const waitingNotice = (metres: number) => `${WAITING_STATUS} \u2014 you\u2019re ${formatBusDistance(metres)} away.`;
 const UPDATING_NOTICE = "Updating your stops…";
 const DEMO_JOINING_NOTICE = "The demo bus has reached your stop. Marking you on board…";
 const TRIP_PASSED_NOTICE = "This bus has passed your stops. Choose stops ahead of it.";
@@ -415,10 +420,17 @@ export default function PassengerBoardingView({
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
     : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status", inBar: true }
-    : proximity.denied && stopsChosen && !hasJoined ? { text: LOCATION_OFF_NOTICE, tone: "danger", role: "alert", inBar: true }
-    : proximity.distanceM !== undefined && !proximity.inRange && stopsChosen && !hasJoined ? { text: waitingNotice(proximity.distanceM), role: "status", inBar: true }
     : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE, ...(!demoWording && { inline: true as const }) }
     : undefined;
+  // Under that notice, which stays (FR-PAS-053), a line once the watch knows
+  // where the passenger is, or that location is off (#669). The distance
+  // changes as they move, so it is not in a live region; the visually hidden
+  // status announces only that they are waiting.
+  const locationLine: { text: string; tone?: "danger"; role?: "alert" } | undefined = !note?.inline || proximity.inRange ? undefined
+    : proximity.denied ? { text: LOCATION_OFF_NOTICE, tone: "danger", role: "alert" }
+    : proximity.distanceM !== undefined ? { text: waitingNotice(proximity.distanceM) }
+    : undefined;
+  const waitingForBus = locationLine !== undefined && !proximity.denied;
 
   /** `near`: a proximity attempt, sent because the bus is beside the passenger (#668). */
   const joinRide = async (automatic = false, near = false) => {
@@ -832,6 +844,7 @@ export default function PassengerBoardingView({
         </p>
         {progressSummary && <p>{progressSummary}</p>}
         {onBoard && <p>On board</p>}
+        {waitingForBus && <p>{WAITING_STATUS}</p>}
       </div>
       {note && !docked && (joinState === "error" || wrongWay || note.inBar) && (canRetry && picker === null ? (
         // The reopened bar offers Try again too (FR-PAS-052); only one copy is ever mounted.
@@ -855,7 +868,12 @@ export default function PassengerBoardingView({
           <div className="pp-trip-drawer-text">
             <p className="pp-trip-drawer-title" data-tone={onBoard ? "live" : undefined}>{onBoard ? "On board" : boarding.name}</p>
             <p className="pp-trip-drawer-detail">{onBoard ? rideEta(alightingDetail, alighting.name) : busEta(boardingDetail, true)}</p>
-            {note?.inline && <p id={noteId} className="pp-trip-drawer-note">{note.text}</p>}
+            {note?.inline && (
+              <div id={noteId} className="pp-trip-drawer-note">
+                <p>{note.text}</p>
+                {locationLine && <p data-tone={locationLine.tone} role={locationLine.role}>{locationLine.text}</p>}
+              </div>
+            )}
           </div>
           {joinState === "joining" && (
             <Loader2 className="pp-trip-checking size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />

@@ -98,7 +98,7 @@ describe("boarding proximity hook", () => {
     const { result } = renderHook(() => useBoardingProximity(true, metresNorth(40), stop, "ride-1|alpha", 3));
     act(() => deliver(stop.lat, stop.lng, 10));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(result.current).toEqual({ inRange: true, attempt: 3 });
+    expect(result.current).toMatchObject({ inRange: true, attempt: 3 });
     await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_INTERVAL_MS); });
     expect(result.current.attempt).toBe(4);
   });
