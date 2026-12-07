@@ -34,6 +34,7 @@ import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
 import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
+import { VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -66,6 +67,15 @@ export interface PassengerMapProps {
 type IncomingBusData = PassengerMapBus;
 
 const WALKING_KMH = 5;
+const NO_BOARDING_SIGNAL = "[[],[]]";
+/** The boarding-only stop lists of a publication; an empty list is left out. */
+function boardingSignals(key: string): Pick<PassengerStopEstimates, "arrivingStopIds" | "withinMinuteStopIds"> {
+  const [arrivingStopIds, withinMinuteStopIds] = JSON.parse(key) as [string[], string[]];
+  return {
+    ...(arrivingStopIds.length > 0 ? { arrivingStopIds } : {}),
+    ...(withinMinuteStopIds.length > 0 ? { withinMinuteStopIds } : {}),
+  };
+}
 const HEALTH_SEVERITY: Record<LiveBusHealth["state"], number> = { live: 0, delayed: 1, gnss_lost: 2, lost: 3, offline: 4 };
 const WALKING_M_PER_MIN = (WALKING_KMH * 1000) / 60;
 const BUS_MOTION_COLORS: Record<string, string> = {
@@ -262,6 +272,10 @@ function PassengerMapInner({
   const [buses, setBuses] = useState<Map<string, IncomingBusData>>(new Map<string, IncomingBusData>());
   const previousBusesRef = useRef<Map<string, IncomingBusData>>(new Map());
   const [stopETAs, setStopETAs] = useState<Record<string, number>>({});
+  // Stops the bus is at, and stops it is a minute or less from, judged
+  // without the stability gate: [at, within a minute]. Only boarding reads
+  // them; they are never shown as an ETA (#666).
+  const [boardingSignalKey, setBoardingSignalKey] = useState(NO_BOARDING_SIGNAL);
   const [uiNow, setUiNow] = useState(() => serverNow());
   const routeRef = useRef(route);
   useEffect(() => {
@@ -296,12 +310,15 @@ function PassengerMapInner({
     sessionId: string | undefined; nextStopIndex: number; stopPositions: ReadonlyMap<string, number | null>;
   }>());
   const stopProjectionCache = useRef(new StopProjectionCache());
+  const etaSpeeds = useRef(new Map<string, VehicleSpeedSmoother>());
   useEffect(() => {
     const selections = etaMarkerSelections.current;
     const inputs = etaSelectionInputs.current;
     const positions = etaBusPositions.current;
     const projections = stopProjectionCache.current;
+    const speeds = etaSpeeds.current;
     return () => {
+      speeds.clear();
       selections.clear();
       inputs.clear();
       positions.clear();
@@ -413,7 +430,7 @@ function PassengerMapInner({
         if (!allData) {
           previousBusesRef.current = new Map();
           arrivalTimestampsRef.current = {};
-          setStopETAs({});
+          setStopETAs({}); setBoardingSignalKey(NO_BOARDING_SIGNAL);
           setBuses(new Map());
           return;
         }
@@ -441,7 +458,7 @@ function PassengerMapInner({
         previousBusesRef.current = activeBuses;
         if (activeBuses.size === 0) {
           arrivalTimestampsRef.current = {};
-          setStopETAs({});
+          setStopETAs({}); setBoardingSignalKey(NO_BOARDING_SIGNAL);
         }
         setBuses((previous) => previous.size === activeBuses.size &&
           [...activeBuses].every(([id, bus]) => previous.get(id) === bus)
@@ -475,7 +492,7 @@ function PassengerMapInner({
       if (Object.keys(arrivalTimestampsRef.current).length > 0) {
         arrivalTimestampsRef.current = {};
         let cancelled = false;
-        queueMicrotask(() => { if (!cancelled) setStopETAs({}); });
+        queueMicrotask(() => { if (!cancelled) { setStopETAs({}); setBoardingSignalKey(NO_BOARDING_SIGNAL); } });
         return () => { cancelled = true; };
       }
       return;
@@ -488,9 +505,12 @@ function PassengerMapInner({
           etaMarkerSelections.current.delete(id);
           etaSelectionInputs.current.delete(id);
           etaBusPositions.current.delete(id);
+          etaSpeeds.current.delete(id);
         }
       }
       const newArrivals: Record<string, number> = {};
+      const arriving = new Set<string>();
+      const withinMinute = new Set<string>();
 
       for (const bus of Array.from(buses.values())) {
         // Only a live (or briefly delayed) trustworthy fix earns a precise ETA.
@@ -498,6 +518,10 @@ function PassengerMapInner({
         if (health !== "live" && health !== "delayed") continue;
         const publishedNextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
         if (publishedNextStopIndex === undefined) continue;
+        // Vehicle-based only: no ETA until the smoothed speed is stable (#666).
+        let smoother = etaSpeeds.current.get(bus.busId);
+        if (!smoother) etaSpeeds.current.set(bus.busId, smoother = new VehicleSpeedSmoother());
+        const vehicleSpeedKmh = smoother.update(bus.timestamp, bus.speed, now);
         // Each bus projects its position and stops along ITS OWN path so a
         // dynamic reroute on one bus never shifts another bus's ETA. Dynamic
         // geometry is fetched once per route version; until it resolves the
@@ -546,7 +570,7 @@ function PassengerMapInner({
         const arrivals = busStopArrivalTimestamps({
           busPoint,
           heading: bus.heading,
-          speedKmh: bus.speed,
+          speedKmh: vehicleSpeedKmh ?? bus.speed,
           path: busPath,
           remainingStops,
           now,
@@ -554,6 +578,11 @@ function PassengerMapInner({
           busPathPosition,
         });
         for (const [stopId, arrivalTimestamp] of Object.entries(arrivals)) {
+          // Rounded up as the published minutes are: 0 is at the stop's point, 1 is at most 60 s away.
+          const minutes = Math.ceil((arrivalTimestamp - now) / 60_000);
+          if (minutes <= 0) arriving.add(stopId);
+          if (minutes <= 1) withinMinute.add(stopId);
+          if (vehicleSpeedKmh === null) continue;
           if (
             !newArrivals[stopId] ||
             arrivalTimestamp < newArrivals[stopId]
@@ -564,6 +593,7 @@ function PassengerMapInner({
       }
 
       arrivalTimestampsRef.current = newArrivals;
+      setBoardingSignalKey(JSON.stringify([[...arriving].sort(), [...withinMinute].sort()]));
       // Publish arrival labels without advancing the clock from this effect.
       // The independent timer advances uiNow; feeding it back here loops.
       setStopETAs(Object.fromEntries(Object.entries(newArrivals).map(([id, time]) =>
@@ -632,10 +662,11 @@ function PassengerMapInner({
   useEffect(() => {
     const unobservedStopIndices = unobservedKey ? unobservedKey.split(",").map(Number) : undefined;
     onStopEstimatesChange?.({ context: estimateContext, minutes: estimatesUnavailable ? {} : stopETAs,
+      ...(!estimatesUnavailable ? boardingSignals(boardingSignalKey) : {}),
       nextStopIndex: activeBusStopIndex, unavailable: estimatesUnavailable,
       ...(atStopIndex !== undefined ? { atStopIndex } : {}),
       ...(unobservedStopIndices ? { unobservedStopIndices } : {}) });
-  }, [onStopEstimatesChange, estimateContext, estimatesUnavailable, stopETAs, activeBusStopIndex, atStopIndex, unobservedKey]);
+  }, [onStopEstimatesChange, estimateContext, estimatesUnavailable, stopETAs, boardingSignalKey, activeBusStopIndex, atStopIndex, unobservedKey]);
   const centerTarget = useMemo(() => {
     return firstBusMarker.position ?? mapCenter;
   }, [firstBusMarker.position, mapCenter]);
