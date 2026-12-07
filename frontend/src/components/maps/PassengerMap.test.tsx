@@ -98,6 +98,28 @@ describe("published passenger stop progress", () => {
     expect(state.panTo).toHaveBeenCalledTimes(pans + 1);
     expect(state.panTo).toHaveBeenLastCalledWith({ lat: 23.005, lng: bus.lng });
   });
+  it("pans back to a stopped bus on Center on bus after the route overview (#674 follow-up)", async () => {
+    const bus = fixtureBus("forward");
+    state.snapshot = { bus };
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+    expect(state.panTo).toHaveBeenLastCalledWith({ lat: bus.lat, lng: bus.lng });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Show route overview" }));
+    expect(state.fitBounds).toHaveBeenCalled();
+    // The bus stays put (a sub-2 m fix) while the overview is open.
+    act(() => state.listener?.({ bus: { ...bus, lat: bus.lat + 0.000005, seq: 2, timestamp: Date.now() } }));
+    const pans = state.panTo.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Center on bus" }));
+    expect(state.panTo).toHaveBeenCalledTimes(pans + 1);
+    expect(state.panTo).toHaveBeenLastCalledWith({ lat: bus.lat + 0.000005, lng: bus.lng });
+    expect(state.setZoom).toHaveBeenLastCalledWith(16);
+    // The zoom lands on the bus: the pan comes before it, after the overview fit.
+    expect(state.panTo.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(state.fitBounds.mock.invocationCallOrder.at(-1)!);
+    expect(state.panTo.mock.invocationCallOrder.at(-1)!).toBeLessThan(state.setZoom.mock.invocationCallOrder.at(-1)!);
+    // Following again keeps #674: a repeated fix does not re-pan.
+    act(() => state.listener?.({ bus: { ...bus, lat: bus.lat + 0.000005, seq: 3, timestamp: Date.now() } }));
+    expect(state.panTo).toHaveBeenCalledTimes(pans + 1);
+  });
   it.each([true, false])("fits above the measured bottom sheet rather than a fixed inset with bus=%s", hasBus => {
     if (!hasBus) state.snapshot = {};
     const frame=document.createElement("div"), viewport=document.createElement("div"),sheet=document.createElement("div");
