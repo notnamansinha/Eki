@@ -82,8 +82,10 @@ export interface TripStateResult {
   skippedStopIndices?: number[];
   /**
    * Stops the bus passed with continuous reliable telemetry but never came
-   * within the arrival corridor of (detour, mis-placed stop). Credited only
-   * when a later stop is reached travelling the route's way; never an arrival.
+   * within the arrival corridor of (detour, mis-placed stop), or passed on
+   * the far kerb of a forward ride. Credited when a later stop is reached
+   * travelling the route's way, or once the bus has driven on along the leg
+   * past the next stop; never an arrival.
    */
   unobservedStopIndices?: number[];
 }
