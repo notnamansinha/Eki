@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { stopsInRideDirection, type RideDirection } from "../lib/rideDirection";
 import { reduceTripState, type TripStateResult } from "./tripStateReducer";
 
 // Local metres -> lat/lng around (23, 72), same helper as the field-ride tests.
@@ -6,11 +7,11 @@ const at = (north: number, east = 0) => ({
   lat: 23 + north / 6_371_000 * 180 / Math.PI,
   lng: 72 + east / (6_371_000 * Math.cos(23 * Math.PI / 180)) * 180 / Math.PI,
 });
-type Ride = Pick<TripStateResult, "tripState" | "currentStopIndex" | "hasDepartedOrigin" | "terminalArrival" | "gnssGapSince">;
+type Ride = Pick<TripStateResult, "tripState" | "currentStopIndex" | "hasDepartedOrigin" | "terminalArrival" | "gnssGapSince" | "gnssGapUntil">;
 
-/** Carries reducer state forward like the engine does, 1 Hz reliable fixes. */
-function run(stops: { lat: number; lng: number }[], fixes: { p: [number, number]; motion: "moving" | "stopped" }[],
-  start: Ride, t0 = 5_000_000) {
+/** Carries reducer state forward like the engine does, 1 Hz fixes (reliable unless `hdop` says otherwise). */
+function run(stops: { lat: number; lng: number }[], fixes: { p: [number, number]; motion: "moving" | "stopped"; hdop?: number }[],
+  start: Ride, t0 = 5_000_000, rideDirection?: RideDirection) {
   let ride: Ride = start;
   let prev: { lat: number; lng: number; timestamp: number; motionState: "moving" | "stopped"; gpsHdop: number } | undefined;
   const unobserved: number[] = [];
@@ -19,15 +20,18 @@ function run(stops: { lat: number; lng: number }[], fixes: { p: [number, number]
   fixes.forEach((fix, i) => {
     const t = t0 + i * 1000;
     const position = at(...fix.p);
-    const r = reduceTripState({ ...position, previousPosition: prev, motionState: fix.motion, gpsHdop: 1,
-      speed: fix.motion === "moving" ? 20 : 0, timestamp: t, now: t, stops,
+    const gpsHdop = fix.hdop ?? 1;
+    const r = reduceTripState({ ...position, previousPosition: prev, motionState: fix.motion, gpsHdop,
+      speed: fix.motion === "moving" ? 20 : 0, timestamp: t, now: t, stops, rideDirection,
       currentTripState: ride.tripState as "in_service", currentStopIndex: ride.currentStopIndex,
-      hasDepartedOrigin: ride.hasDepartedOrigin, terminalArrival: ride.terminalArrival, gnssGapSince: ride.gnssGapSince });
+      hasDepartedOrigin: ride.hasDepartedOrigin, terminalArrival: ride.terminalArrival, gnssGapSince: ride.gnssGapSince,
+      gnssGapUntil: ride.gnssGapUntil });
     unobserved.push(...(r.unobservedStopIndices ?? []));
     skipped.push(...(r.skippedStopIndices ?? []));
-    trace.push(`${i} ${fix.p.join(",")} ${fix.motion} -> ${r.tripState}#${r.currentStopIndex}${r.unobservedStopIndices ? " unobs" + r.unobservedStopIndices : ""}`);
+    trace.push(`${i} ${fix.p.join(",")} ${fix.motion} -> ${r.tripState}#${r.currentStopIndex}${r.unobservedStopIndices ? " unobs" + r.unobservedStopIndices : ""}` +
+      `${r.skippedStopIndices ? " skipped" + r.skippedStopIndices : ""}`);
     ride = r;
-    prev = { ...position, timestamp: t, motionState: fix.motion, gpsHdop: 1 };
+    prev = { ...position, timestamp: t, motionState: fix.motion, gpsHdop };
   });
   return { ride, unobserved, skipped, trace };
 }
@@ -168,5 +172,118 @@ describe("ordered consumption on the wrong carriageway", () => {
       { p: [297, -6.5], motion: "stopped" },
     ], { tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true });
     expect({ index: ride.currentStopIndex, unobserved }).toEqual({ index: 2, unobserved: [] });
+  });
+
+  it.each([100, 150])("D4 with the first return stop staggered %i m past the last outbound stop stays at it on a forward ride", stagger => {
+    const stops = [at(0, -8), at(300, -8), at(600, -8), at(600 + stagger, 8), at(300, 8), at(0, 8)];
+    const fixes: { p: [number, number]; motion: "moving" | "stopped" }[] = [];
+    for (let n = 610; n <= 600 + stagger + 90; n += 8) fixes.push({ p: [n, -4.5], motion: "moving" });
+    const forward = run(stops, fixes, { tripState: "in_service", currentStopIndex: 3, hasDepartedOrigin: true }, 5_000_000, "forward");
+    expect(forward.ride.currentStopIndex, forward.trace.join("\n")).toBe(3);
+  });
+});
+
+describe("offside gate on reverse rides (stops-offside-reverse)", () => {
+  // Divided road. The pins sit on the forward bus's near kerb (x = -8, its left when northbound).
+  // A reverse ride runs the same pins in reverse order, southbound in its own carriageway at
+  // x = +4: every pin is 12 m to its right, across the median.
+  const natural = [at(0, -8), at(300, -8), at(600, -8), at(900, -8), at(1200, -8)];
+  const reverse = stopsInRideDirection(natural, "reverse");
+  const southbound = () => {
+    const fixes: { p: [number, number]; motion: "moving" | "stopped" }[] = [];
+    for (let n = 1150; n >= 6; n -= 8) fixes.push({ p: [n, 4], motion: "moving" });
+    for (let i = 0; i < 4; i += 1) fixes.push({ p: [2, 4], motion: "stopped" });
+    return fixes;
+  };
+  const departed = { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true } as const;
+
+  it("credits each stop as observed when a reverse ride drives past pins on its far kerb, and completes", () => {
+    const { ride, unobserved, skipped, trace } = run(reverse, southbound(), departed, 5_000_000, "reverse");
+    expect({ state: ride.tripState, unobserved, skipped }, trace.slice(-6).join("\n"))
+      .toEqual({ state: "completed", unobserved: [], skipped: [] });
+  });
+
+  it("credits the same far-kerb passes on a forward ride, or with no direction, as passed but unobserved, never as arrivals", () => {
+    // The offside gate still refuses each pin as an arrival. Once the bus is past it, the stop is
+    // credited as passed but unobserved (#743), so the ride is not stranded at stop 1.
+    for (const direction of ["forward", undefined] as const) {
+      const { ride, unobserved, skipped, trace } = run(reverse, southbound(), departed, 5_000_000, direction);
+      expect({ state: ride.tripState, unobserved, skipped }, `${String(direction)}\n${trace.slice(-6).join("\n")}`)
+        .toEqual({ state: "completed", unobserved: [1, 2, 3], skipped: [] });
+    }
+  });
+
+  it("completes a reverse ride that drives past one stop and dwells at the others", () => {
+    const fixes: { p: [number, number]; motion: "moving" | "stopped" }[] = [];
+    for (let n = 1150; n >= 6; n -= 8) {
+      fixes.push({ p: [n, 4], motion: "moving" });
+      if (n === 902 || n === 302) for (let i = 0; i < 5; i += 1) fixes.push({ p: [n - 2, 4], motion: "stopped" });
+    }
+    for (let i = 0; i < 4; i += 1) fixes.push({ p: [2, 4], motion: "stopped" });
+    const { ride, unobserved } = run(reverse, fixes, departed, 5_000_000, "reverse");
+    expect({ state: ride.tripState, unobserved }).toEqual({ state: "completed", unobserved: [] });
+  });
+});
+
+describe("a later stop on a leg the ride has not driven yet (stops-gap-premature-credit)", () => {
+  // Lollipop: A(0) B(300) C(600) D(600 N, 300 E) E(450 N, back on the first road) F(700 N).
+  // Northbound to C, east to D, south-west back to E, then north again to F.
+  const lollipop = [at(0), at(300), at(600), at(600, 300), at(450), at(700)];
+  type Fix = { p: [number, number]; motion: "moving" | "stopped"; hdop?: number };
+  /** Northbound on the stem at x = 3, `offB` metres off within 60 m of B. */
+  const stem = (from: number, to: number, offB = 3): Fix[] => {
+    const out: Fix[] = [];
+    for (let n = from; n <= to; n += 8) out.push({ p: [n, Math.abs(n - 300) <= 60 ? offB : 3], motion: "moving" });
+    return out;
+  };
+  const line = (from: [number, number], to: [number, number]): Fix[] => {
+    const steps = Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / 8);
+    return Array.from({ length: steps }, (_, i) => ({ motion: "moving" as const,
+      p: [from[0] + (to[0] - from[0]) * (i + 1) / steps, from[1] + (to[1] - from[1]) * (i + 1) / steps] as [number, number] }));
+  };
+  const departed = { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true } as const;
+
+  it("does not credit E on the first northbound pass with continuous telemetry, then credits it from D", () => {
+    const first = run(lollipop, stem(20, 480), departed);
+    expect(first.ride.currentStopIndex, first.trace.join("\n")).toBe(2);
+    const whole = run(lollipop, [...stem(20, 600), ...line([600, 3], [600, 300]), ...line([600, 300], [450, 3]),
+      ...line([450, 3], [700, 3]), ...Array.from({ length: 4 }, (): Fix => ({ p: [700, 3], motion: "stopped" }))], departed);
+    expect({ state: whole.ride.tripState, unobserved: whole.unobserved }, whole.trace.join("\n"))
+      .toEqual({ state: "completed", unobserved: [] });
+  });
+
+  // B pinned 70 m off the road: well outside the 40 m arrival corridor, so the
+  // bus misses it and E is the first stop it drives through. B is credited as
+  // passed but unobserved once the bus is past it (#743); E never is.
+  it("does not credit E on the first pass after one HDOP 6 fix with B pinned 70 m off the road", () => {
+    const fixes = [{ p: [20, 3], motion: "moving" }, { p: [28, 3], motion: "moving", hdop: 6 }, ...stem(36, 480, 70)] as Fix[];
+    const { ride, unobserved, trace } = run(lollipop, fixes, departed);
+    expect({ index: ride.currentStopIndex, unobserved }, trace.join("\n")).toEqual({ index: 2, unobserved: [1] });
+  });
+
+  it("does not credit E on the first pass while a restart's gap is open", () => {
+    const { ride, trace } = run(lollipop, stem(20, 480, 70), { ...departed, gnssGapSince: 5_000_000 });
+    expect(ride.currentStopIndex, trace.join("\n")).toBe(1);
+  });
+
+  // Out-and-back on a narrow road: return pins 8 m east of the outbound pins, 5 m to the
+  // outbound lane's offside; F (450 N) has no outbound twin. B is pinned 70 m off the road, well
+  // outside the 40 m arrival corridor, so nothing is observed before F and a restart's gap stays open there.
+  const narrow = [at(0), at(300, -70), at(600), at(900), at(750, 8), at(450, 8), at(150, 8)];
+  it("does not credit the untwinned return stop on the outbound pass after one HDOP 6 fix, moving or stopped", () => {
+    const outbound = (to: number) => {
+      const out: Fix[] = [];
+      for (let n = 20; n <= to; n += 8) out.push({ p: [n, 3], motion: "moving", hdop: n === 28 ? 6 : 1 });
+      return out;
+    };
+    const moving = run(narrow, outbound(480), departed);
+    expect(moving.ride.currentStopIndex, moving.trace.join("\n")).toBeLessThanOrEqual(2);
+    const red = run(narrow, [...outbound(444), ...Array.from({ length: 20 }, (): Fix => ({ p: [450, 3], motion: "stopped" }))], departed);
+    expect(red.ride.currentStopIndex, red.trace.join("\n")).toBeLessThanOrEqual(2);
+    const restart = run(narrow, [...outbound(444).map(fix => ({ ...fix, hdop: 1 })),
+      ...Array.from({ length: 20 }, (): Fix => ({ p: [450, 3], motion: "stopped" }))], { ...departed, gnssGapSince: 5_000_000 });
+    expect(restart.ride.currentStopIndex, restart.trace.join("\n")).toBeLessThanOrEqual(2);
+    // Nothing was observed on the way, so the restart's gap is still open while the bus waits at F.
+    expect(restart.ride.gnssGapSince, restart.trace.join("\n")).toBe(5_000_000);
   });
 });

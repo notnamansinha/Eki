@@ -43,7 +43,7 @@ import { isAutomaticServiceAdmissionDeferred, scheduleAutomaticServiceAdmission 
 function gate() { let release!: () => void; const promise = new Promise<void>(done => { release = done; }); return { promise, release }; }
 async function flush() { for (let i = 0; i < 40; i++) await Promise.resolve(); }
 const secret = "deadline-test-secret-with-sufficient-entropy";
-let sequence = 0; let id: string; let node: string;
+let sequence = 0; let id: string; let node: string; let initialFixAt = 0;
 beforeEach(async () => {
   vi.useRealTimers(); store.before = undefined; store.after = undefined; store.calls = []; vi.clearAllMocks();
   store.holdCrypto = false; store.cryptoCallbacks = [];
@@ -52,7 +52,8 @@ beforeEach(async () => {
   store.documents.set(`devices/${id}`, { ...assignment, secretHash: await hashDeviceSecret(secret) });
   store.documents.set(`buses/${assignment.busId}`, { assignedRoutes: ["route"] });
   store.documents.set("routes/route", {});
-  store.nodes.set(node, { ...assignment, status: "active", sessionId: "session", tripState: "in_service", timestamp: 0 });
+  initialFixAt = Date.now() - 1_000;
+  store.nodes.set(node, { ...assignment, status: "active", sessionId: "session", tripState: "in_service", timestamp: initialFixAt }); // a recent fix: not a ride waking from a long silence
   await authenticateDeviceCredentials(id, secret, Date.now());
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
 });
@@ -155,7 +156,7 @@ describe("actual ingestion dependency deadlines", () => {
     await flush(); await vi.advanceTimersByTimeAsync(5_001);
     expect(outcome).toBeInstanceOf(Error);
     dispatch.release(); await first; await flush();
-    expect(store.nodes.get(node).timestamp).toBe(0);
+    expect(store.nodes.get(node).timestamp).toBe(initialFixAt);
     store.before = undefined;
     await expect(ingestDeviceTelemetry(id, secret, sample(2))).resolves.toEqual({ ok: true, duplicate: false });
   });

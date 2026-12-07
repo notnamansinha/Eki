@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { busStopArrivalTimestamps, StopProjectionCache } from "./busEta";
+import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "./busEta";
 
 const A = { id: "a", lat: 23, lng: 72 };
 const B = { id: "b", lat: 23.01, lng: 72 };
@@ -122,5 +122,36 @@ describe("busStopArrivalTimestamps", () => {
       expect(arrivals).not.toHaveProperty("s2");
       expect(arrivals.s3).toBeGreaterThan(arrivals.s1);
     });
+  });
+});
+
+describe("ETA itinerary start for a reroute that left out passed stops (#659)", () => {
+  // Stops about 307 m apart on an east-bound road. The bus is 220 m north of it,
+  // past S3 and heading east; its line starts at the bus and plans S4 then S5.
+  const stops = Array.from({ length: 6 }, (_, i) => ({ id: `S${i}`, lat: 23, lng: 72 + i * 0.003 }));
+  const bus = { lat: 23.002, lng: 72.0105 };
+  const path = [bus, { lat: 23, lng: 72.0115 }, stops[4], stops[5]].map(({ lat, lng }) => ({ lat, lng }));
+
+  it("starts at the line's first stop, so stops behind the bus get no ETA and no dwell", () => {
+    const publishedNextStopIndex = 2; // the backend still waits at S2, behind the bus
+    const start = etaItineraryStartIndex(publishedNextStopIndex, 4);
+    expect(start).toBe(4);
+    const cache = new StopProjectionCache();
+    const stopPositions = cache.positions("k", path, stops, 4);
+    const busPathPosition = cache.busPosition("k", bus, 90, start);
+    const arrivals = busStopArrivalTimestamps({ busPoint: bus, heading: 90, speedKmh: 40, path,
+      remainingStops: stops.slice(start), now: 0, stopPositions, busPathPosition });
+    expect(Object.keys(arrivals)).toEqual(["S4", "S5"]);
+    // S4 is the line's first stop: travel time only, no dwell for the two stops left out.
+    const toS4 = (stopPositions.get(JSON.stringify(["S4", 23, 72.012]))! - busPathPosition!) / (40 / 3.6);
+    expect(arrivals.S4 / 1000).toBeCloseTo(toS4, 0);
+    expect(arrivals.S5 - arrivals.S4).toBeGreaterThan(45_000);
+  });
+
+  it("keeps the published next stop when the line starts at or before it, or carries no start", () => {
+    expect(etaItineraryStartIndex(3, 2)).toBe(3);
+    expect(etaItineraryStartIndex(3, 3)).toBe(3);
+    expect(etaItineraryStartIndex(3, undefined)).toBe(3);
+    expect(etaItineraryStartIndex(3, 4.5)).toBe(3);
   });
 });

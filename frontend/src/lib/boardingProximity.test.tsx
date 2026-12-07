@@ -68,6 +68,31 @@ describe("boarding proximity hook", () => {
     expect(result.current.attempt).toBe(MAX_PROXIMITY_ATTEMPTS);
   });
 
+  // Review of #668: the cap was for one stop of one ride, not for good.
+  it("counts again from the first attempt for another boarding stop or ride", async () => {
+    const { result, rerender } = renderHook(({ key }) => useBoardingProximity(true, metresNorth(40), stop, key),
+      { initialProps: { key: "ride-1|alpha" } });
+    act(() => deliver(stop.lat, stop.lng, 10));
+    await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_INTERVAL_MS * 20); });
+    expect(result.current.attempt).toBe(MAX_PROXIMITY_ATTEMPTS);
+    rerender({ key: "ride-1|beta" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.attempt).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_INTERVAL_MS * 20); });
+    rerender({ key: "ride-2|beta" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.attempt).toBe(1);
+  });
+
+  it("continues the count an earlier mount reached instead of starting again", async () => {
+    const { result } = renderHook(() => useBoardingProximity(true, metresNorth(40), stop, "ride-1|alpha", 3));
+    act(() => deliver(stop.lat, stop.lng, 10));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current).toEqual({ inRange: true, attempt: 3 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_INTERVAL_MS); });
+    expect(result.current.attempt).toBe(4);
+  });
+
   it("makes no attempt while the bus is out of range", async () => {
     const { result } = renderHook(() => useBoardingProximity(true, metresNorth(900), stop));
     act(() => deliver(stop.lat, stop.lng, 10));
