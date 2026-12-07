@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-005 | 1.8 | Current | 2026-12-03 |
+| EKI-OPS-005 | 1.9 | Current | 2026-12-07 |
 
 ## 1. Purpose
 
@@ -109,7 +109,7 @@ Carry a spare ESP32, USB cable and power lead, a second hotspot, a charger, a pr
 |---|---|
 | Public `/health` fails | Restart the ngrok agent with the same `--url`; then the backend ([ngrok tunnel](NGROK_TUNNEL.md#9-troubleshooting)) |
 | Live Ops shows `Assignment required` | Check the bus route and the single operator in Fleet & People |
-| Live Ops shows `Tracking paused` | The ride was ended early; select `Resume tracking` ([automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md#6-ending-pausing-and-resuming-a-service)) |
+| Live Ops shows `Tracking paused` | The ride was ended early. Tracking restarts when the bus is back at its first stop; to restart sooner, select `Resume tracking` ([automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md#6-ending-pausing-and-resuming-a-service)) |
 | No fix | Move the bus to open sky; wait for a fix with HDOP of 4 or less |
 
 ## 10. After the demonstration

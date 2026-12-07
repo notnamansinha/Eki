@@ -4,7 +4,8 @@ import {
   DeviceCredentialGuard,
   DeviceCredentialThrottledError,
 } from "../lib/deviceCredentialGuard";
-import { scheduleAutomaticServiceAdmission, invalidateAutomaticServiceAdmission, isAutomaticServiceAdmissionDeferred } from "./automaticServiceAdmission";
+import { scheduleAutomaticServiceAdmission, scheduleManualPauseRelease, invalidateAutomaticServiceAdmission, isAutomaticServiceAdmissionDeferred } from "./automaticServiceAdmission";
+import { manualPauseState, type ManualPauseState } from "../lib/manualPauseRelease";
 import {
   createHash,
   randomBytes,
@@ -902,7 +903,7 @@ async function persistTelemetry(
   assignment: DeviceAssignment,
   sample: TelemetryPayload,
   backendReceivedAt: number,
-): Promise<{ committed: boolean; hasSession: boolean; silenced: boolean; needsServiceSetup: boolean; allowAutomaticAdmission: boolean; claimId: string | null; recoverTerminal: boolean }> {
+): Promise<{ committed: boolean; hasSession: boolean; silenced: boolean; needsServiceSetup: boolean; allowAutomaticAdmission: boolean; claimId: string | null; recoverTerminal: boolean; manualPause: ManualPauseState | null }> {
   const deadline = currentExecutionDeadline();
   deadline?.markWriteDispatched();
   const writeStartedAt = Date.now();
@@ -934,6 +935,7 @@ async function persistTelemetry(
     silenced: rideSilenceSince(value) !== null,
     claimId: typeof value?.turnaroundClaimId === "string" ? value.turnaroundClaimId : null,
     recoverTerminal: typeof value?.sessionId !== "string" || !value.sessionId,
+    manualPause: value?.sessionId ? null : manualPauseState(value),
   };
 }
 
@@ -983,6 +985,10 @@ async function executeDeviceTelemetry(
   }
 
   const persisted = await deadline.dependency("telemetry commit", () => persistTelemetry({ ...assignment, deviceId }, sample, serverReceivedAt));
+  // After "End ride early" the bus stays paused only until it is back at the first stop.
+  if (persisted.committed && persisted.manualPause) {
+    scheduleManualPauseRelease({ ...assignment, deviceId }, sample, persisted.manualPause);
+  }
   const allowAdmission = persisted.needsServiceSetup || (persisted.committed && persisted.allowAutomaticAdmission);
   if (allowAdmission && isAutomaticServiceAdmissionDeferred({ ...assignment, deviceId })) {
     // A restore already found no ride before this setup started; repeating its
