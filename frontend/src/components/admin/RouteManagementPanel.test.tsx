@@ -193,6 +193,16 @@ describe("off-road stop pins", () => {
     expect(screen.getByText(/Warning: 51 m off the road/)).toBeTruthy();
   });
 
+  it("announces the warning with text and an icon, and keeps the snap controls at 44 px", async () => {
+    const user = await edit();
+    const warning = screen.getAllByRole("status").find(region => /1 stop is more than 40 m off the road/.test(region.textContent ?? ""));
+    expect(warning?.querySelector("svg[aria-hidden='true']")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Snap stop Alpha to road" }).className).toMatch(/\bmin-h-11\b/);
+    expect(screen.getByRole("button", { name: "Snap all" }).className).toMatch(/\bmin-h-11\b/);
+    await user.click(screen.getByRole("button", { name: "Snap all" }));
+    expect(screen.getByRole("button", { name: "Undo snap" }).className).toMatch(/\bmin-h-11\b/);
+  });
+
   it("snaps every flagged stop at once", async () => {
     const route = mocks.route as typeof mocks.route & { polyline?: string };
     route.stops[1] = { ...route.stops[1], lng: 72.001 };

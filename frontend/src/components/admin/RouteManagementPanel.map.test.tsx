@@ -119,3 +119,58 @@ describe("route editor map and place interaction contracts", { timeout: 15_000 }
     expect(screen.queryByText(/No matching places/)).toBeNull();
   });
 });
+
+function encodePolyline(points: { lat: number; lng: number }[]) {
+  let prevLat = 0, prevLng = 0, out = "";
+  const enc = (v: number) => { let n = v < 0 ? ~(v << 1) : v << 1; let r = ""; while (n >= 0x20) { r += String.fromCharCode((0x20 | (n & 0x1f)) + 63); n >>= 5; } return r + String.fromCharCode(n + 63); };
+  for (const p of points) { const lat = Math.round(p.lat * 1e5), lng = Math.round(p.lng * 1e5); out += enc(lat - prevLat) + enc(lng - prevLng); prevLat = lat; prevLng = lng; }
+  return out;
+}
+
+describe("off-road check against the saved road line", { timeout: 15_000 }, () => {
+  const original = { stops: sdk.route.stops, polyline: sdk.route.polyline };
+  beforeEach(() => {
+    // Alpha is 51 m off the saved line; Beta sits on it.
+    sdk.route.stops = [
+      { id: "alpha", name: "Alpha", shortName: "A", lat: 23, lng: 72 },
+      { id: "beta", name: "Beta", shortName: "B", lat: 23.01, lng: 72.0005 },
+    ];
+    sdk.route.polyline = encodePolyline([{ lat: 23, lng: 72.0005 }, { lat: 23.01, lng: 72.0005 }]);
+  });
+  afterEach(() => { sdk.route.stops = original.stops; sdk.route.polyline = original.polyline; });
+  async function edit() {
+    render(<RouteManagementPanel />); const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit route QA route" }));
+    expect(screen.getByText(/1 stop is more than 40 m off the road/)).toBeTruthy();
+    return user;
+  }
+
+  it("does not flag or snap a stop moved to another road since the line was computed", async () => {
+    const user = await edit();
+    sdk.point = { lat: 23.01, lng: 72.004 };
+    await user.click(screen.getByRole("button", { name: "Drag to move stop B" }));
+    expect(screen.getByText(/1 stop is more than 40 m off the road/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Snap stop Beta to road" })).toBeNull();
+    expect(screen.getByText("Not checked against the road yet")).toBeTruthy();
+    expect(screen.getByText(/1 new or moved stop is not checked against the road\. Save the route and edit it again to check it\./)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Snap all" }));
+    await user.click(screen.getByRole("button", { name: "Update" })); await screen.findByText("Route updated!");
+    const [alpha, beta] = sdk.save.mock.calls[0][2].stops;
+    expect(alpha.lng).toBeCloseTo(72.0005, 6);
+    expect(beta).toMatchObject({ id: "beta", lat: 23.01, lng: 72.004 });
+  });
+
+  it("does not flag or snap a stop added since the line was computed", async () => {
+    const user = await edit();
+    sdk.point = { lat: 23.005, lng: 72.003 };
+    await user.click(screen.getByRole("button", { name: "Pick on Map" }));
+    await user.click(screen.getByRole("button", { name: "Synthetic map point" }));
+    expect(screen.getByRole("button", { name: /^Map stop C/ })).toBeTruthy();
+    expect(screen.queryByText(/2 stops are more than 40 m off the road/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Snap stop Map stop C to road" })).toBeNull();
+    expect(screen.getByText(/1 new or moved stop is not checked against the road/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Snap all" }));
+    await user.click(screen.getByRole("button", { name: "Update" })); await screen.findByText("Route updated!");
+    expect(sdk.save.mock.calls[0][2].stops[2]).toMatchObject({ name: "Map stop C", lat: 23.005, lng: 72.003 });
+  });
+});

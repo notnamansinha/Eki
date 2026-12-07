@@ -11,7 +11,7 @@ import { auth } from "@/lib/firebaseAuth";
 import {
   Trash2, Plus, X, CheckCircle, MapPin, Loader2, Search,
   Pencil, Save,
-  ChevronDown, ChevronUp, ArrowLeft, ArrowLeftRight, Crosshair, TriangleAlert, Undo2,
+  ChevronDown, ChevronUp, ArrowLeft, ArrowLeftRight, Crosshair, TriangleAlert, Undo2, Info,
 } from "lucide-react";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import AlertModal from "@/components/ui/AlertModal";
@@ -30,7 +30,7 @@ import {
 } from "@/lib/routeStopPayload";
 import { stopLabel } from "@/lib/stopLabel";
 import { decodePolyline, type LatLng } from "@/lib/polyline";
-import { OFF_ROAD_STOP_THRESHOLD_M, stopRoadOffsets, type StopRoadOffset } from "@/lib/stopRoadOffset";
+import { OFF_ROAD_STOP_THRESHOLD_M, stopRoadOffsets, type LinePins, type StopRoadOffset } from "@/lib/stopRoadOffset";
 
 
 /* ────────────────────────────────────────────────────────────────────────────────────────────────── */
@@ -303,17 +303,22 @@ function StopItem({ stop, index, offset, onSnap, onRemove, onNameChange, onMoveU
           </button>
         )}
         {offset?.distanceM != null && (
-          <p className={`mt-0.5 text-xs tabular-nums ${offset.offRoad ? "font-semibold text-ui-danger" : "text-ui-quiet"}`}>
-            {offset.offRoad && <TriangleAlert aria-hidden="true" className="mr-1 inline size-3" />}
-            {offset.offRoad
-              ? `Warning: ${Math.round(offset.distanceM)} m off the road (limit ${OFF_ROAD_STOP_THRESHOLD_M} m)`
-              : `${Math.round(offset.distanceM)} m from road`}
+          <div className={`mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums ${offset.offRoad ? "font-semibold text-ui-danger" : "text-ui-quiet"}`}>
+            <span>
+              {offset.offRoad && <TriangleAlert aria-hidden="true" className="mr-1 inline size-3" />}
+              {offset.offRoad
+                ? `Warning: ${Math.round(offset.distanceM)} m off the road (limit ${OFF_ROAD_STOP_THRESHOLD_M} m)`
+                : `${Math.round(offset.distanceM)} m from road`}
+            </span>
             {offset.offRoad && onSnap && (
-              <button type="button" onClick={() => onSnap(index)} aria-label={`Snap stop ${stop.name} to road`} className="ml-2 min-h-9 rounded-lg border border-ui-line bg-ui-soft px-2 text-xs font-bold text-ui-muted hover:bg-ui-hover">
+              <button type="button" onClick={() => onSnap(index)} aria-label={`Snap stop ${stop.name} to road`} className="min-h-11 rounded-lg border border-ui-line bg-ui-soft px-2.5 text-xs font-bold text-ui-muted hover:bg-ui-hover">
                 Snap to road
               </button>
             )}
-          </p>
+          </div>
+        )}
+        {offset?.changedSinceLine && (
+          <p className="mt-0.5 text-xs text-ui-quiet">Not checked against the road yet</p>
         )}
         {nameError && <p id={nameErrorId} role="alert" className="mt-1 text-pretty text-xs text-ui-danger">{nameError}</p>}
       </div>
@@ -478,19 +483,31 @@ function RouteEditor({
     setPositionMessage(`Stop ${stopLabel(i)} moved. Save the route to publish the new location.`);
   };
 
-  // The saved road line is the reference; it survives edits that clear the draft polyline.
+  // The saved road line is the only road line the editor has: any edit clears the draft
+  // polyline, the map then joins the stops with straight lines, and a save closes the
+  // editor. That line was routed through the saved pins, so it says nothing about a stop
+  // added or moved since: only the saved pins, and pins snapped onto the line, are measured.
   const roadPath = useMemo<LatLng[]>(() => {
     if (!initial.polyline) return [];
     try { return decodePolyline(initial.polyline); } catch { return []; }
   }, [initial.polyline]);
-  const offsets = useMemo(() => stopRoadOffsets(state.stops, roadPath), [state.stops, roadPath]);
+  const [linePins, setLinePins] = useState<LinePins>(
+    () => new Map(initial.stops.map(stop => [stop.id, [{ lat: stop.lat, lng: stop.lng }]])),
+  );
+  const offsets = useMemo(() => stopRoadOffsets(state.stops, roadPath, linePins), [state.stops, roadPath, linePins]);
   const offRoadCount = offsets.filter(o => o.offRoad).length;
+  const uncheckedCount = offsets.filter(o => o.changedSinceLine).length;
   const [lastSnap, setLastSnap] = useState<{ id: string; lat: number; lng: number }[] | null>(null);
 
   const snapStops = (indices: number[]) => {
     const moved = indices.filter(i => offsets[i]?.offRoad && offsets[i].snapPoint);
     if (moved.length === 0) return;
     setLastSnap(moved.map(i => ({ id: state.stops[i].id, lat: state.stops[i].lat, lng: state.stops[i].lng })));
+    setLinePins(pins => {
+      const next = new Map(pins);
+      for (const i of moved) next.set(state.stops[i].id, [...(pins.get(state.stops[i].id) ?? []), offsets[i].snapPoint!]);
+      return next;
+    });
     setState(s => ({
       ...s,
       stops: s.stops.map((stop, i) => (moved.includes(i) ? { ...stop, ...offsets[i].snapPoint! } : stop)),
@@ -712,24 +729,33 @@ function RouteEditor({
               <span className="text-xs font-bold text-ui-success bg-ui-success/10 px-2 py-0.5 rounded-full">{state.stops.length}</span>
             </div>
           </div>
-          {(offRoadCount > 0 || lastSnap) && (
-            <div role="status" className="flex flex-wrap items-center gap-2 border-b border-ui-line bg-ui-danger/5 px-4 py-2 text-xs text-ui-muted">
+          {/* The status region stays mounted so screen readers announce each new road check. */}
+          <div className={offRoadCount > 0 || uncheckedCount > 0 || lastSnap
+            ? `flex flex-wrap items-center gap-2 border-b border-ui-line px-4 py-2 text-xs text-ui-muted ${offRoadCount > 0 ? "bg-ui-danger/5" : ""}`
+            : undefined}>
+            <p role="status" className="flex flex-col gap-1">
               {offRoadCount > 0 && (
-                <>
-                  <span className="font-semibold text-ui-danger">
-                    <TriangleAlert aria-hidden="true" className="mr-1 inline size-3" />
-                    {offRoadCount} stop{offRoadCount === 1 ? " is" : "s are"} more than {OFF_ROAD_STOP_THRESHOLD_M} m off the road. Buses may not detect arrival. You can still save.
-                  </span>
-                  <button type="button" onClick={() => snapStops(state.stops.map((_, i) => i))} className="min-h-9 rounded-lg border border-ui-line bg-ui-soft px-2.5 font-bold text-ui-muted hover:bg-ui-hover">Snap all</button>
-                </>
+                <span className="font-semibold text-ui-danger">
+                  <TriangleAlert aria-hidden="true" className="mr-1 inline size-3" />
+                  {offRoadCount} stop{offRoadCount === 1 ? " is" : "s are"} more than {OFF_ROAD_STOP_THRESHOLD_M} m off the road. Buses may not detect arrival. You can still save.
+                </span>
               )}
-              {lastSnap && (
-                <button type="button" onClick={undoSnap} className="min-h-9 rounded-lg border border-ui-line bg-ui-soft px-2.5 font-bold text-ui-muted hover:bg-ui-hover">
-                  <Undo2 aria-hidden="true" className="mr-1 inline size-3" />Undo snap
-                </button>
+              {uncheckedCount > 0 && (
+                <span>
+                  <Info aria-hidden="true" className="mr-1 inline size-3" />
+                  {uncheckedCount} new or moved stop{uncheckedCount === 1 ? " is" : "s are"} not checked against the road. Save the route and edit it again to check {uncheckedCount === 1 ? "it" : "them"}.
+                </span>
               )}
-            </div>
-          )}
+            </p>
+            {offRoadCount > 0 && (
+              <button type="button" onClick={() => snapStops(state.stops.map((_, i) => i))} className="min-h-11 rounded-lg border border-ui-line bg-ui-soft px-2.5 font-bold text-ui-muted hover:bg-ui-hover">Snap all</button>
+            )}
+            {lastSnap && (
+              <button type="button" onClick={undoSnap} className="min-h-11 rounded-lg border border-ui-line bg-ui-soft px-2.5 font-bold text-ui-muted hover:bg-ui-hover">
+                <Undo2 aria-hidden="true" className="mr-1 inline size-3" />Undo snap
+              </button>
+            )}
+          </div>
           <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-1.5">
             {state.stops.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-center text-ui-quiet gap-2">

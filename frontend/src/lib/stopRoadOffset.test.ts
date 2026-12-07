@@ -18,13 +18,37 @@ describe("stopRoadOffsets", () => {
     expect(near.offRoad).toBe(false);
     expect(far.distanceM).toBeCloseTo(54, 0);
     expect(far.offRoad).toBe(true);
+    expect(far.changedSinceLine).toBe(false);
     expect(far.snapPoint!.lng).toBeCloseTo(72, 6);
     expect(far.snapPoint!.lat).toBeCloseTo(23.005, 5);
   });
 
   it("reports no offset when there is no road line", () => {
     expect(stopRoadOffsets([{ lat: 23, lng: 72 }], [])).toEqual([
-      { distanceM: null, offRoad: false, snapPoint: null },
+      { distanceM: null, offRoad: false, snapPoint: null, changedSinceLine: false },
     ]);
+  });
+
+  it("measures only pins at a position the line was computed for, and leaves added or moved pins unflagged", () => {
+    const saved = { id: "saved", lat: 23.005, lng: 72 + metresEast(54) };
+    const snapped = { id: "snapped", lat: 23.006, lng: 72 };
+    const linePins = new Map([
+      ["saved", [{ lat: saved.lat, lng: saved.lng }]],
+      ["moved", [{ lat: 23.002, lng: 72 }]],
+      ["snapped", [{ lat: 23.006, lng: 72 + metresEast(60) }, { lat: 23.006, lng: 72 }]],
+    ]);
+    const [kept, moved, added, snappedPin] = stopRoadOffsets([
+      saved,
+      { id: "moved", lat: 23.002, lng: 72 + metresEast(300) },
+      { id: "added", lat: 23.004, lng: 72 + metresEast(300) },
+      snapped,
+    ], road, linePins);
+    expect(kept).toMatchObject({ offRoad: true, changedSinceLine: false });
+    expect(kept.distanceM).toBeCloseTo(54, 0);
+    for (const changed of [moved, added]) {
+      expect(changed).toEqual({ distanceM: null, offRoad: false, snapPoint: null, changedSinceLine: true });
+    }
+    expect(snappedPin).toMatchObject({ offRoad: false, changedSinceLine: false });
+    expect(snappedPin.distanceM).toBeCloseTo(0, 3);
   });
 });
