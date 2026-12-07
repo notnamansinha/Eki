@@ -75,8 +75,8 @@ test("tracking keeps the full route name while waiting for live data", async ({ 
   await page.getByLabel("QA scenario").selectOption("empty");
   await page.getByText("QA controls", { exact: true }).click();
   // Without a live bus there is no confirmed direction, so the header shows only the full name.
-  // #664: a live ride vanishing from the viewed route reads "Service ended" for a few minutes, then "Waiting…".
-  await expect(page.getByText(/^(Waiting for live bus data…|Service ended)/)).toBeVisible();
+  // A ride that only drops out of the live data has not ended, so this is never "Service ended" (#716).
+  await expect(page.getByText("Waiting for live bus data…", { exact: true })).toBeVisible();
   const label = page.getByRole("paragraph").filter({ hasText: new RegExp(`^${routeName}$`) });
   await expect(label).toBeVisible();
   expect(await label.evaluate(el => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)).toBe(false);

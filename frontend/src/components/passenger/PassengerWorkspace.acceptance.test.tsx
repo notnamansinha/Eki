@@ -51,10 +51,18 @@ vi.mock("next/dynamic", () => ({ default: (loader: () => unknown) => {
   const source = loader.toString();
   if (source.includes("RouteCarousel")) return function FixtureRouteCarousel(props: { onClick: (id: string) => void; getDirectionState: (id: string) => unknown; getAvailableBusesCount: (id: string) => number }) { fixture.carousel = props; return <><button onClick={() => props.onClick("A")}>Track A</button><button onClick={() => props.onClick("B")}>Track B</button></>; };
   // Like the real bar, it cannot join while boarding is held.
-  if (source.includes("PassengerBoardingView")) return function FixtureBoarding({ sessionId, boardingBlockedReason, onJoined }: { sessionId?: string; boardingBlockedReason?: string; onJoined: () => void }) {
-    return boardingBlockedReason ? <p>Held for {sessionId ?? "no session"}: {boardingBlockedReason}</p> : <button onClick={onJoined}>Join {sessionId}</button>;
+  if (source.includes("PassengerBoardingView")) return function FixtureBoarding({ sessionId, boardingBlockedReason, onJoined, onBoardingStopChange, onDestinationStopChange }: {
+    sessionId?: string; boardingBlockedReason?: string; onJoined: () => void; onBoardingStopChange: (stopId: string) => void; onDestinationStopChange: (stopId: string) => void;
+  }) {
+    // "Choose stops" follows the ride without boarding it (#665).
+    return <>
+      {boardingBlockedReason ? <p>Held for {sessionId ?? "no session"}: {boardingBlockedReason}</p> : <button onClick={onJoined}>Join {sessionId}</button>}
+      <button onClick={() => { onBoardingStopChange("a"); onDestinationStopChange("b"); }}>Choose stops</button>
+    </>;
   };
-  if (source.includes("FeedbackModal")) return function FixtureFeedback({ sessionId }: { sessionId: string }) { return <div>Feedback {sessionId}</div>; };
+  if (source.includes("FeedbackModal")) return function FixtureFeedback({ sessionId, lightPrompt }: { sessionId: string; lightPrompt?: boolean }) {
+    return <div>{lightPrompt ? "Light feedback" : `Feedback ${sessionId}`}</div>;
+  };
   return function FixturePanel() { return <div>Fixture map or panel</div>; };
 } }));
 import PassengerWorkspace from "./PassengerWorkspace";
@@ -507,5 +515,96 @@ describe("scoped passenger acceptance", () => {
       await flush();
     });
     expect(localStorage.getItem("eki:joinedRide:passenger")).toBeNull();
+  });
+
+  async function followRide() {
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Track A" }));
+    act(() => emit("A", { bus_A: bus() }));
+    await user.click(screen.getByRole("button", { name: "Choose stops" }));
+    return user;
+  }
+  const completedRecord = (at = Date.now()) => ({ ...bus(), tripState: "completed", timestamp: at, backendReceivedAt: at,
+    lastCompletedSessionId: "old", lastCompletedAt: at, lastCompletedRouteId: "A" });
+
+  // #716 review: a ride that only dropped out of the live list is not over. Passengers stop seeing a bus
+  // that is offline or silent for 5 minutes while its ride is still active, so a tracker outage read as
+  // "Service ended" and opened the light feedback prompt.
+  async function expectOutageIsNotAnEnd(outage: () => Record<string, unknown>) {
+    await followRide();
+    vi.useFakeTimers();
+    await act(async () => { emit("A", { bus_A: outage() }); await flush(); });
+    expect(screen.getByText("Waiting for live bus data…")).toBeTruthy();
+    expect(screen.queryByText(/^Service ended/)).toBeNull();
+    expect(screen.queryByText("Route ended")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.queryByText("Light feedback")).toBeNull();
+    expect(screen.queryByText(/^Feedback /)).toBeNull();
+    expect(screen.queryByText(/^Service ended/)).toBeNull();
+  }
+  it("does not end a followed ride or the service when the stale sweep marks its tracker offline", async () => {
+    await expectOutageIsNotAnEnd(() => ({ ...bus(), deviceState: "offline", signalState: "lost" }));
+  });
+  it("does not end a followed ride or the service when its last fix passes the 5-minute expiry", async () => {
+    await expectOutageIsNotAnEnd(() => ({ ...bus(), timestamp: Date.now() - 301_000, backendReceivedAt: Date.now() - 301_000 }));
+  });
+
+  it("ends a followed ride the operator ended early, says service ended and asks lightly for feedback", async () => {
+    await followRide();
+    vi.useFakeTimers();
+    const now = Date.now();
+    // End ride early strips the ride from the record and pauses the bus.
+    await act(async () => {
+      emit("A", { bus_A: { busId: "bus", routeId: "A", lat: 23, lng: 72, timestamp: now, backendReceivedAt: now, deviceState: "online",
+        status: "offline", motionState: "stopped", automaticServicePaused: true, automaticServiceState: "paused" } });
+      await flush();
+    });
+    expect(screen.getByText("Route ended")).toBeTruthy();
+    expect(screen.getByText("The ride ended before the terminus.")).toBeTruthy();
+    expect(screen.getByText("Service ended")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.getByText("Light feedback")).toBeTruthy();
+  });
+
+  // #716 review: "Service ended" showed after every outbound ride, though the automatic return arms on
+  // the same route about 30 s later.
+  it("waits for the next bus, not service ended, when a joined ride completes and the bus still reports", async () => {
+    await mountJoined();
+    vi.useFakeTimers();
+    await act(async () => { emit("A", { bus_A: completedRecord() }); await flush(); });
+    expect(screen.getByText("Route ended")).toBeTruthy();
+    expect(screen.getByText("The bus has reached the terminus.")).toBeTruthy();
+    expect(screen.getByText("Waiting for the next bus")).toBeTruthy();
+    expect(screen.queryByText(/^Service ended/)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.getByText("Feedback old")).toBeTruthy();
+  });
+
+  it("says service ended only once the completed bus stops reporting, never while the return can arm", async () => {
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Track A" }));
+    act(() => emit("A", { bus_A: bus() }));
+    const completedAt = Date.now();
+    await act(async () => { emit("A", { bus_A: completedRecord(completedAt) }); await flush(); });
+    // The bus stays at the terminus, reporting; a presence tick re-judges the route.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(completedAt + 3_000);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await flush(); });
+    await act(async () => { emit("A", { bus_A: completedRecord(completedAt + 3_000) }); await flush(); });
+    expect(screen.getByText("Waiting for live bus data…")).toBeTruthy();
+    expect(screen.queryByText(/^Service ended/)).toBeNull();
+    // No further fix: 92 s later the cleanup retires the node, and nothing on the route can start the return.
+    vi.setSystemTime(completedAt + 95_000);
+    await act(async () => { emit("A", { bus_A: { ...completedRecord(completedAt), status: "offline", deviceState: "offline" } }); await flush(); });
+    expect(screen.getByText("Service ended")).toBeTruthy();
+    // The return arms after all: the route has a bus again.
+    await act(async () => {
+      emit("A", { bus_A: { ...bus("next"), tripState: "pre_departure", direction: "reverse", lastCompletedSessionId: "old",
+        lastCompletedAt: completedAt, lastCompletedRouteId: "A" } });
+      await flush();
+    });
+    expect(screen.queryByText(/^Service ended/)).toBeNull();
   });
 });
