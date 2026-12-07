@@ -169,7 +169,7 @@ service cloud.firestore {
 
     function eligibleFeedbackRide(data) {
       let session = sessionDoc(data.sessionId).data;
-      return session.status == 'completed' && session.busId == data.busId &&
+      return session.status in ['completed', 'interrupted'] && session.busId == data.busId &&
         session.driverId == data.driverId && session.passengers is map &&
         request.auth.uid in session.passengers &&
         session.passengers[request.auth.uid].userId == request.auth.uid;

@@ -247,12 +247,15 @@ test("the stop picker stays above the map's notices", async ({ page }) => {
 });
 
 // Bus01, 1 Dec 2026: with automatic service paused it read "service not started" to passengers.
-test("a tracker whose automatic service is paused says tracking is paused and offers no stops", async ({ page }) => {
+// #664: passengers never see a paused bus, so the tracked route reads as having no live bus.
+test("a tracker whose automatic service is paused is hidden from passengers and offers no stops", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/?workspace&unstarted&paused");
   await page.getByRole("button", { name: "Track Synthetic campus route", exact: true }).click();
-  await expect(page.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toBeVisible();
+  await expect(page.getByText(/^(Waiting for live bus data…|Connecting to live bus)/)).toBeVisible();
+  await expect(page.getByText("Tracking paused", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toHaveCount(0);
   await expect(page.getByText("Bus online · service not started")).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Boarding stop" })).toHaveCount(0);
   expect(errors).toEqual([]);

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-004 | 2.4 | Current | 2026-11-29 |
+| EKI-GEN-004 | 3.0 | Current | 2026-12-07 |
 
 ## 1. Purpose
 
@@ -223,7 +223,7 @@ This loop never moves the bus, so stops do not advance. Stop progress needs a re
 
    Expected result: the ride card shows the passenger as on board, and the ride chat opens for members of the session.
 
-4. After a completed ride, the app asks for ride feedback. General feedback is available from **Profile**, **Send feedback**. Feedback is written directly to Firestore under security rules.
+4. After a ride ends, the app asks for ride feedback (a lighter prompt if you only followed the ride). General feedback is available from **Profile**, **Send feedback**. Feedback is written directly to Firestore under security rules.
 5. **Profile**, **Delete account** sends an account deletion request; after the confirmation is dismissed, the passenger is signed out and the backend deletes the account asynchronously. See [privacy deletion](operations/PRIVACY_DELETION.md).
 
 ### 10.2 Administrator
