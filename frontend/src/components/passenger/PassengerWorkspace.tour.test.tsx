@@ -169,7 +169,7 @@ describe("app tour", () => {
     expect(await screen.findByRole("heading", { name: "Your trip" })).toBeTruthy();
     expect((await screen.findByRole("group", { name: "Your trip", hidden: true })).textContent).toContain("Thaltej Char Rasta");
     // The boarding note reads as it does on a live ride.
-    expect(await screen.findByText("When the bus reaches your stop, Eki checks your location once to mark you on board.")).toBeTruthy();
+    expect(await screen.findByText("While you wait at your stop, Eki compares your location with the bus on your device. Your location is sent only when Eki tries to mark you on board.")).toBeTruthy();
     expectNoDemoWording();
 
     // Steps with nothing to try move on with Next. Chat sits where it does on a live ride.
