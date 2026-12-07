@@ -57,7 +57,7 @@ integration("versioned telemetry catalog against actual Firebase emulators", () 
       directionFirestoreSynced: true, directionResolutionSource: "departure_trajectory", currentStopIndex: 0 });
     expect((await ref.get()).val().pendingDeparture).toBeUndefined();
     expect((await state.firestore!.collection("ride_sessions").doc("pending-departure").get()).data())
-      .toMatchObject({ direction: "forward", directionState: "resolved", directionResolutionSource: "departure_trajectory" });
+      .toMatchObject({ status: "armed", direction: "forward", directionState: "resolved", directionResolutionSource: "departure_trajectory" });
     expect((await state.firestore!.collection("_active_bus_locks").doc("bus").get()).data()?.direction).toBe("forward");
     expect(state.compute).not.toHaveBeenCalled();
   }, 60_000);

@@ -4,12 +4,16 @@ import {
   decideRerouteClaim,
   getRerouteGuardStatus,
   guardAfterSuccessfulReroute,
+  guardAfterTerminusReached,
   readRerouteGuard,
   readRerouteGuardConfig,
+  recordPassedStopsSkipped,
   recordRerouteHeld,
   recordRoutesCall,
+  rerouteHoldLastsLeg,
   rerouteLegKey,
   resetRerouteGuardStatsForTests,
+  terminusHoldsReroute,
   withinTerminusRadius,
 } from "./rerouteGuard";
 
@@ -51,6 +55,13 @@ describe("reroute guard decision", () => {
     expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 10, leg, legCount: 10, notBefore: 0 }, "s1", leg, 1, config))
       .toEqual({ held: "leg_cap" });
     expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 40, leg: "other", legCount: 3, notBefore: 0 }, "s1", leg, 1, config))
+      .toEqual({ held: "session_cap" });
+  });
+
+  it("reports a reached cap rather than the interval, since the cap lasts the leg", () => {
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 10, leg, legCount: 10, notBefore: 9e12 }, "s1", leg, 1, config))
+      .toEqual({ held: "leg_cap" });
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 40, leg, legCount: 1, notBefore: 9e12 }, "s1", leg, 1, config))
       .toEqual({ held: "session_cap" });
   });
 
@@ -96,6 +107,47 @@ describe("terminus guard", () => {
   });
 });
 
+describe("terminus reached latch (#659)", () => {
+  const final = { lat: 23.1, lng: 72.1 };
+  const away = { lat: 23.12, lng: 72.1 };
+
+  it("is recorded once per leg and kept by later claims and successful reroutes", () => {
+    const latched = guardAfterTerminusReached({ sessionId: "s1", sessionCount: 3, leg, legCount: 2, notBefore: 9 }, "s1", leg, 5_000);
+    expect(latched).toEqual({ sessionId: "s1", sessionCount: 3, leg, legCount: 2, notBefore: 9, terminusReachedAt: 5_000 });
+    expect(guardAfterTerminusReached(latched, "s1", leg, 9_000)).toBeNull();
+    const claimed = decideRerouteClaim(latched, "s1", leg, 10, config);
+    expect(claimed).toMatchObject({ held: null, guard: { terminusReachedAt: 5_000 } });
+    expect(guardAfterSuccessfulReroute(latched, "s1", leg, 10, config).terminusReachedAt).toBe(5_000);
+  });
+
+  it("is dropped for another session or another leg", () => {
+    const latched = guardAfterTerminusReached(undefined, "s1", leg, 5_000);
+    expect(readRerouteGuard(latched, "s2", leg).terminusReachedAt).toBeUndefined();
+    expect(readRerouteGuard(latched, "s1", rerouteLegKey("s1", "reverse")).terminusReachedAt).toBeUndefined();
+    expect(readRerouteGuard({ ...latched, terminusReachedAt: "x" }, "s1", leg).terminusReachedAt).toBeUndefined();
+  });
+
+  it("holds a reroute away from the terminus only after the bus has been there, with only it left", () => {
+    const latched = guardAfterTerminusReached(undefined, "s1", leg, 5_000);
+    expect(terminusHoldsReroute([final], away, config, undefined, "s1", leg)).toBe(false);
+    expect(terminusHoldsReroute([final], away, config, latched, "s1", leg)).toBe(true);
+    expect(terminusHoldsReroute([final], { lat: 23.1, lng: 72.1015 }, config, undefined, "s1", leg)).toBe(true);
+    expect(terminusHoldsReroute([{ lat: 23, lng: 72 }, final], away, config, latched, "s1", leg)).toBe(false);
+    expect(terminusHoldsReroute([final], away, config, latched, "s2", leg)).toBe(false);
+    expect(terminusHoldsReroute([final], away, { ...config, terminusRadiusM: 0 }, latched, "s1", leg)).toBe(false);
+  });
+});
+
+describe("holds that last the leg", () => {
+  it("are the caps, not the interval or the terminus", () => {
+    expect(rerouteHoldLastsLeg("leg_cap")).toBe(true);
+    expect(rerouteHoldLastsLeg("session_cap")).toBe(true);
+    expect(rerouteHoldLastsLeg("interval")).toBe(false);
+    expect(rerouteHoldLastsLeg("terminus")).toBe(false);
+    expect(rerouteHoldLastsLeg(null)).toBe(false);
+  });
+});
+
 describe("guard counters and log lines", () => {
   beforeEach(() => { resetRerouteGuardStatsForTests(); vi.spyOn(console, "info").mockImplementation(() => {}); });
 
@@ -108,6 +160,11 @@ describe("guard counters and log lines", () => {
       ["reroute_held", { event: "reroute_held", reason: "leg_cap" }],
       ["reroute_held", { event: "reroute_held", reason: "interval" }],
     ]);
+  });
+
+  it("counts passed stops left out of reroute itineraries", () => {
+    recordPassedStopsSkipped(2); recordPassedStopsSkipped(0); recordPassedStopsSkipped(-1); recordPassedStopsSkipped(1);
+    expect(getRerouteGuardStatus().passedStopsSkipped).toBe(3);
   });
 
   it("counts Routes calls by trigger and outcome with no location data in the line", () => {
