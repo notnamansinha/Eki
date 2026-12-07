@@ -8,6 +8,7 @@ export default defineConfig({
     ...['@/lib/firebaseCore', '@/lib/firebaseAuth', '@/lib/firebaseFirestore', '@/lib/firebaseDatabase', './firebaseCore', './firebaseAuth', './firebaseFirestore', './firebaseDatabase'].map(find => ({ find, replacement: local('firebase.ts') })),
     { find: '@vis.gl/react-google-maps', replacement: local('../fixtures/map-adapter.tsx') },
     { find: '@/components/maps/DirectionsRoute', replacement: local('../fixtures/map-adapter.tsx') },
+    { find: '@/lib/vehicleEtaSpeed', replacement: local('warmSpeed.ts') },
     { find: 'next/dynamic', replacement: local('../fixtures/dynamic.tsx') },
     ...['next/navigation', 'next/link'].map(find => ({ find, replacement: local('../admin-access/adapters.tsx') })),
     { find: '@', replacement: local('../../frontend/src') },

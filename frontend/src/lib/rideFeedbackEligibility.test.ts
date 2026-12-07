@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   decideRideTracking,
   isPostRideFeedbackEligible,
+  postRideFeedbackPrompt,
   observeRide,
   recordSuccessfulJoin,
   type RideIdentity,
@@ -16,17 +17,37 @@ const ride = (overrides: Partial<RideIdentity> = {}): RideIdentity => ({
 });
 
 describe("post-ride feedback eligibility", () => {
-  it("never prompts a spectator when a ride completes", () => {
-    const tracked = observeRide(null, ride());
+  const joined = recordSuccessfulJoin(null, ride());
+  const trackedOnly = observeRide(null, ride());
 
-    expect(isPostRideFeedbackEligible(tracked, "completed")).toBe(false);
+  it("hasJoined=true outcome=completed -> ride", () => {
+    expect(postRideFeedbackPrompt(joined, "completed")).toBe("ride");
+    expect(isPostRideFeedbackEligible(joined, "completed")).toBe(true);
   });
 
-  it("prompts a successfully joined passenger only after completion", () => {
-    const tracked = recordSuccessfulJoin(null, ride());
+  it("hasJoined=true outcome=interrupted -> ride", () => {
+    expect(postRideFeedbackPrompt(joined, "interrupted")).toBe("ride");
+    expect(isPostRideFeedbackEligible(joined, "interrupted")).toBe(true);
+  });
 
-    expect(isPostRideFeedbackEligible(tracked, "in_service")).toBe(false);
-    expect(isPostRideFeedbackEligible(tracked, "completed")).toBe(true);
+  it("hasJoined=true outcome=undefined -> null", () => {
+    expect(postRideFeedbackPrompt(joined, undefined)).toBe(null);
+    expect(isPostRideFeedbackEligible(joined, undefined)).toBe(false);
+  });
+
+  it("hasJoined=false outcome=completed -> light", () => {
+    expect(postRideFeedbackPrompt(trackedOnly, "completed")).toBe("light");
+    expect(isPostRideFeedbackEligible(trackedOnly, "completed")).toBe(true);
+  });
+
+  it("hasJoined=false outcome=interrupted -> light", () => {
+    expect(postRideFeedbackPrompt(trackedOnly, "interrupted")).toBe("light");
+    expect(isPostRideFeedbackEligible(trackedOnly, "interrupted")).toBe(true);
+  });
+
+  it("hasJoined=false outcome=undefined -> null", () => {
+    expect(postRideFeedbackPrompt(trackedOnly, undefined)).toBe(null);
+    expect(isPostRideFeedbackEligible(trackedOnly, undefined)).toBe(false);
   });
 });
 

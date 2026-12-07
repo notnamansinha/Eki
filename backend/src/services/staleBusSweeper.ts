@@ -3,6 +3,12 @@ import { assertWorkerLeadership, workerRtdbTransaction } from "../lib/workerFenc
 
 export const STALE_SWEEP_PAGE_SIZE = 25;
 export const STALE_SWEEP_WRITE_CONCURRENCY = 4;
+/**
+ * Longest wait between cycles. A cycle fixes its cutoff when it starts, so a
+ * bus that goes silent just after it is caught one cycle later: waiting a full
+ * stale interval would let detection take almost twice BUS_STALE_MS.
+ */
+export const STALE_SWEEP_MAX_INTERVAL_MS = 60_000;
 const IDENTITY_FIELDS = ["timestamp", "seq", "backendReceivedAt", "busId", "routeId", "driverId", "sessionId", "status", "tripState"];
 
 /** One indexed page per tick; retries keep the cursor before a failed page. */
@@ -11,6 +17,7 @@ export function createStaleBusSweeper(source: Reference, staleMs: number, onErro
     transactionAttempts: 0, cycles: 0, maxPageRecords: 0, maxActiveWrites: 0 };
   let stopped = false; let inFlight: Promise<void> | null = null;
   let cursor: { timestamp: number; key: string } | null = null;
+  const cycleIntervalMs = Math.min(staleMs, STALE_SWEEP_MAX_INTERVAL_MS);
   let cutoff: number | null = null; let nextSweepAt = 0; let nextAttemptAt = 0; let consecutiveFailures = 0; let activeWrites = 0;
   if (!Number.isFinite(staleMs) || staleMs <= 0) throw new RangeError("Stale interval must be positive.");
   const deferRetry = () => {
@@ -22,7 +29,7 @@ export function createStaleBusSweeper(source: Reference, staleMs: number, onErro
       // No scheduled wait exceeds these bounds; a longer one means the wall
       // clock stepped backwards and would otherwise stall presence cleanup.
       if (nextAttemptAt - now() > 30_000) nextAttemptAt = 0;
-      if (nextSweepAt - now() > staleMs) nextSweepAt = 0;
+      if (nextSweepAt - now() > cycleIntervalMs) nextSweepAt = 0;
       if (stopped || inFlight || now() < nextAttemptAt || (cutoff === null && now() < nextSweepAt)) return inFlight ?? Promise.resolve();
       const running = (async () => {
         assertWorkerLeadership();
@@ -79,7 +86,7 @@ export function createStaleBusSweeper(source: Reference, staleMs: number, onErro
           if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || !last.key) throw new Error("Invalid stale-sweep cursor.");
           cursor = { timestamp, key: last.key };
         } else {
-          cutoff = null; cursor = null; nextSweepAt = now() + staleMs; stats.cycles++;
+          cutoff = null; cursor = null; nextSweepAt = now() + cycleIntervalMs; stats.cycles++;
         }
       })().catch(error => {
         stats.failed++; deferRetry();

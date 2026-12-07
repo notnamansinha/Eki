@@ -3,6 +3,14 @@ import type { DirectedRouteData } from "./rideDirection";
 export interface PassengerStopEstimates {
   context: string;
   minutes: Record<string, number>;
+  /** Stops the bus is at now, from its position alone. Not an ETA: boarding may use it while `minutes` is withheld (#666). */
+  arrivingStopIds?: string[];
+  /**
+   * Stops the bus is a minute or less from (rounded up as `minutes` is), from
+   * its position alone; includes `arrivingStopIds`. Not an ETA: boarding's
+   * one-minute attempt uses it while `minutes` is withheld (#666).
+   */
+  withinMinuteStopIds?: string[];
   /** First stop the bus has not passed (backend currentStopIndex). */
   nextStopIndex?: number;
   /** Stop the bus is at now, acknowledged on arrival. */

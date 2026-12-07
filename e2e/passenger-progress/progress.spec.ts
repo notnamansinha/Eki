@@ -35,6 +35,46 @@ test("live ETAs stay responsive and ignore the administrator's Live Ops delay", 
   await page.screenshot({ path: info.outputPath("eta-ignores-admin-delay.png"), fullPage: true });
 });
 
+test("a bus that has just appeared shows Calculating until 4 steady moving fixes span 45 s, then a vehicle-based ETA (#666)", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/?cold");
+  const picker = page.getByRole("combobox", { name: "Destination station" });
+  const delta = page.getByRole("option", { name: "Delta", exact: true });
+  await picker.click();
+  await expect(delta).toContainText("Calculating");
+  await expect(delta).not.toContainText(/\d+\s*min/);
+  await picker.press("Escape");
+  for (const fix of [1, 2, 3]) {
+    await page.clock.runFor(16_000);
+    await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
+    await picker.click();
+    if (fix < 3) await expect(delta).toContainText("Calculating");
+    else await expect(delta).toContainText(/\d+\s*min/);
+    await picker.press("Escape");
+  }
+});
+
+test("a bus silent for over 150 s loses its ETA until enough moving fixes arrive again (#666)", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  const picker = page.getByRole("combobox", { name: "Destination station" });
+  const delta = page.getByRole("option", { name: "Delta", exact: true });
+  await picker.click();
+  await expect(delta).toContainText(/\d+\s*min/);
+  await picker.press("Escape");
+  await page.clock.runFor(200_000);
+  await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
+  await picker.click();
+  await expect(delta).toContainText("Calculating");
+  await picker.press("Escape");
+  for (let fix = 0; fix < 3; fix++) {
+    await page.clock.runFor(16_000);
+    await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
+  }
+  await picker.click();
+  await expect(delta).toContainText(/\d+\s*min/);
+});
+
 for (const direction of ["forward", "reverse"]) {
   test(`workspace shows ETA and authoritative corridor stop passage after credible ${direction} departure`, async ({ page }, info) => {
     const errors: string[] = [];
@@ -247,12 +287,15 @@ test("the stop picker stays above the map's notices", async ({ page }) => {
 });
 
 // Bus01, 1 Dec 2026: with automatic service paused it read "service not started" to passengers.
-test("a tracker whose automatic service is paused says tracking is paused and offers no stops", async ({ page }) => {
+// #664: passengers never see a paused bus, so the tracked route reads as having no live bus.
+test("a tracker whose automatic service is paused is hidden from passengers and offers no stops", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/?workspace&unstarted&paused");
   await page.getByRole("button", { name: "Track Synthetic campus route", exact: true }).click();
-  await expect(page.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toBeVisible();
+  await expect(page.getByText(/^(Waiting for live bus data…|Connecting to live bus)/)).toBeVisible();
+  await expect(page.getByText("Tracking paused", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toHaveCount(0);
   await expect(page.getByText("Bus online · service not started")).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Boarding stop" })).toHaveCount(0);
   expect(errors).toEqual([]);
