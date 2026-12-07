@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import PassengerBoardingView, { DEMO_NOTICE, LOCATION_NOTICE, TRIP_DOCK_DELAY_MS } from "./PassengerBoardingView";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import PassengerBoardingView, { DEMO_NOTICE, LOCATION_NOTICE, TRIP_DOCK_DELAY_MS, formatBusDistance } from "./PassengerBoardingView";
 import type { RouteData } from "@/hooks/useRoutes";
 import { DEMO_BOARDING_MS } from "@/lib/demoRide";
 import { RETRY_INTERVAL_MS } from "@/lib/boardingProximity";
@@ -301,6 +303,9 @@ describe("passenger boarding workflow", () => {
     const { rerender } = render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" restoredBoarding={{ boardingStopId: "alpha", alightingStopId: "beta" }} />);
     const drawer = await screen.findByRole("group", { name: "Your trip" });
     expect(drawer.textContent).toContain("On board");
+    // The title text stays exactly "On board"; the check is the tick badge beside it, hidden from screen readers.
+    expect(drawer.querySelector(".pp-trip-drawer-title[data-tone=\"live\"]")?.textContent).toBe("On board");
+    expect(drawer.querySelector(".pp-trip-badge[data-kind=\"boarded\"] svg")?.getAttribute("aria-hidden")).toBe("true");
     expect(drawer.textContent).toContain("Beta");
     expect(screen.queryByRole("button", { name: "Board" })).toBeNull();
     expect(screen.queryByLabelText("Boarding code")).toBeNull();
@@ -797,6 +802,62 @@ describe("boarding by proximity when stop progress lags (#668)", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(gps).toHaveBeenCalledOnce();
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ boardingStopId: "alpha", lat: 23, lng: 72, accuracy: 10 });
+  });
+
+  it("tells a waiting passenger how far the bus is, rounded to 10 m, under the location notice in the drawer", async () => {
+    watchAt(23, 72);
+    await prepare({ busPosition: { lat: 23.0036, lng: 72 } });
+    const line = await screen.findByText("Waiting for the bus \u2014 you\u2019re 400 m away.");
+    const drawer = screen.getByRole("group", { name: "Your trip" });
+    // The FR-PAS-053 notice stays; the distance is an extra line inside the drawer, not a floating card.
+    expect(within(drawer).getByText(LOCATION_NOTICE)).toBeTruthy();
+    expect(drawer.contains(line)).toBe(true);
+    expect(document.querySelector(".pp-trip-note")).toBeNull();
+  });
+
+  it("shows a distance of 1 km or more in km", async () => {
+    watchAt(23, 72);
+    await prepare({ busPosition: { lat: 23.111, lng: 72 } });
+    expect(await screen.findByText("Waiting for the bus \u2014 you\u2019re 12.3 km away.")).toBeTruthy();
+    expect(formatBusDistance(850)).toBe("850 m");
+    expect(formatBusDistance(1_000)).toBe("1 km");
+    expect(formatBusDistance(12_340)).toBe("12.3 km");
+  });
+
+  // Review of #669: a distance in a live region was announced every 10 m.
+  it("keeps the changing distance out of live regions and announces only that the passenger is waiting", async () => {
+    watchAt(23, 72);
+    await prepare({ busPosition: { lat: 23.0036, lng: 72 } });
+    const line = await screen.findByText(/^Waiting for the bus \u2014/);
+    expect(line.closest("[role='status'], [role='alert'], [aria-live]")).toBeNull();
+    const status = screen.getAllByRole("status").find(region => region.getAttribute("aria-live") === "polite" && region.classList.contains("sr-only"))!;
+    expect(status.textContent).toContain("Waiting for the bus");
+    expect(status.textContent).not.toMatch(/\d+ m|km/);
+    const announced = status.textContent;
+    act(() => moveTo(23.0009, 72));
+    expect(await screen.findByText("Waiting for the bus \u2014 you\u2019re 300 m away.")).toBeTruthy();
+    expect(status.textContent).toBe(announced);
+  });
+
+  it("asks the passenger to turn on location when it is denied, keeping the location notice", async () => {
+    Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
+      getCurrentPosition: gps,
+      watchPosition: vi.fn((_success, failure) => { failure({ code: 1 }); return 1; }),
+      clearWatch: vi.fn(),
+    } });
+    await prepare({ busPosition: { lat: 23.0003, lng: 72 } });
+    const off = await screen.findByText("Turn on location to board.");
+    const drawer = screen.getByRole("group", { name: "Your trip" });
+    expect(drawer.contains(off)).toBe(true);
+    expect(off.getAttribute("role")).toBe("alert");
+    expect(within(drawer).getByText(LOCATION_NOTICE)).toBeTruthy();
+  });
+
+  // Review of #669: the drawer already shows a green tick badge on board, and a CSS
+  // check after the title was a second one that screen readers read aloud.
+  it("adds no generated check mark after the on-board title", () => {
+    const css = readFileSync(join(__dirname, "../../app/passenger/theme.css"), "utf8");
+    expect(css).not.toMatch(/\.pp-trip-drawer-title[^{]*::after/);
   });
 
   it("does not try while the bus is far from the passenger, and offers no on-the-bus button", async () => {

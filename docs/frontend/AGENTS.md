@@ -150,7 +150,8 @@ a tap on the map or Escape tucks it away. The timeline peek names the next
 stop or the stop the bus is at, with a Live chip; the ride status stays in a
 visually hidden polite live region. Keep the combobox names ("Boarding stop",
 "Destination station"), the location notice inside the drawer before the first
-join, 44 px targets and the focus moves in FR-PAS-058.
+join (with the distance to the bus, or "Turn on location to board.", under it,
+2026-12-07), 44 px targets and the focus moves in FR-PAS-058.
 
 The drawer has no Board button. The passenger is boarded once the bus has reached the boarding stop: under a minute away (the
 origin may not be marked "at" before departure), at the stop, or already past
