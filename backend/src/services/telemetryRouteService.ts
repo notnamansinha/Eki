@@ -45,6 +45,7 @@ import {
   guardAfterTerminusReached,
   readRerouteGuardConfig,
   recordPassedStopsSkipped,
+  recordRerouteCapReached,
   recordRerouteHeld,
   recordRoutesCall,
   rerouteHoldLastsLeg,
@@ -1096,6 +1097,29 @@ async function refreshDepartureRoute(
   } finally { finishProvider(); }
 }
 
+/**
+ * Records a ride that hit its per-ride reroute cap as `rerouteCapReached` on
+ * the private live node (`activeBuses`), once per session, plus one
+ * `reroute_cap_reached` log line and the `ridesCapped` health counter. The
+ * public projection does not copy the flag and no admin API or screen reads it.
+ */
+async function flagRerouteCapReached(nodeKey: string, sessionId: string, limit: number, leg: string): Promise<void> {
+  const flag = { first: false };
+  try {
+    await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
+      if (current === null) return null;
+      const live = current as Record<string, unknown>;
+      const flagged = live.rerouteCapReached as { sessionId?: unknown } | undefined;
+      if (live.sessionId !== sessionId || flagged?.sessionId === sessionId) return;
+      flag.first = true;
+      return { ...live, rerouteCapReached: { sessionId, limit, at: { ".sv": "timestamp" } } };
+    }, undefined, false);
+    if (flag.first) recordRerouteCapReached(leg);
+  } catch (error) {
+    console.warn("reroute_cap_flag_failed", { event: "reroute_cap_flag_failed", error: error instanceof Error ? error.message : "unknown" });
+  }
+}
+
 async function requestReroute(
   assignment: DeviceAssignment,
   sample: TelemetryPayload,
@@ -1162,7 +1186,11 @@ async function requestReroute(
         },
       };
     }, undefined, false);
-    if (hold.reason) recordRerouteHeld(hold.reason, leg);
+    if (hold.reason) {
+      recordRerouteHeld(hold.reason, leg);
+      // Flag the ride whether or not the hold also saved the configured-line fallback.
+      if (hold.reason === "session_cap") await flagRerouteCapReached(nodeKey, expectedSessionId, guardConfig.maxPerSession, leg);
+    }
     if (!started.committed || hold.reason) return;
 
     const live = started.snapshot.val() as Record<string, unknown>;

@@ -3,7 +3,8 @@ import { isLiveBusSignalLost, liveBusFreshnessTimestamp } from "./liveBusFreshne
 import { liveBusGnssLost } from "./liveBusHealth";
 
 /**
- * Automatic service is paused (an operator's "End ride early" until Resume): the
+ * Automatic service is paused (an operator's "End ride early", until the bus is
+ * back at its first stop or Resume tracking): the
  * tracker still reports, but no ride starts. A bus without a ride carries this
  * in the live feed only as `automaticServiceState: "paused"` (1 Dec 2026: Bus01
  * read "Bus online · service not started" to passengers while Live Ops said
