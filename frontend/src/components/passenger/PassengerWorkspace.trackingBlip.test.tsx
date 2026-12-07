@@ -144,3 +144,38 @@ describe("one untrusted packet must not reset the passenger's boarding card or c
     expect(screen.getByRole("button", { name: "Back to home" })).toBeTruthy();
   }, 20_000);
 });
+
+// The workspace judges health on a sampled server clock (2 s presence timer).
+// A hidden tab throttles that timer while RTDB keeps delivering (field ride,
+// 1 Dec 2026, AB N09: "Live tracking lost" beside a "Live" peek).
+describe("live health between presence ticks", () => {
+  it("judges a fresh fix live even when the presence timer has fallen behind", async () => {
+    const user = await openBoarding();
+    await user.click(await screen.findByRole("button", { name: "Open live chat" }));
+    await screen.findByText("QA chat");
+    const mountsBefore = chat.mounts;
+    // A throttled or resumed tab: 20 s pass without the 2 s presence timer
+    // firing, then the next 1 Hz fix arrives (field ride 1 Dec 2026, AB N09).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 20_000);
+      act(() => setScenario("forward"));
+      expect(screen.queryByText("Live tracking lost")).toBeNull();
+      expect(screen.queryByText("Boarding resumes when live tracking returns.")).toBeNull();
+      expect(screen.getByText("QA chat")).toBeTruthy();
+      expect(chat.mounts).toBe(mountsBefore);
+    } finally { vi.useRealTimers(); }
+  }, 20_000);
+
+  it("re-judges live health as soon as a throttled tab is shown again", async () => {
+    await openBoarding();
+    expect(screen.queryByText("Live tracking lost")).toBeNull();
+    // The tab was hidden for 40 s with no fix and no presence tick.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 40_000);
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(screen.getByText("Live tracking lost")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  }, 20_000);
+});

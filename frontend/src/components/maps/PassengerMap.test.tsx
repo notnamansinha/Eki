@@ -413,6 +413,17 @@ describe("published passenger stop progress", () => {
     expect(screen.getAllByTestId("road")[0].getAttribute("data-hide-remaining")).toBe("true");
   });
 
+  it("gives no ETA for a stop a reroute left out because the bus had passed it (#659)", () => {
+    // The reducer still waits at Beta (index 1); the bus's line starts at Gamma (index 2).
+    state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 1, routeSource: "dynamic-reroute", routeVersion: 2 } };
+    state.geometries.set("qa-bus", { ...road, firstStopIndex: 2 });
+    render(<PassengerMap route={{ ...routeInRideDirection(tripRoute, "forward"), ...road }} targetStop={stops[3]} />);
+    expect(state.arrivals).toHaveBeenCalled();
+    for (const [call] of state.arrivals.mock.calls) {
+      expect(call.remainingStops.map((stop: { id: string }) => stop.id)).toEqual(["gamma", "delta"]);
+    }
+  });
+
   it("keeps a configured preview separate from cached dynamic geometry and live progress", () => {
     state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 2, routeSource: "dynamic-reroute", routeVersion: 2 } };
     state.geometries.set("qa-bus", { ...road, firstStopIndex: 1 });

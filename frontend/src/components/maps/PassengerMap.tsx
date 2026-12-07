@@ -33,7 +33,7 @@ import { useSmoothPosition } from "@/hooks/useSmoothPosition";
 import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
-import { busStopArrivalTimestamps, StopProjectionCache } from "@/lib/busEta";
+import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -496,15 +496,20 @@ function PassengerMapInner({
         // Only a live (or briefly delayed) trustworthy fix earns a precise ETA.
         const health = liveBusHealth(bus, now).state;
         if (health !== "live" && health !== "delayed") continue;
-        const nextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
-        if (nextStopIndex === undefined) continue;
-        const remainingStops = route.stops.slice(nextStopIndex);
-        if (remainingStops.length === 0) continue;
+        const publishedNextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
+        if (publishedNextStopIndex === undefined) continue;
         // Each bus projects its position and stops along ITS OWN path so a
         // dynamic reroute on one bus never shifts another bus's ETA. Dynamic
         // geometry is fetched once per route version; until it resolves the
         // bus falls back to the shared configured path.
         if (bus.routeSource === "dynamic-reroute" && !dynamicGeometries.has(bus.busId)) continue;
+        const dynamicFirstStopIndex = bus.routeSource === "dynamic-reroute"
+          ? dynamicGeometries.get(bus.busId)?.firstStopIndex : undefined;
+        // A reroute that left out stops the bus had passed starts its line, and
+        // its ETAs and dwell count, at its own first stop (#659).
+        const nextStopIndex = etaItineraryStartIndex(publishedNextStopIndex, dynamicFirstStopIndex);
+        const remainingStops = route.stops.slice(nextStopIndex);
+        if (remainingStops.length === 0) continue;
         const busPath = busEtaPath(bus.busId, dynamicGeometries, roadPath);
         if (busPath.length < 2) continue;
         const previousSelection = etaMarkerSelections.current.get(bus.busId);
@@ -521,7 +526,7 @@ function PassengerMapInner({
         const projectionKey = JSON.stringify([...geometryKey, route.rideDirection, route.configVersion]);
         const stopPositions = stopProjectionCache.current.positions(
           projectionKey, busPath, route.stops,
-          bus.routeSource === "dynamic-reroute" ? dynamicGeometries.get(bus.busId)?.firstStopIndex ?? 0 : 0,
+          dynamicFirstStopIndex ?? 0,
         );
         const cachedPosition = etaBusPositions.current.get(bus.busId);
         // The same coordinate/heading can belong to another loop visit.

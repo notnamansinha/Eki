@@ -149,6 +149,46 @@ inline bool projectEpochMillisecondsFromReference(
   return true;
 }
 
+// Each corroborated RMC is stamped when the loop processes it, so its epoch
+// carries 0..30 ms of output and parsing latency. Replacing the sample-clock
+// reference on every RMC stepped the clock back whenever one sentence came
+// later than the last, and a step between capture and send dropped that
+// sample. Keep the reference through that jitter; replace it when it is
+// invalid, more than 50 ms from the receiver, or an hour old.
+constexpr int64_t GNSS_REFERENCE_JITTER_MS = 50;
+constexpr uint32_t GNSS_REFERENCE_REFRESH_MS = 60UL * 60 * 1000;
+
+inline bool shouldReplaceGnssReference(
+  bool referenceValid,
+  int64_t projectedEpochMs,
+  uint32_t referenceAgeMs,
+  int64_t candidateEpochMs
+) {
+  return !referenceValid ||
+    referenceAgeMs >= GNSS_REFERENCE_REFRESH_MS ||
+    absoluteDifference(candidateEpochMs, projectedEpochMs) > GNSS_REFERENCE_JITTER_MS;
+}
+
+// The held reference can be up to an hour old while GNSS is healthy, so its
+// age says nothing about whether GNSS is still corroborating it. The NTP
+// cross-check compares with GNSS only while a corroborated RMC is recent, and
+// then projects the held reference over its own, longer lifetime.
+inline bool projectCorroboratedGnssEpochMs(
+  bool referenceValid,
+  int64_t referenceEpochMs,
+  uint32_t referenceMonotonicMs,
+  uint32_t corroboratedAtMs,
+  uint32_t nowMonotonicMs,
+  uint32_t corroborationMaxAgeMs,
+  uint32_t referenceMaxAgeMs,
+  int64_t &projectedEpochMs
+) {
+  if (!referenceValid) return false;
+  if (static_cast<uint32_t>(nowMonotonicMs - corroboratedAtMs) > corroborationMaxAgeMs) return false;
+  return projectEpochMillisecondsIfFresh(
+    referenceEpochMs, referenceMonotonicMs, nowMonotonicMs, referenceMaxAgeMs, projectedEpochMs);
+}
+
 inline bool shouldApplyGnssClock(
   bool gnssClockHasBeenApplied,
   uint32_t elapsedSinceLastApplication,

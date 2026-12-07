@@ -119,6 +119,17 @@ export class StopProjectionCache {
 }
 
 /**
+ * First stop a bus's ETA covers. A dynamic reroute can leave out stops the bus
+ * had already passed before the backend credits them (#659): its line then
+ * starts after the published next stop. Those stops are behind the bus and get
+ * no ETA ("Calculating") rather than one projected onto the start of the line.
+ */
+export function etaItineraryStartIndex(nextStopIndex: number, dynamicFirstStopIndex?: number): number {
+  return dynamicFirstStopIndex !== undefined && Number.isSafeInteger(dynamicFirstStopIndex) &&
+    dynamicFirstStopIndex > nextStopIndex ? dynamicFirstStopIndex : nextStopIndex;
+}
+
+/**
  * Compute arrival timestamps for the stops ahead of a single bus, measured
  * along that BUS's own path. Each bus carries its own active path (a dynamic
  * reroute when it has one, else the shared configured path), so a reroute on

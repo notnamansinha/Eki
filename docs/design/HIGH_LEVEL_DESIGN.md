@@ -61,7 +61,7 @@ Rules that hold in every state:
 1. Routes are stored once, from stop A to stop Z. A ride runs `forward` (A to Z) or `reverse` (Z to A); the backend resolves the direction from endpoint evidence and never defaults to `forward`.
 2. Only the next expected stop, in travel order, can advance the ride. The worker records how each stop was reached (`gnss_progress`, `passed_unobserved`, `skipped_gnss_gap` or `recovered_checkpoint`). The arrival corridor, departure radius and gap rules are in [tracking algorithms](TRACKING_ALGORITHMS.md).
 3. `_active_bus_locks/{busId}` admits one non-terminal session per physical bus across all routes.
-4. After a ride completes and the bus dwells stopped at the terminal (30 s by default, `AUTOMATIC_TURNAROUND_DWELL_MS`), the worker creates the return session in the opposite direction as `armed`.
+4. After a ride completes and the bus dwells stopped at the terminal (30 s by default, `AUTOMATIC_TURNAROUND_DWELL_MS`), the worker creates the return session in the opposite direction (the same direction on a loop route) as `armed`. A return that has not armed 30 min later, with the bus away from the terminal, is dropped and normal automatic service resumes.
 5. GNSS or network loss changes the device presence (`deviceState`, `signalState`), not the ride status. A ride survives outages until it completes, is ended, or is abandoned.
 6. Ending a ride early pauses automatic start for that bus. Further fixes show the device online but cannot start a ride until an administrator (Resume tracking) or the assigned operator starts the service again.
 
