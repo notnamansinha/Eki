@@ -21,7 +21,10 @@ describe("retireRideLifecycle", () => {
 
   it("pauses automatic service when an operator ended the ride", () => {
     expect(retireRideLifecycle({ ...live }, { pause: true }))
-      .toMatchObject({ automaticServicePaused: true, automaticServiceState: "paused" });
+      .toMatchObject({
+        automaticServicePaused: true, automaticServiceState: "paused",
+        automaticPauseReason: "manual_end_early", automaticPauseDeparted: false,
+      });
   });
 
   it("leaves the pause fields as they were for a cleanup retirement", () => {
