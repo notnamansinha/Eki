@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 2.0 | Current | 2026-12-03 |
+| EKI-OPS-009 | 2.1 | Current | 2026-12-07 |
 
 ## 1. Purpose
 
@@ -102,7 +102,7 @@ Stop progress, the stale sweep and the abandoned-ride reconciler run only in the
 
 ### 6.1 End a ride early
 
-1. In Live Ops, open the bus card or its live-details drawer and select `End ride early`. Expected: a confirmation dialog `End ride early?` appears, naming the bus and its route and warning that automatic tracking stays paused until `Resume tracking`.
+1. In Live Ops, open the bus card or its live-details drawer and select `End ride early`. Expected: a confirmation dialog `End ride early?` appears, naming the bus and its route and warning that automatic tracking stays paused until the bus is back at its first stop or `Resume tracking` is pressed.
 2. Select `End ride`. Expected: the ride appears in History as `Ended early`, the bus leaves the passenger views, and the card shows `Tracking paused`.
 
 A current administrator can end the ride even if the operator was reassigned; otherwise the caller must match the ride's current operator assignment. It releases only the lock that this session holds, and it pauses automatic starts only if that session still owns the bus, so retrying an old stop cannot pause a newer ride. Further fixes show the device online but do not restart the ended ride. Only that ride is paused: the pause (`automaticPauseReason: manual_end_early`) is released automatically when the bus next reports a fresh, good fix within 100 m of the route's first stop after having been farther away (`MANUAL_PAUSE_RELEASE_RADIUS_M`). A bus that ended the ride at the first stop is released after 10 minutes there (`MANUAL_PAUSE_MAX_HOLD_MS`). The next fix then starts a new service as usual. `Resume tracking` remains a manual override and is not needed in normal operation.

@@ -43,7 +43,8 @@ type Rearm="rearmed"|"raced"|"refused";
  * A ride cut short without an operator pause (abandoned-ride cleanup, failure)
  * must not hold the bus paused. Moving to a fresh epoch releases the start key
  * pinned to that ride, so the next admission creates a new service. An admin's
- * "End ride early" sets automaticServicePaused and still requires Resume.
+ * "End ride early" sets automaticServicePaused, which holds until the bus is
+ * back at its first stop (scheduleManualPauseRelease) or Resume tracking.
  *
  * This is a compare-and-swap on the epoch (and the return marker, when one is being released) the caller read.
  * "raced" means another replica or writer already moved that state, so the caller must re-read it rather than

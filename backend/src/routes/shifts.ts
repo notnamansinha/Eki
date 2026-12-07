@@ -368,7 +368,8 @@ router.post("/stop", requireAuth, async (req: AuthenticatedRequest, res: Respons
         if (typeof currentValue !== "object") return;
         const current = currentValue as Record<string, unknown>;
         if (current.sessionId !== sessionId) return;
-        // An operator ended this ride: keep the bus paused until Resume.
+        // An operator ended this ride: keep the bus paused until it is back at
+        // its first stop (manualPauseRelease.ts) or Resume tracking.
         return retireRideLifecycle(current, { pause: true });
       });
     } catch (error) {

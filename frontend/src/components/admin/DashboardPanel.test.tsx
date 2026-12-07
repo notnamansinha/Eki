@@ -529,7 +529,7 @@ describe("Live Ops field fixes", () => {
     }
     const text = screen.getByRole("dialog", { name: "End ride early?" }).textContent;
     expect(text).toContain("Second bus (qa-bus-2) on QA route");
-    expect(text).toMatch(/automatic tracking for this bus stays paused until you press Resume tracking/);
+    expect(text).toMatch(/automatic tracking for this bus stays paused until it is back at its first stop or you press Resume tracking\./);
     expect(text).not.toContain("QA bus (qa-bus)");
   });
 

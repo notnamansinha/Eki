@@ -1003,7 +1003,7 @@ export default function DashboardPanel() {
         isOpen={Boolean(endRideEntry)}
         title="End ride early?"
         description={endRideEntry
-          ? `End the ride of ${busLabel(endRideEntry.busId, buses).full} on ${routes.find(route => route.id === endRideEntry.routeId)?.name ?? endRideEntry.routeId ?? "its route"} now? Passengers stop seeing this ride, the partial ride is saved in History, and automatic tracking for this bus stays paused until you press Resume tracking.`
+          ? `End the ride of ${busLabel(endRideEntry.busId, buses).full} on ${routes.find(route => route.id === endRideEntry.routeId)?.name ?? endRideEntry.routeId ?? "its route"} now? Passengers stop seeing this ride, the partial ride is saved in History, and automatic tracking for this bus stays paused until it is back at its first stop or you press Resume tracking.`
           : ""}
         confirmText="End ride"
         cancelText="Keep running"
