@@ -406,10 +406,10 @@ export default function PassengerBoardingView({
   const nearKey = nearAttempt > 0 ? `${nearFor}|${nearAttempt}` : undefined;
 
   // Above the drawer: what is happening now, else why boarding waits, else
-  // the location notice until the first join (FR-PAS-053). An error, the
+  // the location notice until the first join (FR-PAS-053), inline in the drawer. An error, the
   // wrong-way note and an `inBar` note (too far) also show above the open bar
   // or picker, since a check can finish while it is open.
-  const note: { text: string; tone?: "danger"; role?: "alert" | "status"; inBar?: true } | undefined =
+  const note: { text: string; tone?: "danger"; role?: "alert" | "status"; inBar?: true; inline?: true } | undefined =
     tripPassed && joinState !== "joining" ? { text: TRIP_PASSED_NOTICE, role: "status" }
     // While boarding is held (GPS lost, live tracking lost) Try again is hidden,
     // so an earlier failed try gives way to why boarding waits.
@@ -420,7 +420,7 @@ export default function PassengerBoardingView({
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
     : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status", inBar: true }
-    : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE }
+    : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE, ...(!demoWording && { inline: true as const }) }
     : undefined;
 
   /** `near`: a proximity attempt, sent because the bus is beside the passenger (#668). */
@@ -849,7 +849,7 @@ export default function PassengerBoardingView({
       ))}
       {docked && boarding && alighting ? (
         <div className="pp-trip-stack">
-        {note && <p id={noteId} className="pp-trip-note" data-tone={note.tone} role={note.role}>{note.text}</p>}
+        {note && !note.inline && <p id={noteId} className="pp-trip-note" data-tone={note.tone} role={note.role}>{note.text}</p>}
         <div className="pp-trip-drawer" role="group" aria-label="Your trip">
           <button ref={showTripRef} type="button" className="pp-trip-drawer-open" aria-label="Show trip" aria-expanded={false} onClick={reopen}>
             <ChevronLeft className="size-5" aria-hidden="true" />
@@ -858,6 +858,7 @@ export default function PassengerBoardingView({
           <div className="pp-trip-drawer-text">
             <p className="pp-trip-drawer-title" data-tone={onBoard ? "live" : undefined}>{onBoard ? "On board" : boarding.name}</p>
             <p className="pp-trip-drawer-detail">{onBoard ? rideEta(alightingDetail, alighting.name) : busEta(boardingDetail, true)}</p>
+            {note?.inline && <p id={noteId} className="pp-trip-drawer-note">{note.text}</p>}
           </div>
           {joinState === "joining" && (
             <Loader2 className="pp-trip-checking size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
