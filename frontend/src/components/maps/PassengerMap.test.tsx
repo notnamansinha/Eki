@@ -27,7 +27,7 @@ vi.mock("@vis.gl/react-google-maps", () => ({
 vi.mock("@/lib/liveBusStore", () => ({ subscribeLiveBusesByRoute: (_routeId: string, listener: typeof state.listener, onReadError?: typeof state.onReadError) => {
   state.listener = listener; state.onReadError = onReadError; listener?.(state.snapshot); return state.unsubscribe;
 } }));
-vi.mock("@/components/maps/DirectionsRoute", () => ({ default: ({ nextStopIndices, firstStopIndex, hideRemaining }: ComponentProps<typeof import("./DirectionsRoute").default>) => <div data-testid="road" data-next={JSON.stringify(nextStopIndices)} data-first={firstStopIndex} data-hide-remaining={String(Boolean(hideRemaining))}>Configured road geometry</div> }));
+vi.mock("@/components/maps/DirectionsRoute", () => ({ default: ({ nextStopIndices, firstStopIndex, hideRemaining, highlightRange }: ComponentProps<typeof import("./DirectionsRoute").default>) => <div data-testid="road" data-next={JSON.stringify(nextStopIndices)} data-first={firstStopIndex} data-hide-remaining={String(Boolean(hideRemaining))} data-highlight={highlightRange && JSON.stringify(highlightRange)}>Configured road geometry</div> }));
 vi.mock("@/hooks/useDynamicRouteGeometries", () => ({ useDynamicRouteGeometries: () => state.geometries }));
 // Animation has its own real RAF suite; this test isolates map/session routing.
 vi.mock("@/hooks/useSmoothPosition", () => ({ useSmoothPosition: (position: unknown) => position }));
@@ -496,6 +496,32 @@ describe("published passenger stop progress", () => {
     for (const [call] of state.arrivals.mock.calls) {
       expect(call.remainingStops.map((stop: { id: string }) => stop.id)).toEqual(["gamma", "delta"]);
     }
+  });
+
+  it.each(["forward", "reverse"] as const)("highlights the road only for a From to To trip that runs onward in %s travel (#675)", direction => {
+    state.snapshot = {};
+    const directedRoute = { ...routeInRideDirection(tripRoute, direction), ...road };
+    const ids = directedRoute.stops.map(stop => stop.id);
+    const props = { route: directedRoute, targetStop: directedRoute.stops[3], preview: true };
+    const highlight = () => screen.getAllByTestId("road")[0].getAttribute("data-highlight");
+    const view = render(<PassengerMap {...props} />);
+    expect(highlight()).toBeNull();
+    view.rerender(<PassengerMap {...props} selectedBoardingStopId={ids[1]} />);
+    expect(highlight()).toBeNull();
+    view.rerender(<PassengerMap {...props} selectedDestinationStopId={ids[3]} />);
+    expect(highlight()).toBeNull();
+    // Indices are in travel order, so the same ids give different ranges per direction.
+    view.rerender(<PassengerMap {...props} selectedBoardingStopId={ids[1]} selectedDestinationStopId={ids[3]} />);
+    expect(JSON.parse(highlight()!)).toEqual({ from: 1, to: 3 });
+    view.rerender(<PassengerMap {...props} selectedBoardingStopId={ids[0]} selectedDestinationStopId={ids[1]} />);
+    expect(JSON.parse(highlight()!)).toEqual({ from: 0, to: 1 });
+    // To before From, the same stop twice, or a stop not on this route: no highlight.
+    view.rerender(<PassengerMap {...props} selectedBoardingStopId={ids[3]} selectedDestinationStopId={ids[1]} />);
+    expect(highlight()).toBeNull();
+    view.rerender(<PassengerMap {...props} selectedBoardingStopId={ids[2]} selectedDestinationStopId={ids[2]} />);
+    expect(highlight()).toBeNull();
+    view.rerender(<PassengerMap {...props} selectedBoardingStopId="elsewhere" selectedDestinationStopId={ids[3]} />);
+    expect(highlight()).toBeNull();
   });
 
   it("keeps a configured preview separate from cached dynamic geometry and live progress", () => {

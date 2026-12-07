@@ -341,6 +341,13 @@ function PassengerMapInner({
       routeDisplayPath(route.polylineQuality === "HIGH_QUALITY" ? route.polyline : undefined, [], true),
     [repairedRoadPath, route.polyline, route.polylineQuality],
   );
+  // Once both From and To are chosen, only that segment stays emphasised (#675).
+  const highlightRange = useMemo(() => {
+    if (!selectedBoardingStopId || !selectedDestinationStopId) return undefined;
+    const from = route.stops.findIndex(stop => stop.id === selectedBoardingStopId);
+    const to = route.stops.findIndex(stop => stop.id === selectedDestinationStopId);
+    return from >= 0 && to > from ? { from, to } : undefined;
+  }, [route.stops, selectedBoardingStopId, selectedDestinationStopId]);
   const onConfiguredGeometryReady = useCallback((path: LatLng[]) => {
     setRepairedRoadPath(path);
   }, []);
@@ -773,6 +780,7 @@ function PassengerMapInner({
             hideRemaining={progressBus?.routeSource === "dynamic-reroute"}
             progressContext={progressBus ? JSON.stringify([progressBus.sessionId, route.id, route.rideDirection, route.configVersion, route.geometryVersion]) : undefined}
             onGeometryReady={onConfiguredGeometryReady}
+            highlightRange={highlightRange}
           />
 
           {[...dynamicGeometries.entries()].map(([busId, geometry]) => {
