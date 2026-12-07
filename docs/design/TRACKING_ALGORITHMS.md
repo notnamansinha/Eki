@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 2.4 | Current | 2026-12-07 |
+| EKI-ARC-004 | 2.5 | Current | 2026-12-07 |
 
 ## 1. Introduction
 
@@ -267,11 +267,11 @@ A reroute is scheduled each time the matching transaction commits a confirmed de
 | Circuit opens | After 5 consecutive provider failures, or a failed probe | `rerouteRetry.ts:47` |
 | Circuit open time | min(300 s, 60 s * 2^(openings - 1)), times 0.5 to 1 | `rerouteRetry.ts:49` |
 | Half-open | One probe request at a time | `rerouteRetry.ts:33` |
-| Minimum time between reroutes | 60 s from the last successful reroute (`REROUTE_MIN_INTERVAL_S`) | `backend/src/lib/rerouteGuard.ts` |
-| Reroutes per leg and per session | 10 and 40 (`REROUTE_MAX_PER_LEG`, session is 4 times it), counted at claim | `rerouteGuard.ts` |
+| Minimum time between reroutes | 60 s from the previous claimed attempt, successful or failed; a published reroute restarts it (`REROUTE_MIN_INTERVAL_S`) | `backend/src/lib/rerouteGuard.ts` |
+| Reroutes per leg and per ride | 10 and 20 (`REROUTE_MAX_PER_LEG`, `REROUTE_MAX_PER_RIDE`; independent), counted at claim | `rerouteGuard.ts` |
 | Terminus guard | No reroute with only the final stop left and the bus within 300 m of it, or once it has been within 300 m of it during the leg (`REROUTE_TERMINUS_RADIUS_M`) | `rerouteGuard.ts` |
 
-A reached cap is reported before the interval. A held reroute leaves the ride `OFF_ROUTE` with its last line; departure routes are exempt. When the per-leg or per-session cap holds and the line is a dynamic one the bus has left, the claim instead returns the ride to the configured line as a new route version (`routeSource: configured`, `routeState: POSSIBLE_OFF_ROUTE`, match fields cleared) with no Routes call, so the next fix is matched against the configured road. The full policy and its evidence are in the [reroute retry policy](../operations/REROUTE_RETRY_POLICY.md).
+A reached cap is reported before the interval. A held reroute leaves the ride `OFF_ROUTE` with its last line; departure routes are exempt. When the per-leg or per-ride cap holds and the line is a dynamic one the bus has left, the claim instead returns the ride to the configured line as a new route version (`routeSource: configured`, `routeState: POSSIBLE_OFF_ROUTE`, match fields cleared) with no Routes call, so the next fix is matched against the configured road. The full policy and its evidence are in the [reroute retry policy](../operations/REROUTE_RETRY_POLICY.md).
 
 ### 5.5 Departure route
 
