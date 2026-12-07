@@ -46,6 +46,9 @@ export function normalizePassengerBusAvailability(
   ) {
     return null;
   }
+  // A paused bus is out of service: passengers never see it (#664). The
+  // admin views read the raw feed, so they still show the pause.
+  if (isAutomaticServicePaused(candidate)) return null;
   // Leftover lifecycle fields must not unlock ride actions or route matching.
   return {
     busId, routeId,
@@ -59,9 +62,6 @@ export function normalizePassengerBusAvailability(
     motionState: candidate.motionState,
     signalState: candidate.signalState,
     rawLocation: candidate.rawLocation,
-    // A pause only withholds ride actions, so it is kept: the passenger is told
-    // tracking is paused rather than that service has not started.
-    ...(isAutomaticServicePaused(candidate) ? { automaticServiceState: "paused" as const } : {}),
   };
 }
 

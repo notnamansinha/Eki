@@ -385,6 +385,57 @@ describe("passenger boarding workflow", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("still tries to board a bus at the stop while its ETA is withheld as not yet stable (#666)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}'));
+    vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    // No minutes at all (the smoother returns null), but the bus position says it is at Alpha.
+    arrive({ stopEstimates: { context: "s", minutes: {}, arrivingStopIds: ["alpha"], nextStopIndex: 0 } });
+    expect(screen.queryByText(/\d+ min/)).toBeNull();
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("makes the one-minute attempt while the ETA is withheld as not yet stable (#666)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    // No minutes are shown, but the bus position puts it a minute or less from Alpha.
+    arrive({ stopEstimates: { context: "s", minutes: {}, withinMinuteStopIds: ["alpha"], nextStopIndex: 0 } });
+    expect(screen.queryByText(/d+ min/)).toBeNull();
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ boardingStopId: "alpha", alightingStopId: "beta", lat: 23 });
+  });
+
+  it("while the ETA is withheld, tries a minute out and once more at the stop's point, never twice for either (#666)", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(tooFar()).mockResolvedValueOnce(tooFar())
+      .mockResolvedValue(new Response('{"joined":true}'));
+    vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    const signal = (withinMinuteStopIds: string[], arrivingStopIds?: string[]) => arrive({ stopEstimates: {
+      context: "s", minutes: {}, withinMinuteStopIds, ...(arrivingStopIds ? { arrivingStopIds } : {}), nextStopIndex: 0 } });
+    signal(["alpha"]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    // Still too far a minute out; the bus reaching the stop's point is the second try.
+    signal(["alpha"], ["alpha"]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    signal(["alpha"]); signal(["alpha"], ["alpha"]);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    arrive();
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("ignores the position-only signals while estimates are unavailable", async () => {
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    arrive({ stopEstimates: { context: "s", minutes: {}, withinMinuteStopIds: ["alpha"], arrivingStopIds: ["alpha"],
+      nextStopIndex: 0, unavailable: "Live tracking lost" } });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetchMock).not.toHaveBeenCalled(); expect(gps).not.toHaveBeenCalled(); expect(joined).not.toHaveBeenCalled();
+  });
+
   it("shows another 403 while the bus is arriving as an error, not as too far", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"error":"An active passenger profile is required."}', { status: 403 }));
     vi.stubGlobal("fetch", fetchMock);
