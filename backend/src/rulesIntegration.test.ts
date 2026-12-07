@@ -450,6 +450,15 @@ rulesDescribe("Firebase security rules integration", () => {
       await environment.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), "ride_sessions", "feedback_session"), { status: "interrupted" }));
       await assertSucceeds(submit(uid, ride));
     });
+    it("rejects interrupted-ride feedback from a passenger outside the manifest (#665)", async () => {
+      // Each seed rewrites the session's manifest, so the outsider keeps a profile but is not in it.
+      await seed("direct_interrupted_outsider");
+      const uid = "direct_interrupted_member"; await seed(uid);
+      await environment.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), "ride_sessions", "feedback_session"), { status: "interrupted" }));
+      const ride = { type: "ride", sessionId: "feedback_session", busId: "bus_1", driverId: "driver_1", rating: 4, comment: "" };
+      await assertFails(submit("direct_interrupted_outsider", ride));
+      await assertSucceeds(submit(uid, ride));
+    });
   });
 
   it("denies every client write to ride session manifests", async () => {
