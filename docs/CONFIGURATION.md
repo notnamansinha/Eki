@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 3.0 | Current | 2026-12-03 |
+| EKI-GEN-005 | 3.1 | Current | 2026-12-07 |
 
 ## 1. Purpose
 

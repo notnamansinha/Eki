@@ -31,6 +31,13 @@ describe("reroute guard settings", () => {
     expect(readRerouteGuardConfig({ REROUTE_MIN_INTERVAL_S: "  " }).minIntervalMs).toBe(60_000);
   });
 
+  it("keeps the per-ride cap when only the per-leg cap is disabled", () => {
+    const noLegCap = readRerouteGuardConfig({ REROUTE_MAX_PER_LEG: "0" });
+    expect(noLegCap).toMatchObject({ maxPerLeg: 0, maxPerSession: 20 });
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 20, leg, legCount: 20, notBefore: 0 }, "s1", leg, 1, noLegCap))
+      .toEqual({ held: "session_cap" });
+  });
+
   it("refuses startup on a malformed value without echoing it", () => {
     for (const bad of ["abc", "-1", "1.5", "1e3", "9999999"]) {
       expect(() => assertRerouteGuardEnvConfiguration({ REROUTE_MAX_PER_LEG: bad })).toThrow(/REROUTE_MAX_PER_LEG must be a whole number/);
@@ -63,7 +70,7 @@ describe("reroute guard decision", () => {
   it("reports a reached cap rather than the interval, since the cap lasts the leg", () => {
     expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 10, leg, legCount: 10, notBefore: 9e12 }, "s1", leg, 1, config))
       .toEqual({ held: "leg_cap" });
-    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 40, leg, legCount: 1, notBefore: 9e12 }, "s1", leg, 1, config))
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 20, leg, legCount: 1, notBefore: 9e12 }, "s1", leg, 1, config))
       .toEqual({ held: "session_cap" });
   });
 
