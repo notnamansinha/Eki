@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 4.1 | Current | 2026-12-02 |
+| EKI-API-001 | 4.2 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -567,14 +567,14 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 
 - Request: `{"name","authUid","assignedBusId"}`. `name` has 1 to 100 characters; `authUid` must be an existing Firebase Auth account not used by another operator; `assignedBusId` is a bus with at least one route, or `null` or an empty string to unassign.
 - Success: 200 `{"saved":true}`. Demotes a previous account to passenger, sets the profile role to `driver` and publishes the operator's claims, assignment mirror and authorization version, which revokes the account's refresh tokens.
-- Errors: 400 invalid data, unknown account or bus without routes; 409 changing the account or bus during an active ride, or account already used by another operator; 500.
+- Errors: 400 invalid data, unknown account or bus without routes; 409 changing the account or bus during an active ride (including a pending ride that holds the bus lock before its direction resolves), or account already used by another operator; 500.
 
 #### 3.9.5 Delete an operator
 
 `DELETE /api/fleet/drivers/:id`
 
 - Success: 200 `{"deleted":true}`. Demotes the account to passenger (skipped when the Auth account no longer exists) and deletes the operator record and its assignment mirror.
-- Errors: 400 invalid ID; 404 unknown operator; 409 active ride; 500.
+- Errors: 400 invalid ID; 404 unknown operator; 409 active ride, including a pending ride that holds the bus lock; 500.
 
 #### 3.9.6 Read fleet statistics
 

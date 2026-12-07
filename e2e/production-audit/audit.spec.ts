@@ -19,15 +19,15 @@ async function publishAge(page: Page, age: number) {
 }
 test("admin and passenger label 90 to 200 second telemetry gaps and recover without reload", async ({ page }, info) => {
   await view(page, "admin");
-  await page.getByRole("button", { name: "Open live details for qa-bus" }).click();
-  const drawer = page.getByRole("dialog", { name: "Live details for qa-bus" });
+  await page.getByRole("button", { name: "Open live details for Synthetic bus (qa-bus)" }).click();
+  const drawer = page.getByRole("dialog", { name: "Live details for Synthetic bus (qa-bus)" });
   await expect(drawer.getByText("Connected", { exact: true })).toBeVisible();
   await drawer.getByRole("button", { name: "Close live details" }).click();
   for (const age of [90_001, 120_000, 200_000]) {
     await publishAge(page, age);
     await expect(page.getByText("Live location updates delayed", { exact: true })).toBeVisible();
   }
-  await page.getByRole("button", { name: "Open live details for qa-bus" }).click();
+  await page.getByRole("button", { name: "Open live details for Synthetic bus (qa-bus)" }).click();
   await expect(drawer.getByText("Live location updates delayed", { exact: true })).toBeVisible();
   await drawer.getByRole("button", { name: "Close live details" }).click();
   await page.screenshot({ path: info.outputPath("admin-delayed-location.png"), fullPage: true });

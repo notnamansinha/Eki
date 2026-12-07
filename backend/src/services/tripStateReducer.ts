@@ -1,6 +1,7 @@
 import type { LegacyTripState, MotionState, TripState } from "../types";
 import { haversineMeters } from "../lib/geo";
 import { TERMINAL_COMPLETION_RADIUS_M } from "../lib/automaticRideDirection";
+import type { RideDirection } from "../lib/rideDirection";
 import { GNSS_HDOP_MAX, GNSS_STATIONARY_SPEED_KMH } from "../lib/telemetryMotion";
 
 export interface TerminalArrivalEvidence {
@@ -48,6 +49,22 @@ export interface TripStateInput {
   terminalArrival?: TerminalArrivalEvidence | null;
   /** Sample time before an open GNSS gap; persisted by the caller like terminalArrival. */
   gnssGapSince?: number | null;
+  /**
+   * Sample time of the first reliable fix after the open gap's outage, once
+   * the next fix showed telemetry is continuous again. Persisted with
+   * gnssGapSince; omit it when the caller has no earlier fix on record.
+   */
+  gnssGapUntil?: number | null;
+  /**
+   * The highest stop index the open gap's outage could have hidden, returned
+   * with gnssGapUntil and persisted with it.
+   */
+  gnssGapHiddenThrough?: number | null;
+  /**
+   * The ride's direction. Stops are pinned on the forward bus's near kerb, so
+   * the offside gate applies to forward rides (and when this is omitted) only.
+   */
+  rideDirection?: RideDirection;
 }
 
 export interface TripStateResult {
@@ -57,6 +74,10 @@ export interface TripStateResult {
   terminalArrival?: TerminalArrivalEvidence;
   /** Present while a GNSS gap may hide passed stops and no stop has been observed since. */
   gnssGapSince?: number;
+  /** Present while that gap is open and telemetry has been continuous since this sample time. */
+  gnssGapUntil?: number;
+  /** With gnssGapUntil: the highest stop index the outage could have hidden (below the next stop when none). */
+  gnssGapHiddenThrough?: number;
   /** Stops credited as passed during a GNSS gap without being observed. */
   skippedStopIndices?: number[];
   /**
@@ -110,9 +131,11 @@ const MIN_RECOVERY_TRAVEL_M = 4;
 const SHARED_PASS_CLEARANCE_M = STOP_ARRIVAL_GEOFENCE_M;
 const SHARED_PASS_SIDE_MARGIN_M = 5;
 const STRICT_ARRIVAL_M = 8;
-// Eki runs in India: traffic keeps left, so a stop for this direction is on
-// the bus's left. A stop well to the right of a moving bus is across the
-// median on a divided road (the opposite direction's kerb), not this one.
+// Eki runs in India: traffic keeps left, so a stop is pinned on the forward
+// bus's left. A stop well to the right of a moving forward bus is across the
+// median on a divided road (the opposite direction's kerb), not this one. A
+// reverse ride runs the same pins in the opposite order, so on a divided road
+// every pin is on its far kerb and there is no opposite copy to refuse.
 const NEAR_KERB_SIDE: "left" | "right" = "left";
 // The far kerb of a divided road lies 11 m or more to the offside of a bus in
 // its own lane; even with a few metres of receiver error a stop on the bus's
@@ -121,6 +144,11 @@ const MAX_OFFSIDE_ARRIVAL_M = 6;
 const MIN_OFFSIDE_TRAVEL_M = 2;
 const MIN_HEADING_SPEED_KMH = 5;
 const MAX_TELEMETRY_SEGMENT_M = 250;
+// A bus running beside the route outside a stop's arrival radius (stop pinned
+// off the travelled road) has passed it once it has moved this far along the
+// leg leaving it, still within this lateral distance of that leg.
+const MIN_PROGRESS_PAST_STOP_M = STOP_ARRIVAL_GEOFENCE_M + 20;
+const MAX_PROGRESS_LATERAL_M = 100;
 // Hardware publishes at 1 Hz while moving and every 3 s once stopped. Ten missing
 // 1 Hz fixes (or a few missed stopped heartbeats), an untrusted fix or a
 // segment too long to check can hide a passed stop: that opens a GNSS gap.
@@ -144,6 +172,15 @@ function distanceToSegmentMeters(
   start: TripRouteStop,
   end: TripRouteStop,
 ): number {
+  return segmentProjection(point, start, end).meters;
+}
+
+/** Distance from a point to a segment, and how far along the segment (0 to 1) its nearest point lies. */
+function segmentProjection(
+  point: TripRouteStop,
+  start: TripRouteStop,
+  end: TripRouteStop,
+): { meters: number; fraction: number } {
   const metersPerLatitudeDegree = 111_320;
   const metersPerLongitudeDegree =
     metersPerLatitudeDegree * Math.cos((point.lat * Math.PI) / 180);
@@ -155,16 +192,19 @@ function distanceToSegmentMeters(
   const deltaY = endY - startY;
   const lengthSquared = deltaX * deltaX + deltaY * deltaY;
 
-  if (lengthSquared === 0) return Math.hypot(startX, startY);
+  if (lengthSquared === 0) return { meters: Math.hypot(startX, startY), fraction: 0 };
 
   const projection = Math.min(
     1,
     Math.max(0, -(startX * deltaX + startY * deltaY) / lengthSquared),
   );
-  return Math.hypot(
-    startX + projection * deltaX,
-    startY + projection * deltaY,
-  );
+  return {
+    meters: Math.hypot(
+      startX + projection * deltaX,
+      startY + projection * deltaY,
+    ),
+    fraction: projection,
+  };
 }
 
 function localVector(from: TripRouteStop, to: TripRouteStop) {
@@ -298,6 +338,33 @@ function sharedStopPass(
   return undefined;
 }
 
+/**
+ * Whether the bus has driven past stops[index] without entering its arrival
+ * radius: it moves along the leg leaving the stop, beyond MIN_PROGRESS_PAST_STOP_M
+ * from it and short of the next stop, and stays near that leg. Needs a moving
+ * pass in the leg's direction, so parked jitter or the wrong way never counts.
+ */
+function progressedPastStop(stops: TripRouteStop[], index: number, from: TripRouteStop | undefined,
+  position: TripRouteStop): boolean {
+  if (!from || index < 1 || index >= stops.length - 1) return false;
+  const leg = localVector(stops[index], stops[index + 1]);
+  const legM = Math.hypot(leg.x, leg.y);
+  const travel = localVector(from, position);
+  if (legM === 0 || Math.hypot(travel.x, travel.y) < MIN_RECOVERY_TRAVEL_M) return false;
+  // A bus at another stop is explained by that stop, and a stop where the route
+  // turns back has a leg the return trip drives too: neither shows progress.
+  if (stops.some((other, at) => at !== index && haversineMeters(other, position) <= STOP_GEOFENCE_M)) return false;
+  const arriving = localVector(stops[index - 1], stops[index]);
+  const arrivingM = Math.hypot(arriving.x, arriving.y);
+  if (arrivingM > 0 && (arriving.x * leg.x + arriving.y * leg.y) / (arrivingM * legM) < -0.5) return false;
+  const here = localVector(stops[index], position);
+  const alongM = (here.x * leg.x + here.y * leg.y) / legM;
+  const cosine = (travel.x * leg.x + travel.y * leg.y) / (Math.hypot(travel.x, travel.y) * legM);
+  return cosine >= Math.cos((MAX_RECOVERY_HEADING_DIFFERENCE_DEG * Math.PI) / 180) &&
+    alongM >= MIN_PROGRESS_PAST_STOP_M && alongM < legM &&
+    distanceToSegmentMeters(position, stops[index], stops[index + 1]) <= MAX_PROGRESS_LATERAL_M;
+}
+
 /** Sample time before the gap this update opens, or undefined when nothing was missed. */
 function detectedGnssGap(input: TripStateInput): number | undefined {
   const previous = input.previousPosition;
@@ -339,11 +406,17 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
 
   const priorGap = typeof input.gnssGapSince === "number" && Number.isFinite(input.gnssGapSince)
     ? input.gnssGapSince : undefined;
+  const priorGapUntil = priorGap !== undefined && typeof input.gnssGapUntil === "number" &&
+    Number.isFinite(input.gnssGapUntil) && input.gnssGapUntil >= priorGap ? input.gnssGapUntil : undefined;
   const staleFix = typeof input.now === "number" &&
     (!Number.isFinite(input.timestamp) || input.now - input.timestamp! > 60_000 || input.timestamp! > input.now + 10_000);
   // A stale replay is not a GNSS gap; an untrusted fix is.
   const gnssGap = priorGap ?? (staleFix ? undefined : detectedGnssGap(input));
   if (unreliableTripFix(input) || staleFix) {
+    // An untrusted fix extends the outage; a stale replay tells nothing new.
+    const until = unreliableTripFix(input) ? undefined : priorGapUntil;
+    const hiddenThrough = until !== undefined && Number.isSafeInteger(input.gnssGapHiddenThrough)
+      ? { gnssGapHiddenThrough: input.gnssGapHiddenThrough! } : {};
     return {
       tripState:
         currentTripState === "maintenance"
@@ -351,7 +424,7 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
           : currentTripState,
       currentStopIndex,
       hasDepartedOrigin: input.hasDepartedOrigin,
-      ...(gnssGap !== undefined ? { gnssGapSince: gnssGap } : {}),
+      ...(gnssGap !== undefined ? { gnssGapSince: gnssGap, ...(until !== undefined ? { gnssGapUntil: until, ...hiddenThrough } : {}) } : {}),
     };
   }
 
@@ -360,6 +433,68 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
   // the two fixes are close in time. Across a longer gap the bus may have taken
   // any path, so a straight chord that happens to touch a stop is no evidence.
   const previous = input.previousPosition;
+  // The outage behind an open gap ends at the first reliable fix after it,
+  // once the next fix shows telemetry is continuous again; any later miss, or
+  // no earlier fix on record (a restart), starts the wait again.
+  const continuous = previous !== undefined && detectedGnssGap(input) === undefined;
+  const gapUntil = gnssGap === undefined || !continuous ? undefined
+    : priorGapUntil ?? (Number.isFinite(previous!.timestamp) && previous!.timestamp! >= gnssGap ? previous!.timestamp : undefined);
+  const expectedIndex = Math.min(Math.max(Math.trunc(currentStopIndex), 0), stops.length - 1);
+  // The highest stop the outage could have hidden, decided once, when it ends.
+  // A stop it hid was passed during it: within the distance the bus could
+  // drive in it, both along the route from the next stop and in a straight
+  // line from the first fix after it, and no further along the route than
+  // that fix (give or take one arrival corridor). A stop still ahead of the
+  // first fix had not been reached, however close it is. Stops credited from the gap up to this index
+  // are GNSS gap skips; later ones were missed with telemetry running.
+  // Undefined while the outage lasts, or when it was not measured (a restart's
+  // gap starts at its own first fix): every stop the gap credits then counts
+  // as hidden.
+  const gapHiddenThrough = ((): number | undefined => {
+    if (gnssGap === undefined || gapUntil === undefined) return undefined;
+    if (priorGapUntil !== undefined) {
+      return Number.isSafeInteger(input.gnssGapHiddenThrough) ? input.gnssGapHiddenThrough! : undefined;
+    }
+    if (gapUntil <= gnssGap) return undefined;
+    const reachM = (gapUntil - gnssGap) / 1000 * MAX_REVISIT_SPEED_MPS + STOP_GEOFENCE_M;
+    // Route distance from the start of the leg the bus was on when the outage began.
+    const firstLeg = Math.max(0, expectedIndex - 1);
+    const alongM: number[] = [];
+    alongM[firstLeg] = 0;
+    for (let index = firstLeg + 1; index < stops.length; index += 1) {
+      alongM[index] = alongM[index - 1] + haversineMeters(stops[index - 1], stops[index]);
+    }
+    // Where the first fix after the outage lies along the route: its nearest
+    // point on a leg the bus could have reached. Where the route passes the
+    // same place again (out-and-back, loop), it may be on either pass, so the
+    // latest leg about as near counts, if the fix is not short of its start;
+    // an ambiguous fix never ends the gap.
+    const reachable: { leg: number; meters: number; fraction: number }[] = [];
+    for (let leg = firstLeg; leg < stops.length - 1 && alongM[leg] <= alongM[expectedIndex] + reachM; leg += 1) {
+      reachable.push({ leg, ...segmentProjection(previous!, stops[leg], stops[leg + 1]) });
+    }
+    const nearestM = Math.min(...reachable.map(({ meters }) => meters));
+    let resumedAlongM = Infinity;
+    for (const { leg, meters, fraction } of reachable) {
+      if (meters === nearestM || (fraction > 0 && meters <= nearestM + SHARED_STOP_LOCATION_M)) {
+        resumedAlongM = alongM[leg] + fraction * (alongM[leg + 1] - alongM[leg]);
+      }
+    }
+    let through = expectedIndex - 1;
+    for (let index = expectedIndex; index < stops.length; index += 1) {
+      if (alongM[index] - alongM[expectedIndex] > reachM || alongM[index] > resumedAlongM + STOP_GEOFENCE_M) break;
+      if (haversineMeters(previous!, stops[index]) <= reachM) through = index;
+    }
+    return through;
+  })();
+  // An outage that could have hidden no stop still ahead ends the gap at once.
+  const gapEnded = gapHiddenThrough !== undefined && gapHiddenThrough < expectedIndex;
+  /** The open gap to return, or nothing once it has ended. */
+  const openGapFields = (since: number | undefined, keepOpen = false) =>
+    since === undefined || (gapEnded && !keepOpen) ? {}
+      : { gnssGapSince: since, ...(gapUntil !== undefined && gapUntil >= since ? {
+        gnssGapUntil: gapUntil, ...(gapHiddenThrough !== undefined ? { gnssGapHiddenThrough: gapHiddenThrough } : {}),
+      } : {}) };
   const segmentStart = previous && !(Number.isFinite(previous.timestamp) && Number.isFinite(input.timestamp) &&
     input.timestamp! - previous.timestamp! > GNSS_GAP_MS) ? previous : undefined;
   const firstStop = stops[0];
@@ -385,7 +520,7 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
         tripState: departed ? "in_service" : "pre_departure",
         currentStopIndex,
         hasDepartedOrigin: hasDepartedOrigin || departed,
-        ...(gnssGap !== undefined ? { gnssGapSince: gnssGap } : {}),
+        ...openGapFields(gnssGap),
       };
     }
     leavingOrigin = true;
@@ -441,14 +576,15 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     }
     const pathMeters = (from: number, to: number) => routeMeters[to] - routeMeters[from];
     const reliableSegmentStart = segmentStart && !unreliableTripFix(segmentStart) ? segmentStart : undefined;
-    // A stop is reached inside its corridor, but never from across a divided
-    // road: a moving bus with the stop well to its offside is passing the
-    // opposite direction's kerb.
+    // A stop is reached inside its corridor, but on a forward ride never from
+    // across a divided road: a moving bus with the stop well to its offside is
+    // passing the opposite direction's kerb. A reverse ride passes the same
+    // pins from the other carriageway, so the gate does not apply to it.
     const movingHeading = motionState === "moving" && typeof input.speed === "number" &&
       input.speed >= MIN_HEADING_SPEED_KMH ? input.heading : undefined;
     const reachedStop = (index: number) => {
       if (!wasStopReached(stops[index], position, segmentStart)) return false;
-      if (motionState !== "moving") return true;
+      if (motionState !== "moving" || input.rideDirection === "reverse") return true;
       const offside = offsideMeters(stops[index], position, reliableSegmentStart, movingHeading);
       return offside === undefined || offside <= MAX_OFFSIDE_ARRIVAL_M;
     };
@@ -461,6 +597,30 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
       travelsRouteWayThrough(stops, index, reliableSegmentStart, position));
     const observedLaterStop = (index: number) => reachedStop(index) &&
       (travelledThrough(index) || haversineMeters(position, stops[index]) <= STRICT_ARRIVAL_M);
+    // A later stop pinned along a leg the ride has not driven yet (a
+    // lollipop's return stop on the outbound road, a return stop across a
+    // narrow road) is passed once on the way out. Being at it proves nothing
+    // unless the direction of travel rules that leg out. Pins near the leg's
+    // ends are the shared-location cases handled separately.
+    const travelDirection = reliableSegmentStart && motionState === "moving" &&
+      haversineMeters(reliableSegmentStart, position) >= MIN_DIRECTION_EVIDENCE_M
+      ? localVector(reliableSegmentStart, position)
+      : movingHeading !== undefined && Number.isFinite(movingHeading)
+        ? { x: Math.sin(movingHeading * Math.PI / 180), y: Math.cos(movingHeading * Math.PI / 180) } : undefined;
+    const onUndrivenLeg = (index: number) => {
+      for (let leg = Math.max(0, nextIndex - 1); leg <= index - 2; leg += 1) {
+        const [from, to] = [stops[leg], stops[leg + 1]];
+        if (haversineMeters(stops[index], from) <= SHARED_STOP_LOCATION_M ||
+          haversineMeters(stops[index], to) <= SHARED_STOP_LOCATION_M ||
+          distanceToSegmentMeters(stops[index], from, to) > SHARED_STOP_LOCATION_M) continue;
+        if (!travelDirection) return true;
+        const along = localVector(from, to);
+        const lengths = Math.hypot(travelDirection.x, travelDirection.y) * Math.hypot(along.x, along.y);
+        if (lengths === 0 || (travelDirection.x * along.x + travelDirection.y * along.y) / lengths >=
+          Math.cos((MAX_RECOVERY_HEADING_DIFFERENCE_DEG * Math.PI) / 180)) return true;
+      }
+      return false;
+    };
     // A gap can only have hidden as much route as a bus could drive in it.
     const reachableInGap = (index: number) =>
       Math.max(0, pathMeters(nextIndex, index) - STOP_GEOFENCE_M) <= gapElapsedMs / 1000 * MAX_REVISIT_SPEED_MPS;
@@ -481,10 +641,17 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
       }
       return index;
     };
+    // Stops credited from the gap that its outage could not have hidden were
+    // missed with telemetry running, so they are labelled passed but unobserved.
+    let unobservedStopIndices: number[] | undefined;
     const creditThrough = (index: number | undefined) => {
       if (index === undefined) awaitingDirection = true;
       else if (index !== nextIndex) {
-        skippedStopIndices = Array.from({ length: index - nextIndex }, (_, offset) => nextIndex + offset);
+        const credited = Array.from({ length: index - nextIndex }, (_, offset) => nextIndex + offset);
+        const hidden = credited.filter(stop => gapHiddenThrough === undefined || stop <= gapHiddenThrough);
+        const missed = credited.filter(stop => !hidden.includes(stop));
+        if (hidden.length > 0) skippedStopIndices = hidden;
+        if (missed.length > 0) unobservedStopIndices = missed;
         nextIndex = index;
       }
     };
@@ -516,6 +683,7 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
         if (!reachableInGap(index)) break;
         if (!observedLaterStop(index)) continue;
         if (atPassedStopLocation(stops[index]) && gapElapsedMs < revisitMinimumMs(index)) continue;
+        if (onUndrivenLeg(index)) continue;
         creditThrough(resolveSharedStop(index));
         break;
       }
@@ -524,7 +692,7 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     }
     if (awaitingDirection) {
       return { tripState: "in_service", currentStopIndex: safeCurrentIndex,
-        hasDepartedOrigin: hasDepartedOrigin || leavingOrigin, gnssGapSince: reanchoredGap ?? gnssGap! };
+        hasDepartedOrigin: hasDepartedOrigin || leavingOrigin, ...openGapFields(reanchoredGap ?? gnssGap!, true) };
     }
     // With continuous reliable telemetry a stop can still be missed (a detour,
     // or a stop pinned off the travelled road). Driving through one of the
@@ -536,17 +704,28 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     // the location of a stop it would skip: a bus on an out-and-back's return
     // copy that never passed the outbound copy at the same place may just be
     // driving the road the wrong way, and must not drop the outbound leg.
-    let unobservedStopIndices: number[] | undefined;
     if (gnssGap === undefined && nextIndex > 0 && !reachedStop(nextIndex)) {
       const lastTarget = leavingOrigin ? lastIndex - 1 : lastIndex;
       for (let index = nextIndex + 1; index <= lastTarget; index += 1) {
         if (!reachedStop(index) || !travelledThrough(index)) continue;
         if (atPassedStopLocation(stops[index]) || stops.slice(nextIndex, index)
           .some(skipped => haversineMeters(skipped, stops[index]) <= SHARED_STOP_LOCATION_M)) break;
+        if (onUndrivenLeg(index)) continue;
         unobservedStopIndices = Array.from({ length: index - nextIndex }, (_, offset) => nextIndex + offset);
         nextIndex = index;
         break;
       }
+    }
+    // No stop was reached, yet the bus has driven on past the next one along
+    // the route (its pin is off the travelled road): credit it as unobserved.
+    // Shared locations are ambiguous with another copy and are never credited.
+    if (gnssGap === undefined && nextIndex > 0 && nextIndex < lastIndex && !unobservedStopIndices &&
+      !reachedStop(nextIndex) && motionState === "moving" && reliableSegmentStart?.motionState === "moving" &&
+      !atPassedStopLocation(stops[nextIndex]) &&
+      !stops.some((other, at) => at !== nextIndex && haversineMeters(other, stops[nextIndex]) <= SHARED_STOP_LOCATION_M) &&
+      progressedPastStop(stops, nextIndex, reliableSegmentStart, position)) {
+      unobservedStopIndices = [nextIndex];
+      nextIndex += 1;
     }
     const skipped = { ...(skippedStopIndices ? { skippedStopIndices } : {}),
       ...(unobservedStopIndices ? { unobservedStopIndices } : {}) };
@@ -621,13 +800,15 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
       return { tripState: confirmed ? "completed" : "in_service", currentStopIndex: nextIndex, hasDepartedOrigin,
         ...(!confirmed ? { terminalArrival: evidence } : {}), ...skipped };
     }
-    // Observing any stop closes the gap; until then it stays open.
-    const openGap = !skippedStopIndices && reanchoredGap !== undefined ? reanchoredGap : gnssGap;
+    // Observing any stop closes the gap; until then it stays open, unless its
+    // outage hid nothing (above). A bus still at a revisited location keeps it open.
+    const reanchored = !skippedStopIndices && !unobservedStopIndices && reanchoredGap !== undefined;
+    const openGap = reanchored ? reanchoredGap : gnssGap;
     return { tripState: "in_service", currentStopIndex: nextIndex, hasDepartedOrigin: hasDepartedOrigin || leavingOrigin,
-      ...(!observedStop && openGap !== undefined ? { gnssGapSince: openGap } : {}), ...skipped };
+      ...(!observedStop ? openGapFields(openGap, reanchored) : {}), ...skipped };
   }
 
-  const openGap = gnssGap !== undefined ? { gnssGapSince: gnssGap } : {};
+  const openGap = openGapFields(gnssGap);
   if (currentTripState === "maintenance") {
     return {
       tripState: "in_service",

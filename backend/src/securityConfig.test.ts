@@ -318,7 +318,7 @@ describe("production security configuration", () => {
     expect(passengerSource).toContain("sessionId={feedbackSessionId}");
     expect(boardingView).toContain("if (joinAbortRef.current || !sessionId) return;");
     expect(boardingView).toContain("result.joined !== true");
-    expect(boardingView).toContain("onJoined?.()");
+    expect(boardingView).toContain("onJoined?.({ boardingStopId, alightingStopId: alightingStopId || null });");
     expect(passengerSource).not.toContain("recordStopSelection(");
   });
 
