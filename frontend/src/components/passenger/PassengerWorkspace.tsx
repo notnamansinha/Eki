@@ -256,9 +256,10 @@ export default function PassengerWorkspace() {
   // mounted again when its route is, and must not repeat a stage (FR-PAS-052).
   const [boardingAttempts, setBoardingAttempts] = useState<Readonly<Record<string, BoardingAttempts>>>({});
   const tourCheckedUid = useRef<string | null>(null);
-  // The passenger's own route and From/To, set aside while the tour borrows the
-  // selection state, and put back when it ends (Replay app tour must not wipe it).
-  const tourSavedSelection = useRef<{ routeId: string; boardingStopId: string; destinationStopId: string } | null>(null);
+  // The route selected before the tour opened its own route, handed back when
+  // the tour ends (#679). Null once anything else selects a route, so leaving
+  // the tour never overwrites a route or stops chosen or restored meanwhile.
+  const tourBorrowedRouteId = useRef<string | null>(null);
   const [mapEstimates, setMapEstimates] = useState<PassengerStopEstimates>();
   const updateStopEstimates = useCallback((next: PassengerStopEstimates) => {
     setMapEstimates(current => current?.context === next.context && current.nextStopIndex === next.nextStopIndex &&
@@ -324,6 +325,7 @@ export default function PassengerWorkspace() {
       setRestoredBoarding({ uid: user.uid, sessionId, ...status.boarding });
       setTrackedSessionId(sessionId);
       setJoinedRouteId(status.routeId);
+      tourBorrowedRouteId.current = null;
       setSelectedRouteId(status.routeId);
       setSelectedBusId(status.busId);
       setSelectedDestinationStopId(status.boarding.alightingStopId ?? "");
@@ -839,6 +841,8 @@ export default function PassengerWorkspace() {
 
   function openRoute(routeId: string) {
     const trip = isSimulatedRouteId(routeId) ? undefined : tripByRoute.current.get(routeId);
+    if (!isTourRouteId(routeId)) tourBorrowedRouteId.current = null;
+    else if (!isTourRouteId(selectedRouteId)) tourBorrowedRouteId.current = selectedRouteId;
     setSelectedRouteId(routeId);
     setHomeSheetChoice(true);
     setSelectedDestinationStopId(trip?.destinationStopId ?? "");
@@ -922,7 +926,6 @@ export default function PassengerWorkspace() {
     // save the pointer, and the restore may finish mid-tour.
     const realRideJoined = (Boolean(trackedSessionId) && !isSimulatedRouteId(joinedRouteId)) ||
       Boolean(user && readJoinedRidePointer(user.uid));
-    tourSavedSelection.current = { routeId: selectedRouteId, boardingStopId: selectedBoardingStopId, destinationStopId: selectedDestinationStopId };
     const ride = liveDataLoaded && !realRideJoined ? chooseTourRide(configuredRoutes, publishedRouteIds) : null;
     if (ride) startTourRide(ride.script);
     const steps: TourStepId[] = ride
@@ -948,13 +951,18 @@ export default function PassengerWorkspace() {
       setJoinedRouteId("");
       setRestoredBoarding(previous => previous?.sessionId === tourSessionId ? null : previous);
     }
-    const saved = tourSavedSelection.current;
-    tourSavedSelection.current = null;
-    setSelectedRouteId(routeId => isTourRouteId(routeId) ? saved?.routeId ?? "" : routeId);
-    if (saved) {
-      setSelectedBoardingStopId(saved.boardingStopId);
-      setSelectedDestinationStopId(saved.destinationStopId);
+    // While the tour still holds the selection, hand back the passenger's
+    // route with its own From → To; anything selected since stays as it is.
+    const borrowed = tourBorrowedRouteId.current;
+    tourBorrowedRouteId.current = null;
+    if (borrowed === null) {
+      setSelectedRouteId(routeId => isTourRouteId(routeId) ? "" : routeId);
+      return;
     }
+    const trip = isSimulatedRouteId(borrowed) ? undefined : tripByRoute.current.get(borrowed);
+    setSelectedRouteId(borrowed);
+    setSelectedBoardingStopId(trip?.boardingStopId ?? "");
+    setSelectedDestinationStopId(trip?.destinationStopId ?? "");
   }, []);
   function endTour(section: PassengerSection = "home") {
     // A keyboard user lands on Live routes (the control that started the tour

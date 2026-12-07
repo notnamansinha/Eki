@@ -337,6 +337,11 @@ describe("app tour", () => {
     // The passenger's own route is still the selected one, not blanked by the tour.
     await userEvent.click(screen.getByRole("button", { name: "Live" }));
     expect((await screen.findByRole("button", { name: "Track QA route" })).textContent).toContain("Selected");
+    // Handing the route back did not give it the tour's stops.
+    await userEvent.click(screen.getByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("QA route"));
+    const hidden = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement | null)?.value;
+    expect([hidden("boarding-stop"), hidden("destination-station")]).toEqual(["a", "b"]);
   });
 
   // A/B run 1, N04 (1 Dec 2026): Replay app tour wiped the From → To chosen on route_02.
@@ -425,6 +430,33 @@ describe("app tour", () => {
     expect(screen.queryByRole("button", { name: "Track Vaishnodevi Circle" })).toBeNull();
     await next();
     expect(await screen.findByRole("heading", { name: "Timetables" })).toBeTruthy();
+  });
+
+  it("leaves a ride restored during a replayed tour on its own route and stops when the tour ends", async () => {
+    setScenario("forward");
+    markTourSeen("qa-passenger");
+    saveJoinedRidePointer("qa-passenger", "qa-session");
+    mocks.joinedRide = { busId: "qa-bus", routeId: "qa-route", status: "in_service", boarding: { boardingStopId: "a", alightingStopId: "b" } };
+    let finishRestore = () => {};
+    mocks.joinedRideGate = new Promise<void>(resolve => { finishRestore = resolve; });
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    const destination = () => (document.querySelector('input[name="destination-station"]') as HTMLInputElement | null)?.value;
+    await screen.findByRole("button", { name: "Track QA route" });
+    // Replayed with nothing selected yet, then the restore answers mid-tour.
+    await user.click(screen.getByRole("button", { name: "Profile" }));
+    await user.click(await screen.findByRole("button", { name: "Replay app tour" }));
+    expect(await screen.findByText("1 of 3")).toBeTruthy();
+    finishRestore();
+    await waitFor(() => expect(section()).toBe("tracking"));
+    await waitFor(() => expect(destination()).toBe("b"));
+    await user.click(screen.getByRole("button", { name: "Skip tour" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Ending the tour must not put back the empty selection it started from.
+    expect((await screen.findByRole("button", { name: "Track QA route" })).textContent).toContain("Selected");
+    await user.click(screen.getByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("QA route"));
+    expect(destination()).toBe("b");
   });
 
   it("lists the tour's bus beside the routes that are live", async () => {
