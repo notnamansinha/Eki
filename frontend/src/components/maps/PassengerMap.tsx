@@ -849,6 +849,7 @@ function PassengerMapInner({
         route={route}
         preview={preview}
         targetStopId={selectedDestinationStopId ?? ""}
+        boardingStopId={selectedBoardingStopId}
         activeBusId={null}
         stopETAs={estimatesUnavailable ? {} : stopETAs}
         walkMinutesToTarget={walkMinutesToTarget}

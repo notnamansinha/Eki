@@ -76,3 +76,43 @@ it("keeps the plain title when there is no single bus's progress to report", () 
   expect(toggle.textContent).toContain("Route timeline");
   expect(toggle.hasAttribute("aria-describedby")).toBe(false);
 });
+
+it("focuses on the From to To section and folds the rest behind collapsible counts (#675)", async () => {
+  const names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
+  const stops = names.map((name, i) => ({ ...route.stops[0], id: `s${i}`, name, shortName: name[0] }));
+  render(<RouteTimelineSheet route={{ ...route, stops }} boardingStopId="s1" targetStopId="s3" stopETAs={{}} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Route timeline" }));
+  const rows = () => [...document.querySelectorAll(".pp-stop-row")].map(row => row.textContent);
+  expect(rows().join("|")).not.toMatch(/Alpha|Epsilon/);
+  expect(rows().join("|")).toMatch(/Beta.*Gamma.*Delta/);
+  await user.click(screen.getByRole("button", { name: "1 stop before" }));
+  expect(rows()[0]).toContain("Alpha");
+  await user.click(screen.getByRole("button", { name: "Hide 1 stop before" }));
+  expect(rows().join("|")).not.toContain("Alpha");
+  await user.click(screen.getByRole("button", { name: "1 stop after" }));
+  expect(rows().join("|")).toContain("Epsilon");
+});
+
+it("keeps the bus's stop in view while it is still on its way to From (#675)", async () => {
+  const names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
+  const stops = names.map((name, i) => ({ ...route.stops[0], id: `s${i}`, name, shortName: name[0] }));
+  const props = { route: { ...route, stops }, boardingStopId: "s3", targetStopId: "s5", stopETAs: {} };
+  const view = render(<RouteTimelineSheet {...props} currentStopIndex={1} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Route timeline" }));
+  const rows = () => [...document.querySelectorAll(".pp-stop-row")].map(row => row.textContent);
+  expect(screen.getByText("Next stop").parentElement!.textContent).toContain("Beta");
+  // From the bus to To, with only the stop behind the bus folded away.
+  expect(rows().join("|")).toMatch(/^Next stopBeta.*\|Gamma.*\|Delta.*\|Epsilon.*\|Zeta/);
+  expect(screen.getByRole("button", { name: "1 stop before" })).toBeTruthy();
+  view.rerender(<RouteTimelineSheet {...props} currentStopIndex={2} atStopIndex={1} />);
+  expect(screen.getByText("Bus is here").parentElement!.textContent).toContain("Beta");
+  expect(rows()[0]).toContain("Beta");
+});
+
+it("lists every stop until both From and To are chosen (#675)", async () => {
+  render(<RouteTimelineSheet route={route} boardingStopId="a" targetStopId="" stopETAs={{}} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Route timeline" }));
+  expect(document.querySelectorAll(".pp-stop-row")).toHaveLength(route.stops.length);
+  expect(screen.queryByRole("button", { name: /stops? (before|after)/ })).toBeNull();
+});
