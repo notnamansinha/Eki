@@ -40,7 +40,7 @@ export default function CustomSelect({
         disabled={disabled}
         aria-label={ariaLabel ?? placeholder}
         onChange={(event) => onChange(event.target.value)}
-        className={`w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl text-xs font-semibold transition-all outline-none ${
+        className={`w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl text-base font-semibold transition-all outline-none ${
           disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:border-white/30"
         } focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:border-blue-500/60`}
         style={{

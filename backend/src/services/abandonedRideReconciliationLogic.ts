@@ -2,6 +2,28 @@ export const DEFAULT_ABANDONED_RIDE_THRESHOLD_MS = 12 * 60 * 60 * 1000;
 export const AUTOMATIC_RETURN_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const RECONCILABLE_RIDE_STATUSES = ["pending", "armed", "active"] as const;
 
+/** ABANDONED_RIDE_THRESHOLD_HOURS (at least one hour), else the 12 h default. */
+export function abandonedRideThresholdMs(value = process.env.ABANDONED_RIDE_THRESHOLD_HOURS): number {
+  const hours = Number(value);
+  return Number.isFinite(hours) && hours >= 1
+    ? Math.floor(hours * 60 * 60 * 1000)
+    : DEFAULT_ABANDONED_RIDE_THRESHOLD_MS;
+}
+
+/**
+ * The last fix before a silence longer than the abandoned-ride threshold, as
+ * ingest recorded it on the first fix after that silence (`rideSilence`). With
+ * wake-on-traffic the tracker's own waking fix reaches the ride before the
+ * reconciler does; that fix is the device returning, not ride activity.
+ */
+export function rideSilenceSince(record: Record<string, unknown> | null | undefined): number | null {
+  const marker = record?.rideSilence as { sessionId?: unknown; since?: unknown } | null | undefined;
+  return marker && typeof marker === "object" && typeof record?.sessionId === "string" &&
+    marker.sessionId === record.sessionId && typeof marker.since === "number" && Number.isFinite(marker.since)
+    ? marker.since
+    : null;
+}
+
 const SECONDS_TO_MILLISECONDS_CUTOFF = 100_000_000_000;
 
 export function timestampMillis(value: unknown): number | null {
@@ -80,6 +102,8 @@ export function latestActiveRideActivity(record: Record<string, unknown>): numbe
 }
 
 export function latestLiveBusActivity(record: Record<string, unknown>): number | null {
+  const silentSince = rideSilenceSince(record);
+  if (silentSince !== null) return timestampMillis(silentSince);
   const times = [record.timestamp, record.receivedAt, record.lifecycleUpdatedAt]
     .map(timestampMillis)
     .filter((value): value is number => value !== null);

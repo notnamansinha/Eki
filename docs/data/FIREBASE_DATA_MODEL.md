@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 5.0 | Current | 2026-12-02 |
+| EKI-DAT-001 | 5.4 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -103,7 +103,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `backendReceivedAt` | epoch ms | Server receipt time; browsers measure freshness from it |
 | `receivedAt` | RTDB server time | Commit time |
 | `rawLocation` | object | `{lat, lng, speed, heading, gpsHdop, motionState, seq, sampledAt}` of the fix as received |
-| `plausibilityAnchor` | object | `{lat, lng, speed, gpsHdop, timestamp}` of the last physically accepted fix |
+| `plausibilityAnchor` | object | `{lat, lng, speed, gpsHdop, timestamp, provisionalSince?}` of the last physically accepted fix. `provisionalSince` is the sample time at which an anchor was accepted unchecked (a new node, or after more than 5 min). It is kept until an ordinary plausible fix more than 60 s later confirms the anchor |
 | `plausibilityReacquisition` | object, optional | `{count, startedAt}` while a reacquisition is being corroborated |
 | `deviceState` | `online`, `offline` | `offline` after the stale sweep or ride retirement |
 | `signalState` | `connected`, `gnss_lost`, `lost` | Only the stale sweep sets `lost` |
@@ -126,7 +126,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `currentStopIndex` | integer | Next expected stop; the terminal once completed |
 | `hasDepartedOrigin` | boolean | Origin left |
 | `terminalArrival` | object or null | `{startedAt, lastSampledAt}` terminal arrival evidence |
-| `gnssGap` | object or null | `{sessionId, since}` open GNSS gap |
+| `gnssGap` | object or null | `{sessionId, since, until?, hiddenThrough?}` open GNSS gap; `until` is the sample time from which telemetry has been continuous again, and `hiddenThrough` the highest stop index the outage could have hidden |
 | `atStop` | object or null | `{sessionId, index}` stop the bus is at now; published as `atStopIndex` |
 | `unobservedStops` | object or null | `{sessionId, indices}` stops credited `skipped_gnss_gap` or `passed_unobserved`; published as `unobservedStopIndices` |
 | `delayMinutes`, `delayUpdatedAt` | integer, epoch ms | Driver delay of 0 to 1440 min and its monotonic revision |
@@ -158,7 +158,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `mapMatchSeq`, `mapMatchSampledAt`, `mapMatchUpdatedAt` | integer, epoch ms, RTDB server time | Fix identity of the last matching pass |
 | `rerouteRequestId`, `lastRerouteAttemptAt`, `rerouteError`, `rerouteCompletedAt`, `rerouteFailedAt` | string, epoch ms, string, server time, server time | Reroute request state |
 | `rerouteRetry` | object or null | `{context, failures, nextAttemptAt}` backoff |
-| `rerouteGuard` | object | `{sessionId, sessionCount, leg, legCount, notBefore}` success rate guard: reroutes claimed this session and leg, and the earliest epoch ms of the next reroute. Not a route-context field, so a direction reset or an on-route fix does not clear it; a new session replaces it |
+| `rerouteGuard` | object | `{sessionId, sessionCount, leg, legCount, notBefore, terminusReachedAt?}` success rate guard: reroutes claimed this session and leg, the earliest epoch ms of the next reroute, and the epoch ms at which the bus first reached the terminus with only the final stop left (kept for that session and leg only; while set, every reroute in the leg is held, issue #659). Not a route-context field, so a direction reset or an on-route fix does not clear it; a new session replaces it |
 | `routeComputedAt`, `routeTrafficState` | epoch ms; `pending`, `current` or `fallback` | Provider route time and traffic data state |
 | `departureRoute` | object or null | `{context, phase, state, requestId, attempts, nextAttemptAt, computedAt}` departure route request |
 
@@ -174,7 +174,7 @@ Reroute polylines, written once per version so that the live node never carries 
 | `routeId`, `direction`, `sessionId` | string | Owning route, direction and ride |
 | `source` | `dynamic-reroute` | Marker |
 | `routeVersion` | integer | Version, equal to the key |
-| `firstStopIndex` | integer | First stop the geometry covers, at least 1 |
+| `firstStopIndex` | integer | First stop the geometry covers, at least 1. It can be ahead of the node's `currentStopIndex` when the reroute left out stops the bus had already passed (issue #659); readers must not give those stops a position on this geometry |
 | `computedAt`, `createdAt` | epoch ms, RTDB server time | Provider and write times |
 
 | Item | Value |
@@ -221,7 +221,7 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 
 | Field | Type | Meaning |
 |---|---|---|
-| `values/route:{routeId}` | object | `{active, available, freshestAt, activeReceipts[], availableReceipts[]}`. Receipts are floored to 30 s; a bus counts while its receipt is at most 90 s old (`liveBusProjection.ts:81`) |
+| `values/route:{routeId}` | object | `{active, available, freshestAt, activeReceipts[], availableReceipts[]}`. Receipts are floored to 30 s; an online bus counts while its receipt is at most 90 s old (`liveBusProjection.ts:81-104`, `routeAvailability`). A paused bus, carrying `automaticServicePaused` or `automaticServiceState: "paused"`, is not counted |
 | `revisions/route:{routeId}`, `generations/route:{routeId}` | integer | Private publication lineage |
 | `_workerGeneration` | integer | Publisher generation |
 
@@ -240,7 +240,7 @@ Retention: the leader prunes routes deleted in Firestore, 5 minutes after it sta
 | `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent`. Role sync writes it for every profile, passengers included | Kept; deleted with a passenger account (`privacyDeletionWorker.ts:72`) |
 | `driverRouteAssignments/{driverId}` | `{ {busId}: { {routeId}: true } }` | Written and removed by fleet management and role sync (`backend/src/routes/fleet.ts:125`, `backend/src/syncRoleClaims.ts:82`); read only by fleet reconciliation | Removed on unassignment |
 | `_deviceRateLimits/{deviceId}` | `{startedAt, count}`, a fixed one-minute window | Distributed device rate limiter (`deviceTelemetryService.ts:547`) | Overwritten each window |
-| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:307`, `deviceTelemetryService.ts:919`) | Kept |
+| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:307`, `deviceTelemetryService.ts:950`) | Kept |
 | `_health` | None | Read on every 30 s health probe to open the connection (`backend/src/lib/healthState.ts:7`) | Not applicable |
 | `users`, `messages` | Legacy trees | No writer or reader | Deleted by the retention sweep after 180 days without activity when `LEGACY_RTDB_RETIRED=true` (`rtdbRetention.ts:142`) |
 

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 1.4 | Current | 2026-12-02 |
+| EKI-OPS-009 | 2.0 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -21,6 +21,8 @@ stateDiagram-v2
     Pending --> InService: bus leaves stop 1
     InService --> Completed: confirmed stop at the final stop
     Completed --> Pending: turnaround wait, then stopped fix at the final stop (return service)
+    Completed --> NoSession: return window passed and the bus is away from the final stop, or return no longer possible
+    Blocked --> NoSession: return window passed or return no longer possible
     InService --> Paused: End ride early
     Pending --> Paused: End ride early
     Paused --> Pending: Resume tracking, or the bus reports from the first stop
@@ -37,7 +39,7 @@ Figure 1. Service lifecycle. `NoSession` is `Service setup pending`, `Blocked` i
 | `In Service` | The bus has left stop 1 (trip state `in_service`) |
 | `Service paused` | A session exists but no location update arrived for 30 s, or the device is offline (Section 5) |
 | `Completed` | The bus confirmed its stop at the final stop |
-| `Awaiting return service` | The outbound ride completed; the return service has not started yet |
+| `Awaiting return service` | The outbound ride completed; the return service has not started yet. Ends by itself when the return window passes (Section 4) |
 | `Tracking paused` | An administrator ended the ride early; no new service starts until the bus next reports from within 100 m of the route's first stop (after it has left it), or `Resume tracking` |
 | `Offline` | No session and no fresh location from the device |
 
@@ -66,12 +68,14 @@ The table lists the rules an operator needs when placing stops and reading Live 
 | Direction from departure | At least three fresh reliable moving fixes, 30 m of net travel along one unambiguous first leg |
 | Leaving stop 1 | 50 m from stop 1; when stop 2 is closer than 100 m, half the distance to stop 2, but at least 10 m |
 | Stop arrival | A reliable fix, or the segment between two consecutive reliable fixes, within 40 m of the stop, in route order |
-| Wrong side of a divided road | A stop more than 6 m to the right of a moving bus is not credited (traffic keeps left) |
+| Wrong side of a divided road | On a forward ride, a stop more than 6 m to the right of a moving bus is not credited (traffic keeps left). A reverse ride passes the same pins from the other side and is not gated |
 | Stop missed with telemetry running | Credited `passed_unobserved` (`Passed · not confirmed`) when the bus reaches any later stop in its direction of travel; never an arrival |
 | GNSS gap | More than 10 s without a fix, an untrusted fix, or a segment longer than 250 m |
-| After a gap | A reliably observed later stop credits the stops in between as `skipped_gnss_gap`, if the bus could have covered the distance at 25 m/s or less |
+| After a gap | A reliably observed later stop credits the stops in between, if the bus could have covered the distance at 25 m/s or less. Stops the outage could have hidden are `skipped_gnss_gap`; stops beyond its reach are `passed_unobserved`, however long the gap stays open and on loop and out-and-back routes too. If the outage could not have hidden any stop ahead, the gap closes as soon as fixes are continuous again. After a backend restart the outage is unknown, so every stop the gap credits is `skipped_gnss_gap` |
 | Final stop | Stopped fixes (speed of 2.5 km/h or less, HDOP 0 to 4) within 120 m of the terminal pin (`TERMINAL_COMPLETION_RADIUS_M`), or anywhere after the bus passed within 40 m of the pin moving in the route's direction, confirmed by fixes spanning 10 s (`TERMINAL_ARRIVAL_CONFIRMATION_MS`) |
-| Return service | After a 30 s wait (`AUTOMATIC_TURNAROUND_DWELL_MS`), a fresh stopped fix within 120 m of the final stop starts a new session in the opposite direction |
+| Return service | After a 30 s wait (`AUTOMATIC_TURNAROUND_DWELL_MS`), a fresh stopped fix within 120 m of the final stop starts a new session in the opposite direction. On a loop route (first and last stop within 30 m) the new session keeps the direction of the completed lap |
+| Return window | The return may still start 30 min after the wait ends, or at any later time while the bus is back within 120 m of the final stop (for example after a night parked there). Once the window has passed and the bus is elsewhere, the return is dropped and normal automatic service resumes with the next qualified fix. The 30 min is a code constant (`AUTOMATIC_RETURN_WINDOW_MS`), not a setting. The return is also dropped when it can no longer start: at once when a stop pin of the route moved since the ride completed; for another operator or route assignment, at once for a bus showing `Awaiting return service`, and for a bus still showing `Completed` when its return is next attempted at the final stop or when the window passes |
+| Loop route limit | A loop bus that drives straight on into its next lap without the 30 s wait at the depot keeps `Completed` for up to 30 min, and again whenever it stops at the depot inside that time, so most of that lap is not tracked. Stop for the wait at the depot |
 
 While the bus is at a stop, the live record publishes `atStopIndex`, and passengers see `At <stop>`. A device that boots mid-route does not claim the stops before its first observation. These rules have been validated on simulated tracks only ([risk TRK-01](ARCHITECTURE_RISK_REGISTER.md#37-trk-01-stop-progress-is-validated-on-simulated-tracks-only)).
 
@@ -86,9 +90,9 @@ The session survives GNSS, network and backend outages. The passenger and admin 
 | No location update for 30 s | `Live tracking lost`; ETAs, boarding and `Bus is here` are held back | `Service paused` and `Live location updates delayed`; the marker turns orange, the delay buttons are disabled with `Delay returns when the receiver reports again.`, and `End ride early` stays available |
 | No location update for 5 min | The ride leaves the map and the route list; it returns if the device reconnects while the session exists | `Last seen <time>`; the bus stays on the map at its last accepted position |
 | Device reconnects | Same session and stop progress | Same session |
-| No ride activity for 12 h | Session closed by the abandoned-ride reconciler; the next qualified fix starts a new service. A backend restart that replays the silent device's last fix does not count as activity | Same |
+| No ride activity for 12 h | Session closed by the abandoned-ride reconciler; the next qualified fix starts a new service. A backend restart that replays the silent device's last fix does not count as activity. A device that reports again after such a silence does not revive the ride either: even when its fix wakes a backend that scales to zero before any reconciler pass, the worker leader closes the old session from the time the silence began, before that fix can move it | Same |
 
-The 5-minute browser limit is `NEXT_PUBLIC_BUS_EXPIRY_MS` (default `300000`); the backend's stale limit is `BUS_STALE_MS` (default `300000`, minimum `90000`); the 12-hour limit is `ABANDONED_RIDE_THRESHOLD_HOURS`. Keep the browser and backend values equal when overriding them ([configuration](../CONFIGURATION.md)).
+The 5-minute browser limit is `NEXT_PUBLIC_BUS_EXPIRY_MS` (default `300000`); the backend's stale limit is `BUS_STALE_MS` (default `300000`, minimum `90000`), and the backend marks a silent bus offline within `BUS_STALE_MS` plus 60 s; the 12-hour limit is `ABANDONED_RIDE_THRESHOLD_HOURS`. Keep the browser and backend values equal when overriding them ([configuration](../CONFIGURATION.md)).
 
 The History tab lists one `Signal lost` time per lost fix, the time at which the backend first recorded the loss; a backend restart or the later removal of the live record does not move it (`backend/src/services/tripStateEngine.ts:433`).
 
@@ -98,7 +102,7 @@ Stop progress, the stale sweep and the abandoned-ride reconciler run only in the
 
 ### 6.1 End a ride early
 
-1. In Live Ops, open the bus card or its live-details drawer and select `End ride early`. Expected: a confirmation dialog `End ride early?` appears.
+1. In Live Ops, open the bus card or its live-details drawer and select `End ride early`. Expected: a confirmation dialog `End ride early?` appears, naming the bus and its route and warning that automatic tracking stays paused until `Resume tracking`.
 2. Select `End ride`. Expected: the ride appears in History as `Ended early`, the bus leaves the passenger views, and the card shows `Tracking paused`.
 
 A current administrator can end the ride even if the operator was reassigned; otherwise the caller must match the ride's current operator assignment. It releases only the lock that this session holds, and it pauses automatic starts only if that session still owns the bus, so retrying an old stop cannot pause a newer ride. Further fixes show the device online but do not restart the ended ride. Only that ride is paused: the pause (`automaticPauseReason: manual_end_early`) is released automatically when the bus next reports a fresh, good fix within 100 m of the route's first stop after having been farther away (`MANUAL_PAUSE_RELEASE_RADIUS_M`). A bus that ended the ride at the first stop is released after 10 minutes there (`MANUAL_PAUSE_MAX_HOLD_MS`). The next fix then starts a new service as usual. `Resume tracking` remains a manual override and is not needed in normal operation.
@@ -107,8 +111,8 @@ A ride that ends without this action (closed by the abandoned-ride reconciler, o
 
 ### 6.2 Resume tracking
 
-1. Confirm that the bus has exactly one assigned operator and the device is online. Expected: Live Ops shows `Resume tracking · <bus-id>` under Automatic service; the button appears whenever the paused device is online.
-2. Select it. Expected: `Automatic tracking resumed for <bus-id>.`, and the card shows `Direction Pending` or `Awaiting Stop 1`.
+1. Confirm that the bus has exactly one assigned operator and the device is online. Expected: Live Ops shows `Resume tracking · <bus-name> (<bus-id>)` (the ID alone when the bus has no other fleet name) under Automatic service; the button appears whenever the paused device is online.
+2. Select it. Expected: `Automatic tracking resumed for <bus-name> (<bus-id>).`, and the card shows `Direction Pending` or `Awaiting Stop 1`.
 
 Resume uses the protected ride-session API with a stable retry key. It starts in `pre_departure` and never credits an origin arrival that was not observed.
 
@@ -122,7 +126,8 @@ Resume uses the protected ride-session API with a stable retry key. It starts in
 | `Tracking paused` but no Resume button | Device offline | Power the device and wait until Live Ops shows it online |
 | Resume reports `Assign exactly one operator before resuming tracking.` | Operators assigned to the bus | Leave exactly one operator on the bus in Fleet & People, then resume |
 | `Direction Pending` for a long time | Bus started away from an endpoint, or the endpoint pin is more than 10 m from where the bus parks | Stop within 10 m of an endpoint, or drive the first leg from stop 1; move the pin if needed |
-| A stop never marks | Pin more than 40 m from the lane, or on the far side of a divided road | Move the pin to the near kerb in the Routes tab |
+| A stop never marks | Pin more than 40 m from the lane, or on the far side of a divided road for the forward direction | Move the pin to the forward bus's near kerb in the Routes tab |
+| `Completed` or `Awaiting return service` after the bus left the final stop | Time since completion; distance from the final stop pin | Wait for the 30 min return window (Section 4); the next qualified fix then starts a normal service. A return needs a stopped fix within 120 m of the final stop pin, so move the pin if the bus parks further away |
 | Fleet changes fail with a reconciliation lock error | The fleet-authorization lock is held | Follow the guarded recovery in [operation resources](../api/OPERATION_RESOURCES.md); do not delete the lock document |
 
 ## 8. Verification

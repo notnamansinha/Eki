@@ -7,7 +7,7 @@ import AlertModal from "@/components/ui/AlertModal";
 import { errorMessage } from "@/lib/errors";
 import { validateServiceStartTime, validateSettingsInput } from "@/lib/adminValidation";
 import { useUnsavedChanges } from "@/lib/unsavedChanges";
-import { formatNoBusesSubMessage } from "@/lib/serviceMessages";
+import { formatNoBusesSubMessage, resolveNoBusesMessage } from "@/lib/serviceMessages";
 import { PASSENGER_BUS_START_TIME } from "@/config/passenger";
 import { Field, SectionHeader } from "./SettingsSection";
 import PassengerRoutesSettings from "./PassengerRoutesSettings";
@@ -163,7 +163,7 @@ export default function SettingsPanel() {
           <Info className="w-4 h-4 shrink-0 mt-0.5 text-brand-accent" aria-hidden="true" />
           <div className="min-w-0 text-sm">
             <p className="text-xs font-semibold text-brand-accent">Passengers see</p>
-            <p className="mt-1 font-semibold text-ui-ink [overflow-wrap:anywhere]">{draft.noBusesMessage || "No buses running"}</p>
+            <p className="mt-1 font-semibold text-ui-ink [overflow-wrap:anywhere]">{resolveNoBusesMessage(draft.noBusesMessage)}</p>
             {/* Same fallbacks as the passenger empty state in PassengerWorkspace. */}
             <p className="text-ui-muted [overflow-wrap:anywhere]">{formatNoBusesSubMessage(draft.noBusesSubMessage || "Service starts at {time}", draft.serviceStartTime || PASSENGER_BUS_START_TIME)}</p>
           </div>

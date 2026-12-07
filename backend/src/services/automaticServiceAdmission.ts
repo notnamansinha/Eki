@@ -4,6 +4,8 @@ import { endpointSnapshotVersion } from "../lib/endpointSnapshotVersion";
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { startAssignedService, RideSessionStartError, SessionCreationConflict } from "./rideSessionStart";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
+import { returnIntentHolds } from "./durableRideRecoveryPolicy";
+import { normalizeRideDirection, stopsInRideDirection } from "../lib/rideDirection";
 import type { DeviceAssignment } from "./deviceTelemetryService";
 import type { TelemetryPayload } from "./telemetryPayload";
 import {
@@ -47,20 +49,36 @@ type Rearm="rearmed"|"raced"|"refused";
  * "raced" means another replica or writer already moved that state, so the caller must re-read it rather than
  * treat the bus as paused: of several concurrent callers exactly one writes epoch + 1.
  */
-async function rearmAfterEarlyEnd(busId:string,generation:number,consumedBy?:string):Promise<Rearm> {
+async function rearmAfterEarlyEnd(busId:string,generation:number,release?:{consumedBy:unknown;sessionId:unknown}):Promise<Rearm> {
   const ref=db.collection("bus_locations").doc(busId);
   return db.runTransaction<Rearm>(async transaction=>{
     const data=(await transaction.get(ref)).data();
     if (data?.automaticServicePaused===true) return "refused";
     if (Number(data?.automaticServiceEpoch??0)!==generation) return "raced";
-    if (consumedBy!==undefined && data?.terminalJourney?.consumedBy!==consumedBy) return "raced";
+    // Release only the marker that was read: a turnaround may have consumed it, or a newer completion replaced it.
+    if (release && (!data?.terminalJourney || data.terminalJourney.consumedBy!==release.consumedBy ||
+        data.terminalJourney.sessionId!==release.sessionId)) return "raced";
     transaction.set(ref,{automaticServiceEpoch:FieldValue.increment(1),
-      ...(consumedBy!==undefined?{terminalJourney:FieldValue.delete()}:{})},{merge:true});
+      ...(release?{terminalJourney:FieldValue.delete()}:{})},{merge:true});
     return "rearmed";
   });
 }
 
-async function admit(assignment:DeviceAssignment,rearms=MAX_REARMS):Promise<void> {
+/**
+ * An unconsumed return intent holds the bus only while the turnaround could still arm it: for the operator, route
+ * and stops it was completed with, and inside its window or with the bus back at the completed destination.
+ * Otherwise the turnaround and the durable restore both refuse it, and keeping it would hold the bus at
+ * "awaiting return" indefinitely.
+ */
+function returnIntentIsVoid(journey:Record<string,any>,assignment:DeviceAssignment,driverId:string,
+    endpointVersion:string|null,stops:unknown,sample:TelemetryPayload):boolean {
+  if (journey.routeId!==assignment.routeId || journey.driverId!==driverId || journey.directionEndpointVersion!==endpointVersion) return true;
+  const direction=normalizeRideDirection(journey.direction);
+  const destination=direction && Array.isArray(stops) ? stopsInRideDirection(stops,direction).at(-1) : null;
+  return !returnIntentHolds(journey,Date.now(),sample,destination);
+}
+
+async function admit(assignment:DeviceAssignment,sample:TelemetryPayload,rearms=MAX_REARMS):Promise<void> {
   if (!assignment.deviceId || !safeId.test(assignment.deviceId)) return;
   const driverQuery=db.collection("drivers").where("assignedBusId","==",assignment.busId).limit(2);
   const deviceRef=db.collection("devices").doc(assignment.deviceId);
@@ -72,19 +90,26 @@ async function admit(assignment:DeviceAssignment,rearms=MAX_REARMS):Promise<void
   const driverId=drivers.docs[0].id;
   const locationData=location.data();
   if (locationData?.automaticServicePaused===true) throw new AdmissionBlocked("paused");
+  const endpointVersion=endpointSnapshotVersion(route.data()?.stops);
   if (locationData?.terminalJourney) {
-    const consumedBy=locationData.terminalJourney.consumedBy;
+    const journey=locationData.terminalJourney;
+    const consumedBy=journey.consumedBy;
+    const release={consumedBy,sessionId:journey.sessionId};
     if (typeof consumedBy==="string" && safeId.test(consumedBy)) {
       const consumed=(await db.collection("ride_sessions").doc(consumedBy).get()).data();
       if (consumed?.busId===assignment.busId && consumed?.routeId===assignment.routeId && ["failed","interrupted"].includes(consumed.status)) {
-        if (rearms>0 && await rearmAfterEarlyEnd(assignment.busId,Number(locationData.automaticServiceEpoch??0),consumedBy)!=="refused")
-          return admit(assignment,rearms-1);
+        if (rearms>0 && await rearmAfterEarlyEnd(assignment.busId,Number(locationData.automaticServiceEpoch??0),release)!=="refused")
+          return admit(assignment,sample,rearms-1);
         throw new AdmissionBlocked("paused");
       }
+    } else if (consumedBy==null && rearms>0 && returnIntentIsVoid(journey,assignment,driverId,endpointVersion,route.data()?.stops,sample)) {
+      // The new epoch also releases the start key pinned to the completed ride.
+      if (await rearmAfterEarlyEnd(assignment.busId,Number(locationData.automaticServiceEpoch??0),release)==="refused")
+        throw new AdmissionBlocked("paused");
+      return admit(assignment,sample,rearms-1);
     }
     throw new AdmissionBlocked("awaiting_return");
   }
-  const endpointVersion=endpointSnapshotVersion(route.data()?.stops);
   if (!safeId.test(driverId) || !endpointVersion) throw new AdmissionBlocked("assignment_required");
   const generation=Number(location.data()?.automaticServiceEpoch??0);
   const verify=async(transaction:Transaction)=>{
@@ -109,7 +134,7 @@ async function admit(assignment:DeviceAssignment,rearms=MAX_REARMS):Promise<void
     });
   } catch(error) {
     if (rearms>0 && error instanceof RideSessionStartError && error.reason==="interrupted_session" &&
-        await rearmAfterEarlyEnd(assignment.busId,generation)!=="refused") return admit(assignment,rearms-1);
+        await rearmAfterEarlyEnd(assignment.busId,generation)!=="refused") return admit(assignment,sample,rearms-1);
     throw error;
   }
 }
@@ -145,7 +170,7 @@ export function scheduleAutomaticServiceAdmission(assignment:DeviceAssignment,sa
   let admitted:Promise<void>;
   try {
     admitted=executor.run(assignment.busId,async()=>{
-      try { await admit(assignment); retryAt.delete(key); errorFailures.delete(key); }
+      try { await admit(assignment,sample); retryAt.delete(key); errorFailures.delete(key); }
       catch(error) {
         if (!invalidated.has(key)) retryAt.set(key,performance.now()+30000);
         if (error instanceof SessionCreationConflict) {
