@@ -35,6 +35,46 @@ test("live ETAs stay responsive and ignore the administrator's Live Ops delay", 
   await page.screenshot({ path: info.outputPath("eta-ignores-admin-delay.png"), fullPage: true });
 });
 
+test("a bus that has just appeared shows Calculating until 4 steady moving fixes span 45 s, then a vehicle-based ETA (#666)", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/?cold");
+  const picker = page.getByRole("combobox", { name: "Destination station" });
+  const delta = page.getByRole("option", { name: "Delta", exact: true });
+  await picker.click();
+  await expect(delta).toContainText("Calculating");
+  await expect(delta).not.toContainText(/\d+\s*min/);
+  await picker.press("Escape");
+  for (const fix of [1, 2, 3]) {
+    await page.clock.runFor(16_000);
+    await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
+    await picker.click();
+    if (fix < 3) await expect(delta).toContainText("Calculating");
+    else await expect(delta).toContainText(/\d+\s*min/);
+    await picker.press("Escape");
+  }
+});
+
+test("a bus silent for over 150 s loses its ETA until enough moving fixes arrive again (#666)", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  const picker = page.getByRole("combobox", { name: "Destination station" });
+  const delta = page.getByRole("option", { name: "Delta", exact: true });
+  await picker.click();
+  await expect(delta).toContainText(/\d+\s*min/);
+  await picker.press("Escape");
+  await page.clock.runFor(200_000);
+  await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
+  await picker.click();
+  await expect(delta).toContainText("Calculating");
+  await picker.press("Escape");
+  for (let fix = 0; fix < 3; fix++) {
+    await page.clock.runFor(16_000);
+    await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
+  }
+  await picker.click();
+  await expect(delta).toContainText(/\d+\s*min/);
+});
+
 for (const direction of ["forward", "reverse"]) {
   test(`workspace shows ETA and authoritative corridor stop passage after credible ${direction} departure`, async ({ page }, info) => {
     const errors: string[] = [];

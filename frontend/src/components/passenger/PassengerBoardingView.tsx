@@ -357,20 +357,27 @@ export default function PassengerBoardingView({
   const tripPassed = rideOrderKnown && !hasJoined && !restorePending && alightingIndex >= 0 && isBehindBus(progress?.states[alightingIndex]);
   // Published minutes round up, so 1 means at most 60 s away.
   const boardingMinutes = boarding && !stopEstimates?.unavailable ? stopEstimates?.minutes[boarding.id] : undefined;
+  // While the ETA is withheld until the bus's speed is stable (#666), the map
+  // still says from the bus position alone when it is a minute or less from the
+  // stop, or at the stop's point on the road. Boarding uses either signal.
+  const signalled = (stopIds?: readonly string[]) => Boolean(boarding && !stopEstimates?.unavailable && stopIds?.includes(boarding.id));
+  const boardingReached = boardingMinutes === 0 || signalled(stopEstimates?.arrivingStopIds);
+  const boardingWithinMinute = boardingReached || (typeof boardingMinutes === "number" && boardingMinutes <= 1)
+    || signalled(stopEstimates?.withinMinuteStopIds);
   // The bus has reached the boarding stop: it is there, or it has been and
   // gone (a passenger already on it is still within the 150 m check). A real
   // bus under a minute away counts too, since the origin may not be marked
   // "at" before it departs; the demo bus always stops, so it waits for "at".
   const arrivalStage: ArrivalStage | undefined = boardingVisit === "at" ? "at"
     : isBehindBus(boardingVisit) && !tripPassed ? "left"
-    : !demo && boardingVisit === "next" && typeof boardingMinutes === "number" && boardingMinutes <= 1 ? "arriving"
+    : !demo && boardingVisit === "next" && boardingWithinMinute ? "arriving"
     : undefined;
   const trip = `${sessionId}|${boardingStopId}|${alightingStopId}`;
   // A minute out the bus is often still too far for the 150 m check, so
   // reaching the stop's point on the road (0 min) is a second try: progress
   // may never mark a stop pinned off the road "at". It stays reached for this
   // trip, so GPS jitter around that point is not a new try.
-  if (arrivalStage === "arriving" && boardingMinutes === 0 && reachedTrip !== trip) setReachedTrip(trip);
+  if (arrivalStage === "arriving" && boardingReached && reachedTrip !== trip) setReachedTrip(trip);
   const stageKey = arrivalStage === "arriving" && reachedTrip === trip ? "arriving-here" : arrivalStage;
   // The demo ride names itself in its notices; the app tour reads like a real ride.
   const demoWording = demo && !realWording;
