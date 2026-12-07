@@ -102,10 +102,12 @@ export function formatStopTime(time: string): string {
 }
 
 /**
- * Minutes from the first to the last stop that has a published time, in the
- * route's own stop order (the order the Routes tab lists). Null when fewer than
- * two stops are timed or the times do not run forward, so callers fall back to
- * the road-geometry estimate.
+ * Minutes from the first to the last stop that has a published time, taking the
+ * stops in the order given (pass them in the direction being shown). Times are
+ * published in the route's stored order, so they only describe a trip whose
+ * timed stops run forward in time. Null when fewer than two stops are timed or
+ * any time runs backwards (for example a bus travelling in reverse), so callers
+ * fall back to the road-geometry estimate.
  */
 export function publishedTimetableMinutes(
   stops: readonly { id: string }[],
@@ -117,6 +119,7 @@ export function publishedTimetableMinutes(
     .filter(isValidStopTime)
     .map(time => { const [h, m] = time.split(":").map(Number); return h * 60 + m; });
   if (minutes.length < 2) return null;
+  if (minutes.some((value, index) => index > 0 && value < minutes[index - 1])) return null;
   const span = minutes[minutes.length - 1] - minutes[0];
   return span > 0 ? span : null;
 }

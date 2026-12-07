@@ -47,6 +47,16 @@ describe("passenger route-card controls", () => {
     expect(screen.getByText("96 min route")).toBeTruthy();
   });
 
+  it("does not show the forward timetable span for a bus running in reverse", () => {
+    // The timetable is published in the route's stored (forward) order only.
+    const config = { routes: [{ routeId: "qa-route", stopTimes: { a: "18:00", b: "19:07" } }] };
+    const reversible = { ...route, duration: "5760s", reverseDuration: "3000s" };
+    const { container } = render(<RouteCarousel routes={[reversible]} selectedRouteId="" onClick={vi.fn()} getActiveBusesCount={() => 1} getAvailableBusesCount={() => 0} getDirectionState={() => "reverse"} passengerRouteConfig={config} />);
+    expect(container.querySelector(".pp-route-endpoints")?.textContent).toBe("Beta → Alpha");
+    expect(screen.queryByText("67 min scheduled")).toBeNull();
+    expect(screen.getByText("50 min route")).toBeTruthy();
+  });
+
   it("hides routes with neither an armed service nor fresh hardware", () => {
     render(<RouteCarousel routes={[route]} selectedRouteId="" onClick={vi.fn()} getActiveBusesCount={() => 0} getAvailableBusesCount={() => 0} getDirectionState={() => "pending"} />);
     expect(screen.getByText("No live routes right now")).toBeTruthy();

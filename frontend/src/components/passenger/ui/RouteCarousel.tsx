@@ -48,8 +48,11 @@ export default function RouteCarousel({ routes, selectedRouteId, onClick, getAct
     const durationSeconds = Number.parseFloat(directedRoute?.duration ?? route.duration ?? "");
     const durationMins = Number.isFinite(durationSeconds) && durationSeconds > 0
       ? Math.max(1, Math.round(durationSeconds / 60)) : null;
+    // Span the timetable in the order the card shows the stops. The published times
+    // follow the route's stored order, so a bus running in reverse gets no span and
+    // keeps the road label rather than the other direction's timetable.
     const approval = passengerRouteConfig?.routes.find(entry => entry.routeId === route.id);
-    const timetableMins = publishedTimetableMinutes(route.stops ?? [], approval?.stopTimes);
+    const timetableMins = publishedTimetableMinutes(stops, approval?.stopTimes);
     const selected = route.id === selectedRouteId;
     // The demo ride is simulated in this browser; say so on its card.
     const demo = isDemoRouteId(route.id);

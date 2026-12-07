@@ -132,4 +132,10 @@ describe("publishedTimetableMinutes", () => {
     expect(publishedTimetableMinutes(stops, undefined)).toBeNull();
     expect(publishedTimetableMinutes(stops, { a: "19:00", d: "18:00" })).toBeNull();
   });
+  it("gives no span when the stops are taken in the other direction or the times double back", () => {
+    const times = { a: "18:00", b: "18:10", d: "19:07" };
+    expect(publishedTimetableMinutes([...stops].reverse(), times)).toBeNull();
+    expect(publishedTimetableMinutes(stops, { a: "18:00", b: "18:30", c: "18:10", d: "19:07" })).toBeNull();
+    expect(publishedTimetableMinutes(stops, { a: "18:00", b: "18:00", d: "18:20" })).toBe(20);
+  });
 });
