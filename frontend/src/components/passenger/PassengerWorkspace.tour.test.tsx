@@ -313,6 +313,37 @@ describe("app tour", () => {
     expect(screen.queryByRole("button", { name: "Try the demo ride" })).toBeNull();
   });
 
+  it("keeps the passenger's selected route and stops through a replayed tour", async () => {
+    setScenario("forward");
+    markTourSeen("qa-passenger");
+    render(<PassengerWorkspace />);
+    await userEvent.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await userEvent.click(await screen.findByRole("combobox", { name: "Boarding stop" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Alpha" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Beta" }));
+    expect(screen.getByRole("combobox", { name: "Boarding stop" }).textContent).toContain("Alpha");
+    expect(screen.getByRole("combobox", { name: "Destination station" }).textContent).toContain("Beta");
+
+    await userEvent.click(screen.getByRole("button", { name: "Profile" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Replay app tour" }));
+    await tourCard();
+    // Next on every step: the tour opens its own route and stops, then ends on Profile.
+    for (const label of ["Next", "Next", "Next", "Next", "Next", "Next", "Done"]) {
+      await screen.findByRole("dialog");
+      await next(label);
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The passenger's own route is still the selected one, not blanked by the tour.
+    await userEvent.click(screen.getByRole("button", { name: "Live" }));
+    expect((await screen.findByRole("button", { name: "Track QA route" })).textContent).toContain("Selected");
+    // Handing the route back did not give it the tour's stops.
+    await userEvent.click(screen.getByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("QA route"));
+    const hidden = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement | null)?.value;
+    expect([hidden("boarding-stop"), hidden("destination-station")]).toEqual(["a", "b"]);
+  });
+
   // A/B run 1, N04 (1 Dec 2026): Replay app tour wiped the From → To chosen on route_02.
   it("gives a real route its From → To back after a replayed tour, whether or not Next opened the tour's route", async () => {
     setScenario("forward");
@@ -399,6 +430,33 @@ describe("app tour", () => {
     expect(screen.queryByRole("button", { name: "Track Vaishnodevi Circle" })).toBeNull();
     await next();
     expect(await screen.findByRole("heading", { name: "Timetables" })).toBeTruthy();
+  });
+
+  it("leaves a ride restored during a replayed tour on its own route and stops when the tour ends", async () => {
+    setScenario("forward");
+    markTourSeen("qa-passenger");
+    saveJoinedRidePointer("qa-passenger", "qa-session");
+    mocks.joinedRide = { busId: "qa-bus", routeId: "qa-route", status: "in_service", boarding: { boardingStopId: "a", alightingStopId: "b" } };
+    let finishRestore = () => {};
+    mocks.joinedRideGate = new Promise<void>(resolve => { finishRestore = resolve; });
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    const destination = () => (document.querySelector('input[name="destination-station"]') as HTMLInputElement | null)?.value;
+    await screen.findByRole("button", { name: "Track QA route" });
+    // Replayed with nothing selected yet, then the restore answers mid-tour.
+    await user.click(screen.getByRole("button", { name: "Profile" }));
+    await user.click(await screen.findByRole("button", { name: "Replay app tour" }));
+    expect(await screen.findByText("1 of 3")).toBeTruthy();
+    finishRestore();
+    await waitFor(() => expect(section()).toBe("tracking"));
+    await waitFor(() => expect(destination()).toBe("b"));
+    await user.click(screen.getByRole("button", { name: "Skip tour" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Ending the tour must not put back the empty selection it started from.
+    expect((await screen.findByRole("button", { name: "Track QA route" })).textContent).toContain("Selected");
+    await user.click(screen.getByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("QA route"));
+    expect(destination()).toBe("b");
   });
 
   it("lists the tour's bus beside the routes that are live", async () => {
