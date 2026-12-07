@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 4.2 | Current | 2026-12-03 |
+| EKI-API-001 | 5.0 | Current | 2026-12-07 |
 
 ## 1. Introduction
 
