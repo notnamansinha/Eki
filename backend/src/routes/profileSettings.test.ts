@@ -332,6 +332,14 @@ describe("settings route", () => {
     expect((await save({ role: "admin" })).status).toBe(400);
     expect((await save({ announcementActive: "yes" })).status).toBe(400);
     expect((await save({ noBusesMessage: "   " })).status).toBe(400);
+    // #687: junk headlines such as "TEA" (also when padded with spaces) are rejected without mutation.
+    for (const v2 of [false, true]) {
+      harness.settings = { noBusesMessage: "No buses running" };
+      for (const junk of ["TEA", " TEA ", "ab"]) expect((await save({ noBusesMessage: junk }, v2)).status).toBe(400);
+      expect(harness.settings).toEqual({ noBusesMessage: "No buses running" });
+      expect((await save({ noBusesMessage: "  Closed  " }, v2)).status).toBe(200);
+      expect(harness.settings.noBusesMessage).toBe("Closed");
+    }
   });
 
   it("persists only validated fields with server audit metadata", async () => {

@@ -24,6 +24,9 @@ const STRING_LIMITS: Record<string, number> = {
   announcementText: 500,
 };
 
+/** A shorter no-buses headline (e.g. "TEA", #687) is junk that passengers would see verbatim. */
+export const MIN_NO_BUSES_MESSAGE_LENGTH = 4;
+
 /**
  * PUT /api/settings
  *
@@ -73,12 +76,13 @@ const updateSettings = async (req: AuthenticatedRequest, res: Response) => {
       if (
         typeof value !== "string" ||
         value.length > maximumLength ||
-        (key !== "announcementText" && value.trim().length === 0)
+        (key !== "announcementText" && value.trim().length === 0) ||
+        (key === "noBusesMessage" && value.trim().length < MIN_NO_BUSES_MESSAGE_LENGTH)
       ) {
         res.status(400).json({ error: `Invalid value for ${key}.` });
         return;
       }
-      sanitized[key] = value;
+      sanitized[key] = key === "noBusesMessage" ? value.trim() : value;
     }
 
     await db.collection("settings").doc("global").set({

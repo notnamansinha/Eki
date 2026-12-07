@@ -1,3 +1,4 @@
+import { MIN_NO_BUSES_MESSAGE_LENGTH } from "@/lib/serviceMessages";
 import { isValidStopTime, MAX_PASSENGER_ROUTES, type PassengerRouteConfig } from "@/lib/passengerRouteSchedule";
 
 const SAFE_ID =/^[A-Za-z0-9_-]{1,128}$/;
@@ -55,6 +56,10 @@ export function validateSettingsInput(settings: {
     ["No-buses subtext", settings.noBusesSubMessage, 300, true],
     ["Announcement text", settings.announcementText, 500, false],
   ];
+  const headline = settings.noBusesMessage.trim();
+  if (headline && headline.length < MIN_NO_BUSES_MESSAGE_LENGTH) {
+    return `No-buses headline must be at least ${MIN_NO_BUSES_MESSAGE_LENGTH} characters, e.g. "No buses running".`;
+  }
   for (const [label, value, limit, required] of fields) {
     if (required && !value.trim()) return `${label} is required.`;
     if (value.length > limit) return `${label} must be ${limit} characters or fewer.`;
