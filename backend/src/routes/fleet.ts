@@ -225,6 +225,32 @@ export async function drainFleetMutations(stopAdmission = true) {
   fleetDraining ||= stopAdmission;
   await Promise.allSettled(fleetMutations.pending());
 }
+/**
+ * The leader's reconciliation holds the fleet lock for a whole page, on
+ * promotion and after each quiet period, so an admin change can land on a busy
+ * lock that frees in a moment. Wait this long for it before answering 409.
+ */
+export const FLEET_MUTATION_LOCK_WAIT_MS = 5_000;
+const FLEET_MUTATION_LOCK_BACKOFF_MS = [250, 500, 1_000];
+let lockWaitSleep = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
+export function setFleetMutationLockSleepForTests(sleep: ((ms: number) => Promise<void>) | null): void {
+  lockWaitSleep = sleep ?? (ms => new Promise<void>(resolve => { setTimeout(resolve, ms); }));
+}
+export async function withFleetMutationLock<T>(work: () => Promise<T>, auditOperationId: string): Promise<T> {
+  let waited = 0;
+  for (let attempt = 0; ; attempt++) {
+    let started = false;
+    try {
+      return await withFleetLock(null, () => { started = true; return work(); }, undefined, auditOperationId);
+    } catch (error) {
+      // Only a refused acquisition is safe to repeat: a started handler may have changed state.
+      const delay = Math.min(FLEET_MUTATION_LOCK_BACKOFF_MS[Math.min(attempt, FLEET_MUTATION_LOCK_BACKOFF_MS.length - 1)], FLEET_MUTATION_LOCK_WAIT_MS - waited);
+      if (started || !(error instanceof FleetReconciliationBusy) || delay <= 0 || fleetDraining) throw error;
+      await lockWaitSleep(delay); waited += delay;
+      if (fleetDraining) throw error;
+    }
+  }
+}
 type FleetHandler = (req: Request, res: Response) => Promise<void>;
 function fleetMutation(handler: FleetHandler, lock = true): FleetHandler {
   return async (req, res) => {
@@ -237,7 +263,7 @@ function fleetMutation(handler: FleetHandler, lock = true): FleetHandler {
         res.locals.fleetAudit = operation;
         let executionFailed = false;
         try {
-          if (lock) await withFleetLock(null, () => handler(req, res), undefined, operation.id);
+          if (lock) await withFleetMutationLock(() => handler(req, res), operation.id);
           else await handler(req, res);
         } catch (error) {
           executionFailed = true;
@@ -399,6 +425,18 @@ router.delete("/buses/:id", fleetMutation(async (req: Request, res: Response) =>
     res.status(500).json({ error: "Unable to delete vehicle." });
   }
 }));
+/**
+ * A ride owns its operator from the moment it claims the bus lock: a pending
+ * ride writes active_rides only once its direction resolves, which can take
+ * the whole first leg. Firmware maintenance locks carry no driver or session.
+ */
+async function operatorOwnsRide(driverId: string): Promise<boolean> {
+  const [activeRides, locks] = await settleTogether([
+    db.collection("active_rides").where("driverId", "==", driverId).limit(1).get(),
+    db.collection("_active_bus_locks").where("driverId", "==", driverId).limit(50).get(),
+  ]);
+  return !activeRides.empty || locks.docs.some(lock => typeof lock.data()?.sessionId === "string");
+}
 router.put("/drivers/:id", fleetMutation(async (req: Request, res: Response) => {
   const id = req.params.id;
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
@@ -420,12 +458,8 @@ router.put("/drivers/:id", fleetMutation(async (req: Request, res: Response) => 
     const existingDriver = await db.collection("drivers").doc(id).get();
     const previousAuthUid = existingDriver.data()?.authUid;
     const previousBusId = existingDriver.data()?.assignedBusId ?? null;
-    const activeRides = await db.collection("active_rides")
-      .where("driverId", "==", id)
-      .limit(1)
-      .get();
     if (
-      !activeRides.empty &&
+      await operatorOwnsRide(id) &&
       (authUid !== previousAuthUid || assignedBusId !== previousBusId)
     ) {
       res.status(409).json({
@@ -479,11 +513,7 @@ router.delete("/drivers/:id", fleetMutation(async (req: Request, res: Response) 
       res.status(404).json({ error: "Operator not found." });
       return;
     }
-    const activeRides = await db.collection("active_rides")
-      .where("driverId", "==", id)
-      .limit(1)
-      .get();
-    if (!activeRides.empty) {
+    if (await operatorOwnsRide(id)) {
       res.status(409).json({
         error: "An operator with an active ride cannot be deleted before the final stop.",
       });

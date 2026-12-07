@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 3.8 | Current | 2026-12-02 |
+| EKI-API-001 | 4.2 | Current | 2026-12-03 |
 
 ## 1. Introduction
 
@@ -127,7 +127,7 @@ Responses are JSON. Errors are an object with a required `error` message and opt
 | Field | Meaning |
 |---|---|
 | `error` | Human-readable message. It never contains stack traces, credentials or upstream response bodies. |
-| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, and on every generic edge error in the table below |
+| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, on the boarding proximity refusal (Section 3.6.1), and on every generic edge error in the table below |
 | `phase` | Stage that failed: `authentication`, `validation`, `routing`, `persistence` or `places` |
 | `retryAfterMs` | Delay before retrying, in milliseconds |
 | `outcomeUnknown` | `true` when the change may or may not have been committed |
@@ -402,7 +402,7 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 - Request: `{"boardingStopId","alightingStopId","lat","lng","accuracy"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. `lat`, `lng` and `accuracy` (0 to 100 m) are required the first time; a passenger already in the manifest may change stops without them. Other fields, including a legacy `boardingCode`, are ignored.
 - Checks on first boarding: the live record belongs to this session, is active, is not offline or `uncertain`, and has a fix from the last 60 s; the passenger is within 150 m of that fix. The location comes from the browser and is not proof of presence.
 - Success: 200 `{"joined":true,"sessionId"}`. Adds or updates only the caller's manifest entry; the name and `joinedAt` are set by the backend.
-- Errors: 400 invalid ID, missing location or invalid stops; 403 non-passenger role, no profile or too far from the bus; 404 unknown session; 409 session not `armed` or `active`, direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
+- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
 
 #### 3.6.2 Read the legacy boarding code
 
@@ -536,7 +536,7 @@ All operations in this section require an administrator and return `Cache-Contro
 
 ### 3.9 Fleet administration
 
-All operations in this section require an administrator. Every `/api/fleet` mutation writes an audit record to `_fleet_operations`, runs through a bounded executor and takes the fleet lock shared with reconciliation and privacy deletion. Besides their own statuses, these mutations return 409 with `Retry-After: 1` while the fleet lock is held, and 503 with `Retry-After: 1` when the executor is full or the audit record cannot be written; inspect the current state before retrying a 503.
+All operations in this section require an administrator. Every `/api/fleet` mutation writes an audit record to `_fleet_operations`, runs through a bounded executor and takes the fleet lock shared with reconciliation and privacy deletion. Besides their own statuses, these mutations return 409 with `Retry-After: 1` while the fleet lock is held, and 503 with `Retry-After: 1` when the executor is full or the audit record cannot be written; inspect the current state before retrying a 503. A mutation that finds the lock held waits up to 5 s for it, retrying after 0.25, 0.5 and then 1 s, before it answers 409; it retries only while its change has not started, and stops waiting when the backend begins shutting down.
 
 #### 3.9.1 Reconcile fleet authorization
 
@@ -567,14 +567,14 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 
 - Request: `{"name","authUid","assignedBusId"}`. `name` has 1 to 100 characters; `authUid` must be an existing Firebase Auth account not used by another operator; `assignedBusId` is a bus with at least one route, or `null` or an empty string to unassign.
 - Success: 200 `{"saved":true}`. Demotes a previous account to passenger, sets the profile role to `driver` and publishes the operator's claims, assignment mirror and authorization version, which revokes the account's refresh tokens.
-- Errors: 400 invalid data, unknown account or bus without routes; 409 changing the account or bus during an active ride, or account already used by another operator; 500.
+- Errors: 400 invalid data, unknown account or bus without routes; 409 changing the account or bus during an active ride (including a pending ride that holds the bus lock before its direction resolves), or account already used by another operator; 500.
 
 #### 3.9.5 Delete an operator
 
 `DELETE /api/fleet/drivers/:id`
 
 - Success: 200 `{"deleted":true}`. Demotes the account to passenger (skipped when the Auth account no longer exists) and deletes the operator record and its assignment mirror.
-- Errors: 400 invalid ID; 404 unknown operator; 409 active ride; 500.
+- Errors: 400 invalid ID; 404 unknown operator; 409 active ride, including a pending ride that holds the bus lock; 500.
 
 #### 3.9.6 Read fleet statistics
 

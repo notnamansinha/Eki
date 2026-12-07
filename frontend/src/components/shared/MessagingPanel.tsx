@@ -245,9 +245,11 @@ export default function MessagingPanel({
             Live chat
           </h3>
           <p className="text-[12px] font-semibold mt-0.5" style={{ color: "var(--text-ghost)" }}>
-            {sessionId
-              ? `Session ${sessionId.substring(0, 8)} · filtered and rate-limited`
-              : "Device online · waiting for ride session"}
+            {/* The short session reference is for matching against History;
+                passengers get no internal ids. */}
+            {!sessionId ? "Device online · waiting for ride session"
+              : currentUserRole === "admin" ? `Session ${sessionId.substring(0, 8)} · filtered and rate-limited`
+              : "Messages are filtered and rate-limited"}
           </p>
         </div>
         {isOverlay && onClose && (
@@ -372,7 +374,7 @@ export default function MessagingPanel({
             disabled={Boolean(unavailableMessage)}
             maxLength={MAX_MESSAGE_LENGTH}
             placeholder={unavailableMessage ? "Waiting for ride session…" : "Message…"}
-            className="flex-1 h-11 rounded-xl px-4 text-[14px] font-medium focus:outline-none transition-all"
+            className="flex-1 h-11 rounded-xl px-4 text-[16px] font-medium focus:outline-none transition-all"
             style={{
               background: "var(--surface-3)",
               border: "1px solid var(--border-subtle)",

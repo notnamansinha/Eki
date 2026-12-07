@@ -11,8 +11,21 @@ export const ENDPOINT_GEOFENCE_M = 10;
 /** @deprecated Use ENDPOINT_GEOFENCE_M for new direction inference. */
 export const DIRECTION_INFERENCE_RADIUS_M = ENDPOINT_GEOFENCE_M;
 /** Parked return readiness after confirmed completion; never marks a stop arrived. */
-export const TURNAROUND_ARRIVAL_RADIUS_M = 75;
+/**
+ * A bus stopped within this distance of the terminus pin has arrived: it may
+ * have parked in a bay or beyond the pin (issue #661, 102 m).
+ */
+export const TERMINAL_COMPLETION_RADIUS_M = 120;
+/** Never below the terminal completion radius, or a ride completed that far out could not turn around. */
+export const TURNAROUND_ARRIVAL_RADIUS_M = Math.max(75, TERMINAL_COMPLETION_RADIUS_M);
 export const TURNAROUND_TELEMETRY_MAX_AGE_MS = 60_000;
+/**
+ * First and last stops this close are one place: the route is a loop. It is
+ * tighter than the reducer's 80 m shared-stop distance (twice the 40 m arrival
+ * corridor; it was 30 m with the old 15 m geofence), so a route whose ends are
+ * 30 to 80 m apart turns around as a linear route.
+ */
+export const LOOP_ENDPOINT_M = 30;
 export const DIRECTION_INFERENCE_MAX_HDOP = 4;
 export const DIRECTION_INFERENCE_MAX_FUTURE_MS = 10_000;
 
@@ -87,6 +100,19 @@ export function inferRideDirectionFromTelemetry(
 
 export function oppositeRideDirection(direction: RideDirection): RideDirection {
   return direction === "forward" ? "reverse" : "forward";
+}
+
+/**
+ * Direction of the ride the automatic turnaround arms after a completion. A
+ * linear route turns around; a loop ends where it starts, so its next lap
+ * keeps the direction it was driven in instead of running the loop backwards.
+ */
+export function automaticTurnaroundDirection(stops: readonly Coordinate[], completed: RideDirection): RideDirection {
+  const first = stops[0];
+  const last = stops.at(-1);
+  const loop = stops.length >= 2 && validCoordinate(first) && validCoordinate(last) &&
+    haversineMeters(first, last) <= LOOP_ENDPOINT_M;
+  return loop ? completed : oppositeRideDirection(completed);
 }
 
 interface TurnaroundReadinessInput {

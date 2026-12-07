@@ -24,6 +24,10 @@ const disabled = (name: string) => screen.getByRole("option", { name }).getAttri
 const choosable = (listbox: string) => within(screen.getByRole("listbox", { name: listbox })).getAllByRole("option")
   .filter(option => option.getAttribute("aria-disabled") !== "true").map(option => option.getAttribute("aria-label"));
 const hidden = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement).value;
+/** The join route's proximity refusal; only it carries this code. */
+const tooFar = () => new Response('{"error":"You must be near the bus to board.","code":"TOO_FAR_FROM_BUS"}', { status: 403 });
+/** The bus is under a minute from Alpha. */
+const arriving = { context: "s", minutes: { alpha: 0, beta: 4 }, nextStopIndex: 0 };
 /** The bus is on its way to Alpha, then waiting at it. */
 const approaching = { context: "s", minutes: { alpha: 2, beta: 6 }, nextStopIndex: 0 };
 const atAlpha = { context: "s", minutes: { beta: 3 }, nextStopIndex: 1, atStopIndex: 0 };
@@ -86,6 +90,76 @@ describe("From → To bar and stop picker", () => {
     view.rerender(<PassengerBoardingView {...props} stopEstimates={{ ...estimates, unavailable: "Signal delayed" }} />);
     expect(screen.getByRole("option", { name: "Beta" }).textContent).toContain("Signal delayed");
     expect(screen.queryByText("3")).toBeNull();
+  });
+
+  it("folds passed stops away again from the same toggle", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { beta: 3, gamma: 7 }, nextStopIndex: 1 }} />);
+    await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));
+    const fold = screen.getByRole("button", { name: "1 passed stop" });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    await user.click(fold);
+    expect(screen.getByRole("option", { name: "Alpha" })).toBeTruthy();
+    // The same control stays, so focus is never dropped (field ride AB N33/N67).
+    expect(fold.isConnected).toBe(true);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    await user.click(fold);
+    expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("offers to fold passed stops when the picker opens with them shown", async () => {
+    const user = userEvent.setup();
+    // The bus is past every boarding choice, so the picker opens unfolded.
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { gamma: 2 }, nextStopIndex: 2 }} />);
+    const from = screen.getByRole("combobox", { name: "Boarding stop" });
+    await user.click(from);
+    expect(screen.getByRole("option", { name: "Alpha" })).toBeTruthy();
+    const fold = screen.getByRole("button", { name: "2 passed stops" });
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    await user.click(fold);
+    expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
+    // Nothing left to point at: the combobox names no hidden option.
+    expect(from.getAttribute("aria-activedescendant")).toBeNull();
+  });
+
+  it("starts at the first choice on ArrowDown after the passed stops are folded away", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { gamma: 2 }, nextStopIndex: 2 }} />);
+    const from = screen.getByRole("combobox", { name: "Boarding stop" });
+    await user.click(from);
+    await user.click(screen.getByRole("button", { name: "2 passed stops" }));
+    expect(from.getAttribute("aria-activedescendant")).toBeNull();
+    from.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.getElementById(from.getAttribute("aria-activedescendant") ?? "")?.getAttribute("aria-label")).toBe("Alpha");
+  });
+
+  it("keeps the fold collapsed when Enter is pressed with no active option", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { gamma: 2 }, nextStopIndex: 2 }} />);
+    const from = screen.getByRole("combobox", { name: "Boarding stop" });
+    await user.click(from);
+    const fold = screen.getByRole("button", { name: "2 passed stops" });
+    await user.click(fold);
+    from.focus();
+    await user.keyboard("{Enter}");
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(from.getAttribute("aria-expanded")).toBe("true");
+    expect(hidden("boarding-stop")).toBe("");
+  });
+
+  it("moves the active option to a listed stop when passed stops are folded away", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={{ context: "s", minutes: { beta: 3, gamma: 7 }, nextStopIndex: 1 }} />);
+    const from = screen.getByRole("combobox", { name: "Boarding stop" });
+    from.focus();
+    await user.keyboard("{ArrowDown}{ArrowUp}");
+    const active = () => document.getElementById(from.getAttribute("aria-activedescendant") ?? "");
+    expect(active()?.getAttribute("aria-label")).toBe("Alpha");
+    await user.click(screen.getByRole("button", { name: "1 passed stop" }));
+    expect(screen.queryByRole("option", { name: "Alpha" })).toBeNull();
+    expect(active()?.getAttribute("aria-label")).toBe("Beta");
   });
 
   it("is fully operable from the keyboard", async () => {
@@ -272,9 +346,26 @@ describe("passenger boarding workflow", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("tries while the bus is under a minute away, quietly waits if it is still too far, and boards when it is at the stop", async () => {
+  it("shows why boarding waits instead of an earlier failed check while boarding is held", async () => {
+    gps.mockImplementation((_success, error) => error({ code: 1 }));
+    vi.stubGlobal("fetch", vi.fn());
+    const { arrive } = await prepare(); arrive();
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Location access is required to board this bus.");
+    // GPS lost: Try again is not offered, so the note says what the passenger is waiting for.
+    const held = "Boarding resumes when live tracking returns.";
+    arrive({ boardingBlockedReason: held });
+    expect(screen.getByText(held)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    // Tracking back: the failed check and Try again return.
+    arrive({ boardingBlockedReason: undefined });
+    expect(screen.getByRole("alert").textContent).toBe("Location access is required to board this bus.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("tries while the bus is under a minute away, explains calmly that it is still too far, and boards when it is at the stop", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response('{"error":"You must be near the bus to board."}', { status: 403 }))
+      .mockResolvedValueOnce(tooFar())
       .mockResolvedValue(new Response('{"joined":true}'));
     vi.stubGlobal("fetch", fetchMock);
     const { joined, arrive } = await prepare();
@@ -283,11 +374,85 @@ describe("passenger boarding workflow", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByText(/not close enough to the bus yet/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(joined).not.toHaveBeenCalled();
     arrive();
     await waitFor(() => expect(joined).toHaveBeenCalledOnce());
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows another 403 while the bus is arriving as an error, not as too far", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"error":"An active passenger profile is required."}', { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    arrive({ stopEstimates: arriving });
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "An active passenger profile is required.");
+    expect(screen.queryByText(/not close enough to the bus yet/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(joined).not.toHaveBeenCalled();
+  });
+
+  it("shows the too-far note above the trip bar the passenger has reopened", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(tooFar());
+    vi.stubGlobal("fetch", fetchMock);
+    const { user, arrive } = await prepare();
+    await user.click(screen.getByRole("button", { name: "Show trip" }));
+    expect(screen.getByRole("combobox", { name: "Boarding stop" })).toBeTruthy();
+    arrive({ stopEstimates: arriving });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    expect(await screen.findByText(/not close enough to the bus yet/)).toBeTruthy();
+    // Still the open bar: the note did not wait for the drawer.
+    expect(screen.queryByRole("group", { name: "Your trip" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The location notice stays in the drawer only.
+    expect(screen.queryByText(LOCATION_NOTICE)).toBeNull();
+  });
+
+  it("drops the too-far note when the passenger follows another ride", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(tooFar());
+    vi.stubGlobal("fetch", fetchMock);
+    const { arrive } = await prepare();
+    arrive({ stopEstimates: { context: "s", minutes: { alpha: 0, beta: 4 }, nextStopIndex: 0 } });
+    expect(await screen.findByText(/not close enough to the bus yet/)).toBeTruthy();
+    // A new ride has not been tried yet, so the note is about the old one.
+    arrive({ sessionId: "qa-session-2", stopEstimates: approaching });
+    await waitFor(() => expect(screen.queryByText(/not close enough to the bus yet/)).toBeNull());
+    expect(screen.getByText(LOCATION_NOTICE)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  // Field replay, 1 Dec 2026: published minutes round up, so a real bus never read 0 on
+  // its way to a stop and "Bus arriving" never opened. "1 min" is at most 60 s away.
+  it("boards while the bus is a minute away", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    arrive({ stopEstimates: { context: "s", minutes: { alpha: 1, beta: 4 }, nextStopIndex: 0 } });
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ boardingStopId: "alpha", alightingStopId: "beta", lat: 23 });
+  });
+
+  it("tries again, quietly, once the bus is at the stop's point on the road, and never twice for either", async () => {
+    // The proximity refusal (#719 code) while arriving is a status note, not an error.
+    const fetchMock = vi.fn().mockResolvedValueOnce(tooFar()).mockResolvedValueOnce(tooFar())
+      .mockResolvedValue(new Response('{"joined":true}'));
+    vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare();
+    const minutes = (alpha: number) => arrive({ stopEstimates: { context: "s", minutes: { alpha, beta: 4 }, nextStopIndex: 0 } });
+    minutes(1);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    // Still too far a minute out; a stop progress never credits gets one more try at it.
+    minutes(0);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    // GPS jitter around the stop's point sends nothing more.
+    minutes(1); minutes(0);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    arrive();
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("does not try the demo ride before its bus is at the stop", async () => {
@@ -307,6 +472,100 @@ describe("passenger boarding workflow", () => {
     await chooseStops(userEvent.setup(), "Beta", "Gamma");
     await waitFor(() => expect(joined).toHaveBeenCalledOnce());
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ boardingStopId: "beta", alightingStopId: "gamma", lat: 23 });
+  });
+
+  // A bus can pass both stops in one update (field ride, 1 Dec 2026: 5 → 8), or while
+  // tracking is lost, or before the view mounts. The trip is over: no location check.
+  it("does not check location or join once the bus has passed the destination too, and says so", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    const passed = "This bus has passed your stops. Choose stops ahead of it.";
+    const { arrive } = await prepare();
+    arrive({ stopEstimates: { context: "s", minutes: { gamma: 2 }, nextStopIndex: 2 } });
+    expect(await screen.findByText(passed)).toBeTruthy();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(gps).not.toHaveBeenCalled(); expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    cleanup();
+    // Mounted with the trip already behind the bus, the destination passed unobserved.
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" initialBoardingStopId="alpha" destinationStopId="beta"
+      stopEstimates={{ context: "s", minutes: { gamma: 2 }, nextStopIndex: 2, unobservedStopIndices: [1] }} />);
+    expect(await screen.findByText(passed)).toBeTruthy();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(gps).not.toHaveBeenCalled(); expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("offers Try again in the reopened bar after a failed check, keeping focus in the bar once on board", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('{"error":"You must be near the bus to board."}', { status: 403 }))
+      .mockResolvedValue(new Response('{"joined":true}'));
+    vi.stubGlobal("fetch", fetchMock);
+    const { user, joined, arrive } = await prepare(); arrive();
+    const reason = (await screen.findByRole("alert")).textContent;
+    await user.click(screen.getByRole("button", { name: "Show trip" }));
+    expect(screen.getByRole("alert").textContent).toBe(reason);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Boarding stop" }));
+  });
+
+  it("reports the confirmed trip, and keeps the passenger's later change when that trip is handed back", async () => {
+    const fetchMock = vi.fn(async () => new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    const joined = vi.fn();
+    const base: Props = { sessionId: "qa-session", route, tripState: "in_service", onJoined: joined, stopEstimates: atAlpha };
+    const view = render(<PassengerBoardingView {...base} initialBoardingStopId="alpha" destinationStopId="beta" />);
+    await waitFor(() => expect(joined).toHaveBeenCalledWith({ boardingStopId: "alpha", alightingStopId: "beta" }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Show trip" }));
+    await user.click(screen.getByRole("combobox", { name: "Destination station" }));
+    await user.click(screen.getByRole("option", { name: "Gamma" }));
+    await waitFor(() => expect(joined).toHaveBeenLastCalledWith({ boardingStopId: "alpha", alightingStopId: "gamma" }));
+    // The workspace keeps the first confirmed trip for a view mounted later; this one keeps Gamma.
+    view.rerender(<PassengerBoardingView {...base} initialBoardingStopId="alpha" destinationStopId="gamma"
+      restoredBoarding={{ boardingStopId: "alpha", alightingStopId: "beta" }} />);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(hidden("destination-station")).toBe("gamma");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // Review of the field replay fixes: the workspace mounts the bar again when its route is
+  // opened again, so what a bar already tried for this ride is handed to the next one.
+  it("reports each finished attempt, and a bar mounted with it does not try that stage again", async () => {
+    const fetchMock = vi.fn(async () => new Response('{"error":"You must be near the bus to board."}', { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const attemptsChange = vi.fn();
+    const left = { context: "s", minutes: { beta: 3 }, nextStopIndex: 1 };
+    const props: Props = { sessionId: "qa-session", route, tripState: "in_service", initialBoardingStopId: "alpha", destinationStopId: "beta",
+      stopEstimates: left, onAttemptsChange: attemptsChange };
+    render(<PassengerBoardingView {...props} />);
+    await screen.findByRole("alert");
+    expect(attemptsChange).toHaveBeenCalledOnce();
+    const attempts = attemptsChange.mock.calls[0][0];
+    cleanup();
+    render(<PassengerBoardingView {...props} attempts={attempts} />);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(gps).toHaveBeenCalledOnce(); expect(fetchMock).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    // A check cut short by the bar leaving is not reported, so it runs again.
+    gps.mockImplementation(() => {});
+    attemptsChange.mockClear();
+    render(<PassengerBoardingView {...props} stopEstimates={atAlpha} attempts={attempts} />);
+    await waitFor(() => expect(gps).toHaveBeenCalledTimes(2));
+    cleanup();
+    expect(attemptsChange).not.toHaveBeenCalled();
+  });
+
+  it("does not say the bus has passed the stops to a passenger whose confirmed trip is being restored", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const passed = "This bus has passed your stops. Choose stops ahead of it.";
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" initialBoardingStopId="alpha" destinationStopId="beta"
+      stopEstimates={{ context: "s", minutes: { gamma: 2 }, nextStopIndex: 2 }}
+      restoredBoarding={{ boardingStopId: "alpha", alightingStopId: "beta" }} />);
+    expect(screen.queryByText(passed)).toBeNull();
+    await waitFor(() => expect(screen.getAllByText("On board").length).toBeGreaterThan(0));
+    expect(screen.queryByText(passed)).toBeNull();
   });
 
   it.each(["{}", "null", "{\"joined\":false}", "<html>warning</html>"])("does not announce a joined ride for %s", async body => {
@@ -378,6 +637,14 @@ describe("demo ride boarding", () => {
     expect(gps).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByRole("group", { name: "Your trip" }).textContent).toContain("On board");
+  });
+
+  it("says the bus has passed the boarding stop in the drawer instead of calculating", async () => {
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service"
+      stopEstimates={{ context: "s", minutes: { gamma: 5 }, nextStopIndex: 2 }} />);
+    const drawer = await chooseStops(userEvent.setup(), "Beta", "Gamma");
+    expect(drawer.textContent).toContain("The bus has passed your stop. Change stops?");
+    expect(drawer.textContent).not.toContain("alculating");
   });
 
   it("tells a passenger whose stop the demo bus has left to choose one ahead", async () => {

@@ -103,6 +103,42 @@ describe("computeRouteGeometry", () => {
     expect(origins.filter(location => "heading" in location)).toEqual([{ latLng: { latitude: 22.99, longitude: 72 }, heading: 10 }]);
   });
 
+  it("reports every Google Routes request it sends, one per chunk of a long itinerary", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => fetchResponse({ routes: [{
+      polyline: { encodedPolyline: "_p~iF~ps|U_ulLnnqC" }, distanceMeters: 10, duration: "1s" }] })));
+    const stops = (count: number) => Array.from({ length: count }, (_, index) => ({ lat: 23 + index / 1000, lng: 72 }));
+    const onRequest = vi.fn();
+    await computeRouteGeometry({ lat: 22.99, lng: 72 }, { lat: 23.1, lng: 72 }, stops(25), { onRequest });
+    expect(onRequest.mock.calls).toEqual([["success"]]);
+    onRequest.mockClear();
+    await computeRouteGeometry({ lat: 22.99, lng: 72 }, { lat: 23.1, lng: 72 }, stops(26), { onRequest });
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(3);
+    expect(onRequest.mock.calls).toEqual([["success"], ["success"]]);
+  });
+
+  it("reports a failed chunk as a failure and the sent one as a success", async () => {
+    let call = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => (++call === 2
+      ? { ok: false, status: 500, json: async () => ({}) } as Response
+      : fetchResponse(validRouteResponse))));
+    const onRequest = vi.fn();
+    const stops = Array.from({ length: 40 }, (_, index) => ({ lat: 23 + index / 1000, lng: 72 }));
+    await expect(computeRouteGeometry({ lat: 22.99, lng: 72 }, { lat: 23.1, lng: 72 }, stops, { onRequest }))
+      .rejects.toThrow("HTTP 500");
+    expect(onRequest.mock.calls.map(([outcome]) => outcome).sort()).toEqual(["failure", "success"]);
+  });
+
+  it("reports nothing when no request is sent", async () => {
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    const onRequest = vi.fn();
+    await expect(computeRouteGeometry({ lat: Number.NaN, lng: 72 }, { lat: 23, lng: 72 }, [], { onRequest })).rejects.toThrow(RangeError);
+    vi.stubEnv("GOOGLE_MAPS_API_KEY", "");
+    await expect(computeRouteGeometry({ lat: 23, lng: 72 }, { lat: 23.1, lng: 72 }, [], { onRequest })).rejects.toThrow("GOOGLE_MAPS_API_KEY");
+    expect(request).not.toHaveBeenCalled();
+    expect(onRequest).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid coordinates before calling Google", async () => {
     const request = vi.fn();
     vi.stubGlobal("fetch", request);

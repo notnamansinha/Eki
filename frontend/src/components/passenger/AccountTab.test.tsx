@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({ logout: vi.fn(),
   user: { uid: "qa-passenger", displayName: "QA Passenger", role: "passenger", photoURL: "" } as { uid: string; displayName: string; role: string; photoURL: string } | null,
   auth: { currentUser: { uid: "qa-passenger", getIdToken: vi.fn(async () => "test-token") } },
 }));
+const university = vi.hoisted(() => ({ links: [] as { label: string; href: string }[] }));
+vi.mock("@/config/university", () => ({ UNIVERSITY_LINKS: university.links, BUILD_VERSION: "", BUILD_DATE: "" }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/feedbackStore", () => ({ submitFeedback: vi.fn(async () => undefined), feedbackErrorMessage: (_e: unknown, fallback: string) => fallback }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: mocks.user, logout: mocks.logout }) }));
@@ -14,7 +16,30 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.ngrok-free.dev"); mocks.logout.mockClear();
   mocks.user = { uid: "qa-passenger", displayName: "QA Passenger", role: "passenger", photoURL: "" };
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => { university.links.length = 0; cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+describe("University links", () => {
+  it("opens every supplied link in a new tab, so the app does not reload", () => {
+    university.links.push(
+      { label: "Privacy notice", href: "https://university.example/privacy" },
+      { label: "Terms of use", href: "https://university.example/terms" },
+      { label: "Accessibility", href: "" },
+    );
+    render(<AccountTab />);
+    const nav = screen.getByRole("navigation", { name: "University links" });
+    const anchors = within(nav).getAllByRole("link");
+    expect(anchors.map(a => a.getAttribute("href"))).toEqual(["https://university.example/privacy", "https://university.example/terms"]);
+    for (const a of anchors) {
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(a.textContent).toContain("opens in a new tab");
+    }
+  });
+  it("hides the links while no address is supplied", () => {
+    university.links.push({ label: "Privacy notice", href: "" });
+    render(<AccountTab />);
+    expect(screen.queryByRole("navigation", { name: "University links" })).toBeNull();
+  });
+});
 describe("account confirmations", () => {
   it("keeps the profile photo free of hidden easter eggs", () => {
     render(<AccountTab />);

@@ -118,7 +118,7 @@ static_assert(
 // Keep the retained ring below the 6 KiB RTC-state budget with reset stats.
 constexpr size_t TELEMETRY_QUEUE_CAPACITY = 100;
 constexpr uint32_t FIRST_REMOTE_DIAGNOSTIC_DELAY_MS = 30000;
-constexpr uint32_t REMOTE_DIAGNOSTIC_INTERVAL_MS = 5UL * 60 * 1000;
+// Later reports follow eki::telemetry::remoteDiagnosticIntervalMs (issue #589 D4).
 
 const char *httpTransportFailureName(int code) {
   switch (code) {
@@ -223,6 +223,9 @@ uint32_t otaValidationStartedAt = 0;
 bool firmwareCheckedBefore = false;
 bool previousFirmwareCheckFailed = false;
 uint32_t lastFirmwareCheckAt = 0;
+// Maintenance-owned outcome of the latest release check or signed-image
+// install, read by the publisher's diagnostics fault test (issue #589 D4).
+std::atomic<bool> firmwareReleaseCheckFailed{false};
 #endif
 
 enum class MotionState : uint8_t {
@@ -300,6 +303,9 @@ double lastCapturedHeading = 0;
 bool hasCapturedLocation = false;
 MotionState lastCapturedMotionState = MotionState::Uncertain;
 eki::telemetry::MotionTracker motionTracker;
+// millis() when the confirmed state last became "stopped"; drives the 1 Hz
+// settle window at the start of each stop.
+uint32_t stopStartedAt = 0;
 eki::telemetry::ReacquisitionCandidate reacquisitionCandidate;
 uint32_t lastCaptureAt = 0;
 uint32_t lastEvaluationAt = 0;
@@ -316,6 +322,12 @@ bool remoteDiagnosticPublished = false;
 uint32_t remoteDiagnosticRetryStartedAt = 0;
 uint32_t remoteDiagnosticRetryDelayMs = 0;
 uint8_t consecutiveRemoteDiagnosticFailures = 0;
+// Queue drop counters carried by the last accepted report and by the report
+// in flight; a change since the last accepted report is a diagnostics fault.
+uint32_t reportedQueueOverflowDrops = 0;
+uint32_t reportedQueueStaleDrops = 0;
+uint32_t inFlightQueueOverflowDrops = 0;
+uint32_t inFlightQueueStaleDrops = 0;
 uint8_t consecutiveHttpsFailures = 0;
 bool ntpCrossCheckStarted = false;
 bool gnssClockApplied = false;
@@ -324,6 +336,10 @@ uint32_t lastGnssClockAppliedAt = 0;
 portMUX_TYPE clockCrossCheckMux = portMUX_INITIALIZER_UNLOCKED;
 int64_t latestGnssEpochMs = 0;
 uint32_t latestGnssReferenceAt = 0;
+// Monotonic time of the newest corroborated, accepted RMC. The reference above
+// is held through latency jitter for up to an hour, so its age is not evidence
+// that GNSS is still healthy; the NTP cross-check uses this instead.
+uint32_t latestGnssCorroboratedAt = 0;
 int64_t pendingNtpDivergenceMs = 0;
 bool latestGnssReferenceValid = false;
 bool pendingNtpCrossCheck = false;
@@ -787,12 +803,24 @@ void disciplineClockFromGnss() {
   }
   clockDisagreementActive = false;
 
-  // Keep a fresh, monotonic-time-anchored GNSS reference for the asynchronous
-  // SNTP callback. TinyGPS++ age accounts for time since this sentence arrived.
+  // Keep a monotonic-time-anchored GNSS reference for sample times and the
+  // asynchronous SNTP callback. TinyGPS++ age accounts for time since this
+  // sentence arrived. Hold the reference through per-sentence latency jitter,
+  // so the projected sample clock does not step back between capture and send.
+  // The reference can therefore be up to an hour old; every corroborated RMC
+  // still refreshes latestGnssCorroboratedAt for the SNTP cross-check.
   portENTER_CRITICAL(&clockCrossCheckMux);
-  latestGnssEpochMs = gnssEpochMs;
-  latestGnssReferenceAt = observedAt;
-  latestGnssReferenceValid = true;
+  latestGnssCorroboratedAt = observedAt;
+  int64_t projectedEpochMs = 0;
+  const bool referenceFresh = latestGnssReferenceValid &&
+    eki::clock::projectEpochMillisecondsIfFresh(latestGnssEpochMs, latestGnssReferenceAt,
+      observedAt, GNSS_EPOCH_REFERENCE_MAX_AGE_MS, projectedEpochMs);
+  if (eki::clock::shouldReplaceGnssReference(
+      referenceFresh, projectedEpochMs, observedAt - latestGnssReferenceAt, gnssEpochMs)) {
+    latestGnssEpochMs = gnssEpochMs;
+    latestGnssReferenceAt = observedAt;
+    latestGnssReferenceValid = true;
+  }
   portEXIT_CRITICAL(&clockCrossCheckMux);
 
   const int64_t gnssEpochSeconds = gnssEpochMs / 1000;
@@ -975,13 +1003,17 @@ void onNtpTimeSynchronized(struct timeval *ntpTime) {
 
   portENTER_CRITICAL(&clockCrossCheckMux);
   int64_t projectedGnssEpochMs = 0;
+  // Compare with GNSS only while a corroborated RMC is recent, then project
+  // the held reference, which may be much older, over its own lifetime.
   if (
-    latestGnssReferenceValid &&
-    eki::clock::projectEpochMillisecondsIfFresh(
+    eki::clock::projectCorroboratedGnssEpochMs(
+      latestGnssReferenceValid,
       latestGnssEpochMs,
       latestGnssReferenceAt,
+      latestGnssCorroboratedAt,
       now,
       GNSS_UTC_MAX_AGE_MS * 2,
+      GNSS_EPOCH_REFERENCE_MAX_AGE_MS,
       projectedGnssEpochMs
     )
   ) {
@@ -1336,6 +1368,7 @@ void checkForSignedFirmware() {
   http.setConnectTimeout(eki::telemetry::MAINTENANCE_HTTP_TIMEOUT_MS);
   http.setTimeout(eki::telemetry::MAINTENANCE_HTTP_TIMEOUT_MS);
   if (!http.begin(maintenanceTlsClient, firmwareEndpoint)) {
+    firmwareReleaseCheckFailed = true;
     Serial.println("[OTA] Unable to initialize authenticated release check.");
     return;
   }
@@ -1345,16 +1378,19 @@ void checkForSignedFirmware() {
   if (responseCode == 401) {
     http.end();
     firmwareCredentialRejected = true;
+    firmwareReleaseCheckFailed = true;
     Serial.println("[OTA] Credential fault latched during release check.");
     return;
   }
   if (responseCode == 204) {
     previousFirmwareCheckFailed = false;
+    firmwareReleaseCheckFailed = false;
     http.end();
     return;
   }
   FirmwareManifest manifest{};
   if (responseCode != 200 || !parseFirmwareManifest(http, manifest)) {
+    firmwareReleaseCheckFailed = true;
     Serial.printf("[OTA] Release manifest rejected (HTTP %d).\n", responseCode);
     http.end();
     maintenanceTlsClient.stop();
@@ -1362,12 +1398,17 @@ void checkForSignedFirmware() {
   }
   http.end();
   maintenanceTlsClient.stop();
+  // The check itself succeeded; an install deferred for safety is not a fault.
+  firmwareReleaseCheckFailed = false;
   if (!installationLocallySafe()) return;
   firmwareReservationMayBeHeld = true; // unknown response may still commit
   if (!reserveFirmwareMaintenance(true)) return;
   // Reservation is durable, shared with ride startup and intentionally has
   // no expiry while an installation can still be writing flash.
-  if (installationLocallySafe()) previousFirmwareCheckFailed = !installSignedFirmware(manifest);
+  if (installationLocallySafe()) {
+    previousFirmwareCheckFailed = !installSignedFirmware(manifest);
+    firmwareReleaseCheckFailed = previousFirmwareCheckFailed;
+  }
   firmwareReservationMayBeHeld = !reserveFirmwareMaintenance(false);
 }
 
@@ -1531,6 +1572,9 @@ PublishResult publishFix(const TelemetryFix &fix) {
   const uint32_t retryAfterMs = responseCode == 429
     ? eki::telemetry::retryAfterDelayMs(http.header("Retry-After").c_str())
     : 0;
+  const int64_t sampleAgeAtResponseMs = deviceReceivedAt - fix.timestamp;
+  const bool expiredInTransit =
+    eki::telemetry::sampleExpiredInTransit(policyResponseCode, sampleAgeAtResponseMs);
   if (responseCode < 0) {
     Serial.printf(
       "[HTTPS] Transport failure %d (%s) in %lums (RSSI %d dBm). Check DNS, hostname, CA, clock, and backend reachability.\n",
@@ -1554,7 +1598,12 @@ PublishResult publishFix(const TelemetryFix &fix) {
       payloadLength,
       WiFi.RSSI()
     );
-    if (responseCode == 400 || responseCode == 413 || responseCode == 422) {
+    if (expiredInTransit) {
+      Serial.printf(
+        "[HTTPS] Sample expired in transit (%lldms old at the response); dropped without a retry pause.\n",
+        static_cast<long long>(sampleAgeAtResponseMs)
+      );
+    } else if (responseCode == 400 || responseCode == 413 || responseCode == 422) {
       Serial.println("[HTTPS] Check the telemetry payload and GNSS/NTP-disciplined timestamps.");
     } else if (responseCode == 401) {
       Serial.println("[HTTPS] Credential fault latched; repair registry or secrets.h, then restart. Changed secrets.h requires reflashing.");
@@ -1591,6 +1640,10 @@ PublishResult publishFix(const TelemetryFix &fix) {
       latchCredentialFault();
       return PublishResult::CredentialFault;
     }
+    // The backend answered, so the link works. A retry delay here, even the
+    // backoff after an outage's transport failures, would only hold back the
+    // fresh fix queued behind this expired sample.
+    if (expiredInTransit) return PublishResult::Dropped;
     scheduleHttpsRetry(
       eki::telemetry::minimumHttpRetryDelayMs(policyResponseCode, retryAfterMs),
       policyResponseCode <= 0 || policyResponseCode == 408
@@ -1613,13 +1666,39 @@ PublishResult publishFix(const TelemetryFix &fix) {
   return PublishResult::Accepted;
 }
 
+// Issue #589 D4: the fault test that shortens the diagnostics interval.
+bool diagnosticFaultActive() {
+  const TelemetryQueue::Stats queue = telemetryQueueStats();
+  portENTER_CRITICAL(&healthMetricsMux);
+  const bool gnssAvailable = diagnosticGnssAvailable;
+  const uint32_t noFixStartedAt = diagnosticNoFixStartedAt;
+  portEXIT_CRITICAL(&healthMetricsMux);
+  eki::telemetry::DiagnosticFaultInputs inputs{};
+  inputs.lastTelemetryResponseCode = lastTelemetryResponseCode;
+  inputs.credentialFaultLatched = credentialFaultActive;
+  inputs.queueOverflowDrops = queue.overflowDrops;
+  inputs.queueStaleDrops = queue.staleDrops;
+  inputs.reportedQueueOverflowDrops = reportedQueueOverflowDrops;
+  inputs.reportedQueueStaleDrops = reportedQueueStaleDrops;
+  inputs.gnssFixAvailable = gnssAvailable;
+  inputs.gnssNoFixMs = gnssAvailable ? 0 : elapsed(noFixStartedAt);
+#if EKI_FLEET_BUILD
+  inputs.firmwareCheckFailed = firmwareReleaseCheckFailed;
+#endif
+  return eki::telemetry::diagnosticFaultActive(inputs);
+}
+
 bool remoteDiagnosticIsDue() {
   if (remoteDiagnosticRetryDelayMs > 0) {
     return elapsed(remoteDiagnosticRetryStartedAt) >= remoteDiagnosticRetryDelayMs;
   }
-  return remoteDiagnosticPublished
-    ? elapsed(lastRemoteDiagnosticAt) >= REMOTE_DIAGNOSTIC_INTERVAL_MS
-    : firstDiagnosticDelay.due(millis(), FIRST_REMOTE_DIAGNOSTIC_DELAY_MS);
+  if (!remoteDiagnosticPublished) {
+    return firstDiagnosticDelay.due(millis(), FIRST_REMOTE_DIAGNOSTIC_DELAY_MS);
+  }
+  const uint32_t sinceLastReport = elapsed(lastRemoteDiagnosticAt);
+  // Neither interval has passed yet, so skip reading the fault inputs.
+  if (sinceLastReport < eki::telemetry::REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS) return false;
+  return eki::telemetry::periodicDiagnosticDue(sinceLastReport, diagnosticFaultActive());
 }
 
 void scheduleRemoteDiagnosticRetry() {
@@ -1717,7 +1796,12 @@ void publishRemoteDiagnostic() {
   memcpy(job.payload, payload, payloadLength);
   job.length = payloadLength;
   diagnosticInFlight = xQueueSend(diagnosticJobs, &job, 0) == pdTRUE;
-  if (!diagnosticInFlight) scheduleRemoteDiagnosticRetry();
+  if (!diagnosticInFlight) {
+    scheduleRemoteDiagnosticRetry();
+    return;
+  }
+  inFlightQueueOverflowDrops = queue.overflowDrops;
+  inFlightQueueStaleDrops = queue.staleDrops;
 }
 
 void collectDiagnosticResult() {
@@ -1742,6 +1826,8 @@ void collectDiagnosticResult() {
 #endif
     remoteDiagnosticPublished = true;
     lastRemoteDiagnosticAt = millis();
+    reportedQueueOverflowDrops = inFlightQueueOverflowDrops;
+    reportedQueueStaleDrops = inFlightQueueStaleDrops;
     consecutiveRemoteDiagnosticFailures = 0;
     remoteDiagnosticRetryDelayMs = 0;
   } else {
@@ -1786,21 +1872,20 @@ void diagnosticWorker(void *) {
   }
 }
 
-TelemetryFix buildFixFromRmc() {
+// Position, speed and course exactly as one RMC committed them. HDOP and the
+// motion state are applied when the GGA of the same epoch completes the fix.
+TelemetryFix snapshotRmcFields() {
   TelemetryFix fix{};
-  if (
-    !eki::telemetry::gnssFixFieldsAreFresh(
-      gps.location.isValid(),
-      gps.location.age(),
-      gps.hdop.isValid(),
-      gps.hdop.age(),
-      gps.speed.isValid(),
-      gps.speed.age(),
-      gps.course.isValid(),
-      gps.course.age()
-    ) ||
-    (gps.hdop.isValid() && !eki::telemetry::gnssHdopIsAcceptable(gps.hdop.hdop()))
-  ) {
+  if (!eki::telemetry::gnssFixFieldsAreFresh(
+    gps.location.isValid(),
+    gps.location.age(),
+    false,
+    0,
+    gps.speed.isValid(),
+    gps.speed.age(),
+    gps.course.isValid(),
+    gps.course.age()
+  )) {
     // Reject mixed-epoch GNSS fields as one sample; publishing only the fresh
     // subset would misrepresent receiver quality and motion at this position.
     return fix;
@@ -1815,17 +1900,38 @@ TelemetryFix buildFixFromRmc() {
   fix.heading = gps.course.isValid()
     ? fmod(max(gps.course.deg(), 0.0), 360.0)
     : 0.0;
-  fix.gpsHdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.0;
-  fix.motionState = motionStateFromTracker(motionTracker.update(rawSpeed));
-  fix.timestamp = epochMilliseconds();
-  // GNSS quality and wall-clock readiness are separate signals.
-  // evaluateTelemetry() waits for NTP before enqueueing, without misreporting
-  // a healthy receiver as lost.
   fix.valid = true;
   return fix;
 }
 
 TelemetryFix latestRmcFix{};
+// The newest RMC, waiting for the GGA that carries its epoch's HDOP
+// (GnssEpochHdop in telemetry_policy.h). Loop-task owned, like latestRmcFix.
+TelemetryFix pendingRmcFix{};
+uint32_t pendingRmcAt = 0;
+uint32_t pendingRmcStartedAt = 0;
+int64_t pendingRmcReceiverUtcMs = 0;
+eki::telemetry::GnssEpochHdop gnssEpochHdop;
+eki::telemetry::CapturedEpoch capturedEpoch;
+
+void completeRmcFix(bool hdopKnown, double hdop) {
+  TelemetryFix fix = pendingRmcFix;
+  if (fix.valid && hdopKnown && !eki::telemetry::gnssHdopIsAcceptable(hdop)) fix = TelemetryFix{};
+  if (fix.valid) {
+    fix.gpsHdop = hdopKnown ? hdop : 99.0;
+    fix.motionState = motionStateFromTracker(motionTracker.update(fix.speed));
+  }
+  // GNSS quality and wall-clock readiness are separate signals.
+  // evaluateTelemetry() waits for NTP before enqueueing, without misreporting
+  // a healthy receiver as lost. currentFix() stamps the sample time.
+  latestRmcFix = fix;
+  latestRmcAt = pendingRmcAt;
+  latestRmcStartedAt = pendingRmcStartedAt;
+  latestRmcReceiverUtcMs = pendingRmcReceiverUtcMs;
+  EKI_TRACE_PRINTF("[GnssTrace] epoch=%s valid=%d hdop=%.2f rmcToCompleteMs=%lu\n",
+    hdopKnown ? "paired" : "unpaired", fix.valid ? 1 : 0, hdopKnown ? hdop : 99.0,
+    static_cast<unsigned long>(elapsed(pendingRmcAt)));
+}
 
 TelemetryFix currentFix() {
   // Loop-task owned. Latch staleness while millis() is still in this cycle,
@@ -1833,8 +1939,10 @@ TelemetryFix currentFix() {
   eki::telemetry::latchFreshness(
     latestRmcFix.valid, latestRmcAt, millis(), GNSS_UTC_MAX_AGE_MS);
   TelemetryFix fix = latestRmcFix;
-  // Timestamp the capture; raw receiver UTC is recorded separately below.
-  fix.timestamp = epochMilliseconds();
+  // Stamp the receiver epoch, not this evaluation: the trusted device clock
+  // projected back to the RMC's arrival. Raw receiver UTC is traced separately.
+  fix.timestamp = eki::telemetry::receiverEpochTimestampMs(
+    epochMilliseconds(), millis(), latestRmcAt);
   return fix;
 }
 
@@ -1877,35 +1985,56 @@ void processGpsByte(char byte) {
   if (length + 1 < sizeof(sentence)) sentence[length++] = byte;
   sentence[length] = '\0';
   const bool committed = gps.encode(byte);
-  if (!committed || length < 7 || strncmp(sentence + 3, "RMC", 3) != 0) return;
+  if (!committed || length < 7) return;
+  if (strncmp(sentence + 3, "GGA", 3) == 0) {
+    // GGA carries the HDOP of its epoch; it completes the RMC of that epoch.
+    if (gnssEpochHdop.observeGga(gps.time.value(), gps.hdop.isValid(), gps.hdop.hdop())) {
+      completeRmcFix(gnssEpochHdop.ggaHdopValid, gnssEpochHdop.ggaHdop);
+    }
+    return;
+  }
+  if (strncmp(sentence + 3, "RMC", 3) != 0) return;
   const uint32_t receiverArrivedAt = millis();
   // TinyGPS++ commits all RMC fields only after a valid checksum. Snapshot
   // immediately, before a later GGA changes time/location independently.
   const char *timeEnd = strchr(sentence + 7, ',');
   if (timeEnd == nullptr || timeEnd[1] != 'A') {
+    gnssEpochHdop.cancel();
     latestRmcFix.valid = false;
     return;
   }
+  // The previous epoch's GGA never arrived: complete that fix without HDOP.
+  if (gnssEpochHdop.rmcPending) {
+    gnssEpochHdop.cancel();
+    completeRmcFix(false, 99.0);
+  }
   eki::clock::UtcDateTime receiverUtc{gps.date.year(), gps.date.month(), gps.date.day(),
     gps.time.hour(), gps.time.minute(), gps.time.second(), gps.time.centisecond()};
-  latestRmcReceiverUtcMs = 0;
-  eki::clock::utcToEpochMilliseconds(receiverUtc, latestRmcReceiverUtcMs);
-  latestRmcAt = receiverArrivedAt;
-  latestRmcStartedAt = sentenceStartedAt;
+  pendingRmcReceiverUtcMs = 0;
+  eki::clock::utcToEpochMilliseconds(receiverUtc, pendingRmcReceiverUtcMs);
+  pendingRmcAt = receiverArrivedAt;
+  pendingRmcStartedAt = sentenceStartedAt;
   disciplineClockFromGnss();
-  latestRmcFix = buildFixFromRmc();
-  EKI_TRACE_PRINTF("[GnssTrace] utc=%lld system=%lld mono=%lu timeAge=%lu locationAge=%lu buffered=%d rmc=%.6s\n",
+  pendingRmcFix = snapshotRmcFields();
+  EKI_TRACE_PRINTF("[GnssTrace] utc=%lld system=%lld mono=%lu timeAge=%lu locationAge=%lu buffered=%d rmc=%.6s receiverUtc=%lld\n",
     static_cast<long long>(latestGnssEpochMs),
     static_cast<long long>(systemEpochMilliseconds()),
-    static_cast<unsigned long>(latestRmcAt),
+    static_cast<unsigned long>(pendingRmcAt),
     static_cast<unsigned long>(gps.time.age()),
-    static_cast<unsigned long>(gps.location.age()), gpsSerial.available(), sentence);
+    static_cast<unsigned long>(gps.location.age()), gpsSerial.available(), sentence,
+    static_cast<long long>(pendingRmcReceiverUtcMs));
+  if (gnssEpochHdop.observeRmc(gps.time.value(), receiverArrivedAt)) {
+    completeRmcFix(gnssEpochHdop.ggaHdopValid, gnssEpochHdop.ggaHdop);
+  }
 }
 
 bool shouldCapture(const TelemetryFix &fix) {
+  // Travel is judged over the sample-time delta the backend will also see, so
+  // a skipped receiver epoch carries its full 2 s of reachable travel.
+  const uint32_t travelGapMs = capturedEpoch.travelGapMs(fix.timestamp);
   if (!eki::telemetry::locationTransitionIsPlausible(
     hasCapturedLocation,
-    elapsed(lastCaptureAt),
+    travelGapMs,
     fix.lat,
     fix.lng,
     lastCapturedLat,
@@ -1935,7 +2064,7 @@ bool shouldCapture(const TelemetryFix &fix) {
       gps.hdop.isValid(),
       fix.gpsHdop,
       hasCapturedLocation,
-      elapsed(lastCaptureAt),
+      travelGapMs,
       lastCapturedLat,
       lastCapturedLng
     )) {
@@ -1967,7 +2096,8 @@ bool shouldCapture(const TelemetryFix &fix) {
     fix.speed,
     lastCapturedSpeed,
     fix.heading,
-    lastCapturedHeading
+    lastCapturedHeading,
+    elapsed(stopStartedAt)
   );
 }
 
@@ -1977,11 +2107,21 @@ void rememberCapturedFix(const TelemetryFix &fix) {
   lastCapturedSpeed = fix.speed;
   lastCapturedHdop = fix.gpsHdop;
   lastCapturedHeading = fix.heading;
+  // The stopped-bus settle window starts when the first stopped fix is captured,
+  // not when the confirming reading is parsed (up to 1 s earlier), so the three
+  // 1 Hz fixes that confirm arrival at the last stop are never cut short.
+  // Also covers a stopped first fix after boot.
+  if (fix.motionState == MotionState::Stopped &&
+      (!hasCapturedLocation || lastCapturedMotionState != MotionState::Stopped)) {
+    stopStartedAt = lastEvaluationAt;
+  }
   lastCapturedMotionState = fix.motionState;
   // The heartbeat is evaluated against the start of this same cycle. Using
   // its completion time can make the next 1000ms tick look only 999ms old,
-  // unintentionally halving a stationary bus's capture rate.
+  // unintentionally halving a stationary bus's capture rate. RMC arrival
+  // times jitter by a few ms, so they must not drive the heartbeat either.
   lastCaptureAt = lastEvaluationAt;
+  capturedEpoch.remember(latestRmcAt, fix.timestamp);
   hasCapturedLocation = true;
   reacquisitionCandidate.reset();
   recordCapturedFix();
@@ -2020,7 +2160,11 @@ void evaluateTelemetry() {
       uncertain.heading = lastCapturedHeading;
       uncertain.gpsHdop = 99.0;
       uncertain.motionState = MotionState::Uncertain;
-      uncertain.timestamp = epochMilliseconds();
+      // Queue the packet now, even while a newer RMC waits for its GGA. It is
+      // then stamped just before that RMC, so a good pending epoch still
+      // follows it in sample time.
+      uncertain.timestamp = eki::telemetry::gnssLossTimestampMs(
+        epochMilliseconds(), millis(), gnssEpochHdop.rmcPending, pendingRmcAt);
       uncertain.valid = true;
       enqueueFix(uncertain, false);
       lossMessageQueued = true;
@@ -2035,6 +2179,10 @@ void evaluateTelemetry() {
   trustworthyGpsFixObserved = true;
 
   if (!clockIsSynchronized()) return;
+  // Capture each receiver epoch at most once. A lost or late RMC leaves the
+  // captured one in place; sending it again would report 1 s of time and no
+  // travel, and the next epoch would then carry 2 s of travel under 1 s.
+  if (capturedEpoch.alreadyCaptured(latestRmcAt)) return;
   if (!shouldCapture(fix)) return;
   enqueueFix(fix);
   rememberCapturedFix(fix);
@@ -2266,6 +2414,8 @@ void setup() {
 void loop() {
   esp_task_wdt_reset();
   while (gpsSerial.available() > 0) processGpsByte(static_cast<char>(gpsSerial.read()));
+  // A GGA that never arrives must not hold the newest RMC fix back.
+  if (gnssEpochHdop.expire(millis())) completeRmcFix(false, 99.0);
 
   if (elapsed(lastEvaluationAt) >= eki::telemetry::TELEMETRY_EVALUATION_INTERVAL_MS) {
     lastEvaluationAt = millis();

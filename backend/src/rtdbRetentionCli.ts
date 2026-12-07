@@ -1,6 +1,6 @@
 import { getApps, deleteApp } from "firebase-admin/app";
 import { firebaseRtdbRetentionStore } from "./services/firebaseRtdbRetention";
-import { runRtdbRetentionSweep } from "./services/rtdbRetention";
+import { readGeometryUnreferencedRetentionMs, runRtdbRetentionSweep } from "./services/rtdbRetention";
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -10,6 +10,7 @@ async function main(): Promise<void> {
   const summary = await runRtdbRetentionSweep(firebaseRtdbRetentionStore(), {
     dryRun: args[0] !== "--apply",
     legacyRetired: process.env.LEGACY_RTDB_RETIRED === "true",
+    geometryRetentionMs: readGeometryUnreferencedRetentionMs(),
   });
   console.log(JSON.stringify(summary, null, 2));
 }

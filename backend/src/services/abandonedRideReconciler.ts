@@ -3,7 +3,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import type { Database } from "firebase-admin/database";
 import { db, rtdb } from "../lib/firebaseAdmin";
 import {
-  DEFAULT_ABANDONED_RIDE_THRESHOLD_MS,
+  abandonedRideThresholdMs,
   latestActiveRideActivity,
   latestLiveBusActivity,
   matchingSession,
@@ -19,13 +19,6 @@ const pageExecutions = new BoundedKeyedExecutor<string>({ maxConcurrent: 1, maxP
 
 const RECONCILIATION_INTERVAL_MS = 60 * 60 * 1000;
 const INTERRUPTION_REASON = "abandoned_session_timeout";
-
-function configuredThresholdMs(value: string | undefined): number {
-  const hours = Number(value);
-  return Number.isFinite(hours) && hours >= 1
-    ? Math.floor(hours * 60 * 60 * 1000)
-    : DEFAULT_ABANDONED_RIDE_THRESHOLD_MS;
-}
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -75,9 +68,7 @@ export async function runAbandonedRideReconciliation(
 async function runReconciliationPage(options: AbandonedRideReconciliationOptions): Promise<AbandonedRideReconciliationSummary> {
   assertWorkerLeadership();
   const now = options.now ?? Date.now();
-  const thresholdMs = options.thresholdMs ?? configuredThresholdMs(
-    process.env.ABANDONED_RIDE_THRESHOLD_HOURS,
-  );
+  const thresholdMs = options.thresholdMs ?? abandonedRideThresholdMs();
   if (!Number.isFinite(thresholdMs) || thresholdMs < 60 * 60 * 1000) {
     throw new Error("Abandoned ride threshold must be at least one hour.");
   }
@@ -102,10 +93,35 @@ async function runReconciliationPage(options: AbandonedRideReconciliationOptions
     .where("status", "in", ["pending", "armed", "active"]), options.cursor);
   summary.scanned = page.docs.length; summary.nextCursor = page.nextCursor;
 
-  await forEachBounded(page.docs, 4, async sessionDocument => {
+  await forEachBounded(page.docs, 4, sessionDocument =>
+    reconcileSession({ firestore, realtimeDatabase, cutoff, now, dryRun }, sessionDocument.id, sessionDocument.data(), summary));
+
+  summary.staleIds.sort();
+  summary.interruptedIds.sort();
+  summary.protectedIds = [...new Set(summary.protectedIds)].sort();
+  summary.skippedIds.sort();
+  summary.activeRideIdsDeleted.sort();
+  summary.liveNodeKeysRetired.sort();
+  return summary;
+}
+
+interface ReconciliationContext {
+  firestore: Firestore;
+  realtimeDatabase: Database;
+  cutoff: number;
+  now: number;
+  dryRun: boolean;
+}
+
+/** Re-checks one session and, when it is still abandoned, retires its live node and then interrupts it. */
+async function reconcileSession(
+  context: ReconciliationContext,
+  sessionId: string,
+  initialSession: Record<string, unknown>,
+  summary: AbandonedRideReconciliationSummary,
+): Promise<void> {
+    const { firestore, realtimeDatabase, cutoff, now, dryRun } = context;
     assertWorkerLeadership();
-    const sessionId = sessionDocument.id;
-    const initialSession = sessionDocument.data();
     const key = lifecycleKey(initialSession);
     if (!key) {
       summary.skippedIds.push(sessionId);
@@ -210,15 +226,32 @@ async function runReconciliationPage(options: AbandonedRideReconciliationOptions
     summary.interruptedIds.push(sessionId);
     if (transactionResult.deleted) summary.activeRideIdsDeleted.push(key);
     if (retiredLiveRecord) summary.liveNodeKeysRetired.push(key);
-  });
+}
 
-  summary.staleIds.sort();
-  summary.interruptedIds.sort();
-  summary.protectedIds = [...new Set(summary.protectedIds)].sort();
-  summary.skippedIds.sort();
-  summary.activeRideIdsDeleted.sort();
-  summary.liveNodeKeysRetired.sort();
-  return summary;
+/**
+ * Runs the abandoned-ride decision for one session now. The leader calls it
+ * when a ride's tracker comes back after a silence beyond the threshold
+ * (`rideSilence`), before that fix can move or checkpoint the ride. It is the
+ * sweep's own decision and writes, so the ride ends exactly when a sweep just
+ * before the waking fix would have ended it, and is otherwise left alone.
+ */
+export async function reconcileSilentRide(
+  sessionId: string,
+  options: Omit<AbandonedRideReconciliationOptions, "cursor" | "dryRun"> = {},
+): Promise<"interrupted" | "protected" | "skipped"> {
+  assertWorkerLeadership();
+  const now = options.now ?? Date.now();
+  const thresholdMs = options.thresholdMs ?? abandonedRideThresholdMs();
+  const firestore = options.firestore ?? db;
+  const realtimeDatabase = options.realtimeDatabase ?? rtdb;
+  const session = await firestore.collection("ride_sessions").doc(sessionId).get();
+  if (!session.exists) return "skipped";
+  const summary: AbandonedRideReconciliationSummary = { dryRun: false, now, thresholdMs, scanned: 1, nextCursor: null,
+    staleIds: [], interruptedIds: [], protectedIds: [], skippedIds: [], activeRideIdsDeleted: [], liveNodeKeysRetired: [] };
+  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - thresholdMs, now, dryRun: false },
+    sessionId, session.data() ?? {}, summary);
+  if (summary.interruptedIds.includes(sessionId)) return "interrupted";
+  return summary.protectedIds.includes(sessionId) ? "protected" : "skipped";
 }
 
 /** A live node is retired this long after its session ended, so the End ride request itself is never raced. */

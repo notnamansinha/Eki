@@ -8,6 +8,7 @@ import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { drainDynamicPromises } from "./tripStateLifecycle";
 import { expandPublicBus, packPublicBus } from "../lib/packedBusFix";
 import { getInlinePublishStatus, registerInlinePublisher } from "../lib/inlinePublishState";
+import { catalogGenerations, pruneDeletedRouteCatalog } from "./routeCatalogPrune";
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export { projectionLeafChanges, projectionRouteKey } from "./liveBusProjectionWriter";
@@ -93,7 +94,10 @@ export function routeAvailability(buses: Record<string, Record<string, unknown>>
     const sample = typeof bus.timestamp === "number" ? bus.timestamp : NaN;
     const received = bus.backendReceivedAt;
     const at = typeof received === "number" && Number.isFinite(received) && received - sample >= -10_000 && received - sample <= 60_000 ? received : sample;
-    if (bus.deviceState !== "online" || bus.automaticServicePaused === true || !Number.isFinite(at) || at > now + 10_000 || now - at > 90_000) continue;
+    // Paused either way passengers read it (FR-PAS-015): a node recreated after
+    // the stale sweep carries the pause only as automaticServiceState.
+    const paused = bus.automaticServicePaused === true || bus.automaticServiceState === "paused";
+    if (bus.deviceState !== "online" || paused || !Number.isFinite(at) || at > now + 10_000 || now - at > 90_000) continue;
     // Conservative 30s leases expire 60–90s after the last fix. Unlike a raw
     // receipt on every fix, this bounds catalog heartbeat writes to 2/min/bus.
     // A durable ride/session alone must never advertise live availability.
@@ -167,6 +171,11 @@ export function gateWouldHold(live: Record<string, unknown>): boolean {
     !matchIsCurrent(live);
 }
 
+/** The first route catalog prune runs this long after the projection starts, once startup recovery has settled. */
+export const ROUTE_CATALOG_PRUNE_FIRST_DELAY_MS = 5 * 60_000;
+/** Then once an hour, like the abandoned-ride reconciler. */
+export const ROUTE_CATALOG_PRUNE_INTERVAL_MS = 60 * 60_000;
+
 let projectionStatus = () => ({ scheduled: 0, processed: 0, coalesced: 0, failed: 0, rejected: 0 });
 /** The projection's counters, with the inline-publication counters (`LIVE_PROJECTION_INLINE_PUBLISH`) under `inlinePublish`. */
 export function getLiveBusProjectionStatus() { return { ...projectionStatus(), inlinePublish: getInlinePublishStatus() }; }
@@ -205,10 +214,8 @@ export function startLiveBusProjection(): () => Promise<void> {
     void tail.then(() => { if (routeTails.get(routeId) === tail) routeTails.delete(routeId); });
     return task;
   };
-  // Revisions belong to one publisher generation. Preserve every route's
-  // previous lineage when the global catalog first advances to a successor.
-  const catalogGenerations = (current: { values?: Record<string, unknown>; generations?: Record<string, number>; _workerGeneration?: number } | null) =>
-    Object.fromEntries(Object.keys(current?.values ?? {}).map(key => [key, current?.generations?.[key] ?? Number(current?._workerGeneration ?? 0)]));
+  // Revisions belong to one publisher generation: catalogGenerations keeps
+  // every route's previous lineage when the catalog first advances to a successor.
   async function publishCatalog(routeId: string, view: { buses?: Record<string, Record<string, unknown>>; revision?: number } | null) {
     if (stopped) return;
     assertWorkerLeadership();
@@ -432,13 +439,30 @@ export function startLiveBusProjection(): () => Promise<void> {
     }).catch(report);
   }), 1000); timer.unref();
   const recover = setInterval(() => replay.request(), 60_000); recover.unref();
+  // Catalog entries of routes deleted in Firestore (issue #577, D6). Each
+  // route is pruned in its publication queue, and the publisher then forgets
+  // the route, so a route created again under the same ID registers afresh.
+  let pruning: Promise<void> | null = null;
+  const pruneCatalog = bindWorkerContext(() => {
+    if (stopped || pruning) return;
+    const run = pruneDeletedRouteCatalog({
+      inRoute, isStopped: () => stopped,
+      onPruned: routeId => { registeredRoutes.delete(routeId); catalogFingerprints.delete(routeId); writer.forgetRoute(routeId); },
+    }).then(summary => {
+      if (summary.missingRouteIds.length) console.log("[LiveProjection] Route catalog prune", summary);
+    }).catch(error => recordBackgroundFailure("worker.routeCatalogPrune", "Route catalog prune", "[LiveProjection] Route catalog prune failed:", error))
+      .finally(() => { if (pruning === run) pruning = null; });
+    pruning = run;
+  });
+  const pruneFirst = setTimeout(pruneCatalog, ROUTE_CATALOG_PRUNE_FIRST_DELAY_MS); pruneFirst.unref();
+  const pruneTimer = setInterval(pruneCatalog, ROUTE_CATALOG_PRUNE_INTERVAL_MS); pruneTimer.unref();
   return bindWorkerContext(() => {
     if (stopPromise) return stopPromise;
-    stopped = true; unregisterInline(); for (const key of [...gates.keys()]) dropGate(key); clearInterval(timer); clearInterval(recover); replay.stop();
+    stopped = true; unregisterInline(); for (const key of [...gates.keys()]) dropGate(key); clearInterval(timer); clearInterval(recover); clearTimeout(pruneFirst); clearInterval(pruneTimer); replay.stop();
     source.off("child_added", receive); source.off("child_changed", receive); source.off("child_removed", removed);
     let drained = false;
     const draining = scheduler.drain().then(() => { drained = true; });
-    stopPromise = drainDynamicPromises(() => [...(!drained ? [draining] : []), ...(replay.pending() ? [replay.pending()!] : []), ...(readinessWrite ? [readinessWrite] : [])], Date.now() + 8000).then(() => {});
+    stopPromise = drainDynamicPromises(() => [...(!drained ? [draining] : []), ...(replay.pending() ? [replay.pending()!] : []), ...(readinessWrite ? [readinessWrite] : []), ...(pruning ? [pruning] : [])], Date.now() + 8000).then(() => {});
     return stopPromise;
   });
 }

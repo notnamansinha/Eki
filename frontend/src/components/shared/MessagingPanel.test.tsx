@@ -40,6 +40,18 @@ async function send(user = userEvent.setup()) {
   return user;
 }
 describe("ride chat user workflows", () => {
+  // Field ride 1 Dec 2026 (AB N22): a passenger read "Session HVl1NOJX · …".
+  it("tells a passenger the chat is filtered without showing the ride session id", () => {
+    render(<MessagingPanel sessionId="HVl1NOJXYbNSBGxFjoUD" currentUserRole="passenger" currentUserId="qa-passenger" />);
+    const header = screen.getByRole("heading", { name: "Live chat" }).parentElement!.textContent ?? "";
+    expect(header).not.toContain("HVl1NOJX");
+    expect(header).not.toContain("Session");
+    expect(header).toMatch(/filtered and rate-limited/i);
+  });
+  it("keeps the short session reference for an administrator", () => {
+    render(<MessagingPanel sessionId="HVl1NOJXYbNSBGxFjoUD" currentUserRole="admin" currentUserId="qa-admin" />);
+    expect(screen.getByRole("heading", { name: "Live chat" }).parentElement!.textContent).toContain("Session HVl1NOJX · filtered and rate-limited");
+  });
   it("distinguishes an administrator from an operator in received messages", async () => {
     panel();
     await waitFor(() => expect(mocks.listen).toHaveBeenCalledOnce());

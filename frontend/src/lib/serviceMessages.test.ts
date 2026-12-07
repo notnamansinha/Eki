@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatNoBusesSubMessage } from "./serviceMessages";
+import { formatNoBusesSubMessage, resolveNoBusesMessage } from "./serviceMessages";
 
 describe("formatNoBusesSubMessage", () => {
   it("substitutes the service start time for {time}", () => {
@@ -16,5 +16,14 @@ describe("formatNoBusesSubMessage", () => {
   it("keeps single-occurrence substitution and leaves templates without {time} unchanged", () => {
     expect(formatNoBusesSubMessage("{time} / {time}", "8:00")).toBe("8:00 / {time}");
     expect(formatNoBusesSubMessage("Check back later", "8:00")).toBe("Check back later");
+  });
+});
+
+describe("resolveNoBusesMessage", () => {
+  it("falls back to the default copy for junk, blank or missing stored headlines (#687)", () => {
+    for (const stored of ["TEA", " ab ", "", "   ", undefined, null]) expect(resolveNoBusesMessage(stored)).toBe("No buses running");
+  });
+  it("shows a real headline trimmed", () => {
+    expect(resolveNoBusesMessage("  Service ended  ")).toBe("Service ended");
   });
 });

@@ -2,10 +2,13 @@
 
 #include "clock_policy.h"
 #include "connectivity_policy.h"
+#include "dns_resolution_policy.h"
 #include "firmware_config.h"
 #include "secrets.example.h"
 #include "telemetry_policy.h"
 #include "telemetry_queue.h"
+
+#include <vector>
 
 using namespace eki::telemetry;
 
@@ -123,7 +126,8 @@ void test_motion_hysteresis_requires_consecutive_qualifying_readings() {
 void test_telemetry_timing_policy_is_explicit_and_safe() {
   TEST_ASSERT_EQUAL_UINT32(1000, TELEMETRY_EVALUATION_INTERVAL_MS);
   TEST_ASSERT_EQUAL_UINT32(1000, MOVING_HEARTBEAT_MS);
-  TEST_ASSERT_EQUAL_UINT32(1000, STOPPED_HEARTBEAT_MS);
+  TEST_ASSERT_EQUAL_UINT32(3000, STOPPED_HEARTBEAT_MS);
+  TEST_ASSERT_EQUAL_UINT32(3000, STOPPED_SETTLE_MS);
   TEST_ASSERT_EQUAL_UINT8(3, MOTION_CONFIRMATION_READINGS);
   TEST_ASSERT_EQUAL_UINT32(1500, HTTP_REQUEST_TIMEOUT_MS);
   TEST_ASSERT_EQUAL_UINT32(1000, HTTP_CONNECT_TIMEOUT_MS);
@@ -244,6 +248,31 @@ void test_send_boundary_rechecks_original_sample_after_clock_rewind() {
   TEST_ASSERT_TRUE(retryKeepsSampleFresh(fix.timestamp, sampledAt + 1000, 0, margin));
   TEST_ASSERT_TRUE(retryKeepsSampleFresh(fix.timestamp, fix.timestamp + margin - 1, 0, margin));
   TEST_ASSERT_FALSE(retryKeepsSampleFresh(fix.timestamp, fix.timestamp + margin, 0, margin));
+}
+
+void test_stale_sample_rejection_does_not_pause_delivery() {
+  constexpr int64_t margin = TELEMETRY_FRESHNESS_MARGIN_MS;
+  // A cold connect spends up to the DNS wait, TCP connect and TLS handshake
+  // limits before the backend stamps receipt. A sample that was fresh at send
+  // can therefore reach the backend past its 60 s window and get 400.
+  constexpr int64_t coldConnectMs = eki::dns::RESPONSE_BUDGET_MS + HTTP_CONNECT_TIMEOUT_MS +
+    TLS_HANDSHAKE_TIMEOUT_SECONDS * 1000;
+  constexpr int64_t now = 1704067260000LL;
+  TEST_ASSERT_TRUE(retryKeepsSampleFresh(now - 54900, now, 0, margin));
+  TEST_ASSERT_TRUE(54900 + coldConnectMs > 60000);
+  TEST_ASSERT_TRUE(sampleExpiredInTransit(400, 54900 + coldConnectMs));
+  TEST_ASSERT_TRUE(sampleExpiredInTransit(400, 60500));
+  TEST_ASSERT_TRUE(sampleExpiredInTransit(400, margin));
+  TEST_ASSERT_FALSE(sampleExpiredInTransit(400, margin - 1));
+  TEST_ASSERT_FALSE(sampleExpiredInTransit(400, 10000));
+  // Other statuses keep their own delays, whatever the sample's age.
+  for (const int code : {-1, 403, 404, 408, 413, 422, 429, 500, 503}) {
+    TEST_ASSERT_FALSE(sampleExpiredInTransit(code, 60500));
+  }
+  // A 400 for a fresh sample is a payload fault and still pauses for 30 s.
+  TEST_ASSERT_EQUAL_UINT32(HTTPS_REJECTED_SAMPLE_RETRY_MS, minimumHttpRetryDelayMs(400));
+  TEST_ASSERT_EQUAL_UINT32(HTTPS_CONFIGURATION_RETRY_MS, minimumHttpRetryDelayMs(403));
+  TEST_ASSERT_EQUAL_UINT32(120000, minimumHttpRetryDelayMs(429, 120000));
 }
 
 void test_firmware_configuration_validation_identifies_the_failing_field() {
@@ -520,7 +549,8 @@ void test_publish_policy_handles_floor_changes_and_heartbeats() {
       speed,
       10.0,
       heading,
-      100.0
+      100.0,
+      STOPPED_SETTLE_MS
     );
   };
 
@@ -532,8 +562,55 @@ void test_publish_policy_handles_floor_changes_and_heartbeats() {
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 15, 100));
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 115));
   TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 100));
-  TEST_ASSERT_FALSE(decide(true, true, 999, false, "stopped", "stopped", 23.0, 10, 100));
-  TEST_ASSERT_TRUE(decide(true, true, 1000, false, "stopped", "stopped", 23.0, 10, 100));
+  // Stopped-state cadence is covered in the next test. It cannot use this
+  // helper: its raw speed of 10 km/h is at or above MOVING_SPEED_KMH, so with
+  // a stopped last-sent state the departure trigger fires by design
+  // (hand trace: departing = "stopped" == "stopped" && 10 >= 2.5 -> TRUE).
+  // Moving keeps the 1 Hz cadence.
+  TEST_ASSERT_FALSE(decide(true, true, 999, true, "moving", "moving", 23.0, 10, 100));
+  TEST_ASSERT_TRUE(decide(true, true, 1000, true, "moving", "moving", 23.0, 10, 100));
+}
+
+void test_stopped_publish_policy_settles_at_one_hertz_and_departs_at_once() {
+  const auto decide = [](
+    uint32_t age,
+    bool moving,
+    const char *state,
+    const char *previousState,
+    double speed,
+    uint32_t sinceStop
+  ) {
+    return shouldPublishFix(
+      true, true, age, moving, state, previousState,
+      23.0, 72.0, 23.0, 72.0,
+      speed, speed, 100.0, 100.0, sinceStop
+    );
+  };
+
+  // First 3 seconds of a stop stay at 1 Hz.
+  TEST_ASSERT_FALSE(decide(999, false, "stopped", "stopped", 0.0, 0));
+  TEST_ASSERT_TRUE(decide(1000, false, "stopped", "stopped", 0.0, 0));
+  TEST_ASSERT_TRUE(decide(1000, false, "stopped", "stopped", 0.0, STOPPED_SETTLE_MS - 1));
+  // After the settle window the 3 second heartbeat applies.
+  TEST_ASSERT_FALSE(decide(1000, false, "stopped", "stopped", 0.0, STOPPED_SETTLE_MS));
+  TEST_ASSERT_FALSE(decide(2999, false, "stopped", "stopped", 0.0, STOPPED_SETTLE_MS));
+  TEST_ASSERT_TRUE(decide(3000, false, "stopped", "stopped", 0.0, STOPPED_SETTLE_MS));
+  // Raw speed at the moving threshold sends at once while the confirmed
+  // state is still stopped and the last sent state was stopped.
+  TEST_ASSERT_TRUE(decide(1000, false, "stopped", "stopped", MOVING_SPEED_KMH, STOPPED_SETTLE_MS));
+  TEST_ASSERT_FALSE(decide(1000, false, "stopped", "stopped", MOVING_SPEED_KMH - 0.1, STOPPED_SETTLE_MS));
+  // The 1 second floor still applies to a departure.
+  TEST_ASSERT_FALSE(decide(999, false, "stopped", "stopped", MOVING_SPEED_KMH, STOPPED_SETTLE_MS));
+  // Hand trace of the cases above (distance, heading and speed deltas are 0):
+  //   (999, ...)                      -> below the 1000 ms floor -> false
+  //   (1000, settling, speed 0)       -> heartbeat 1000 -> true
+  //   (1000, sinceStop 3000, speed 0) -> settling false, heartbeat 3000,
+  //                                      departing false (0 < 2.5) -> false
+  //   (3000, sinceStop 3000, speed 0) -> 3000 >= 3000 -> true
+  //   (1000, speed 2.5, last stopped) -> departing -> true
+  // A moving last-sent state is not tested for "no departure trigger" here:
+  // the moving heartbeat is 1000 ms, the same as the floor, so any publish
+  // that passes the floor would send by heartbeat regardless.
 }
 
 void test_location_transition_rejects_teleportation() {
@@ -868,6 +945,382 @@ void test_large_clock_corrections_require_fresh_agreeing_peer() {
   TEST_ASSERT_FALSE(candidateSafe(base, 0, false, 0));
 }
 
+void test_gnss_reference_ignores_sub_jitter_latency_steps() {
+  using namespace eki::clock;
+  const int64_t projected = 1704067200000LL;
+  // Each corroborated RMC is stamped when it is processed. A sentence that
+  // arrives 15 ms later than the last one must not step the sample clock back.
+  TEST_ASSERT_FALSE(shouldReplaceGnssReference(true, projected, 1000, projected - 15));
+  TEST_ASSERT_FALSE(shouldReplaceGnssReference(true, projected, 1000, projected + 15));
+  TEST_ASSERT_FALSE(shouldReplaceGnssReference(true, projected, 1000, projected - GNSS_REFERENCE_JITTER_MS));
+  TEST_ASSERT_TRUE(shouldReplaceGnssReference(true, projected, 1000, projected - 51));
+  TEST_ASSERT_TRUE(shouldReplaceGnssReference(true, projected, 1000, projected + 51));
+  TEST_ASSERT_TRUE(shouldReplaceGnssReference(false, 0, 0, projected));
+  TEST_ASSERT_FALSE(shouldReplaceGnssReference(true, projected, GNSS_REFERENCE_REFRESH_MS - 1, projected - 10));
+  TEST_ASSERT_TRUE(shouldReplaceGnssReference(true, projected, GNSS_REFERENCE_REFRESH_MS, projected - 10));
+
+  // A drifting projection is held through latency jitter, then re-anchored
+  // once it is more than 50 ms off. Sample times never step back by more.
+  int64_t referenceEpoch = projected;
+  uint32_t referenceAt = 0;
+  int64_t previousSample = projected;
+  int64_t largestRewind = 0;
+  int replacements = 0;
+  for (uint32_t second = 1; second <= 600; ++second) {
+    const uint32_t at = second * 1000;
+    const int64_t candidate = projected + second * 1000 + static_cast<int64_t>((second * 37) % 31) -
+      static_cast<int64_t>(second / 10);  // up to 30 ms latency jitter plus 100 ppm drift
+    const int64_t current = projectEpochMilliseconds(referenceEpoch, referenceAt, at);
+    if (shouldReplaceGnssReference(true, current, at - referenceAt, candidate)) {
+      referenceEpoch = candidate;
+      referenceAt = at;
+      ++replacements;
+    }
+    const int64_t sample = projectEpochMilliseconds(referenceEpoch, referenceAt, at);
+    largestRewind = std::max<int64_t>(largestRewind, previousSample + 1000 - sample);
+    previousSample = sample;
+  }
+  TEST_ASSERT_TRUE(largestRewind <= GNSS_REFERENCE_JITTER_MS + 31);
+  TEST_ASSERT_TRUE(replacements >= 1);
+  TEST_ASSERT_TRUE(replacements <= 3);
+}
+
+int64_t absoluteMs(int64_t value) { return value < 0 ? -value : value; }
+
+// Mirrors the capture glue in src/main.cpp (processGpsByte, currentFix,
+// evaluateTelemetry, shouldCapture and rememberCapturedFix). A 1 Hz receiver's
+// RMC sentences arrive 70..75 ms after each epoch. The loop re-arms its timer
+// 1000..1005 ms after the previous evaluation, so its phase against the
+// receiver drifts and wraps every few minutes.
+struct EpochCaptureSimulation {
+  struct Sample { int epoch; int64_t timestamp; };
+  static constexpr int64_t EPOCH_ZERO_MS = 1764547200000LL;
+  static constexpr uint32_t START_MS = 100000;
+  static constexpr uint32_t RMC_LATENCY_MS = 70;
+  std::vector<Sample> sent;
+  int rejected = 0;
+
+  static uint32_t rmcArrivedAt(int epoch) {
+    return START_MS + 1000U * static_cast<uint32_t>(epoch) + RMC_LATENCY_MS +
+      static_cast<uint32_t>((epoch * 7) % 6);
+  }
+
+  // The disciplined device clock: receiver UTC at the moment an RMC commits.
+  static int64_t deviceEpochMs(uint32_t nowMs) {
+    return EPOCH_ZERO_MS + static_cast<int64_t>(nowMs - START_MS) - RMC_LATENCY_MS;
+  }
+
+  void run(int epochs, double speedKmh, double hdop, int lostRmc = -1) {
+    CapturedEpoch captured;
+    ReacquisitionCandidate candidate;
+    double lastLat = 0;
+    double lastSpeed = 0;
+    double lastHdop = 99.0;
+    uint32_t lastCaptureAt = 0;
+    const char *state = speedKmh >= MOVING_SPEED_KMH ? "moving" : "stopped";
+    uint32_t evaluationAt = START_MS + 500;
+    for (int tick = 0; evaluationAt < rmcArrivedAt(epochs - 1) + 1000; ++tick) {
+      int latest = -1;
+      for (int epoch = 0; epoch < epochs && rmcArrivedAt(epoch) <= evaluationAt; ++epoch) {
+        if (epoch != lostRmc) latest = epoch;
+      }
+      if (latest >= 0) evaluate(latest, evaluationAt, speedKmh, hdop, state, captured, candidate,
+        lastLat, lastSpeed, lastHdop, lastCaptureAt);
+      evaluationAt += 1000 + static_cast<uint32_t>(tick % 6);
+    }
+  }
+
+  void evaluate(int epoch, uint32_t evaluationAt, double speedKmh, double hdop, const char *state,
+      CapturedEpoch &captured, ReacquisitionCandidate &candidate, double &lastLat,
+      double &lastSpeed, double &lastHdop, uint32_t &lastCaptureAt) {
+    const uint32_t rmcAt = rmcArrivedAt(epoch);
+    const double lat = 23.0 + (speedKmh / 3.6 * epoch) / 111195.0;
+    const int64_t timestamp = receiverEpochTimestampMs(deviceEpochMs(evaluationAt), evaluationAt, rmcAt);
+    if (captured.alreadyCaptured(rmcAt)) return;
+    const uint32_t gapMs = captured.travelGapMs(timestamp);
+    if (!locationTransitionIsPlausible(captured.has, gapMs, lat, 72.5, lastLat, 72.5,
+        speedKmh, lastSpeed, true, hdop, lastHdop <= GNSS_HDOP_MAX, lastHdop)) {
+      if (!candidate.observeRejected(rmcAt, lat, 72.5, speedKmh, true, hdop,
+          captured.has, gapMs, lastLat, 72.5)) {
+        ++rejected;
+        return;
+      }
+    } else {
+      candidate.reset();
+    }
+    // msSinceStopStarted 0: the model checks epoch capture at the 1 s cadence,
+    // which a stopped bus also keeps inside its settle window.
+    if (!shouldPublishFix(true, captured.has, evaluationAt - lastCaptureAt, speedKmh > 0,
+        state, captured.has ? state : nullptr, lat, 72.5, lastLat, 72.5, speedKmh, lastSpeed, 0, 0, 0)) {
+      return;
+    }
+    sent.push_back({epoch, timestamp});
+    lastLat = lat;
+    lastSpeed = speedKmh;
+    lastHdop = hdop;
+    lastCaptureAt = evaluationAt;
+    captured.remember(rmcAt, timestamp);
+    candidate.reset();
+  }
+
+  int64_t largestEpochOffsetMs() const {
+    int64_t largest = 0;
+    for (const Sample &sample : sent) {
+      const int64_t offset = sample.timestamp - (EPOCH_ZERO_MS + 1000LL * sample.epoch);
+      largest = std::max<int64_t>(largest, absoluteMs(offset));
+    }
+    return largest;
+  }
+};
+
+void test_capture_stamps_each_receiver_epoch_once() {
+  // 20 min at 75 km/h with field-quality HDOP. Every wrap of the timer's phase
+  // skips one receiver epoch; that sample must carry its 2 s of travel under
+  // a 2 s timestamp delta, so neither the device nor the backend rejects it.
+  EpochCaptureSimulation highway;
+  highway.run(1200, 75.0, 0.6);
+  TEST_ASSERT_EQUAL_INT(0, highway.rejected);
+  TEST_ASSERT_TRUE(highway.sent.size() >= 1190);
+  TEST_ASSERT_TRUE(highway.largestEpochOffsetMs() <= 10);
+  int skipped = 0;
+  for (size_t index = 1; index < highway.sent.size(); ++index) {
+    const int epochDelta = highway.sent[index].epoch - highway.sent[index - 1].epoch;
+    const int64_t timestampDelta = highway.sent[index].timestamp - highway.sent[index - 1].timestamp;
+    TEST_ASSERT_TRUE(epochDelta >= 1);
+    TEST_ASSERT_TRUE(absoluteMs(timestampDelta - 1000LL * epochDelta) <= 10);
+    if (epochDelta == 2) ++skipped;
+  }
+  TEST_ASSERT_TRUE(skipped >= 1);
+
+  // A parked bus keeps its 1 Hz stopped heartbeat.
+  EpochCaptureSimulation parked;
+  parked.run(300, 0.0, 0.6);
+  TEST_ASSERT_TRUE(parked.sent.size() >= 295);
+  TEST_ASSERT_EQUAL_INT(0, parked.rejected);
+
+  // An RMC lost to a checksum error is not sent again as a new capture with
+  // +1 s and no travel: the next epoch follows with a 2 s delta.
+  EpochCaptureSimulation corrupted;
+  corrupted.run(40, 40.0, 0.7, 20);
+  TEST_ASSERT_EQUAL_INT(0, corrupted.rejected);
+  for (size_t index = 1; index < corrupted.sent.size(); ++index) {
+    TEST_ASSERT_TRUE(corrupted.sent[index].epoch > corrupted.sent[index - 1].epoch);
+    TEST_ASSERT_TRUE(corrupted.sent[index].epoch != 20);
+    if (corrupted.sent[index].epoch == 21) {
+      TEST_ASSERT_EQUAL_INT(19, corrupted.sent[index - 1].epoch);
+      TEST_ASSERT_TRUE(absoluteMs(corrupted.sent[index].timestamp -
+        corrupted.sent[index - 1].timestamp - 2000) <= 10);
+    }
+  }
+}
+
+void test_hdop_pairs_with_the_gga_of_the_same_receiver_epoch() {
+  // u-blox sends each epoch's RMC before its GGA, and only GGA carries HDOP.
+  GnssEpochHdop epoch;
+  TEST_ASSERT_FALSE(epoch.observeRmc(12351900, 1000));
+  TEST_ASSERT_TRUE(epoch.observeGga(12351900, true, 0.8));
+  TEST_ASSERT_TRUE(epoch.ggaHdopValid);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.8f, static_cast<float>(epoch.ggaHdop));
+  // The next RMC must wait for its own GGA instead of taking 0.8.
+  TEST_ASSERT_FALSE(epoch.observeRmc(12352000, 2000));
+  TEST_ASSERT_TRUE(epoch.rmcPending);
+  TEST_ASSERT_TRUE(epoch.observeGga(12352000, true, 6.0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 6.0f, static_cast<float>(epoch.ggaHdop));
+  TEST_ASSERT_FALSE(gnssHdopIsAcceptable(epoch.ggaHdop));
+
+  // The first fixed epoch after a no-fix GGA (99.99) is judged by its own GGA.
+  TEST_ASSERT_FALSE(epoch.observeGga(12352100, true, 99.99));
+  TEST_ASSERT_FALSE(epoch.observeRmc(12352200, 4000));
+  TEST_ASSERT_TRUE(epoch.observeGga(12352200, true, 0.9));
+  TEST_ASSERT_TRUE(gnssHdopIsAcceptable(epoch.ggaHdop));
+
+  // A GGA from another epoch never completes the pending RMC.
+  TEST_ASSERT_FALSE(epoch.observeRmc(12352300, 5000));
+  TEST_ASSERT_FALSE(epoch.observeGga(12352200, true, 0.7));
+  TEST_ASSERT_TRUE(epoch.rmcPending);
+  // Without its GGA the fix is completed after 500 ms with HDOP unknown.
+  TEST_ASSERT_FALSE(epoch.expire(5000 + GNSS_GGA_PAIRING_TIMEOUT_MS));
+  TEST_ASSERT_TRUE(epoch.expire(5001 + GNSS_GGA_PAIRING_TIMEOUT_MS));
+  TEST_ASSERT_FALSE(epoch.rmcPending);
+  TEST_ASSERT_FALSE(epoch.expire(9000));
+
+  // A receiver that sends GGA first pairs as soon as the RMC commits.
+  TEST_ASSERT_FALSE(epoch.observeGga(12352400, true, 1.1));
+  TEST_ASSERT_TRUE(epoch.observeRmc(12352400, 6100));
+  TEST_ASSERT_FALSE(epoch.rmcPending);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.1f, static_cast<float>(epoch.ggaHdop));
+
+  // The timeout survives a millis() rollover.
+  TEST_ASSERT_FALSE(epoch.observeRmc(12352500, UINT32_MAX - 100));
+  TEST_ASSERT_FALSE(epoch.expire(300));
+  TEST_ASSERT_TRUE(epoch.expire(400));
+}
+
+// Mirrors the RMC/GGA pairing in src/main.cpp processGpsByte and the loss path
+// of evaluateTelemetry. At 9600 baud each epoch's GGA completes about 80 ms
+// after its RMC. The HDOP gate fails from epoch `degradedFrom` until
+// `recoveredFrom` while every RMC stays status A, so each RMC still waits for
+// its GGA.
+struct GnssLossSimulation {
+  static constexpr int64_t EPOCH_ZERO_MS = 1764547200000LL;
+  static constexpr uint32_t START_MS = 100000;
+  static constexpr uint32_t RMC_LATENCY_MS = 70;
+  static constexpr uint32_t GGA_AFTER_RMC_MS = 80;
+
+  bool lossQueued = false;
+  bool lossWhilePending = false;
+  uint32_t lossAt = 0;
+  int64_t lossTimestamp = 0;
+  int64_t capturedBeforeLoss = 0;
+  int firstEpochAfterLoss = -1;
+  int64_t firstTimestampAfterLoss = 0;
+
+  static uint32_t rmcAt(int epoch) {
+    return START_MS + 1000U * static_cast<uint32_t>(epoch) + RMC_LATENCY_MS +
+      static_cast<uint32_t>((epoch * 7) % 6);
+  }
+  static uint32_t ggaAt(int epoch) { return rmcAt(epoch) + GGA_AFTER_RMC_MS; }
+  static uint32_t receiverTime(int epoch) { return 12000000U + 100U * static_cast<uint32_t>(epoch); }
+  static int64_t deviceEpochMs(uint32_t nowMs) {
+    return EPOCH_ZERO_MS + static_cast<int64_t>(nowMs - START_MS) - RMC_LATENCY_MS;
+  }
+
+  void run(int epochs, int degradedFrom, int recoveredFrom, uint32_t firstEvaluationAt,
+      bool fieldPeriod) {
+    GnssEpochHdop hdop;
+    CapturedEpoch captured;
+    bool latestValid = false;
+    int latestEpoch = -1;
+    uint32_t latestAt = 0;
+    int nextRmc = 0;
+    int nextGga = 0;
+    uint32_t evaluationAt = firstEvaluationAt;
+    for (int tick = 0; evaluationAt < rmcAt(epochs - 1) + 1000; ++tick) {
+      // Receiver sentences that committed before this evaluation, in order.
+      while (true) {
+        const uint32_t rmc = nextRmc < epochs ? rmcAt(nextRmc) : UINT32_MAX;
+        const uint32_t gga = nextGga < epochs ? ggaAt(nextGga) : UINT32_MAX;
+        if (std::min(rmc, gga) > evaluationAt) break;
+        int completed = -1;
+        if (rmc <= gga) {
+          if (hdop.observeRmc(receiverTime(nextRmc), rmc)) completed = nextRmc;
+          ++nextRmc;
+        } else {
+          const bool degraded = nextGga >= degradedFrom && nextGga < recoveredFrom;
+          if (hdop.observeGga(receiverTime(nextGga), true, degraded ? 6.0 : 0.6)) completed = nextGga;
+          ++nextGga;
+        }
+        if (completed >= 0) {
+          latestValid = gnssHdopIsAcceptable(hdop.ggaHdop);
+          latestEpoch = completed;
+          latestAt = hdop.rmcAt;
+        }
+      }
+      if (latestEpoch >= 0 && !latestValid) {
+        if (captured.has && !lossQueued) {
+          lossQueued = true;
+          lossWhilePending = hdop.rmcPending;
+          lossAt = evaluationAt;
+          lossTimestamp = gnssLossTimestampMs(
+            deviceEpochMs(evaluationAt), evaluationAt, hdop.rmcPending, hdop.rmcAt);
+          capturedBeforeLoss = captured.timestamp;
+        }
+      } else if (latestEpoch >= 0 && !captured.alreadyCaptured(latestAt)) {
+        const int64_t timestamp =
+          receiverEpochTimestampMs(deviceEpochMs(evaluationAt), evaluationAt, latestAt);
+        if (lossQueued && firstEpochAfterLoss < 0) {
+          firstEpochAfterLoss = latestEpoch;
+          firstTimestampAfterLoss = timestamp;
+        }
+        captured.remember(latestAt, timestamp);
+      }
+      evaluationAt += 1000 + (fieldPeriod ? 2U : static_cast<uint32_t>(tick % 6));
+    }
+  }
+};
+
+void test_gnss_loss_packet_is_not_held_behind_a_pending_rmc() {
+  // The evaluation starts inside the RMC-to-GGA window and drifts through it
+  // by only 0..5 ms per tick. The loss packet must still go out at the first
+  // evaluation after the first gated epoch completes.
+  GnssLossSimulation window;
+  window.run(80, 20, 80, GnssLossSimulation::rmcAt(0) + 10, true);
+  TEST_ASSERT_TRUE(window.lossQueued);
+  TEST_ASSERT_TRUE(window.lossWhilePending);
+  TEST_ASSERT_TRUE(window.lossAt - GnssLossSimulation::ggaAt(20) <= 1005);
+  // Stamped after the last captured epoch and before the pending epoch's own
+  // sample time, which is its RMC arrival.
+  TEST_ASSERT_TRUE(window.lossTimestamp > window.capturedBeforeLoss);
+  TEST_ASSERT_TRUE(window.lossTimestamp <
+    GnssLossSimulation::deviceEpochMs(GnssLossSimulation::rmcAt(21)));
+
+  // A one-epoch HDOP spike: the pending epoch is good, and its sample must
+  // still be newer than the loss packet queued before it.
+  GnssLossSimulation spike;
+  spike.run(80, 20, 21, GnssLossSimulation::rmcAt(0) + 10, true);
+  TEST_ASSERT_TRUE(spike.lossWhilePending);
+  TEST_ASSERT_EQUAL_INT(21, spike.firstEpochAfterLoss);
+  TEST_ASSERT_TRUE(spike.firstTimestampAfterLoss > spike.lossTimestamp);
+
+  // Every evaluation phase, both timer periods, several loss epochs.
+  for (const bool fieldPeriod : {true, false}) {
+    for (int degradedFrom = 20; degradedFrom < 26; ++degradedFrom) {
+      for (uint32_t phase = 0; phase < 1000; phase += 7) {
+        GnssLossSimulation sweep;
+        sweep.run(60, degradedFrom, 60, GnssLossSimulation::START_MS + phase, fieldPeriod);
+        TEST_ASSERT_TRUE(sweep.lossQueued);
+        TEST_ASSERT_TRUE(sweep.lossAt - GnssLossSimulation::ggaAt(degradedFrom) <= 1005);
+        TEST_ASSERT_TRUE(sweep.lossTimestamp > sweep.capturedBeforeLoss);
+      }
+    }
+  }
+
+  // Without a pending RMC the packet keeps the evaluation time.
+  TEST_ASSERT_EQUAL_INT64(1764547200000LL, gnssLossTimestampMs(1764547200000LL, 5000, false, 4930));
+  TEST_ASSERT_EQUAL_INT64(1764547200000LL - 41, gnssLossTimestampMs(1764547200000LL, 5000, true, 4960));
+}
+
+void test_ntp_cross_check_uses_recent_gnss_corroboration() {
+  using namespace eki::clock;
+  // main.cpp compares NTP with GNSS while a corroborated RMC is at most
+  // 2 * GNSS_UTC_MAX_AGE_MS old, and projects the held reference over 24 h.
+  constexpr uint32_t corroborationMaxAgeMs = 4000;
+  constexpr uint32_t referenceMaxAgeMs = 24UL * 60 * 60 * 1000;
+  const int64_t referenceEpoch = 1704067200000LL;
+  const uint32_t referenceAt = 1000;
+  int64_t projected = 0;
+
+  // GNSS is healthy and the reference is held through jitter. Wi-Fi connects
+  // 10 s after lock: the reference alone looks too old to compare with...
+  uint32_t now = referenceAt + 10000;
+  TEST_ASSERT_FALSE(projectEpochMillisecondsIfFresh(
+    referenceEpoch, referenceAt, now, corroborationMaxAgeMs, projected));
+  // ...but the last RMC corroborated it 900 ms ago, so NTP is still compared.
+  TEST_ASSERT_TRUE(projectCorroboratedGnssEpochMs(true, referenceEpoch, referenceAt, now - 900,
+    now, corroborationMaxAgeMs, referenceMaxAgeMs, projected));
+  TEST_ASSERT_EQUAL_INT64(referenceEpoch + 10000, projected);
+
+  // The 6-hourly re-check with a reference held for 59 min.
+  now = referenceAt + 59UL * 60 * 1000;
+  TEST_ASSERT_TRUE(projectCorroboratedGnssEpochMs(true, referenceEpoch, referenceAt, now - 400,
+    now, corroborationMaxAgeMs, referenceMaxAgeMs, projected));
+  TEST_ASSERT_EQUAL_INT64(referenceEpoch + 59LL * 60 * 1000, projected);
+
+  // No recent corroboration, or no valid reference: NTP is not compared.
+  TEST_ASSERT_FALSE(projectCorroboratedGnssEpochMs(true, referenceEpoch, referenceAt,
+    now - corroborationMaxAgeMs - 1, now, corroborationMaxAgeMs, referenceMaxAgeMs, projected));
+  TEST_ASSERT_FALSE(projectCorroboratedGnssEpochMs(false, referenceEpoch, referenceAt, now - 400,
+    now, corroborationMaxAgeMs, referenceMaxAgeMs, projected));
+  TEST_ASSERT_FALSE(projectCorroboratedGnssEpochMs(true, referenceEpoch, referenceAt,
+    referenceAt + referenceMaxAgeMs, referenceAt + referenceMaxAgeMs + 1,
+    corroborationMaxAgeMs, referenceMaxAgeMs, projected));
+
+  // Both ages survive a millis() rollover.
+  TEST_ASSERT_TRUE(projectCorroboratedGnssEpochMs(true, referenceEpoch, UINT32_MAX - 5000,
+    UINT32_MAX - 100, 900, corroborationMaxAgeMs, referenceMaxAgeMs, projected));
+  TEST_ASSERT_EQUAL_INT64(referenceEpoch + 5901, projected);
+}
+
 void test_first_diagnostic_delay_is_rollover_safe_and_latched() {
     FirstDiagnosticDelay first(UINT32_MAX - 10000);
     TEST_ASSERT_FALSE(first.due(UINT32_MAX - 1, 30000));
@@ -876,9 +1329,92 @@ void test_first_diagnostic_delay_is_rollover_safe_and_latched() {
     TEST_ASSERT_TRUE(first.due(UINT32_MAX - 10000, 30000)); // ready stays latched over another rollover
 }
 
+static DiagnosticFaultInputs healthyDiagnosticInputs() {
+  DiagnosticFaultInputs inputs{};
+  inputs.lastTelemetryResponseCode = 202;
+  inputs.credentialFaultLatched = false;
+  inputs.queueOverflowDrops = 7;
+  inputs.queueStaleDrops = 3;
+  inputs.reportedQueueOverflowDrops = 7;
+  inputs.reportedQueueStaleDrops = 3;
+  inputs.gnssFixAvailable = true;
+  inputs.gnssNoFixMs = 0;
+  inputs.firmwareCheckFailed = false;
+  return inputs;
+}
+
+void test_diagnostic_interval_is_thirty_minutes_healthy_and_five_during_a_fault() {
+  TEST_ASSERT_EQUAL_UINT32(30UL * 60 * 1000, REMOTE_DIAGNOSTIC_HEALTHY_INTERVAL_MS);
+  TEST_ASSERT_EQUAL_UINT32(5UL * 60 * 1000, REMOTE_DIAGNOSTIC_FAULT_INTERVAL_MS);
+  TEST_ASSERT_EQUAL_UINT32(60000, DIAGNOSTIC_NO_FIX_FAULT_MS);
+  TEST_ASSERT_EQUAL_UINT32(1800000, remoteDiagnosticIntervalMs(false));
+  TEST_ASSERT_EQUAL_UINT32(300000, remoteDiagnosticIntervalMs(true));
+
+  // Healthy: due at exactly 30 min, not one millisecond before.
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(300000, false));
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(1799999, false));
+  TEST_ASSERT_TRUE(periodicDiagnosticDue(1800000, false));
+  // Fault: due at exactly 5 min.
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(299999, true));
+  TEST_ASSERT_TRUE(periodicDiagnosticDue(300000, true));
+  // A fault that starts 12 min into a healthy interval is reported at once.
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(720000, false));
+  TEST_ASSERT_TRUE(periodicDiagnosticDue(720000, true));
+  // The caller passes an unsigned millis() difference across a rollover.
+  const uint32_t lastReportAt = UINT32_MAX - 1000;
+  TEST_ASSERT_TRUE(periodicDiagnosticDue(static_cast<uint32_t>(299000u - lastReportAt), true));
+  TEST_ASSERT_FALSE(periodicDiagnosticDue(static_cast<uint32_t>(298998u - lastReportAt), true));
+}
+
+void test_diagnostic_fault_test_covers_the_d4_fault_list() {
+  TEST_ASSERT_FALSE(diagnosticFaultActive(healthyDiagnosticInputs()));
+
+  // Last telemetry not accepted; no request yet is not a fault.
+  DiagnosticFaultInputs inputs = healthyDiagnosticInputs();
+  inputs.lastTelemetryResponseCode = 0;
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+  inputs.lastTelemetryResponseCode = 200;
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+  const int notAccepted[] = {-1, -11, 204, 400, 401, 403, 429, 500, 503};
+  for (const int code : notAccepted) {
+    inputs.lastTelemetryResponseCode = code;
+    TEST_ASSERT_TRUE_MESSAGE(diagnosticFaultActive(inputs), "telemetry status not accepted");
+  }
+
+  inputs = healthyDiagnosticInputs();
+  inputs.credentialFaultLatched = true;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+
+  // Queue overflow or stale drops grew since the last accepted report.
+  inputs = healthyDiagnosticInputs();
+  inputs.queueOverflowDrops = 8;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+  inputs = healthyDiagnosticInputs();
+  inputs.queueStaleDrops = 4;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+  inputs.reportedQueueStaleDrops = 4; // the next accepted report carried it
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+
+  // No GNSS fix for more than 60 s.
+  inputs = healthyDiagnosticInputs();
+  inputs.gnssFixAvailable = false;
+  inputs.gnssNoFixMs = 60000;
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+  inputs.gnssNoFixMs = 60001;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+  inputs.gnssFixAvailable = true; // a fix clears it whatever the stale age says
+  TEST_ASSERT_FALSE(diagnosticFaultActive(inputs));
+
+  inputs = healthyDiagnosticInputs();
+  inputs.firmwareCheckFailed = true;
+  TEST_ASSERT_TRUE(diagnosticFaultActive(inputs));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_first_diagnostic_delay_is_rollover_safe_and_latched);
+  RUN_TEST(test_diagnostic_interval_is_thirty_minutes_healthy_and_five_during_a_fault);
+  RUN_TEST(test_diagnostic_fault_test_covers_the_d4_fault_list);
   RUN_TEST(test_haversine_and_heading_wrap);
   RUN_TEST(test_gnss_fix_requires_fresh_coherent_fields);
   RUN_TEST(test_out_of_range_coordinates_are_not_a_fix);
@@ -894,14 +1430,18 @@ int main(int, char **) {
   RUN_TEST(test_retry_after_is_strict_bounded_and_status_aware);
   RUN_TEST(test_retry_retains_only_samples_that_can_stay_fresh);
   RUN_TEST(test_send_boundary_rechecks_original_sample_after_clock_rewind);
+  RUN_TEST(test_stale_sample_rejection_does_not_pause_delivery);
   RUN_TEST(test_firmware_configuration_validation_identifies_the_failing_field);
   RUN_TEST(test_example_configuration_compiles_but_cannot_boot_unchanged);
   RUN_TEST(test_gnss_utc_conversion_and_clock_discipline_are_strict);
   RUN_TEST(test_clock_corroboration_rejects_duplicate_stalled_and_inconsistent_epochs);
   RUN_TEST(test_large_clock_corrections_require_fresh_agreeing_peer);
+  RUN_TEST(test_gnss_reference_ignores_sub_jitter_latency_steps);
+  RUN_TEST(test_ntp_cross_check_uses_recent_gnss_corroboration);
   RUN_TEST(test_wifi_retry_and_led_code_are_deterministic);
   RUN_TEST(test_stale_connected_status_still_retries_after_ap_loss);
   RUN_TEST(test_publish_policy_handles_floor_changes_and_heartbeats);
+  RUN_TEST(test_stopped_publish_policy_settles_at_one_hertz_and_departs_at_once);
   RUN_TEST(test_location_transition_rejects_teleportation);
   RUN_TEST(test_adaptive_gnss_error_budget_is_bounded);
   RUN_TEST(test_location_transition_allows_travel_through_one_to_five_minute_gap);
@@ -909,6 +1449,9 @@ int main(int, char **) {
   RUN_TEST(test_isolated_outliers_never_reanchor);
   RUN_TEST(test_brief_multipath_cluster_never_captures_reference);
   RUN_TEST(test_one_receiver_sentence_counts_once_toward_reanchoring);
+  RUN_TEST(test_capture_stamps_each_receiver_epoch_once);
+  RUN_TEST(test_hdop_pairs_with_the_gga_of_the_same_receiver_epoch);
+  RUN_TEST(test_gnss_loss_packet_is_not_held_behind_a_pending_rmc);
   RUN_TEST(test_queue_delivers_newest_first_and_retains_failed_samples);
   RUN_TEST(test_queue_acknowledgement_discards_superseded_samples);
   RUN_TEST(test_queue_rejects_corrupted_rtc_state);

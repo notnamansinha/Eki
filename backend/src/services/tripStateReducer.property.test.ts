@@ -39,6 +39,8 @@ interface SimState {
   hasDepartedOrigin: boolean;
   terminalArrival: TerminalArrivalEvidence | null;
   gnssGapSince: number | null;
+  gnssGapUntil?: number;
+  gnssGapHiddenThrough?: number;
 }
 
 /** Mirrors tripStateEngine.processLiveSnapshot carry-forward of reducer state. */
@@ -60,6 +62,8 @@ function simulate(stops: P[], fixes: Fix[], onStep?: (before: SimState, after: T
       hasDepartedOrigin: state.hasDepartedOrigin,
       terminalArrival: state.terminalArrival,
       gnssGapSince: state.gnssGapSince ?? (!prev && state.tripState === "in_service" ? fix.t : null),
+      gnssGapUntil: state.gnssGapUntil,
+      gnssGapHiddenThrough: state.gnssGapHiddenThrough,
       timestamp: fix.t,
       now: fix.t,
       gpsHdop: fix.hdop,
@@ -72,6 +76,8 @@ function simulate(stops: P[], fixes: Fix[], onStep?: (before: SimState, after: T
       hasDepartedOrigin: result.hasDepartedOrigin,
       terminalArrival: result.terminalArrival ?? null,
       gnssGapSince: result.gnssGapSince ?? null,
+      gnssGapUntil: result.gnssGapUntil,
+      gnssGapHiddenThrough: result.gnssGapHiddenThrough,
     };
     prev = fix;
   }
@@ -160,8 +166,10 @@ describe("reduceTripState invariants under seeded random fix sequences", () => {
         if (before.tripState === "pre_departure" && after.tripState === "in_service" && fix.motion !== "moving") violations.push(`activation without movement ${ctx}`);
         if (after.tripState === "completed" && dist(fix.p, stops.at(-1)!) > CORRIDOR_M) violations.push(`completed away from terminal ${ctx}`);
         if (after.skippedStopIndices && before.gnssGapSince === null && prev) violations.push(`skip without gap ${ctx}`);
-        // Unobserved credit is the no-gap recovery: it needs a prior fix to show direction and never invents a gap skip.
-        if (after.unobservedStopIndices && (!prev || before.gnssGapSince !== null || after.skippedStopIndices)) {
+        // Unobserved credit needs a prior fix to show direction. While a gap is open it labels only the
+        // stops beyond what the outage could have hidden, so it never comes before a gap skip.
+        if (after.unobservedStopIndices && (!prev || (after.skippedStopIndices &&
+          Math.min(...after.unobservedStopIndices) < Math.max(...after.skippedStopIndices)))) {
           violations.push(`unobserved credit without continuous direction evidence ${ctx}`);
         }
         if (!after.skippedStopIndices && after.currentStopIndex > before.currentStopIndex && before.tripState === "in_service") {

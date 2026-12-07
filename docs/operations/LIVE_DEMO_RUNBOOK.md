@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-005 | 1.5 | Current | 2026-12-02 |
+| EKI-OPS-005 | 1.8 | Current | 2026-12-03 |
 
 ## 1. Purpose
 
@@ -23,7 +23,7 @@ Prerequisites: the repository set up as in [getting started](../GETTING_STARTED.
 ## 3. Freeze the demo data
 
 1. Choose one bus ID, one device ID, one route and one operator record. Expected: the four IDs are written down.
-2. In the admin Routes tab, create the route with the real stops in the order the bus visits them. Place each pin on the kerb where the bus stops, on the bus's left for its direction of travel, and place stop 1 and the final stop within 10 m of where the bus parks, so that a stopped fix there resolves the direction. Expected: the route shows the stops in order with road geometry.
+2. In the admin Routes tab, create the route with the real stops in the order the bus visits them. Place each pin on the kerb where the bus stops, on the bus's left for the forward direction (a reverse ride uses the same pins and is not refused for passing them on its right), and place stop 1 and the final stop within 10 m of where the bus parks, so that a stopped fix there resolves the direction. Expected: the route shows the stops in order with road geometry.
 3. Keep consecutive stops more than 100 m apart. The bus leaves stop 1 after 50 m only when stop 2 is at least 100 m away, and stops within 30 m of each other count as one place.
 4. In Fleet & People, assign the route to the bus and exactly one operator to the bus. Expected: the bus lists the route and one operator.
 5. Drive or walk the route once and move any pin that is more than a few metres off the kerb. Expected: arrivals register at each stop in the rehearsal (Section 7).
@@ -85,8 +85,8 @@ Open the deployed frontend in two signed-in sessions: one administrator (Live Op
 5. Parked at an intermediate stop, disconnect the GNSS antenna. Expected: the passenger view shows `GPS signal lost` at once. Reconnect it. Expected: the live state returns.
 6. Parked, unplug the device for more than five minutes. Expected: the passenger view shows `Updates delayed` after 12 s and `Live tracking lost` after 30 s, and Live Ops shows `Service paused`; after five minutes the ride leaves the passenger map, while Live Ops keeps the bus at its last position with `Last seen`. Restore power. Expected: the same ride and its stop progress return without any admin action.
 7. Parked, stop the backend for one minute, then start it again. Expected: the passenger view shows the same delay and loss states, then the same ride recovers. Refresh both browsers. Expected: the same ride and progress appear.
-8. In a safe dry run, drive past one intermediate stop without entering 15 m of it. Expected: after the bus reaches one of the next two stops, the missed stop shows `Passed · not confirmed`, never as an arrival.
-9. Stop within 15 m of the final stop for at least 2 s. Expected: the ride completes on both views and appears in History. After the 30 s turnaround wait, a stopped fix at the final stop starts the return service in the opposite direction.
+8. In a safe dry run, drive past one intermediate stop without entering 40 m of it. Expected: after the bus reaches a later stop, the missed stop shows `Passed · not confirmed`, never as an arrival.
+9. Stop within 120 m of the final stop, and nearer to it than to the stop before it, for at least 10 s; or drive through the final stop's pin and then stop anywhere for at least 10 s. Expected: the ride completes on both views and appears in History. After the 30 s turnaround wait, a stopped fix within 120 m of the final stop starts the return service in the opposite direction.
 
 Repeat the full rehearsal after any change to the domain, root CA, Wi-Fi or device credentials, firmware, or route pins.
 

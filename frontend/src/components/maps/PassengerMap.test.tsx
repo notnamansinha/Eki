@@ -76,7 +76,21 @@ describe("published passenger stop progress", () => {
     act(() => state.listener?.({ bus: { ...bus, lat: 23.006, seq: 3, timestamp: Date.now() } }));
     expect(state.panTo).not.toHaveBeenCalledWith({ lat: 23.006, lng: bus.lng });
   });
-  it("fits above the measured bottom sheet rather than a fixed inset", () => {
+  it("pans once per meaningful bus move, not for a repeated or sub-2m fix while following (#674)", () => {
+    const bus = fixtureBus("forward");
+    state.snapshot = { bus };
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+    act(() => state.listener?.({ bus: { ...bus, lat: 23.004, seq: 2, timestamp: Date.now() } }));
+    const pans = state.panTo.mock.calls.length;
+    act(() => state.listener?.({ bus: { ...bus, lat: 23.004, seq: 3, timestamp: Date.now() } }));
+    act(() => state.listener?.({ bus: { ...bus, lat: 23.004005, seq: 4, timestamp: Date.now() } }));
+    expect(state.panTo).toHaveBeenCalledTimes(pans);
+    act(() => state.listener?.({ bus: { ...bus, lat: 23.005, seq: 5, timestamp: Date.now() } }));
+    expect(state.panTo).toHaveBeenCalledTimes(pans + 1);
+    expect(state.panTo).toHaveBeenLastCalledWith({ lat: 23.005, lng: bus.lng });
+  });
+  it.each([true, false])("fits above the measured bottom sheet rather than a fixed inset with bus=%s", hasBus => {
+    if (!hasBus) state.snapshot = {};
     const frame=document.createElement("div"), viewport=document.createElement("div"),sheet=document.createElement("div");
     frame.setAttribute("data-passenger-map","");sheet.setAttribute("data-map-sheet","");frame.append(viewport,sheet);
     viewport.getBoundingClientRect=()=>({top:0,bottom:600,left:0,right:360,width:360,height:600,x:0,y:0,toJSON:()=>({})});
@@ -84,6 +98,44 @@ describe("published passenger stop progress", () => {
     map.getDiv.mockReturnValue(viewport);
     render(<PassengerMap route={routeInRideDirection(route,"forward")} targetStop={route.stops[1]} preview />);
     expect(state.fitBounds).toHaveBeenLastCalledWith(expect.any(Object),expect.objectContaining({bottom:224}));
+  });
+  it("pads the fit above the From/To dock when it rises higher than the sheet (#673)", () => {
+    state.snapshot = {};
+    const shell=document.createElement("div"),frame=document.createElement("div"),viewport=document.createElement("div"),sheet=document.createElement("div"),dock=document.createElement("div");
+    shell.setAttribute("data-passenger-tracking","");frame.setAttribute("data-passenger-map","");sheet.setAttribute("data-map-sheet","");dock.setAttribute("data-tracking-dock","");
+    frame.append(viewport,sheet);shell.append(frame,dock);
+    viewport.getBoundingClientRect=()=>({top:0,bottom:600,left:0,right:360,width:360,height:600,x:0,y:0,toJSON:()=>({})});
+    sheet.getBoundingClientRect=()=>({top:500,bottom:700,left:0,right:360,width:360,height:200,x:0,y:500,toJSON:()=>({})});
+    dock.getBoundingClientRect=()=>({top:380,bottom:560,left:0,right:360,width:360,height:180,x:0,y:380,toJSON:()=>({})});
+    map.getDiv.mockReturnValue(viewport);
+    render(<PassengerMap route={routeInRideDirection(route,"forward")} targetStop={route.stops[1]} preview />);
+    expect(state.fitBounds).toHaveBeenLastCalledWith(expect.any(Object),expect.objectContaining({bottom:244}));
+  });
+  it.each([true, false])("does not move the camera when the header height changes (chat button toggling) with preview=%s", preview => {
+    if (preview) state.snapshot = {};
+    const observers: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { observers.push(cb); } observe() {} disconnect() {} });
+    try {
+      const shell = document.createElement("div");
+      shell.setAttribute("data-passenger-tracking", "");
+      const header = document.createElement("div");
+      header.setAttribute("data-tracking-controls", "");
+      let headerBottom = 60;
+      header.getBoundingClientRect = () => ({ top: 0, bottom: headerBottom, left: 0, right: 360, width: 360, height: headerBottom, x: 0, y: 0, toJSON: () => ({}) });
+      const host = document.createElement("div");
+      shell.append(header, host);
+      document.body.append(shell);
+      render(<PassengerMap route={routeInRideDirection(route, "forward")} targetStop={route.stops[1]} preview={preview} />, { container: host });
+      const camera = () => [state.fitBounds, state.panTo, state.setZoom].map(spy => spy.mock.calls.length);
+      const before = camera();
+      expect(preview ? before[0] : before[1]).toBeGreaterThan(0);
+      for (const bottom of [4, 60]) {
+        headerBottom = bottom;
+        act(() => observers.forEach(cb => cb()));
+        expect(camera()).toEqual(before);
+      }
+      shell.remove();
+    } finally { vi.unstubAllGlobals(); }
   });
   it("reveals an ordinary stop label on selection rather than crowding the overview", async () => {
     const dense={...route,stops:[route.stops[0],{id:"middle",name:"Middle district",shortName:"Middle district",lat:23.005,lng:72.005},route.stops[1]]};
@@ -359,6 +411,17 @@ describe("published passenger stop progress", () => {
     expect(next()).toContain("Gamma");
     expect(screen.getAllByTestId("road").map(node => node.getAttribute("data-next"))).toEqual(["[]", "[2]"]);
     expect(screen.getAllByTestId("road")[0].getAttribute("data-hide-remaining")).toBe("true");
+  });
+
+  it("gives no ETA for a stop a reroute left out because the bus had passed it (#659)", () => {
+    // The reducer still waits at Beta (index 1); the bus's line starts at Gamma (index 2).
+    state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 1, routeSource: "dynamic-reroute", routeVersion: 2 } };
+    state.geometries.set("qa-bus", { ...road, firstStopIndex: 2 });
+    render(<PassengerMap route={{ ...routeInRideDirection(tripRoute, "forward"), ...road }} targetStop={stops[3]} />);
+    expect(state.arrivals).toHaveBeenCalled();
+    for (const [call] of state.arrivals.mock.calls) {
+      expect(call.remainingStops.map((stop: { id: string }) => stop.id)).toEqual(["gamma", "delta"]);
+    }
   });
 
   it("keeps a configured preview separate from cached dynamic geometry and live progress", () => {

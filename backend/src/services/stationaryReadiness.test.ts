@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { reduceTripState, type TripStateResult } from "./tripStateReducer";
 
 // Accelerated synthetic samples only: no Firebase, Google or live device writes.
-const naturalStops = Array.from({ length: 100 }, (_, i) => ({ lat: 23 + i * 0.0005, lng: 72 }));
+const naturalStops = Array.from({ length: 100 }, (_, i) => ({ lat: 23 + i * 0.001, lng: 72 }));
 
 describe("stationary readiness simulations", () => {
   it.each(["forward", "reverse"])("does not depart during 3,600 jittered origin samples: %s", direction => {

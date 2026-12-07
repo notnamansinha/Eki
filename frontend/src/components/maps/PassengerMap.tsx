@@ -33,7 +33,7 @@ import { useSmoothPosition } from "@/hooks/useSmoothPosition";
 import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
-import { busStopArrivalTimestamps, StopProjectionCache } from "@/lib/busEta";
+import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -140,6 +140,27 @@ const BusMarker = memo(function BusMarker({
 
 // ── Traffic layer rendered imperatively ──────────────────────────────────────
 // ── Pan/zoom controller ──────────────────────────────────────────────────────
+// Padding that keeps the fitted route above the bottom sheet overlapping the map.
+function measureBottomInset(map: google.maps.Map): number {
+  const viewport = map.getDiv?.();
+  if (!viewport) return 160;
+  const bounds = viewport.getBoundingClientRect();
+  // The sheet and the thumb-zone dock (From/To bar) both float over the map; the
+  // dock lives outside [data-passenger-map], so look it up from the tracking shell (#673).
+  const shell = viewport.closest<HTMLElement>("[data-passenger-tracking]");
+  const overlays = [
+    viewport.closest<HTMLElement>("[data-passenger-map]")?.querySelector<HTMLElement>("[data-map-sheet]"),
+    shell?.querySelector<HTMLElement>("[data-tracking-dock]"),
+  ];
+  let coveredTop = Infinity;
+  for (const overlay of overlays) {
+    const rect = overlay?.getBoundingClientRect();
+    if (rect && rect.height > 0) coveredTop = Math.min(coveredTop, rect.top);
+  }
+  const overlap = Number.isFinite(coveredTop) ? Math.max(0, bounds.bottom - Math.max(bounds.top, coveredTop)) : 0;
+  return Math.round(Math.min(bounds.height * 0.65, overlap + 24));
+}
+const FOLLOW_PAN_EPSILON_DEG = 0.00002;
 function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset }: {
   target: { lat: number; lng: number } | null;
   isCentered: boolean;
@@ -149,26 +170,14 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
 }) {
   const map = useMap();
   const topInset = Math.max(32, controlsInset + 24);
-  const [bottomInset, setBottomInset] = useState(160);
-  useEffect(() => {
-    const viewport = map?.getDiv?.();
-    if (!viewport) return;
-    const mapRoot = viewport.closest<HTMLElement>("[data-passenger-map]");
-    const sheet = mapRoot?.querySelector<HTMLElement>("[data-map-sheet]");
-    const measure = () => {
-      const bounds = viewport.getBoundingClientRect();
-      const overlay = sheet?.getBoundingClientRect();
-      const overlap = overlay ? Math.max(0, bounds.bottom - Math.max(bounds.top, overlay.top)) : 0;
-      setBottomInset(Math.round(Math.min(bounds.height * 0.65, overlap + 24)));
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(viewport);
-    if (sheet) observer?.observe(sheet);
-    sheet?.addEventListener("transitionend", measure);
-    return () => { observer?.disconnect(); sheet?.removeEventListener("transitionend", measure); };
-  }, [map]);
+  // Insets only pad a fit; a later change (the chat button toggling the header
+  // height, the keyboard or sheet resizing the map) must not refit (#671). The
+  // header inset is read through a ref, and the sheet overlap is measured at
+  // fit time so the first fit is not padded with a stale default.
+  const topInsetRef = useRef(topInset);
+  useEffect(() => { topInsetRef.current = topInset; }, [topInset]);
   const fittedStage = useRef<string | null>(null);
+  const lastPanned = useRef<{ lat: number; lng: number } | null>(null);
   // Content identity, not array identity: a rebuilt but identical path must not
   // refit over a manual drag, while an edited route path must refit.
   const geometryKey = useMemo(() => {
@@ -179,11 +188,11 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   }, [previewPoints]);
   useEffect(() => {
     if (!map) return;
-    if (!isCentered) { fittedStage.current = null; return; }
+    if (!isCentered) { fittedStage.current = null; lastPanned.current = null; return; }
     if (previewPoints) {
       // Fit once for the route, and once when its first GPS fix arrives.
       // Subsequent fixes must not repeatedly zoom or override a manual drag.
-      const stage = `${geometryKey}:${hasBus ? "bus" : "route"}:${topInset}:${bottomInset}`;
+      const stage = `${geometryKey}:${hasBus ? "bus" : "route"}`;
       if (fittedStage.current === stage) return;
       const points = [...previewPoints, ...(hasBus && target ? [target] : [])]
         .filter(point => Number.isFinite(point.lat) && Number.isFinite(point.lng));
@@ -192,16 +201,22 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
         north: Math.max(result.north, point.lat), south: Math.min(result.south, point.lat),
         east: Math.max(result.east, point.lng), west: Math.min(result.west, point.lng),
       }), { north: -Infinity, south: Infinity, east: -Infinity, west: Infinity });
-      map.fitBounds(bounds, { top: topInset, bottom: bottomInset, left: 32, right: 32 });
+      map.fitBounds(bounds, { top: topInsetRef.current, bottom: measureBottomInset(map), left: 32, right: 32 });
       fittedStage.current = stage;
       return;
     }
     if (isCentered && target && map) {
-      map.panTo(target);
+      // A raw fix followed by its map-matched twin (or a stationary bus) must
+      // not re-pan the camera: skip moves under ~2 m (#674).
+      const last = lastPanned.current;
+      if (!last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
+        map.panTo(target);
+        lastPanned.current = { lat: target.lat, lng: target.lng };
+      }
       if (fittedStage.current !== "follow") map.setZoom(16);
       fittedStage.current = "follow";
     }
-  }, [isCentered, target, map, previewPoints, geometryKey, hasBus, topInset, bottomInset]);
+  }, [isCentered, target, map, previewPoints, geometryKey, hasBus]);
   return null;
 }
 
@@ -481,15 +496,20 @@ function PassengerMapInner({
         // Only a live (or briefly delayed) trustworthy fix earns a precise ETA.
         const health = liveBusHealth(bus, now).state;
         if (health !== "live" && health !== "delayed") continue;
-        const nextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
-        if (nextStopIndex === undefined) continue;
-        const remainingStops = route.stops.slice(nextStopIndex);
-        if (remainingStops.length === 0) continue;
+        const publishedNextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
+        if (publishedNextStopIndex === undefined) continue;
         // Each bus projects its position and stops along ITS OWN path so a
         // dynamic reroute on one bus never shifts another bus's ETA. Dynamic
         // geometry is fetched once per route version; until it resolves the
         // bus falls back to the shared configured path.
         if (bus.routeSource === "dynamic-reroute" && !dynamicGeometries.has(bus.busId)) continue;
+        const dynamicFirstStopIndex = bus.routeSource === "dynamic-reroute"
+          ? dynamicGeometries.get(bus.busId)?.firstStopIndex : undefined;
+        // A reroute that left out stops the bus had passed starts its line, and
+        // its ETAs and dwell count, at its own first stop (#659).
+        const nextStopIndex = etaItineraryStartIndex(publishedNextStopIndex, dynamicFirstStopIndex);
+        const remainingStops = route.stops.slice(nextStopIndex);
+        if (remainingStops.length === 0) continue;
         const busPath = busEtaPath(bus.busId, dynamicGeometries, roadPath);
         if (busPath.length < 2) continue;
         const previousSelection = etaMarkerSelections.current.get(bus.busId);
@@ -506,7 +526,7 @@ function PassengerMapInner({
         const projectionKey = JSON.stringify([...geometryKey, route.rideDirection, route.configVersion]);
         const stopPositions = stopProjectionCache.current.positions(
           projectionKey, busPath, route.stops,
-          bus.routeSource === "dynamic-reroute" ? dynamicGeometries.get(bus.busId)?.firstStopIndex ?? 0 : 0,
+          dynamicFirstStopIndex ?? 0,
         );
         const cachedPosition = etaBusPositions.current.get(bus.busId);
         // The same coordinate/heading can belong to another loop visit.
@@ -670,7 +690,7 @@ function PassengerMapInner({
             <span className="pp-notice-title">Show your walking time?</span>
             <span className="pp-notice-detail">
               Eki can use your location to estimate the walk to your stop. It stays on this device, and live tracking works without it.
-              {privacyNotice && <> <a className="underline underline-offset-2" href={privacyNotice.href}>Privacy notice</a></>}
+              {privacyNotice && <> <a className="underline underline-offset-2" href={privacyNotice.href} target="_blank" rel="noopener noreferrer">Privacy notice<span className="sr-only"> (opens in a new tab)</span></a></>}
             </span>
             <span className="pp-notice-actions">
               <button type="button" className="pp-btn-primary" onClick={() => setLocationChoice("allowed")}>Allow location</button>

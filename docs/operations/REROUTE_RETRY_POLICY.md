@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-018 | 1.1 | Current | 2026-11-30 |
+| EKI-OPS-018 | 2.1 | Current | 2026-12-07 |
 
 ## 1. Purpose
 
@@ -51,7 +51,7 @@ A `REROUTING` claim whose `lastRerouteAttemptAt` is missing or more than 60 s ol
 
 ### 3.5 Geometry checks
 
-The backend publishes provider geometry only when it decodes to at least two points and, for a deviation reroute, the triggering fix matches it within the 45 m route match distance. Otherwise the request is released as failed under the ride backoff, although the provider call counts as a success for the circuit. Without this check, geometry that did not start at the bus would be published, the next fix would be off route again, and because publication clears the backoff, every fix would dispatch a new billable request. If stop progress changes while the request is in flight, the result is not published and the ride retries the current itinerary under the same backoff.
+The backend publishes provider geometry only when it decodes to at least two points and, for a deviation reroute, the triggering fix matches it within the 45 m route match distance. Otherwise the request is released as failed under the ride backoff, although the provider call counts as a success for the circuit. Without this check, geometry that did not start at the bus would be published, the next fix would be off route again, and because publication clears the backoff, every fix would dispatch a new billable request. If stop progress changes while the request is in flight, the result is not published and the ride retries the current itinerary under the same backoff. The itinerary leaves out at most two leading stops the bus has clearly passed along its configured road, never the terminus (issue #659; rule in [tracking algorithms](../design/TRACKING_ALGORITHMS.md) Section 5.3); the in-flight check still compares `currentStopIndex` itself.
 
 ### 3.6 Success rate guard
 
@@ -61,14 +61,19 @@ The backoff above limits failed requests only. A ride that keeps leaving each ne
 |---|---|---|
 | Minimum time between two reroutes of a ride, counted from the previous attempt, successful or failed | 60 s | `REROUTE_MIN_INTERVAL_S` |
 | Reroutes per leg (session and direction) | 10 | `REROUTE_MAX_PER_LEG` |
-| Reroutes per ride (session) | 20 | `REROUTE_MAX_PER_RIDE` |
-| No reroute when only the final stop remains and the bus is within this distance of it | 300 m | `REROUTE_TERMINUS_RADIUS_M` |
+| Reroutes per ride (session), across all its legs | 20 | `REROUTE_MAX_PER_RIDE` |
+| No reroute when only the final stop remains and the bus is within this distance of it, or has been during the leg | 300 m | `REROUTE_TERMINUS_RADIUS_M` |
 
 - Counting happens when the billable call is claimed, so a failed call still counts. The interval starts at the claim, so a failed attempt is spaced like a successful one (issue #660).
 - A different session starts a fresh guard; a different leg restarts only the leg count. The guard is never cleared by a successful reroute, by returning on route or by a direction reset, and survives a restart.
+- A reached cap is reported as `leg_cap` or `session_cap` even inside the interval, because it lasts the rest of the leg or session.
+- The terminus guard also holds after the bus has been within the radius with only the final stop left and drove on without the ride completing. The matching transaction records the first reliable fix there in `rerouteGuard.terminusReachedAt`, for that leg only, whether the bus was on route or not. It records only a bus that is at the terminus along its configured road (at most the radius of road left, or past it), not one whose road merely passes within the radius earlier and comes back later; such a bus is still rerouted outside the radius.
 - Departure routes (Section 3.5 of the tracking algorithms) are exempt: they neither count nor start the interval.
 - A held reroute only declines the claim. The ride stays `OFF_ROUTE`, the last drawn line stays, and telemetry and the bus marker are never blocked. The terminus guard skips scheduling instead.
-- Logs and health: one `routes_call` line per Google Routes request (`trigger` of `reroute` or `departure`, `outcome` of `success` or `failure`) and one `reroute_held` line per leg and reason (`interval`, `leg_cap`, `session_cap`, `terminus`). The log message carries the event name; lines hold no positions, polylines or keys. `/api/health` shows the counters under `telemetry.routeProcessing.rerouting.guard` (`routesCalls`, `held` and `ridesCapped`; process-local, reset on restart). A ride that reaches the per-ride cap is flagged once: the live node gets `rerouteCapReached` (`sessionId`, `limit`, `at`) and one `reroute_cap_reached` warning is logged.
+- Exception: when a cap (per leg or per ride) holds while the ride is off a dynamic line, the claim returns the ride to the configured line as a new route version with no Routes call. Without this the last dynamic line stayed drawn, and the ride `OFF_ROUTE` on its own road, for the rest of the leg. The interval hold keeps the last line.
+- Logs and health: one `routes_call` line per Google Routes request (`trigger` of `reroute` or `departure`, `outcome` of `success` or `failure`) and one `reroute_held` line per leg and reason (`interval`, `leg_cap`, `session_cap`, `terminus`). An itinerary of more than 25 intermediate stops is sent as several requests, and each is counted and logged with its own outcome; a request that is never sent (invalid coordinates, no API key) is not. The log message carries the event name; lines hold no positions, polylines or keys. `/api/health` shows the counters under `telemetry.routeProcessing.rerouting.guard` (`routesCalls`, `held`, `passedStopsSkipped`, the passed stops left out of itineraries, and `ridesCapped`, the rides flagged at the per-ride cap; process-local, reset on restart).
+- The per-ride cap is held as `session_cap`. The first such hold of a session, whether or not it also returned the ride to the configured line, records the ride in three places: `rerouteCapReached` (`sessionId`, `limit`, `at`) on the private live node `activeBuses/{busId}_{routeId}`, one `reroute_cap_reached` warning log line (opaque leg hash only) and the `ridesCapped` counter. The public projection does not copy `rerouteCapReached`, and no admin API or screen reads it yet; to find capped rides, use the log or the counter.
+- The two caps are independent. `REROUTE_MAX_PER_LEG=0` disables only the per-leg cap; the per-ride cap still applies until `REROUTE_MAX_PER_RIDE` is also `0`. Before issue #660 the session cap was four times the per-leg value, so `0` disabled both.
 - Setting all four values to `0` restores the unguarded behaviour.
 
 ## 4. Configuration
@@ -102,13 +107,13 @@ Changing a ride does not bypass an open circuit.
 |---|---|
 | Backoff values, jitter, caps and circuit states | `backend/src/services/rerouteRetry.test.ts` |
 | A minute of provider failures dispatches three requests instead of twelve; restart persistence; clearing on success, recovery, edits and direction change; one recovery probe; session boundaries; lost claims; rejected geometry | `backend/src/services/rerouteBackoff.integration.test.ts` |
-| Success rate guard: interval, per-leg and per-session caps, restart, new session and direction, departure exemption, terminus radius, held reroute keeps `OFF_ROUTE`, counters and log lines | `backend/src/services/rerouteGuard.integration.test.ts`, `backend/src/lib/rerouteGuard.test.ts` |
-| Reroute context and claim checks | `backend/src/services/telemetryRouteService.test.ts`, `backend/src/lib/liveRouteContext.test.ts` |
+| Success rate guard: interval (also after a failed attempt), per-leg and per-ride caps and the `rerouteCapReached` flag, restart, new session and direction, departure exemption, terminus radius and the terminus reached for the leg, held reroute keeps `OFF_ROUTE`, configured line after a cap, counters and log lines per request | `backend/src/services/rerouteGuard.integration.test.ts`, `backend/src/lib/rerouteGuard.test.ts`, `backend/src/lib/googleMaps.test.ts` |
+| Reroute context and claim checks; passed stops left out of the itinerary | `backend/src/services/telemetryRouteService.test.ts`, `backend/src/services/liveRouting.integration.test.ts`, `backend/src/lib/liveRouteContext.test.ts` |
 
 Run them from `backend/`:
 
 ```powershell
-npx vitest run src/services/rerouteRetry.test.ts src/services/rerouteBackoff.integration.test.ts src/services/rerouteGuard.integration.test.ts src/lib/rerouteGuard.test.ts src/services/telemetryRouteService.test.ts src/lib/liveRouteContext.test.ts
+npx vitest run src/services/rerouteRetry.test.ts src/services/rerouteBackoff.integration.test.ts src/services/rerouteGuard.integration.test.ts src/lib/rerouteGuard.test.ts src/lib/googleMaps.test.ts src/services/telemetryRouteService.test.ts src/services/liveRouting.integration.test.ts src/lib/liveRouteContext.test.ts
 ```
 
 These tests run the real matcher and scheduler with mocked Firebase and provider dependencies. They make no provider calls and are not a production cost estimate.

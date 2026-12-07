@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  TERMINAL_COMPLETION_RADIUS_M,
+  TURNAROUND_ARRIVAL_RADIUS_M,
+  automaticTurnaroundDirection,
   automaticTurnaroundIsReady,
   inferRideDirectionAtEndpoint,
   inferRideDirectionFromTelemetry,
@@ -103,4 +106,33 @@ it("allows a return trip on the first stopped sample when no dwell is configured
   expect(automaticTurnaroundIsReady({ now: 200000, telemetryTimestamp: 200000,
     eligibleAt: 200000, motionState: "stopped", gpsHdop: 1, position: { lat: 23.1, lng: 72.1 },
     destination: { lat: 23.1, lng: 72.1 } })).toBe(true);
+
+});
+
+describe("turnaround after the wider terminal completion radius", () => {
+  it("stays reachable for a ride completed at the edge of the terminal completion radius", () => {
+    expect(TURNAROUND_ARRIVAL_RADIUS_M).toBeGreaterThanOrEqual(TERMINAL_COMPLETION_RADIUS_M);
+    const toDegrees = (m: number) => m / 6_371_000 * 180 / Math.PI;
+    const ready = {
+      now: 200_000, telemetryTimestamp: 199_000, eligibleAt: 180_000, motionState: "stopped", gpsHdop: 1,
+      destination: { lat: 23.1, lng: 72.1 },
+    };
+    const at = (m: number) => ({ lat: 23.1 + toDegrees(m), lng: 72.1 });
+    expect(automaticTurnaroundIsReady({ ...ready, position: at(TERMINAL_COMPLETION_RADIUS_M - 1) })).toBe(true);
+    expect(automaticTurnaroundIsReady({ ...ready, position: at(TERMINAL_COMPLETION_RADIUS_M + 30) })).toBe(false);
+  });
+});
+
+describe("automatic turnaround direction", () => {
+  it("turns a linear route around but keeps a loop's direction for the next lap", () => {
+    const metresNorth = (m: number) => ({ lat: 23 + m / 111_320, lng: 72 });
+    const linear = [metresNorth(0), metresNorth(1_000), metresNorth(2_000)];
+    const loop = [metresNorth(0), { lat: 23.005, lng: 72.005 }, { lat: 23.005, lng: 71.995 }, metresNorth(20)];
+    const nearlyLoop = [metresNorth(0), { lat: 23.005, lng: 72.005 }, metresNorth(31)];
+    expect(automaticTurnaroundDirection(linear, "forward")).toBe("reverse");
+    expect(automaticTurnaroundDirection(linear, "reverse")).toBe("forward");
+    expect(automaticTurnaroundDirection(loop, "forward")).toBe("forward");
+    expect(automaticTurnaroundDirection(loop, "reverse")).toBe("reverse");
+    expect(automaticTurnaroundDirection(nearlyLoop, "forward")).toBe("reverse");
+  });
 });

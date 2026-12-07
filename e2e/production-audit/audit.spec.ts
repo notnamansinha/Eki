@@ -19,15 +19,15 @@ async function publishAge(page: Page, age: number) {
 }
 test("admin and passenger label 90 to 200 second telemetry gaps and recover without reload", async ({ page }, info) => {
   await view(page, "admin");
-  await page.getByRole("button", { name: "Open live details for qa-bus" }).click();
-  const drawer = page.getByRole("dialog", { name: "Live details for qa-bus" });
+  await page.getByRole("button", { name: "Open live details for Synthetic bus (qa-bus)" }).click();
+  const drawer = page.getByRole("dialog", { name: "Live details for Synthetic bus (qa-bus)" });
   await expect(drawer.getByText("Connected", { exact: true })).toBeVisible();
   await drawer.getByRole("button", { name: "Close live details" }).click();
   for (const age of [90_001, 120_000, 200_000]) {
     await publishAge(page, age);
     await expect(page.getByText("Live location updates delayed", { exact: true })).toBeVisible();
   }
-  await page.getByRole("button", { name: "Open live details for qa-bus" }).click();
+  await page.getByRole("button", { name: "Open live details for Synthetic bus (qa-bus)" }).click();
   await expect(drawer.getByText("Live location updates delayed", { exact: true })).toBeVisible();
   await drawer.getByRole("button", { name: "Close live details" }).click();
   await page.screenshot({ path: info.outputPath("admin-delayed-location.png"), fullPage: true });
@@ -62,9 +62,8 @@ test("long route and endpoint labels remain fully rendered and selectable", asyn
   await expect(title).toBeVisible();
   const clipped = await title.evaluate(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
   expect(clipped).toBe(false);
-  const endpoints = page.getByText(`${originName} → ${destinationName}`, { exact: true });
-  await expect(endpoints).toBeVisible();
-  expect(await endpoints.evaluate(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)).toBe(false);
+  // Home no longer streams the route, so its direction (and endpoints) is unknown until tracking opens.
+  await expect(page.getByText("Open for live status", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await page.screenshot({ path: info.outputPath("route-labels.png"), fullPage: true });
   await page.getByRole("button", { name: `Track ${routeName}`, exact: true }).click();

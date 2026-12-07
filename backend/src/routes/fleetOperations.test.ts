@@ -140,7 +140,7 @@ vi.mock("../lib/firebaseAdmin", () => {
   };
 });
 
-import fleetRouter, { fleetReconciliationJobsRouter, reconcileFleetAuthorization, FleetReconciliationBusy, drainFleetMutations } from "./fleet";
+import fleetRouter, { fleetReconciliationJobsRouter, reconcileFleetAuthorization, FleetReconciliationBusy, drainFleetMutations, FLEET_MUTATION_LOCK_WAIT_MS, setFleetMutationLockSleepForTests, withFleetMutationLock } from "./fleet";
 import { syncRoleClaimsChunk } from "../syncRoleClaims";
 import { drainHttpOperations } from "../services/httpOperations";
 
@@ -155,8 +155,13 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${address.port}`;
 });
 afterAll(async () => { await drainFleetMutations(false); await drainHttpOperations(); await new Promise<void>(resolve => server.close(() => resolve())); });
+// Record the busy-lock waits instead of sleeping through them.
+let lockWaits: number[] = [];
+let onLockWait: (() => void) | null = null;
 beforeEach(async () => {
   await drainFleetMutations(false);
+  lockWaits = []; onLockWait = null;
+  setFleetMutationLockSleepForTests(async ms => { lockWaits.push(ms); onLockWait?.(); });
   state.authorizations = {};
   state.mirrorRemovalGate = null; state.mirrorRemovalStarted = false; state.failMirrorRemoval = "";
   state.authorizationWriteGate = null; state.authorizationWriteStarted = false; state.failProfileRead = "";
@@ -175,6 +180,42 @@ const poll = (id = key) => contractFetch(`${base}/api/v2/fleet-reconciliation-jo
 const waitTerminal = (id = key) => vi.waitFor(() => expect(state.docs.get(`_fleet_reconciliation_jobs/${id}`)?.status).not.toBe("processing"));
 
 describe("fleet operation resources", () => {
+  describe("an operator whose pending ride holds the bus lock (no active_rides yet)", () => {
+    const seedPendingRide = (driverId = "driver_1") => {
+      state.docs.set("_active_bus_locks/bus_1", { busId: "bus_1", routeId: "route_1", driverId, sessionId: "S1", direction: null });
+      state.docs.set("ride_sessions/S1", { id: "S1", busId: "bus_1", routeId: "route_1", driverId, status: "pending", direction: null });
+    };
+    const put = (body: Record<string, unknown>) => contractFetch(`${base}/api/fleet/drivers/driver_1`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Driver", authUid: "auth_uid", ...body }),
+    });
+    beforeEach(() => {
+      state.docs.set("buses/bus_2", { assignedRoutes: ["route_1"] });
+      state.userClaims.set("other_uid", {});
+    });
+
+    it("refuses to unassign, move or re-account the operator a pending ride's bus lock names", async () => {
+      seedPendingRide();
+      for (const body of [{ assignedBusId: null }, { assignedBusId: "bus_2" }, { authUid: "other_uid", assignedBusId: "bus_1" }]) {
+        const response = await put(body);
+        expect(response.status).toBe(409);
+      }
+      expect(state.docs.get("drivers/driver_1")).toMatchObject({ authUid: "auth_uid", assignedBusId: "bus_1" });
+    });
+    it("refuses to delete the operator a pending ride's bus lock names", async () => {
+      seedPendingRide();
+      const response = await contractFetch(`${base}/api/fleet/drivers/driver_1`, { method: "DELETE" });
+      expect(response.status).toBe(409);
+      expect(state.docs.has("drivers/driver_1")).toBe(true);
+    });
+    it("still allows a name-only edit, and ignores locks of other operators and firmware maintenance", async () => {
+      seedPendingRide();
+      expect((await put({ name: "Renamed", assignedBusId: "bus_1" })).status).toBe(200);
+      expect(state.docs.get("drivers/driver_1")?.name).toBe("Renamed");
+      seedPendingRide("driver_2");
+      state.docs.set("_active_bus_locks/bus_2", { busId: "bus_2", kind: "firmware" });
+      expect((await put({ assignedBusId: null })).status).toBe(200);
+    });
+  });
   it("rejects ownership drift between reconciliation discovery and authorization publication", async () => {
     let release!: () => void;
     state.registryReadGate = new Promise(resolve => { release = resolve; });
@@ -495,6 +536,36 @@ describe("fleet operation resources", () => {
       complete = reply.headers.get("x-reconciliation-complete") === "true"; cursor = reply.headers.get("x-next-cursor") ?? "";
     } while (!complete);
     expect(checked).toBe(201);
+  });
+  it("waits for a reconciliation that releases the lock before applying an admin change once", async () => {
+    state.docs.delete("drivers/driver_1"); state.docs.delete("buses/bus_1");
+    state.docs.set("_fleet_reconciliation_locks/singleton", { owner: "leader_reconcile" });
+    onLockWait = () => { state.docs.delete("_fleet_reconciliation_locks/singleton"); };
+    const response = await contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "New bus", assignedRoutes: [] }) });
+    expect(response.status).toBe(200); expect(lockWaits).toEqual([250]);
+    expect(state.docs.get("buses/bus_1")).toEqual({ id: "bus_1", name: "New bus", assignedRoutes: [] });
+    const audits = [...state.docs.entries()].filter(([path]) => path.startsWith("_fleet_operations/"));
+    expect(audits).toHaveLength(1); expect(audits[0][1]).toMatchObject({ status: "completed", statusCode: 200 });
+    expect(state.docs.has("_fleet_reconciliation_locks/singleton")).toBe(false);
+  });
+  it("answers 409 without running the change when the lock stays busy for the whole wait", async () => {
+    state.docs.delete("drivers/driver_1"); state.docs.delete("buses/bus_1");
+    state.docs.set("_fleet_reconciliation_locks/singleton", { owner: "leader_reconcile" });
+    const response = await contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "New bus", assignedRoutes: [] }) });
+    expect(response.status).toBe(409); expect(response.headers.get("retry-after")).toBe("1");
+    expect(await response.json()).toEqual({ error: "Fleet authorization is running or awaiting recovery." });
+    expect(lockWaits).toEqual([250, 500, 1_000, 1_000, 1_000, 1_000, 250]);
+    expect(lockWaits.reduce((total, ms) => total + ms, 0)).toBe(FLEET_MUTATION_LOCK_WAIT_MS);
+    expect(state.docs.has("buses/bus_1")).toBe(false);
+    const audits = [...state.docs.entries()].filter(([path]) => path.startsWith("_fleet_operations/"));
+    expect(audits).toHaveLength(1); expect(audits[0][1]).toMatchObject({ status: "failed", statusCode: 409 });
+    expect(state.docs.get("_fleet_reconciliation_locks/singleton")).toEqual({ owner: "leader_reconcile" });
+  });
+  it("never repeats an admin change whose handler started before reporting the lock busy", async () => {
+    const work = vi.fn(async () => { throw new FleetReconciliationBusy(); });
+    await expect(withFleetMutationLock(work, "audit_started")).rejects.toBeInstanceOf(FleetReconciliationBusy);
+    expect(work).toHaveBeenCalledTimes(1); expect(lockWaits).toEqual([]);
+    expect(state.docs.has("_fleet_reconciliation_locks/singleton")).toBe(false);
   });
   it("blocks admin reassignment while a reconciliation page retains the Auth lock", async () => {
     let release!: () => void; state.gate = new Promise<void>(done => { release = done; });
