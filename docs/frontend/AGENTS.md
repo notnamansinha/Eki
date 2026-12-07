@@ -188,13 +188,21 @@ without a ride carries it only as `automaticServiceState: "paused"`
 (FR-PAS-015). The route catalog does not count it either way, so Live routes
 never lists it as available (2026-12-02).
 
-## Passenger ETAs (2026-11-30)
+## Passenger ETAs (2026-11-30, updated 2026-12-07)
 
-Admin-set times appear only in the Routes tab: the published schedule's stop
-times. The live map's arrival estimates are responsive only. They come from
-the bus's position along its path and its speed (`src/lib/busEta.ts`), and the
-Live Ops delay is not added to them (the user's request). The delay stays on
-the admin dashboard.
+Individual admin-set stop times appear only in the Routes tab: the published
+schedule's stop times. The live map's arrival estimates are responsive only.
+They come from the bus's position along its path and its speed
+(`src/lib/busEta.ts`), and the Live Ops delay is not added to them (the user's
+request). The delay stays on the admin dashboard.
+
+Route card duration (2026-12-07, the repo owner's decision on #724): a Live
+routes card may show the published timetable span as the route's duration
+label ("N min scheduled", first to last timed stop) when two or more stops are
+timed and their times run forward in the direction the card shows
+(`publishedTimetableMinutes`). Otherwise, including a bus running against the
+published stop order, it keeps the road estimate ("N min route"). No published
+time feeds an ETA.
 
 ## Demo ride (2026-11-25)
 
