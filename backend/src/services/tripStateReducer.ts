@@ -144,6 +144,11 @@ const MAX_OFFSIDE_ARRIVAL_M = 6;
 const MIN_OFFSIDE_TRAVEL_M = 2;
 const MIN_HEADING_SPEED_KMH = 5;
 const MAX_TELEMETRY_SEGMENT_M = 250;
+// A bus running beside the route outside a stop's arrival radius (stop pinned
+// off the travelled road) has passed it once it has moved this far along the
+// leg leaving it, still within this lateral distance of that leg.
+const MIN_PROGRESS_PAST_STOP_M = STOP_ARRIVAL_GEOFENCE_M + 20;
+const MAX_PROGRESS_LATERAL_M = 100;
 // Hardware publishes at 1 Hz while moving and every 3 s once stopped. Ten missing
 // 1 Hz fixes (or a few missed stopped heartbeats), an untrusted fix or a
 // segment too long to check can hide a passed stop: that opens a GNSS gap.
@@ -331,6 +336,33 @@ function sharedStopPass(
     if (pass) return pass;
   }
   return undefined;
+}
+
+/**
+ * Whether the bus has driven past stops[index] without entering its arrival
+ * radius: it moves along the leg leaving the stop, beyond MIN_PROGRESS_PAST_STOP_M
+ * from it and short of the next stop, and stays near that leg. Needs a moving
+ * pass in the leg's direction, so parked jitter or the wrong way never counts.
+ */
+function progressedPastStop(stops: TripRouteStop[], index: number, from: TripRouteStop | undefined,
+  position: TripRouteStop): boolean {
+  if (!from || index < 1 || index >= stops.length - 1) return false;
+  const leg = localVector(stops[index], stops[index + 1]);
+  const legM = Math.hypot(leg.x, leg.y);
+  const travel = localVector(from, position);
+  if (legM === 0 || Math.hypot(travel.x, travel.y) < MIN_RECOVERY_TRAVEL_M) return false;
+  // A bus at another stop is explained by that stop, and a stop where the route
+  // turns back has a leg the return trip drives too: neither shows progress.
+  if (stops.some((other, at) => at !== index && haversineMeters(other, position) <= STOP_GEOFENCE_M)) return false;
+  const arriving = localVector(stops[index - 1], stops[index]);
+  const arrivingM = Math.hypot(arriving.x, arriving.y);
+  if (arrivingM > 0 && (arriving.x * leg.x + arriving.y * leg.y) / (arrivingM * legM) < -0.5) return false;
+  const here = localVector(stops[index], position);
+  const alongM = (here.x * leg.x + here.y * leg.y) / legM;
+  const cosine = (travel.x * leg.x + travel.y * leg.y) / (Math.hypot(travel.x, travel.y) * legM);
+  return cosine >= Math.cos((MAX_RECOVERY_HEADING_DIFFERENCE_DEG * Math.PI) / 180) &&
+    alongM >= MIN_PROGRESS_PAST_STOP_M && alongM < legM &&
+    distanceToSegmentMeters(position, stops[index], stops[index + 1]) <= MAX_PROGRESS_LATERAL_M;
 }
 
 /** Sample time before the gap this update opens, or undefined when nothing was missed. */
@@ -683,6 +715,17 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
         nextIndex = index;
         break;
       }
+    }
+    // No stop was reached, yet the bus has driven on past the next one along
+    // the route (its pin is off the travelled road): credit it as unobserved.
+    // Shared locations are ambiguous with another copy and are never credited.
+    if (gnssGap === undefined && nextIndex > 0 && nextIndex < lastIndex && !unobservedStopIndices &&
+      !reachedStop(nextIndex) && motionState === "moving" && reliableSegmentStart?.motionState === "moving" &&
+      !atPassedStopLocation(stops[nextIndex]) &&
+      !stops.some((other, at) => at !== nextIndex && haversineMeters(other, stops[nextIndex]) <= SHARED_STOP_LOCATION_M) &&
+      progressedPastStop(stops, nextIndex, reliableSegmentStart, position)) {
+      unobservedStopIndices = [nextIndex];
+      nextIndex += 1;
     }
     const skipped = { ...(skippedStopIndices ? { skippedStopIndices } : {}),
       ...(unobservedStopIndices ? { unobservedStopIndices } : {}) };

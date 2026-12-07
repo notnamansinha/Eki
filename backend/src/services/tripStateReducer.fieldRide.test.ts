@@ -247,3 +247,34 @@ describe("visitedStopIndex: the stop the bus is at right now", () => {
     expect(visitedStopIndex({ ...base, ...at(300, 3), tripState: "completed", currentStopIndex: 2, hasDepartedOrigin: true })).toBe(2);
   });
 });
+
+// #739: on the 1 Dec field ride the stop index stayed behind a bus that ran
+// beside the stops on a road more than the arrival radius away, with no later
+// stop ever reached. Progress along the route past the stop is the evidence.
+describe("field ride: a bus that drives past a stop outside its arrival radius", () => {
+  const stops = [at(0), at(300), at(600), at(900)];
+  const off = STOP_ARRIVAL_GEOFENCE_M + 30; // lane beside the pins, outside every arrival radius
+
+  it("credits the stops it passed as unobserved even though no stop is ever reached", () => {
+    const steps = drive(stops, range(0, 880, 8), off);
+    expect(steps.at(-1)!.ride.currentStopIndex).toBe(3);
+    expect(steps.at(-1)!.unobserved).toEqual([1, 2]);
+    expect(steps.every(step => step.visited === null)).toBe(true);
+    const b = markedAt(steps, 1)!;
+    expect(b).toBeGreaterThan(300);
+    expect(b - 300).toBeLessThan(120);
+  });
+
+  it("does not credit a stop for a bus that has not travelled past it", () => {
+    const steps = drive(stops, range(0, 280, 8), off);
+    expect(steps.at(-1)!.ride.currentStopIndex).toBe(1);
+    const parked = drive(stops, Array(30).fill(330), off, { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true }, "stopped");
+    expect(parked.at(-1)!.ride.currentStopIndex).toBe(1);
+  });
+
+  it("does not credit a stop for a bus on a road far from the route or driving the wrong way", () => {
+    expect(drive(stops, range(0, 880, 8), 400).at(-1)!.ride.currentStopIndex).toBe(1);
+    expect(drive(stops, range(880, 0, -8), off, { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true })
+      .at(-1)!.ride.currentStopIndex).toBe(1);
+  });
+});
