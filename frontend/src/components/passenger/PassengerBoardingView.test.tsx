@@ -196,7 +196,9 @@ describe("drawer", () => {
     const drawer = await screen.findByRole("group", { name: "Your trip" }, DOCKED);
     expect(drawer.textContent).toContain("Alpha");
     expect(drawer.textContent).toContain("Bus in 2 min");
-    expect(screen.getByText(LOCATION_NOTICE)).toBeTruthy();
+    // Inline in the drawer, not a floating note above it.
+    expect(within(drawer).getByText(LOCATION_NOTICE)).toBeTruthy();
+    expect(document.querySelector(".pp-trip-note")).toBeNull();
     expect(within(drawer).getAllByRole("button").map(button => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Show trip"]);
     expect(screen.queryByRole("combobox")).toBeNull();
   });
