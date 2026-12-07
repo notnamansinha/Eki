@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 6.1 | Current | 2026-12-07 |
+| EKI-UIX-001 | 6.2 | Current | 2026-12-07 |
 
 ## 1. Purpose
 
