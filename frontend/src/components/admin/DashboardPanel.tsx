@@ -30,6 +30,7 @@ import {
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { apiRequest, isApiRecord, acknowledgedField, type ApiRequestOptions } from "@/lib/apiClient";
+import BoardedPassengers from "@/components/admin/BoardedPassengers";
 import MessagingPanel from "@/components/shared/MessagingPanel";
 import TrafficLayer from "@/components/maps/TrafficLayer";
 import { normalizeHeading, unwrapHeading } from "@/lib/markerHeading";
@@ -167,6 +168,7 @@ function LiveDetailsDrawer({
   entry,
   label,
   routeName,
+  routeStops,
   nextStopIndex,
   onClose,
   onEndRide,
@@ -174,6 +176,7 @@ function LiveDetailsDrawer({
   entry: ActiveBusEntry;
   label: BusLabel;
   routeName: string;
+  routeStops: readonly { id: string; name: string }[];
   nextStopIndex: number | undefined;
   onClose: () => void;
   /** Present when this ride can be ended: the drawer is a recovery entry point too. */
@@ -303,6 +306,8 @@ function LiveDetailsDrawer({
               </p>
             </div>
           </div>
+
+          {entry.sessionId && <BoardedPassengers sessionId={entry.sessionId} routeStops={routeStops} />}
 
           <label className="flex min-h-11 cursor-pointer items-center gap-3 self-start text-xs font-semibold text-ui-muted">
             <input type="checkbox" checked={showTechnical} onChange={event => setShowTechnical(event.target.checked)} className="w-4 h-4 shrink-0 accent-brand-accent" />
@@ -483,6 +488,7 @@ function FleetCard({
           entry={entry}
           label={label}
           routeName={route?.name ?? entry.routeId ?? "—"}
+          routeStops={route?.stops ?? []}
           nextStopIndex={nextStopIndex}
           onClose={() => setDetailsOpen(false)}
           onEndRide={canEndRide ? () => onEndRide(entry) : undefined}
