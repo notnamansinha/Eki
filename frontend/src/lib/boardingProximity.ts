@@ -38,10 +38,18 @@ export function isBoardingInRange(fix: DeviceFix | undefined, bus: Point | undef
  * while the passenger is in range: one at once, then one per interval, up to
  * the cap. `attempt` is 0 until in range; each change is a new chance to board.
  * Positions stay on the device.
+ *
+ * `key` names what is being counted (the ride and boarding stop): a new key
+ * counts again from 0, so another stop or ride gets its own attempts.
+ * `resumeFrom` is the count an earlier mount reached for the first key, so
+ * a bar mounted again neither repeats an attempt nor gets a fresh cap.
  */
-export function useBoardingProximity(enabled: boolean, bus: Point | undefined, boardingStop: Point | undefined) {
+export function useBoardingProximity(
+  enabled: boolean, bus: Point | undefined, boardingStop: Point | undefined, key = "", resumeFrom = 0,
+) {
   const [fix, setFix] = useState<DeviceFix>();
-  const [attempt, setAttempt] = useState(0);
+  const [count, setCount] = useState({ key, attempt: Math.min(Math.max(resumeFrom, 0), MAX_PROXIMITY_ATTEMPTS) });
+  if (count.key !== key) setCount({ key, attempt: 0 });
 
   useEffect(() => {
     if (!enabled || typeof navigator === "undefined" || typeof navigator.geolocation?.watchPosition !== "function") return;
@@ -69,10 +77,14 @@ export function useBoardingProximity(enabled: boolean, bus: Point | undefined, b
   useEffect(() => {
     if (!inRange) return;
     // Deferred so the first attempt is not a synchronous state change in the effect.
-    const first = setTimeout(() => setAttempt(count => (count === 0 ? 1 : count)), 0);
-    const timer = setInterval(() => setAttempt(count => Math.min(count + 1, MAX_PROXIMITY_ATTEMPTS)), RETRY_INTERVAL_MS);
+    const first = setTimeout(() => setCount(current => (current.attempt === 0 ? { ...current, attempt: 1 } : current)), 0);
+    const timer = setInterval(
+      () => setCount(current => ({ ...current, attempt: Math.min(current.attempt + 1, MAX_PROXIMITY_ATTEMPTS) })),
+      RETRY_INTERVAL_MS,
+    );
     return () => { clearTimeout(first); clearInterval(timer); };
-  }, [inRange]);
+  }, [inRange, key]);
 
+  const attempt = count.key === key ? count.attempt : 0;
   return { inRange, attempt: enabled ? attempt : 0 };
 }

@@ -25,12 +25,14 @@ export interface TripStops {
 /**
  * What a bar for one ride has already done, kept by its parent so a bar
  * mounted again for that ride (after another route, say) does not repeat it:
- * the last boarding attempt that finished, and the trip whose bus reached
- * the boarding stop's point on the road.
+ * the last boarding attempt that finished, the trip whose bus reached
+ * the boarding stop's point on the road, and how many proximity attempts
+ * (#668) a boarding stop has had.
  */
 export interface BoardingAttempts {
   settled?: string;
   reached?: string;
+  near?: { key: string; attempt: number };
 }
 
 interface Props {
@@ -87,7 +89,7 @@ const BOARDING_API_TIMEOUT_MS = 10_000;
 /** The full From → To bar stays up this long after both stops are set, then slides into the drawer. */
 export const TRIP_DOCK_DELAY_MS = 900;
 /** Shown in the drawer until the first join, so it comes before the browser's location prompt. */
-export const LOCATION_NOTICE = "While you wait at your stop, Eki compares your location with the bus on your device. It sends your location once, to mark you on board.";
+export const LOCATION_NOTICE = "While you wait at your stop, Eki compares your location with the bus on your device. Your location is sent only when Eki tries to mark you on board.";
 export const DEMO_NOTICE = "Demo ride: you are marked on board when the bus reaches your stop. Your location is not used.";
 const JOINING_NOTICE = "The bus has reached your stop. Checking your location to mark you on board…";
 const ARRIVING_NOTICE = "The bus is almost at your stop. Checking your location to mark you on board…";
@@ -239,6 +241,8 @@ export default function PassengerBoardingView({
   // A bar mounted again for this ride starts from the last attempt that
   // finished; one cut short (the bar left mid-check) runs again.
   const submittedTrip = useRef<string | null>(attempts?.settled ?? null);
+  // The proximity attempt (#668) last made, as `${session}|${boarding stop}|${attempt}`.
+  const nearSent = useRef<string | null>(attempts?.near ? `${attempts.near.key}|${attempts.near.attempt}` : null);
   const attemptsChange = useRef(onAttemptsChange);
   useEffect(() => { attemptsChange.current = onAttemptsChange; });
   // The session whose confirmed trip this view already shows, joined here or
@@ -380,10 +384,19 @@ export default function PassengerBoardingView({
   const demoWording = demo && !realWording;
   // A passenger not yet on board gets one attempt per stage; one on board
   // has each change of stops sent once.
-  // Beside the bus at their stop, a passenger also boards when stop progress lags (#668).
+  const sendKey = hasJoined ? trip : `${trip}|${stageKey}`;
+  // Beside the bus at their stop, a passenger also boards when stop progress
+  // lags (#668). Those attempts are counted per ride and boarding stop, apart
+  // from the stage key, and only while boarding could go ahead: not while it
+  // waits (no ride, direction pending, tracking lost) or once the bus has
+  // passed both stops.
+  const nearFor = `${sessionId}|${boardingStopId}`;
   const proximity = useBoardingProximity(
-    !demo && Boolean(sessionId) && stopsChosen && !hasJoined && !boardingBlockedReason, busPosition, boarding);
-  const sendKey = hasJoined ? trip : `${trip}|${stageKey}|${proximity.attempt}`;
+    !demo && Boolean(sessionId) && stopsChosen && !hasJoined && !boardingBlockedReason && !tripPassed,
+    busPosition, boarding, nearFor, attempts?.near?.key === nearFor ? attempts.near.attempt : 0);
+  // A check made beside the bus, for whatever reason, is that moment's proximity attempt.
+  const nearAttempt = proximity.inRange ? Math.max(proximity.attempt, 1) : 0;
+  const nearKey = nearAttempt > 0 ? `${nearFor}|${nearAttempt}` : undefined;
 
   // Above the drawer: what is happening now, else why boarding waits, else
   // the location notice until the first join (FR-PAS-053). An error, the
@@ -403,7 +416,8 @@ export default function PassengerBoardingView({
     : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE }
     : undefined;
 
-  const joinRide = async (automatic = false) => {
+  /** `near`: a proximity attempt, sent because the bus is beside the passenger (#668). */
+  const joinRide = async (automatic = false, near = false) => {
     // State updates are batched; a ref closes the same-render double-click gap.
     if (joinAbortRef.current || !sessionId) return;
     // Not even Try again checks location for a trip the bus has finished.
@@ -428,7 +442,9 @@ export default function PassengerBoardingView({
 
     submittedTrip.current = sendKey;
     const attempt = sendKey;
-    const settleAttempt = () => attemptsChange.current?.({ settled: attempt });
+    const nearMade = !hasJoined && nearKey ? { key: nearFor, attempt: nearAttempt } : undefined;
+    if (nearMade) nearSent.current = nearKey!;
+    const settleAttempt = () => attemptsChange.current?.(nearMade ? { settled: attempt, near: nearMade } : { settled: attempt });
     const stage = arrivalStage;
     // Try again leaves while the check runs; once on board, focus returns to the trip.
     const retrying = document.activeElement === retryRef.current && retryRef.current !== null;
@@ -491,10 +507,11 @@ export default function PassengerBoardingView({
       // If the server no longer sees the prior manifest entry, the next attempt
       // must perform the first-boarding proximity check again.
       if (updatingExistingPassenger) setHasJoined(false);
-      // Still too far while the bus was arriving: explain with a calm notice
-      // (not an error), and board when it is at the stop. Only the proximity
-      // refusal says so; another 403 (no passenger profile) is an error.
-      if (automatic && !updatingExistingPassenger && (stage === "arriving" || proximity.attempt > 0) && error instanceof ApiError && error.status === 403 && error.code === TOO_FAR_FROM_BUS) {
+      // Still too far while the bus was arriving, or for a proximity attempt:
+      // explain with a calm notice (not an error), and board when it is at
+      // the stop or on the next proximity attempt. Only the proximity refusal
+      // says so; another 403 (no passenger profile) is an error.
+      if (automatic && !updatingExistingPassenger && (stage === "arriving" || near) && error instanceof ApiError && error.status === 403 && error.code === TOO_FAR_FROM_BUS) {
         setJoinState("idle");
         setTooFarFromBus(true);
         return;
@@ -524,7 +541,7 @@ export default function PassengerBoardingView({
   // Nothing is sent twice for the same key; after a failure, Try again or the
   // bus's next stage (at the stop, then gone) tries again.
   const readyToSend = Boolean(sessionId) && stopsChosen && !boardingBlockedReason && joinState !== "joining" &&
-    (hasJoined || arrivalStage !== undefined || proximity.attempt > 0);
+    (hasJoined || arrivalStage !== undefined);
   const joinLatest = useRef(joinRide);
   useEffect(() => { joinLatest.current = joinRide; });
   useEffect(() => {
@@ -535,6 +552,17 @@ export default function PassengerBoardingView({
     queueMicrotask(() => { if (current && submittedTrip.current === sendKey) void joinLatest.current(true); });
     return () => { current = false; };
   }, [readyToSend, sendKey]);
+  // Beside the bus now (not merely once before), each proximity attempt is
+  // sent once. Only a calm "not close enough" lets the next one follow; any
+  // other failure shows its reason with Try again and is not retried by itself.
+  const nearReady = nearKey !== undefined && proximity.attempt > 0 && joinState === "idle";
+  useEffect(() => {
+    if (!nearReady || nearKey === undefined || nearSent.current === nearKey) return;
+    nearSent.current = nearKey;
+    let current = true;
+    queueMicrotask(() => { if (current && nearSent.current === nearKey) void joinLatest.current(true, true); });
+    return () => { current = false; };
+  }, [nearReady, nearKey]);
 
   const cancelDock = () => {
     if (dockTimer.current) clearTimeout(dockTimer.current);
@@ -827,6 +855,8 @@ export default function PassengerBoardingView({
           {joinState === "joining" && (
             <Loader2 className="pp-trip-checking size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           )}
+          {/* Beside the bus the passenger may ask for the check at once; the hook is off once
+              the bus has passed both stops, so the button is never there to do nothing. */}
           {canRetry || (proximity.inRange && joinState !== "joining") ? (
             <button ref={retryRef} type="button" className="pp-trip-board" onClick={() => void joinRide()} aria-describedby={noteId}>
               {canRetry ? "Try again" : "I\u2019m on the bus"}
