@@ -44,6 +44,8 @@ beforeEach(async () => {
   // These counters measure deviation retries. Departure traffic has its own
   // capped replay tests and is an independently configurable feature.
   vi.stubEnv("LIVE_DEPARTURE_ROUTES_ENABLED", "false");
+  // These tests measure the failure backoff alone; the 60 s reroute interval has its own tests (rerouteGuard).
+  vi.stubEnv("REROUTE_MIN_INTERVAL_S", "0");
   vi.resetModules(); now = 1_000_000; sequence = 0;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   vi.spyOn(performance, "now").mockImplementation(() => now);

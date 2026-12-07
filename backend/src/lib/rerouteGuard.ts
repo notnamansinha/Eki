@@ -16,9 +16,9 @@ import { LruCache } from "./lruCache";
  */
 export const DEFAULT_REROUTE_MIN_INTERVAL_S = 60;
 export const DEFAULT_REROUTE_MAX_PER_LEG = 10;
+/** Per-ride (session) cap across all legs; once reached the ride is flagged for admins (issue #660). */
+export const DEFAULT_REROUTE_MAX_PER_RIDE = 20;
 export const DEFAULT_REROUTE_TERMINUS_RADIUS_M = 300;
-/** A session holds at most this many legs' worth of reroutes (4 legs a day). */
-export const REROUTE_SESSION_LEG_MULTIPLE = 4;
 
 const MAX_ENV_VALUE = 1_000_000;
 
@@ -49,6 +49,7 @@ export type RoutesCallOutcome = "success" | "failure";
 const SETTINGS = [
   { name: "REROUTE_MIN_INTERVAL_S", defaultValue: DEFAULT_REROUTE_MIN_INTERVAL_S },
   { name: "REROUTE_MAX_PER_LEG", defaultValue: DEFAULT_REROUTE_MAX_PER_LEG },
+  { name: "REROUTE_MAX_PER_RIDE", defaultValue: DEFAULT_REROUTE_MAX_PER_RIDE },
   { name: "REROUTE_TERMINUS_RADIUS_M", defaultValue: DEFAULT_REROUTE_TERMINUS_RADIUS_M },
 ] as const;
 
@@ -64,11 +65,11 @@ function readWholeNumberEnv(name: string, defaultValue: number, env: NodeJS.Proc
 }
 
 export function readRerouteGuardConfig(env: NodeJS.ProcessEnv = process.env): RerouteGuardConfig {
-  const [interval, perLeg, radius] = SETTINGS.map(setting => readWholeNumberEnv(setting.name, setting.defaultValue, env));
+  const [interval, perLeg, perRide, radius] = SETTINGS.map(setting => readWholeNumberEnv(setting.name, setting.defaultValue, env));
   return {
     minIntervalMs: interval * 1000,
     maxPerLeg: perLeg,
-    maxPerSession: perLeg * REROUTE_SESSION_LEG_MULTIPLE,
+    maxPerSession: perRide,
     terminusRadiusM: radius,
   };
 }
@@ -110,7 +111,11 @@ export function readRerouteGuard(value: unknown, sessionId: string, leg: string)
 
 export type RerouteClaimDecision = { held: RerouteHeldReason } | { held: null; guard: RerouteGuardState };
 
-/** Evaluated inside the claim transaction; counting happens when the billable call is claimed. */
+/**
+ * Evaluated inside the claim transaction; counting happens when the billable
+ * call is claimed. The interval also starts at the claim, so a reroute is
+ * spaced from the previous attempt whether it succeeded or failed (issue #660).
+ */
 export function decideRerouteClaim(
   stored: unknown, sessionId: string, leg: string, now: number, config: RerouteGuardConfig,
 ): RerouteClaimDecision {
@@ -119,7 +124,8 @@ export function decideRerouteClaim(
   if (config.maxPerLeg > 0 && guard.legCount >= config.maxPerLeg) return { held: "leg_cap" };
   if (config.maxPerSession > 0 && guard.sessionCount >= config.maxPerSession) return { held: "session_cap" };
   if (config.minIntervalMs > 0 && now < guard.notBefore) return { held: "interval" };
-  return { held: null, guard: { ...guard, legCount: guard.legCount + 1, sessionCount: guard.sessionCount + 1 } };
+  return { held: null, guard: { ...guard, legCount: guard.legCount + 1, sessionCount: guard.sessionCount + 1,
+    notBefore: config.minIntervalMs > 0 ? now + config.minIntervalMs : 0 } };
 }
 
 /** A cap holds for the rest of the leg (or session); the interval only delays. */
@@ -172,6 +178,7 @@ export function terminusHoldsReroute(
 const stats = {
   routesCalls: { reroute: { success: 0, failure: 0 }, departure: { success: 0, failure: 0 } },
   held: { interval: 0, leg_cap: 0, session_cap: 0, terminus: 0 } as Record<RerouteHeldReason, number>,
+  ridesCapped: 0,
   passedStopsSkipped: 0,
 };
 // Bounded so a long-lived process cannot grow one entry per leg forever.
@@ -200,12 +207,22 @@ export function recordRerouteHeld(reason: RerouteHeldReason, leg: string): void 
   console.info("reroute_held", { event: "reroute_held", reason });
 }
 
+/**
+ * A ride reached its reroute cap: one warning per ride, counted for /api/health.
+ * No positions or identifiers beyond the opaque leg hash.
+ */
+export function recordRerouteCapReached(leg: string): void {
+  stats.ridesCapped++;
+  console.warn("reroute_cap_reached", { event: "reroute_cap_reached", leg });
+}
+
 export function getRerouteGuardStatus() {
   return {
     routesCalls: {
       reroute: { ...stats.routesCalls.reroute }, departure: { ...stats.routesCalls.departure },
     },
     held: { ...stats.held },
+    ridesCapped: stats.ridesCapped,
     passedStopsSkipped: stats.passedStopsSkipped,
     resetsOnRestart: true,
   };
@@ -215,6 +232,7 @@ export function getRerouteGuardStatus() {
 export function resetRerouteGuardStatsForTests(): void {
   for (const trigger of ["reroute", "departure"] as const) stats.routesCalls[trigger] = { success: 0, failure: 0 };
   for (const reason of Object.keys(stats.held) as RerouteHeldReason[]) stats.held[reason] = 0;
+  stats.ridesCapped = 0;
   stats.passedStopsSkipped = 0;
   loggedHolds.clear();
 }
