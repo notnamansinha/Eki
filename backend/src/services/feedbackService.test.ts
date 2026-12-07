@@ -6,7 +6,7 @@ import {
 
 const rideOk = {
   isSessionPassenger: true,
-  sessionCompleted: true,
+  sessionEnded: true,
   busMatches: true,
   driverMatches: true,
 };
@@ -36,7 +36,7 @@ describe("evaluateFeedback", () => {
   });
 
   it("rejects a ride feedback before the ride is completed", () => {
-    const result = evaluateFeedback("ride", "Nice", 4, { ...rideOk, sessionCompleted: false }, undefined, now);
+    const result = evaluateFeedback("ride", "Nice", 4, { ...rideOk, sessionEnded: false }, undefined, now);
     expect(result).toEqual({
       allowed: false,
       reason: "state",
