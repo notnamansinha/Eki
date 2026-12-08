@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-001 | 5.4 | Current | 2026-12-02 |
+| EKI-OPS-001 | 5.5 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -262,7 +262,7 @@ Prerequisites: the change has a pull request to `main`; the backend at `NEXT_PUB
 1. Open the site and confirm that the page loads the new build. Expected: no CSP errors in the browser console.
 2. Run `node scripts/check-stationary-runtime.mjs --frontend https://bustrack-be165.web.app --backend <backend-origin>` from the repository root. Expected: every check passes (frontend `200`, backend health `200`, API preflight `204` and unauthenticated Places request `401`, each allowing the frontend origin).
 3. Sign in as an administrator and open Live Ops. Expected: online devices appear and services start as described in [automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md).
-4. After a backend deploy, run the post-deploy cost check in [cost guardrails](COST_GUARDRAILS.md#6-deploy-windows). Expected: request billing, minimum 0, maximum 1, `eki-workers-up` and `eki-workers-down` paused or absent, no uptime check.
+4. After a backend deploy, run the post-deploy cost check in [cost guardrails](COST_GUARDRAILS.md#6-deploy-windows). Expected: request billing, minimum 0, revision maximum 1 and service maximum 2, `eki-workers-up` and `eki-workers-down` paused or absent, no uptime check.
 5. Record the release evidence in Section 11.
 
 ## 10. Rollback

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 6.4 | Current | 2026-12-08 |
+| EKI-UIX-001 | 6.5 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -239,6 +239,8 @@ The route timeline's 56 px peek says where the bus is: `Next · <stop>` or `At <
 | Boarding blocked notice (card) | Health title or "Live tracking paused", with a detail line (a bus whose automatic service is paused is never shown to passengers) | Title `--status-danger` for danger tone, otherwise `--status-warning`; detail `--text-secondary` |
 | Live location without ride direction (card) | "Direction pending" or "Bus online · service not started" | `--accent` |
 | No live bus (card) | "Waiting for live bus data…" above the route name (Playfair Display, 18 px, weight 600); "Service ended · next departure {time}" (or "Service ended") instead after a ride on the route ended while no bus on it can continue the service (FR-PAS-015) | `--accent` |
+
+Once both From and To are chosen on a ride (not the route preview), the open route timeline shows the From → To section, extended to the stop the bus is at or heading to, and folds the other stops behind "N stops before" and "N stops after" buttons (`aria-expanded`; the label reads "Hide N stops before" while open). Picking another From or To closes the folds again; bus movement keeps the passenger's choice (`components/passenger/RouteTimelineSheet.tsx`).
 
 Choosing stops and the trip drawer sit in the thumb zone, 12 px above the timeline peek and at most 32 rem wide (`.pp-trip-layer` in `app/passenger/theme.css`). This is the approved "Thumb drawer" concept:
 

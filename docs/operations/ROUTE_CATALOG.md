@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-019 | 1.3 | Current | 2026-12-02 |
+| EKI-OPS-019 | 1.4 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -28,7 +28,7 @@ While the watcher is current, that is, it has delivered a snapshot and has not f
 
 - An observed edit or deletion increments the route's local generation and immediately publishes the new entry or a negative entry. It also clears that route's passenger geometry cache entry and the whole route list cache.
 - Generations are unique within the process, so an evicted route cannot revive work started under an old generation. Cleanup of an in-flight read compares the promise identity before removing a newer fill.
-- When the watcher fails, every entry and in-flight read is invalidated and later fixes use point reads until it reconnects. Entries cached by those reads expire after 5 min again. The shared listener reconnects after 1 s, doubling to 30 s, and the trip-state engine keeps its stop cache through the outage. Callbacks from an older subscription are ignored, and the first snapshot after reconnecting removes entries for routes that no longer exist.
+- When the watcher fails, every entry and in-flight read is invalidated and later fixes use point reads until it reconnects. Entries cached by those reads expire after 5 min again. The shared listener reconnects after 1 s, doubling to 30 s, and the trip-state engine keeps its stop cache through the outage. Callbacks from an older subscription are ignored, and the first snapshot after reconnecting removes entries for routes that no longer exist. Every initial snapshot, on attach and after reconnecting, also invalidates any point read still in flight for a route it does not list, so a read that saw the route before it was deleted cannot cache it (`backend/src/services/telemetryRouteService.ts:256-262`).
 
 The watcher keeps a listener on the whole collection, so snapshot reads are still billed: one read per route document each time the listener attaches or reattaches, and one per changed document. Sharing it halves those reads on the worker leader.
 

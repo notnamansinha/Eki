@@ -200,9 +200,12 @@ Route card duration (2026-12-07, the repo owner's decision on #724): a Live
 routes card may show the published timetable span as the route's duration
 label ("N min scheduled", first to last timed stop) when two or more stops are
 timed and their times run forward in the direction the card shows
-(`publishedTimetableMinutes`). Otherwise, including a bus running against the
-published stop order, it keeps the road estimate ("N min route"). No published
-time feeds an ETA.
+(`publishedTimetableMinutes`). Otherwise it keeps the road estimate ("N min
+route"). The direction is known only for a joined ride's route (Live routes
+streams no other route, FR-PAS-126); for that route a bus running against the
+published stop order keeps the road estimate. Every other card is judged in
+stored stop order, whatever the bus's direction. No published time feeds an
+ETA.
 
 ## Demo ride (2026-11-25)
 

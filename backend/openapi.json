@@ -6558,7 +6558,7 @@
           "Settings"
         ],
         "summary": "Apply a validated partial global settings update",
-        "description": "One or more allowed bounded strings/announcementActive boolean, rejects unknown keys. Non-announcement strings must be nonblank; noBusesMessage needs at least 4 characters after trimming and is saved trimmed. Shares validation and Firestore merge/audit logic with legacy PUT.",
+        "description": "One or more allowed bounded strings/announcementActive boolean, rejects unknown keys. Non-announcement strings must be nonblank; noBusesMessage needs at least 4 visible characters (code points, ignoring default-ignorable characters) after trimming and is saved trimmed. Shares validation and Firestore merge/audit logic with legacy PUT.",
         "security": [
           {
             "FirebaseBearer": []
@@ -12235,7 +12235,7 @@
             "maxLength": 200,
             "minLength": 4,
             "pattern": "^\\s*\\S[\\s\\S]{2,}\\S\\s*$",
-            "description": "At most 200 characters as sent and at least 4 after trimming leading and trailing whitespace. Saved trimmed."
+            "description": "At most 200 characters as sent and at least 4 visible characters after trimming leading and trailing whitespace. The minimum counts Unicode code points and ignores default-ignorable characters such as zero-width spaces and joiners, soft hyphens, byte order marks and bidi controls. Saved trimmed."
           },
           "noBusesSubMessage": {
             "type": "string",
