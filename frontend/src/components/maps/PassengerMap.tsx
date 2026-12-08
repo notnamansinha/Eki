@@ -400,7 +400,22 @@ function PassengerMapInner({
   // A fleet has no single progress index. A selected/sole bus always follows
   // its current publication, including corrections and session replacement.
   const progressBus = !preview && buses.size === 1 ? buses.values().next().value : undefined;
-  const activeBusStopIndex = publishedStopIndex(progressBus?.currentStopIndex, route.stops.length);
+  // With several unselected buses a stop is only behind the fleet when it is
+  // behind every one of them, so publish the least advanced bus's index (#751).
+  // Any bus without a valid index, or on a rerouted itinerary whose indices are
+  // not comparable, withholds it rather than guessing.
+  const fleetStopIndex = (() => {
+    if (preview || buses.size < 2) return undefined;
+    let least: number | undefined;
+    for (const bus of buses.values()) {
+      const index = bus.routeSource === "dynamic-reroute" ? undefined : publishedStopIndex(bus.currentStopIndex, route.stops.length);
+      if (index === undefined) return undefined;
+      least = least === undefined ? index : Math.min(least, index);
+    }
+    return least;
+  })();
+  const activeBusStopIndex = progressBus
+    ? publishedStopIndex(progressBus.currentStopIndex, route.stops.length) : fleetStopIndex;
 
   // ── Passenger geolocation (read-only — ESP32 is sole source for bus GPS) ──
   // DPDP notice before consent: explain location use before the browser asks.
