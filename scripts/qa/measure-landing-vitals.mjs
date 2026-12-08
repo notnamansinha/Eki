@@ -18,15 +18,33 @@ const runs = Number(runsArg);
 const gzipped = new Set([".html", ".js", ".css", ".json", ".svg", ".txt"]);
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".webp": "image/webp", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".txt": "text/plain", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
+// Resolve a request path to a file strictly inside `root`; null when it escapes or is malformed.
+function resolveInsideRoot(urlPath) {
+  let decoded;
+  try { decoded = decodeURIComponent(urlPath); } catch { return null; }
+  if (decoded.includes("\u0000")) return null;
+  const candidate = path.resolve(root, `.${path.posix.normalize(`/${decoded}`)}`);
+  const rel = path.relative(root, candidate);
+  return rel.startsWith("..") || path.isAbsolute(rel) ? null : candidate;
+}
+
+// Read without a separate exists/stat check (no check-then-use race): try the candidates in order.
+function readStatic(file) {
+  for (const f of [file, `${file}.html`]) {
+    try { return { f, body: fs.readFileSync(f) }; } catch { /* EISDIR / ENOENT: try the next candidate */ }
+  }
+  return null;
+}
+
 const server = http.createServer((req, res) => {
-  let p = decodeURIComponent(req.url.split("?")[0]);
+  let p = req.url.split("?")[0];
   if (p.endsWith("/")) p += "index.html";
-  let f = path.join(root, p);
-  if (!f.startsWith(root)) { res.writeHead(403); return res.end(); }
-  if (!fs.existsSync(f) && fs.existsSync(`${f}.html`)) f += ".html";
-  if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end("nf"); }
+  const file = resolveInsideRoot(p);
+  if (!file) { res.writeHead(403); return res.end(); }
+  const hit = readStatic(file);
+  if (!hit) { res.writeHead(404); return res.end("nf"); }
+  const { f, body } = hit;
   const ext = path.extname(f);
-  const body = fs.readFileSync(f);
   const h = { "content-type": types[ext] || "application/octet-stream", "cache-control": "no-cache" };
   if (gzipped.has(ext)) { h["content-encoding"] = "gzip"; res.writeHead(200, h); return res.end(zlib.gzipSync(body)); }
   res.writeHead(200, h); res.end(body);
