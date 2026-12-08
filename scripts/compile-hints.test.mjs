@@ -164,3 +164,15 @@ test("the build marks chunks after next build and before the service worker fing
   const serviceWorker = steps.indexOf("node scripts/generate-sw.mjs");
   assert.ok(nextBuild >= 0 && hints > nextBuild && serviceWorker > hints, scripts.build);
 });
+
+test("the build inlines the landing stylesheet after the hints and before the service worker and the CSP read the export", async () => {
+  const { scripts } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const steps = scripts.build.split("&&").map((step) => step.trim());
+  const hints = steps.indexOf("node scripts/compile-hints.mjs");
+  const inlineCss = steps.indexOf("node scripts/inline-landing-css.mjs");
+  const serviceWorker = steps.indexOf("node scripts/generate-sw.mjs");
+  const csp = steps.indexOf("node scripts/update-csp.mjs");
+  // compile-hints parses the unmodified index.html; generate-sw fingerprints the
+  // final index.html for the precache, and update-csp hashes its inline scripts.
+  assert.ok(hints >= 0 && inlineCss > hints && serviceWorker > inlineCss && csp > inlineCss, scripts.build);
+});
