@@ -28,13 +28,18 @@ class SyntheticMap {
   panTo(center: LatLng) { this.set({ center: { lat: center.lat, lng: center.lng } }); }
   setZoom(zoom: number) { this.set({ zoom }); }
   setCenter(center: LatLng) { this.panTo(center); }
+  getZoom() { return this.camera.zoom; }
+  getHeading() { return 0; }
+  getTilt() { return 0; }
   fitBounds(bounds: { north: number; south: number; east: number; west: number }, padding: { top: number; bottom: number; left: number; right: number }) {
     const { width, height } = this.camera;
     const spanX = (zoom: number) => project({ lat: 0, lng: bounds.east }, zoom).x - project({ lat: 0, lng: bounds.west }, zoom).x;
     const spanY = (zoom: number) => project({ lat: bounds.south, lng: 0 }, zoom).y - project({ lat: bounds.north, lng: 0 }, zoom).y;
-    let zoom = 18;
-    while (zoom > 3 && (spanX(zoom) > width - padding.left - padding.right || spanY(zoom) > height - padding.top - padding.bottom)) zoom -= 0.25;
-    const centreX = (project({ lat: 0, lng: bounds.west }, zoom).x + project({ lat: 0, lng: bounds.east }, zoom).x) / 2 - (padding.right - padding.left) / 2;
+    // Continuous zoom, as a vector map with a map ID fits (the real fit is not stepped).
+    const availableX = width - padding.left - padding.right, availableY = height - padding.top - padding.bottom;
+    const fit = Math.min(availableX / spanX(0), availableY / spanY(0));
+    const zoom = Math.min(18, Math.max(3, Number.isFinite(fit) && fit > 0 ? Math.log2(fit) : 18));
+    const centreX = (project({ lat: 0, lng: bounds.west }, zoom).x + project({ lat: 0, lng: bounds.east }, zoom).x) / 2 + (padding.right - padding.left) / 2;
     const centreY = (project({ lat: bounds.north, lng: 0 }, zoom).y + project({ lat: bounds.south, lng: 0 }, zoom).y) / 2 + (padding.bottom - padding.top) / 2;
     this.set({ zoom, center: unproject(centreX, centreY, zoom) });
   }
