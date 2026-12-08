@@ -13,6 +13,8 @@ import {
   withJdkFirstOnPath,
 } from "./qa/emulator-process.mjs";
 import { workingTreeState } from "./qa/working-tree.mjs";
+import { nodeVersionWarning } from "./qa/node-version.mjs";
+import { scaledTimeout } from "./qa/deadline-scale.mjs";
 
 /**
  * Runs the Firebase emulator rules-integration suite against isolated copies
@@ -53,6 +55,8 @@ writeFileSync(path.join(evidenceDirectory, `${prefix}-report.json`), JSON.string
   physicalMotionExecuted: false, realProvidersExecuted: false,
   node: process.version, platform: process.platform, firebaseTools: '15.14.0',
 }, null, 2) + '\n');
+const nodeWarning = nodeVersionWarning();
+if (nodeWarning) console.warn(nodeWarning);
 safetyPreflight(process.env); // Reject inherited provider/cloud credentials before tooling starts.
 // Fail fast (naming port and owner) when a previous run's emulators still hold a port.
 try {
@@ -117,7 +121,7 @@ function spawnNpx() {
 
 const child = spawnNpx();
 // Deadline: kill the whole tree (Windows: taskkill /T), not just the npx process.
-const deadline = setTimeout(() => { console.error('Emulator runner deadline exceeded; dependent tests BLOCKED.'); killProcessTree(child); }, scope.minutes * 60_000);
+const deadline = setTimeout(() => { console.error('Emulator runner deadline exceeded; dependent tests BLOCKED.'); killProcessTree(child); }, scaledTimeout(scope.minutes * 60_000));
 
 function finish(code) {
   clearTimeout(deadline);
