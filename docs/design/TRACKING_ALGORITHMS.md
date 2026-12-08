@@ -541,6 +541,8 @@ Stop positions come from the same ordered itinerary as the route line. When the 
 
 The speed is smoothed per bus (`frontend/src/lib/vehicleEtaSpeed.ts`). Fixes under 5 km/h are ignored, so no walking-pace or standstill value is ever used. Until the bus has at least 4 moving fixes spanning at least 45 s, and the last 3 smoothed speeds are within a ratio of 1.2 of each other, the bus publishes no estimate and every stop shows "Calculating" (#666).
 
+While a bus moves at normal speed (its latest fix at 15 km/h or more) a stop's displayed minute never rises (`EtaCarryForward`, `vehicleEtaSpeed.ts`). Each stop keeps a ceiling, a whole number of minutes from when it was set, that only lowers, so a dip in the smoothed speed cannot turn 8 minutes into 9 and the label still counts down on its own. The ceilings are dropped, and a longer estimate shows, when the latest fix is under 15 km/h (a red light, a jam), when no estimate is published, or when the route version, session or direction changes. Boarding signals use the raw estimate, not the ceiling.
+
 Boarding does not wait for that gate. The map still prices each stop from the bus position, at the smoothed speed once it is stable and otherwise at the bus's latest speed with the same 25 km/h floor, and tells the From → To bar, never the passenger, which stops are a minute or less away (`withinMinuteStopIds`) and which the bus has reached on the road (`arrivingStopIds`), both rounded up as the published minutes are. The bar's one-minute boarding attempt and its second try at the stop's point fire on these exactly as on a published 1 or 0 minutes. Neither is sent while estimates are unavailable.
 
 The estimate is responsive only. The delay an administrator sets in Live Ops is not added to it. No admin-set stop time feeds it: individual stop times appear only in the Routes tab's published schedule, and a Live routes card may show only the timetable's span as the route's duration.
@@ -549,6 +551,7 @@ The estimate is responsive only. The delay an administrator sets in Live Ops is 
 |---|---|---|
 | Speed floor | 25 km/h | `frontend/src/lib/etaConstants.ts:1` |
 | Speed smoothing | 150 s window; moving means 5 km/h or more; 4 fixes over 45 s; last 3 speeds within 1.2x | `vehicleEtaSpeed.ts` |
+| No rise at normal speed | latest fix 15 km/h or more; ceiling per stop, reset on slow fix or new route | `vehicleEtaSpeed.ts` |
 | Dwell per intermediate stop | 45 s | `busEta.ts:154` |
 | Several buses | Earliest estimate per stop | `PassengerMap.tsx:527` |
 | Display | Whole minutes, rounded up | `PassengerMap.tsx:538` |

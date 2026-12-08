@@ -34,7 +34,7 @@ import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
 import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
-import { VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
+import { EtaCarryForward, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -314,6 +314,7 @@ function PassengerMapInner({
   }>());
   const stopProjectionCache = useRef(new StopProjectionCache());
   const etaSpeeds = useRef(new Map<string, VehicleSpeedSmoother>());
+  const etaCarry = useRef(new Map<string, EtaCarryForward>());
   useEffect(() => {
     const selections = etaMarkerSelections.current;
     const inputs = etaSelectionInputs.current;
@@ -516,6 +517,7 @@ function PassengerMapInner({
           etaSelectionInputs.current.delete(id);
           etaBusPositions.current.delete(id);
           etaSpeeds.current.delete(id);
+          etaCarry.current.delete(id);
         }
       }
       const newArrivals: Record<string, number> = {};
@@ -577,7 +579,7 @@ function PassengerMapInner({
           routeVersion: bus.routeVersion, direction: bus.routeDirection, position: busPathPosition,
           sessionId: bus.sessionId, nextStopIndex, stopPositions,
         });
-        const arrivals = busStopArrivalTimestamps({
+        const rawArrivals = busStopArrivalTimestamps({
           busPoint,
           heading: bus.heading,
           speedKmh: vehicleSpeedKmh ?? bus.speed,
@@ -587,6 +589,12 @@ function PassengerMapInner({
           stopPositions,
           busPathPosition,
         });
+        // A displayed minute may not rise while the bus moves at normal speed (#666).
+        let carry = etaCarry.current.get(bus.busId);
+        if (!carry) etaCarry.current.set(bus.busId, carry = new EtaCarryForward());
+        const arrivals = vehicleSpeedKmh === null
+          ? (carry.reset(), rawArrivals)
+          : carry.apply(rawArrivals, now, bus.speed, JSON.stringify([geometryKey, bus.sessionId, bus.routeDirection]));
         for (const [stopId, arrivalTimestamp] of Object.entries(arrivals)) {
           // Rounded up as the published minutes are: 0 is at the stop's point, 1 is at most 60 s away.
           const minutes = Math.ceil((arrivalTimestamp - now) / 60_000);

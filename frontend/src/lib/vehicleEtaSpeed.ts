@@ -48,3 +48,43 @@ export class VehicleSpeedSmoother {
     return Math.max(mean, ETA_SPEED_FLOOR_KMH);
   }
 }
+
+/** At or above this latest fix speed the bus is at normal travel speed (#666). */
+export const ETA_CARRY_NORMAL_MIN_KMH = 15;
+
+/**
+ * Per-bus carry-forward for the displayed ETA of each stop (#666). While the
+ * bus moves at normal speed a stop's displayed whole minute never rises: the
+ * smoothed speed dips and recovers, and that must not make the countdown go
+ * 8, 9, 8. Each stop keeps a ceiling (a whole number of minutes from the time
+ * it was set) that only ever lowers, so the label still counts down by itself
+ * and never freezes. A stopped or slow bus (latest fix under 15 km/h), no
+ * estimate, or a new route version drops the ceilings, so a real delay shows.
+ */
+export class EtaCarryForward {
+  private ceilings = new Map<string, number>();
+  private resetKey: string | undefined;
+
+  /** Returns arrival timestamps (ms) with no stop later than its ceiling. */
+  apply(arrivals: Readonly<Record<string, number>>, now: number, latestKmh: number, resetKey: string): Record<string, number> {
+    const normal = Number.isFinite(latestKmh) && latestKmh >= ETA_CARRY_NORMAL_MIN_KMH;
+    if (!normal || resetKey !== this.resetKey) this.ceilings.clear();
+    this.resetKey = resetKey;
+    const next = new Map<string, number>();
+    const out: Record<string, number> = {};
+    for (const [stopId, arrival] of Object.entries(arrivals)) {
+      const ceiling = this.ceilings.get(stopId);
+      const shown = ceiling === undefined ? arrival : Math.min(arrival, ceiling);
+      out[stopId] = shown;
+      const wholeMinutes = Math.max(0, Math.ceil((shown - now) / 60_000));
+      next.set(stopId, Math.min(ceiling ?? Infinity, now + wholeMinutes * 60_000));
+    }
+    this.ceilings = next;
+    return out;
+  }
+
+  /** No estimate is shown (unstable speed): forget the ceilings. */
+  reset(): void {
+    this.ceilings.clear();
+  }
+}
