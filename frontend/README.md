@@ -63,7 +63,7 @@ Root scripts that build or check the frontend:
 
 | Script | Effect on the frontend |
 |---|---|
-| `npm run build` | Backend build, `next build`, `scripts/compile-hints.mjs`, `scripts/generate-sw.mjs`, `scripts/update-csp.mjs`, `scripts/verify-web-backend-contract.mjs`. |
+| `npm run build` | Backend build, `next build`, `scripts/compile-hints.mjs`, `scripts/inline-landing-css.mjs`, `scripts/generate-sw.mjs`, `scripts/update-csp.mjs`, `scripts/verify-web-backend-contract.mjs`. |
 | `npm run build:production` | `npm run build` with `EKI_STRICT_PRODUCTION_BUILD=true`. See [Section 11](#11-static-export-and-hosting). |
 | `npm run verify:ui-contracts` | Source checks in `scripts/verify-ui-contracts.mjs`, for example that the passenger map uses the shared stop-label helper. |
 | `npm run test:e2e:admin` | Playwright admin, auth, landing-page layout and feedback suite with synthetic Firebase dependencies. |
@@ -218,6 +218,44 @@ After `next build`, `scripts/compile-hints.mjs` processes the chunks that the la
 - Chunk names do not change, and Hosting serves them as immutable for one year, so a browser can keep an unmarked copy until a later release renames the chunk. The step therefore adds only comments.
 
 `scripts/compile-hints.test.mjs` checks the step and that it runs before `scripts/generate-sw.mjs`.
+
+Then `scripts/inline-landing-css.mjs` replaces the render-blocking stylesheet link in `out/index.html` with an inline `<style>` of the same CSS (asset URLs made absolute), so the first paint no longer waits for a second round trip (`index.html` grows from 4.6 to 21.9 KiB gzipped). It leaves the link when the CSS exceeds 24 KiB gzipped. `scripts/inline-landing-css.test.mjs` checks the step.
+
+### Landing page lab budget (LCP 2.5 s, Android TBT 600 ms)
+
+`node scripts/qa/measure-landing-vitals.mjs [frontend/out] [label] [runs] [path]` serves a built export gzipped on 127.0.0.1 and drives Playwright Chromium over CDP, one cold context per run, with the service worker blocked. Desktop: 1350x940, 40 ms RTT, 10 Mbps, no CPU throttle. Android: 412x823 at 2x, 562.5 ms RTT, 1474.56 kbps down, 6x CPU. It prints each run and the median, minimum and maximum of LCP, FCP and TBT, plus the LCP element. TBT is the sum of (duration - 50 ms) of long tasks that start after FCP, over a settle window of 8 s (Android) or 4 s (desktop) after `load`. It needs `@playwright/test` with Chromium installed and a build made with `npm run build`. It is a lab number, not field p75.
+
+CPU throttling is relative to the host, so a host busy with other work inflates the Android numbers. Check the load before a run and record it.
+
+Measured 2026-12-08 on the `origin/main` code of that day, Node v26.8.2 (the repo targets 24), Windows 11, a build without Firebase or backend environment values, 5 cold runs per profile, four sessions:
+
+| Session (host CPU load) | Desktop LCP median (range) | Android LCP median (range) | Android TBT median (range) |
+| --- | --- | --- | --- |
+| 1 (54%) | 408 ms (352-1424) | 2548 ms (2360-3460) | 348 ms (139-531) |
+| 2 (25%) | 452 ms (432-796) | 2132 ms (2100-2476) | 149 ms (5-195) |
+| 3 (57%) | 400 ms (376-480) | 2732 ms (2440-3304) | 482 ms (217-1066) |
+| 4 (56%) | 376 ms (368-420) | 2248 ms (2044-3396) | 396 ms (178-793) |
+
+- Desktop TBT is 0 ms in every run.
+- The LCP element is the hero `h1` (text), not the artwork picture. FCP equals LCP in every run.
+- Android TBT is within 600 ms at the median in every session after the compile hints, with single runs up to 1066 ms on a loaded host.
+- Android LCP is within 2.5 s at the median only on the quiet host (session 2); one of the three loaded sessions is also within it, two are over. The result is not stable enough to call the budget met.
+- Android LCP is bound by network round trips, not by script. With every script tag removed, FCP does not change (2.4-3.2 s); with the stylesheet link removed as well, FCP drops to about 0.9 s. The render-blocking stylesheet (one extra 562.5 ms round trip, 17.3 KiB gzipped) is what FCP waits for. `experimental.inlineCss` was tried and not adopted: it moved the Android LCP median from about 2.5 s to 2.2 s, but grows `index.html` from 4.6 KiB to 58 KiB gzipped and breaks `scripts/compile-hints.mjs`. The post-build step below fixes it without those costs.
+- Field p75 on the deployed site is not covered by this lab run.
+
+#### After inlining the landing stylesheet (#498)
+
+`scripts/inline-landing-css.mjs` (a post-build step, after `compile-hints.mjs` and before `generate-sw.mjs`) replaces the `<link rel="stylesheet">` in `out/index.html` with a `<style data-href data-precedence="next">` that holds the same CSS, with `url(../media/...)` rewritten to absolute `/_next/static/media/...` paths. `index.html` grows from 4.6 KiB to 21.9 KiB gzipped; other pages are unchanged. The CSP already allows inline styles (`style-src 'unsafe-inline'`). React 19 does not adopt the element as the stylesheet, so after hydration it still fetches the same CSS file once, which also warms the cache for the other routes; that request does not block the first paint. The step leaves the link in place when the CSS would exceed 24 KiB gzipped (`INLINE_CSS_GZIP_BUDGET_BYTES`). `scripts/inline-landing-css.test.mjs` checks it.
+
+Interleaved before/after on the same host: three sessions of 5 cold runs per variant (before = the export without the step, after = the same export with it), Node v26.8.2, host CPU load 77-100% throughout (other work was running, so these numbers are pessimistic):
+
+| Session | Android LCP median before (range) | Android LCP median after (range) | Android TBT median before | Android TBT median after (range) |
+| --- | --- | --- | --- | --- |
+| 1 | 2564 ms (2448-2644) | 1916 ms (1332-2288) | 407 ms | 481 ms (89-709) |
+| 2 | 2516 ms (2360-2856) | 1796 ms (1572-1896) | 415 ms | 248 ms (203-506) |
+| 3 | 2392 ms (2316-2724) | 1684 ms (1548-1896) | 378 ms | 447 ms (268-616) |
+
+Desktop LCP median fell from 428-436 ms to about 330 ms and TBT stayed 0 ms. Single-run Android TBT after the change can be higher because first paint now comes earlier, so more hydration tasks start after FCP and are counted; the medians stay within 600 ms. This is a lab result only: field p75 on the deployed site is not measured here and stays open in #498.
 
 Firebase Hosting serves `frontend/out` with `cleanUrls: true`. The header rule for `/`, `/admin`, `/feedback`, `/install` and `/passenger` sends `Cache-Control: no-cache`, so a browser keeps a copy but asks Hosting before every use and gets a 304 of about 0.5 KB when nothing changed. It lists every top-level page folder in `src/app`, and `backend/src/securityConfig.test.ts` fails when a new page is not added to it. `/_next/static/**` is sent as immutable for one year, and images for 30 days with one day of stale-while-revalidate. `/sw.js` is sent with `no-cache` too and carries `Service-Worker-Allowed: /`. A path with no file gets `404.html` (exported from `src/app/not-found.tsx`, with a link back to `/`) and HTTP 404. Hosting matches header rules for that page against `404.html`, so the `/404.html` rule sends it with the same `no-cache, no-store, must-revalidate`; without it Hosting adds its default one-hour `max-age=3600`, and a URL that becomes valid after a release could keep showing the 404 for an hour. `scripts/hosting-not-found.test.mjs` checks this. The release procedure is in [CI/CD and releases](../docs/operations/CI_CD_AND_RELEASES.md).
 
