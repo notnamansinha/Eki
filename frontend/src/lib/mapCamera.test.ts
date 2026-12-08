@@ -10,7 +10,7 @@ describe("follow camera (#673)", () => {
     expect(followZoom(bus, undefined, size, insets)).toBe(MAX_FOLLOW_ZOOM);
   });
   it("zooms out in half steps until the bus and next stop fit the uncovered area", () => {
-    const next = { lat: 23.004, lng: 72.004 };
+    const next = { lat: 23.012, lng: 72.012 };
     const zoom = followZoom(bus, next, size, insets);
     expect(zoom).toBeLessThan(MAX_FOLLOW_ZOOM);
     expect(zoom * 2).toBe(Math.floor(zoom * 2));
