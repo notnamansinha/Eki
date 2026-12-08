@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, useMemo, useCallback, type CSSProperties } from "react";
-import { followCenter, followZoom, framesBoth, MAX_FOLLOW_ZOOM } from "@/lib/mapCamera";
+import { followCenter, followTarget, followZoom, framesBoth, MAX_FOLLOW_ZOOM } from "@/lib/mapCamera";
 import { Map as GoogleMap, AdvancedMarker, useMap } from "@vis.gl/react-google-maps";
 import RouteTimelineSheet from "@/components/passenger/RouteTimelineSheet";
 import DirectionsRoute, { type RoutePalette } from "@/components/maps/DirectionsRoute";
@@ -173,9 +173,6 @@ function measureBottomInset(map: google.maps.Map): number {
 }
 const FOLLOW_PAN_EPSILON_DEG = 0.00002;
 const SIDE_INSET = 24;
-// Room the bus glyph (44 px) and the next stop's label (to the right of its dot, below it) need beyond the chrome.
-const FOLLOW_MARKER_ROOM = { top: 22, bottom: 36, left: 22, right: 100 };
-const FOLLOW_BUS_ROOM = { top: 22, bottom: 22, left: 22, right: 22 };
 // The map buttons sit in a column on the right; keep markers and the fitted route out of it (#673).
 function measureRightInset(map: google.maps.Map): number {
   const viewport = map.getDiv?.();
@@ -249,16 +246,13 @@ function MapCenterer({ target, nextStop, isCentered, previewPoints, hasBus, cont
           if (startingFollow) map.setZoom(MAX_FOLLOW_ZOOM);
         } else {
           const size = { width: frame.width, height: frame.height };
+          const chrome = { top: topInsetRef.current, bottom: measureBottomInset(map), left: SIDE_INSET, right: measureRightInset(map) };
           // A rotated map is not framed on the next stop: the shift would need the full view matrix.
+          // Nor is a stop too far to show with the bus at MIN_FOLLOW_ZOOM: the bus is followed alone.
           const heading = map.getHeading?.() ?? 0;
-          const next = heading === 0 ? nextStop : undefined;
-          const room = next ? FOLLOW_MARKER_ROOM : FOLLOW_BUS_ROOM;
-          const insets = {
-            top: topInsetRef.current + room.top, bottom: measureBottomInset(map) + room.bottom,
-            left: SIDE_INSET + room.left, right: measureRightInset(map) + room.right,
-          };
+          const { next, insets } = followTarget(target, heading === 0 ? nextStop : undefined, size, chrome);
           const current = map.getZoom?.();
-          // Zoom is only set when following starts, the next stop changes, or the pair no longer fits.
+          // Zoom is only set when following starts, the next stop changes, or a framed pair no longer fits.
           // A manual wheel zoom while following is otherwise left alone, as are small bus moves.
           const reframe = startingFollow || nextChanged || current === undefined || (next ? !framesBoth(target, next, current, size, insets) : false);
           const zoom = reframe ? followZoom(target, next, size, insets) : current;

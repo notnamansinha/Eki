@@ -10,6 +10,10 @@ export type MapInsets = { top: number; bottom: number; left: number; right: numb
 export const MAX_FOLLOW_ZOOM = 16;
 /** Zooming out further than this to show a far next stop would lose the bus; frame the bus alone instead. */
 export const MIN_FOLLOW_ZOOM = 14;
+/** Room the bus glyph (44 px) and the next stop's label (to the right of its dot, below it) need beyond the chrome. */
+export const FOLLOW_MARKER_ROOM: MapInsets = { top: 22, bottom: 36, left: 22, right: 100 };
+/** Room the bus glyph alone needs beyond the chrome. */
+export const FOLLOW_BUS_ROOM: MapInsets = { top: 22, bottom: 22, left: 22, right: 22 };
 const TILE = 256;
 const MAX_LAT = 85.0511;
 
@@ -27,15 +31,39 @@ const finite = (point?: LatLng | null): point is LatLng => Boolean(point) && Num
 const areaOf = (size: MapSize, insets: MapInsets) => ({ width: size.width - insets.left - insets.right, height: size.height - insets.top - insets.bottom });
 const usable = (area: { width: number; height: number }) => area.width >= 40 && area.height >= 40;
 
-/** Highest zoom, in half steps, at which both points fit in the uncovered area; the bus alone gets MAX_FOLLOW_ZOOM. */
-export function followZoom(bus: LatLng, next: LatLng | undefined, size: MapSize, insets: MapInsets): number {
+/** Highest zoom, in half steps, at which both points fit in the uncovered area; undefined below MIN_FOLLOW_ZOOM or in a too-small area. */
+function pairZoom(bus: LatLng, next: LatLng, size: MapSize, insets: MapInsets): number | undefined {
   const area = areaOf(size, insets);
-  if (!finite(next) || !usable(area)) return MAX_FOLLOW_ZOOM;
+  if (!usable(area)) return undefined;
   const a = world(bus, 0), b = world(next, 0);
   const spanX = Math.abs(a.x - b.x), spanY = Math.abs(a.y - b.y);
   const fit = Math.min(spanX > 0 ? Math.log2(area.width / spanX) : Infinity, spanY > 0 ? Math.log2(area.height / spanY) : Infinity);
   const zoom = Math.floor(Math.min(MAX_FOLLOW_ZOOM, fit) * 2) / 2;
-  return zoom < MIN_FOLLOW_ZOOM ? MAX_FOLLOW_ZOOM : zoom;
+  return zoom >= MIN_FOLLOW_ZOOM ? zoom : undefined;
+}
+
+const withRoom = (chrome: MapInsets, room: MapInsets): MapInsets => ({
+  top: chrome.top + room.top, bottom: chrome.bottom + room.bottom, left: chrome.left + room.left, right: chrome.right + room.right,
+});
+
+/**
+ * What follow mode frames, decided once per camera move. The next stop is framed with the bus
+ * only when the pair fits the uncovered area at MIN_FOLLOW_ZOOM or closer; otherwise (a far
+ * next stop, or too little uncovered map) the bus is followed alone, exactly as when there is
+ * no next stop. `chrome` is the map covered by app chrome; the insets add the markers' room.
+ */
+export function followTarget(bus: LatLng, next: LatLng | undefined, size: MapSize, chrome: MapInsets): { next?: LatLng; insets: MapInsets } {
+  const pairInsets = withRoom(chrome, FOLLOW_MARKER_ROOM);
+  if (finite(next) && pairZoom(bus, next, size, pairInsets) !== undefined) return { next, insets: pairInsets };
+  return { insets: withRoom(chrome, FOLLOW_BUS_ROOM) };
+}
+
+/**
+ * Highest zoom, in half steps, at which both points fit in the uncovered area; the bus alone gets
+ * MAX_FOLLOW_ZOOM. Pass the next stop only when followTarget framed it.
+ */
+export function followZoom(bus: LatLng, next: LatLng | undefined, size: MapSize, insets: MapInsets): number {
+  return (finite(next) ? pairZoom(bus, next, size, insets) : undefined) ?? MAX_FOLLOW_ZOOM;
 }
 
 /** Whether the bus and the next stop both lie inside the uncovered area at this zoom. */
