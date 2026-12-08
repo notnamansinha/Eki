@@ -216,7 +216,7 @@ describe("far stop confirmation", () => {
 
   it("checks the first stop of a new route against the service area", async () => {
     await search(otherStateGota, addRoute);
-    expect(screen.getByText(/"Gota" is 925 km from central Ahmedabad, outside the service area \(more than 50 km\)/)).toBeTruthy();
+    expect(screen.getByText(/"Gota" is 925 km from central Ahmedabad, outside the service area \(more than 100 km\)/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Gota/ })).toBeNull();

@@ -5,9 +5,9 @@ import { FAR_STOP_CONFIRM_KM, farStopWarning } from "./farStopCheck";
 const stops = [{ lat: 23, lng: 72 }, { lat: 23.01, lng: 72.01 }];
 
 describe("farStopWarning", () => {
-  it("uses 25 km from the route's stops and the 50 km service area", () => {
+  it("uses 25 km from the route's stops and the 100 km service area", () => {
     expect(FAR_STOP_CONFIRM_KM).toBe(25);
-    expect(SERVICE_AREA.radiusKm).toBe(50);
+    expect(SERVICE_AREA.radiusKm).toBe(100);
   });
   it("returns null for a nearby place", () => {
     expect(farStopWarning({ lat: 23.02, lng: 72.02 }, stops)).toBeNull();
@@ -36,13 +36,15 @@ describe("farStopWarning", () => {
   describe("on a route with no located stops", () => {
     it("allows a place inside the Ahmedabad service area", () => {
       expect(farStopWarning({ lat: 23.1, lng: 72.54 }, [])).toBeNull();
-      // 44 km from the centre: past the 25 km stop limit but inside the 50 km service area.
-      expect(farStopWarning({ lat: 23.4225, lng: 72.5714 }, [])).toBeNull();
+      // 64 km from the centre: past the 25 km stop limit but inside the 100 km service area.
+      expect(farStopWarning({ lat: 23.6, lng: 72.5714 }, [])).toBeNull();
+      // The synthetic fixture world (23, 72), about 58 km west, stays inside.
+      expect(farStopWarning({ lat: 23, lng: 72 }, [])).toBeNull();
     });
     it("flags a place just outside the service area", () => {
-      // 49.93 km and 50.15 km due north of the centre.
-      expect(farStopWarning({ lat: 23.4715, lng: 72.5714 }, [])).toBeNull();
-      expect(farStopWarning({ lat: 23.4735, lng: 72.5714 }, [])?.from).toBe("service-area");
+      // 99.94 km and 100.05 km due north of the centre.
+      expect(farStopWarning({ lat: 23.9213, lng: 72.5714 }, [])).toBeNull();
+      expect(farStopWarning({ lat: 23.9223, lng: 72.5714 }, [])?.from).toBe("service-area");
     });
     it("flags a same-name place in another state, measured from the service area", () => {
       const far = farStopWarning({ lat: 21.450065, lng: 81.38943 }, []);
