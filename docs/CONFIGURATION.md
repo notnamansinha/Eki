@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 3.1 | Current | 2026-12-07 |
+| EKI-GEN-005 | 3.2 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -201,6 +201,7 @@ These variables are set in the shell or by the scripts themselves. None belongs 
 | `EKI_QA_RESEARCH_DIR` | Private snapshot directory for the catalog builder. | `scripts/qa/build_catalog.mjs` |
 | `EKI_QA_BASE_URL` | Loopback backend root checked by the QA safety preflight. | `scripts/qa/safety-preflight.mjs` |
 | `EKI_QA_PORT` | Port of the Vite test fixture server; default `3100`. | `e2e/fixtures/vite.config.mts`, `playwright.passenger-layout.config.ts` |
+| `EKI_QA_DEADLINE_SCALE` | Multiplies the emulator QA time budgets for a slower host: the launcher deadline of `scripts/run-rules-emulator.mjs` (8 minutes for `npm run qa:browser`, 6 for `npm run test:rules` and `npm run qa:api`), the Playwright (6 minutes) and Vitest (4 minutes) child timeouts, and the `npm run qa:nightly` timeouts for the emulator, browser and API suites (390 s, 480 s and 390 s). A number from `1` to `4`; decimals are allowed, larger values count as `4`, and unset, invalid or smaller values count as `1`. Scaled budgets are rounded to whole milliseconds. CI keeps the default. | `scripts/qa/deadline-scale.mjs`, `scripts/run-rules-emulator.mjs`, `scripts/qa/run-browser-tests.mjs`, `scripts/qa/run-emulator-tests.mjs`, `scripts/qa/campaign.mjs` |
 | `EKI_PRIVACY_CONFIRM_PROJECT`, `EKI_PRIVACY_EXPECTED_REVISION`, `EKI_PRIVACY_TEST_UID`, `EKI_PRIVACY_REQUESTED_AT` | Required by `npm run qa:privacy:deletion:staging`, which refuses to start without them: the project, which must be `bustrack-be165`; the serving `eki-backend-staging` revision; the UID of the dedicated test account, which starts with `eki-qa-privacy-`; and the ISO 8601 time, with offset and within the last 7 days, when **Delete account** was confirmed. Set them in the shell for one run and remove them afterwards ([privacy verification](../qa/PRIVACY_VERIFICATION.md#44-deletion-staging)). | `scripts/qa/privacy-staging.mjs` |
 | `EKI_PRIVACY_WAIT_MINUTES` | Minutes that `npm run qa:privacy:deletion:staging` keeps reading until the deletion completes, an integer from `0` to `60`; default `15`. | `scripts/qa/privacy-staging.mjs` |
 | `EKI_PRIVACY_HOSTS_PORT` | Loopback port of the static server for `npm run qa:privacy:hosts`, from `1024` to `65535`; default `24524`. | `scripts/qa/run-privacy-hosts.mjs` |
@@ -215,6 +216,7 @@ These variables are set in the shell or by the scripts themselves. None belongs 
 | `EKI_STRICT_PRODUCTION_BUILD` | Set to `true` by `npm run build:production`; turns on the required-variable and HTTPS checks. | `scripts/build-production.mjs`, `frontend/next.config.ts`, `scripts/verify-web-backend-contract.mjs` |
 | `EKI_RUNTIME_SMOKE` | `1` makes `npm run verify:web-backend-contract` probe the live backend. It retries `/health` for up to 90 s while it answers 502, 503 or 504 or does not answer within the request timeout. | `scripts/verify-web-backend-contract.mjs` |
 | `EKI_FRONTEND_ORIGIN` | Frontend origin used by that probe. | `scripts/verify-web-backend-contract.mjs` |
+| `EKI_QA_STRICT` | `1` or `true` makes the web and backend contract check fail instead of skipping when no backend URL is configured, as `CI` does, including the check in `npm run build`. Any other value keeps the skip, which prints `SKIPPED (not verified)` and is not a pass. | `scripts/verify-web-backend-contract.mjs` |
 | `RTDB_EXPECTED_REGION` | Region that `npm run verify:rtdb-instance` requires. This command reads `FIREBASE_DATABASE_URL` and `NEXT_PUBLIC_FIREBASE_DATABASE_URL` from the shell only, not from `.env` files. | `scripts/rtdb-instance-config.mjs` |
 | `FIREBASE_TOKEN` | Firebase CLI token for the App Check and Firestore index scripts. Secret. | `scripts/disable-appcheck-enforcement.mjs`, `scripts/verify-firestore-indexes.mjs` |
 | `EKI_BENCHMARK_ADMIN_TOKEN` | Optional admin ID token that lets `npm run telemetry:load` read `/api/health`. Secret. | `scripts/benchmark-telemetry-ingestion.mjs` |
