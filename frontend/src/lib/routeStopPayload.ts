@@ -19,6 +19,8 @@ export interface RouteSavePayloadInput {
   name: string;
   color: string;
   stops: RouteStopPayloadInput[];
+  /** Morning pickup route: the automatic return stays passenger-visible (#662). */
+  returnTripPassengerVisible?: boolean;
 }
 
 export interface RouteSavePayload {
@@ -28,6 +30,7 @@ export interface RouteSavePayload {
     name: string;
     color: string;
     stops: RouteStopPayload[];
+    returnTripPassengerVisible?: boolean;
   };
 }
 
@@ -132,7 +135,15 @@ export function prepareRouteSavePayload(input: RouteSavePayloadInput): RouteSave
   );
   if (invalidStop) return { ok: false, error: "Each stop needs a name and valid map coordinates." };
 
-  const body = { mode: input.mode, name, color: input.color, stops };
+  const body = {
+    mode: input.mode,
+    name,
+    color: input.color,
+    stops,
+    ...(typeof input.returnTripPassengerVisible === "boolean"
+      ? { returnTripPassengerVisible: input.returnTripPassengerVisible }
+      : {}),
+  };
   if (new TextEncoder().encode(JSON.stringify(body)).length + OPERATION_FIELDS_BYTES > ROUTE_SAVE_MAX_BODY_BYTES) {
     return { ok: false, error: "Route is too large to save; shorten stop names or remove stops." };
   }

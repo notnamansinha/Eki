@@ -348,6 +348,8 @@ interface EditorState {
   stops: RouteStop[];
   polyline?: string;
   configVersion: number;
+  /** Morning pickup route: the return after a ride stays passenger-visible. */
+  returnTripPassengerVisible?: boolean;
 }
 
 const EMPTY_EDITOR: EditorState = {
@@ -385,7 +387,7 @@ function RouteEditor({
       lng: located.reduce((sum, s) => sum + s.lng, 0) / located.length,
     };
   }, [state.stops]);
-  const draftKey = (draft: EditorState) => JSON.stringify([draft.routeId, draft.name, draft.color, draft.stops]);
+  const draftKey = (draft: EditorState) => JSON.stringify([draft.routeId, draft.name, draft.color, draft.stops, draft.returnTripPassengerVisible === true]);
   useUnsavedChanges(draftKey(state) !== draftKey(initial));
 
   const setField = <K extends keyof EditorState>(k: K, v: EditorState[K]) =>
@@ -617,6 +619,16 @@ function RouteEditor({
           </div>
         </div>
 
+        <label htmlFor={`${editorId}-return-visible`} className="flex items-center gap-2 h-11 px-1 text-xs text-ui-muted font-medium max-w-[260px]">
+          <input
+            id={`${editorId}-return-visible`}
+            type="checkbox"
+            checked={state.returnTripPassengerVisible === true}
+            onChange={e => setField("returnTripPassengerVisible", e.target.checked)}
+          />
+          Morning pickup route: the return trip is visible to passengers
+        </label>
+
         <div className="flex gap-2 shrink-0 self-end">
           <button
             type="button"
@@ -827,6 +839,7 @@ export default function RouteManagementPanel() {
       configVersion: Number.isSafeInteger(route.configVersion)
         ? Number(route.configVersion)
         : 0,
+      returnTripPassengerVisible: route.returnTripPassengerVisible === true,
     });
 
   const handleSaved = (savedEditor: EditorState) => {

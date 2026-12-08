@@ -79,6 +79,18 @@ The table lists the rules an operator needs when placing stops and reading Live 
 
 While the bus is at a stop, the live record publishes `atStopIndex`, and passengers see `At <stop>`. A device that boots mid-route does not claim the stops before its first observation. These rules have been validated on simulated tracks only ([risk TRK-01](ARCHITECTURE_RISK_REGISTER.md#37-trk-01-stop-progress-is-validated-on-simulated-tracks-only)).
 
+### 4.1 Admin-only return leg: defaults applied (#662)
+
+These three rules are **defaults applied on the maintainer's instruction** while #662 D5 to D7 were unanswered. They are not recorded maintainer decisions and can be changed.
+
+| Question | Default applied |
+|---|---|
+| D5: Google Routes calls on the return leg | None. An `adminOnlyReturn` node plans no departure route and requests no deviation reroute, so the leg costs no Routes calls. The bus is still matched against the stored (reversed) route geometry; an `OFF_ROUTE` flag there is cosmetic and nothing redraws it. Live Ops draws no route line for any ride, so the leg shows only the bus marker |
+| D6: when the next outbound service starts | Automatically, with no Resume click. When the return completes at the first stop, the normal turnaround after the usual 30 s wait starts the next passenger-visible service (see the return window above if the bus never comes back near the first stop) |
+| D7: overnight and parked state in admin | Live Ops names the leg: `RETURNING to first stop · admin only` while moving, and `Parked · next service starts automatically` when the bus is stopped. With no session the existing `Awaiting return service`, `Tracking paused` and `Offline` labels apply. History marks the session `Return trip (admin only)` |
+
+Route setting: a morning pickup route sets **Morning pickup route: the return trip is visible to passengers** in the route editor (`returnTripPassengerVisible`). Saving a route keeps the stored value when the request omits it. A loop route (first and last stop within 30 m) is never admin-only, since its next lap is a normal service.
+
 ## 5. Outages and liveness
 
 The session survives GNSS, network and backend outages. The passenger and admin views time the silence on the viewer's own clock, so they change state even when the backend is stopped. Live Ops re-checks every 15 s, so its states can lag the passenger view by up to 15 s. The state rules are specified in [live bus health](../design/TRACKING_ALGORITHMS.md#9-live-bus-health).

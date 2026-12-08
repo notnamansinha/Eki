@@ -275,6 +275,7 @@ Writer: `POST /api/users/bootstrap` creates a missing profile as `passenger` (`b
 | `distanceMeters`, `forwardDistanceMeters`, `reverseDistanceMeters` | number | Provider distances |
 | `duration`, `forwardDuration`, `reverseDuration` | string | Provider durations such as `1200s` |
 | `configVersion` | integer | Increments on every save |
+| `returnTripPassengerVisible` | boolean | Optional. `true` on a morning pickup route keeps the automatic return after a ride passenger-visible; absent or `false` makes it admin-only. Set in the route editor; a save that omits it keeps the stored value |
 | `geometryVersion` | integer | Increments only when route-shaping inputs change |
 | `geometrySignature` | SHA-256 hex | Signature of the ordered coordinates and routing contract |
 | `updatedAt` | Timestamp | Save time |

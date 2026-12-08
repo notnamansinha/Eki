@@ -448,8 +448,9 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
     await f.send(23.004, 233_000, "stopped"); await f.send(23.004, 234_000, "stopped"); await f.send(23.004, 235_000, "stopped");
     expect(f.live()).toMatchObject({ direction: "forward", tripState: "completed" });
     expect([...state.docs.keys()].filter(path => path.startsWith("completed_trips/"))).toHaveLength(3);
-    // Three journeys plus one fresh computation after deliberate active-node erasure.
-    expect(state.compute).toHaveBeenCalledTimes(4);
+    // The two passenger-visible journeys compute a route each. The admin-only return,
+    // including its restore after deliberate active-node erasure, makes no Routes call (#662 D5).
+    expect(state.compute).toHaveBeenCalledTimes(2);
   });
   it("isolates interleaved buses and routes", async () => {
     const a = await fixture(), b = await fixture(false);
