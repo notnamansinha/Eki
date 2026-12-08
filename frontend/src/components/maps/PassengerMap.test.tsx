@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   unsubscribe: vi.fn(), arrivals: vi.fn(), realSmoother: false, panTo: vi.fn(), setZoom: vi.fn(), fitBounds: vi.fn(),
   markerRenders: new Map<string, number>(),
 }));
-const map = { panTo: state.panTo, setZoom: state.setZoom, fitBounds: state.fitBounds, getDiv: vi.fn<() => HTMLElement | undefined>() };
+const map = { panTo: state.panTo, setZoom: state.setZoom, fitBounds: state.fitBounds, getDiv: vi.fn<() => HTMLElement | undefined>(), getTilt: vi.fn<() => number>(() => 0), getHeading: vi.fn<() => number>(() => 0) };
 vi.mock("@vis.gl/react-google-maps", () => ({
   Map: ({ children }: { children: ReactNode }) => <div aria-label="Map">{children}</div>,
   AdvancedMarker: ({ children, position, anchorLeft, anchorTop }: { children: ReactNode; position: unknown; anchorLeft?: string; anchorTop?: string }) => {
@@ -46,7 +46,7 @@ vi.mock("@/lib/busEta", async (importOriginal) => ({
 }));
 beforeEach(() => {
   vi.clearAllMocks(); state.listener = undefined; state.onReadError = undefined; state.geometries.clear(); state.realSmoother = false;
-  map.getDiv.mockReturnValue(undefined);
+  map.getDiv.mockReturnValue(undefined); map.getTilt.mockReturnValue(0); map.getHeading.mockReturnValue(0);
   state.markerRenders.clear();
   state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 0 } };
   state.arrivals.mockReturnValue({ b: Date.now() + 60_000 });
@@ -143,7 +143,36 @@ describe("published passenger stop progress", () => {
     const centre = state.panTo.mock.lastCall?.[0];
     // Bottom inset 224 > top inset 32, so the camera centre sits south of the bus.
     expect(centre.lat).toBeLessThan(bus.lat);
-    expect(centre.lng).toBe(bus.lng);
+    expect(centre.lng).toBeCloseTo(bus.lng, 9);
+  });
+  const measuredFollow = () => {
+    const frame=document.createElement("div"),viewport=document.createElement("div"),sheet=document.createElement("div");
+    frame.setAttribute("data-passenger-map","");sheet.setAttribute("data-map-sheet","");frame.append(viewport,sheet);
+    viewport.getBoundingClientRect=()=>({top:0,bottom:600,left:0,right:360,width:360,height:600,x:0,y:0,toJSON:()=>({})});
+    sheet.getBoundingClientRect=()=>({top:400,bottom:700,left:0,right:360,width:360,height:300,x:0,y:400,toJSON:()=>({})});
+    map.getDiv.mockReturnValue(viewport);
+    const bus = fixtureBus("forward");
+    state.snapshot = { bus };
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+    return bus;
+  };
+  it("follow mode keeps the bus at zoom 16 when the next stop is too far to frame with it (#673)", () => {
+    const bus = measuredFollow();
+    // The fixture route runs 1.4 km between its stops: too far to show with the bus at street level.
+    const centre = state.panTo.mock.lastCall?.[0];
+    expect(centre.lat).toBeLessThan(bus.lat);
+    expect(state.setZoom).toHaveBeenLastCalledWith(16);
+  });
+  it("follow mode does not shift a tilted map (#673)", () => {
+    map.getTilt.mockReturnValue(45);
+    const bus = measuredFollow();
+    expect(state.panTo).toHaveBeenLastCalledWith({ lat: bus.lat, lng: bus.lng });
+  });
+  it("follow mode rotates the shift with the map heading (#673)", () => {
+    map.getHeading.mockReturnValue(180);
+    const bus = measuredFollow();
+    // South is up the screen, so the covered bottom edge is north: the camera sits north of the bus.
+    expect(state.panTo.mock.lastCall?.[0].lat).toBeGreaterThan(bus.lat);
   });
   it("pads the fit above the From/To dock when it rises higher than the sheet (#673)", () => {
     state.snapshot = {};

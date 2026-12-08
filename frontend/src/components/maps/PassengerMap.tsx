@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, useMemo, useCallback, type CSSProperties } from "react";
+import { followCenter, followZoom, framesBoth, MAX_FOLLOW_ZOOM } from "@/lib/mapCamera";
 import { Map as GoogleMap, AdvancedMarker, useMap } from "@vis.gl/react-google-maps";
 import RouteTimelineSheet from "@/components/passenger/RouteTimelineSheet";
 import DirectionsRoute, { type RoutePalette } from "@/components/maps/DirectionsRoute";
@@ -171,18 +172,21 @@ function measureBottomInset(map: google.maps.Map): number {
   return Math.round(Math.min(bounds.height * 0.65, overlap + 24));
 }
 const FOLLOW_PAN_EPSILON_DEG = 0.00002;
-// Follow mode centres the bus in the part of the map not covered by app chrome
-// (header above, sheet/dock/tab bar below), not in the whole map (#673). The
-// camera centre is shifted by half the difference of the two insets, in metres.
-export function followCenter(target: { lat: number; lng: number }, topInset: number, bottomInset: number, zoom: number) {
-  const shiftPx = (bottomInset - topInset) / 2;
-  if (!Number.isFinite(shiftPx) || !Number.isFinite(zoom) || shiftPx === 0) return target;
-  const metresPerPx = (156543.03392 * Math.cos((target.lat * Math.PI) / 180)) / 2 ** zoom;
-  // Bus sits above the map centre when the bottom is the more covered side, so the centre moves south.
-  return { lat: target.lat - (shiftPx * metresPerPx) / 111320, lng: target.lng };
+const SIDE_INSET = 24;
+// Room the bus glyph (44 px) and the next stop's label (to the right of its dot, below it) need beyond the chrome.
+const FOLLOW_MARKER_ROOM = { top: 22, bottom: 36, left: 22, right: 100 };
+const FOLLOW_BUS_ROOM = { top: 22, bottom: 22, left: 22, right: 22 };
+// The map buttons sit in a column on the right; keep markers and the fitted route out of it (#673).
+function measureRightInset(map: google.maps.Map): number {
+  const viewport = map.getDiv?.();
+  const controls = viewport?.closest<HTMLElement>("[data-passenger-map]")?.querySelector<HTMLElement>("[data-map-camera-controls]");
+  const rect = controls?.getBoundingClientRect();
+  if (!viewport || !rect || rect.width <= 0) return SIDE_INSET;
+  return Math.max(SIDE_INSET, Math.round(viewport.getBoundingClientRect().right - rect.left + 12));
 }
-function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset }: {
+function MapCenterer({ target, nextStop, isCentered, previewPoints, hasBus, controlsInset }: {
   target: { lat: number; lng: number } | null;
+  nextStop?: { lat: number; lng: number };
   isCentered: boolean;
   previewPoints?: { lat: number; lng: number }[];
   hasBus: boolean;
@@ -198,6 +202,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   useEffect(() => { topInsetRef.current = topInset; }, [topInset]);
   const fittedStage = useRef<string | null>(null);
   const lastPanned = useRef<{ lat: number; lng: number } | null>(null);
+  const lastNextKey = useRef("");
   // Content identity, not array identity: a rebuilt but identical path must not
   // refit over a manual drag, while an edited route path must refit.
   const geometryKey = useMemo(() => {
@@ -208,7 +213,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   }, [previewPoints]);
   useEffect(() => {
     if (!map) return;
-    if (!isCentered) { fittedStage.current = null; lastPanned.current = null; return; }
+    if (!isCentered) { fittedStage.current = null; lastPanned.current = null; lastNextKey.current = ""; return; }
     if (previewPoints) {
       // Fit once for the route, and once when its first GPS fix arrives.
       // Subsequent fixes must not repeatedly zoom or override a manual drag.
@@ -221,7 +226,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
         north: Math.max(result.north, point.lat), south: Math.min(result.south, point.lat),
         east: Math.max(result.east, point.lng), west: Math.min(result.west, point.lng),
       }), { north: -Infinity, south: Infinity, east: -Infinity, west: Infinity });
-      map.fitBounds(bounds, { top: topInsetRef.current, bottom: measureBottomInset(map), left: 32, right: 32 });
+      map.fitBounds(bounds, { top: topInsetRef.current, bottom: measureBottomInset(map), left: SIDE_INSET, right: measureRightInset(map) });
       fittedStage.current = stage;
       return;
     }
@@ -231,18 +236,41 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
       // always pans, so the zoom lands on the bus: "Center on bus" after the
       // route overview never cleared lastPanned, as its button is outside the map.
       const startingFollow = fittedStage.current !== "follow";
+      const nextKey = nextStop ? `${nextStop.lat},${nextStop.lng}` : "";
+      const nextChanged = lastNextKey.current !== nextKey;
       const last = lastPanned.current;
-      if (startingFollow || !last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
-        const zoom = startingFollow ? 16 : (map.getZoom?.() ?? 16);
-        // Only shift once the map has a measurable size (no layout, no chrome to avoid).
-        const measured = (map.getDiv?.()?.getBoundingClientRect().height ?? 0) > 0;
-        map.panTo(measured ? followCenter(target, topInsetRef.current, measureBottomInset(map), zoom) : target);
+      if (startingFollow || nextChanged || !last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
+        const frame = map.getDiv?.()?.getBoundingClientRect();
+        const tilt = map.getTilt?.() ?? 0;
+        // An unmeasured map has no chrome to avoid, and a tilted one has no linear
+        // screen-to-ground shift: centre on the bus, as before.
+        if (!frame || frame.height <= 0 || tilt !== 0) {
+          map.panTo(target);
+          if (startingFollow) map.setZoom(MAX_FOLLOW_ZOOM);
+        } else {
+          const size = { width: frame.width, height: frame.height };
+          // A rotated map is not framed on the next stop: the shift would need the full view matrix.
+          const heading = map.getHeading?.() ?? 0;
+          const next = heading === 0 ? nextStop : undefined;
+          const room = next ? FOLLOW_MARKER_ROOM : FOLLOW_BUS_ROOM;
+          const insets = {
+            top: topInsetRef.current + room.top, bottom: measureBottomInset(map) + room.bottom,
+            left: SIDE_INSET + room.left, right: measureRightInset(map) + room.right,
+          };
+          const current = map.getZoom?.();
+          // Zoom is only set when following starts, the next stop changes, or the pair no longer fits.
+          // A manual wheel zoom while following is otherwise left alone, as are small bus moves.
+          const reframe = startingFollow || nextChanged || current === undefined || (next ? !framesBoth(target, next, current, size, insets) : false);
+          const zoom = reframe ? followZoom(target, next, size, insets) : current;
+          map.panTo(followCenter(target, next, zoom, size, insets, heading));
+          if (zoom !== current) map.setZoom(zoom);
+        }
+        lastNextKey.current = nextKey;
         lastPanned.current = { lat: target.lat, lng: target.lng };
       }
-      if (startingFollow) map.setZoom(16);
       fittedStage.current = "follow";
     }
-  }, [isCentered, target, map, previewPoints, geometryKey, hasBus]);
+  }, [isCentered, target, nextStop, map, previewPoints, geometryKey, hasBus]);
   return null;
 }
 
@@ -690,6 +718,10 @@ function PassengerMapInner({
       ...(atStopIndex !== undefined ? { atStopIndex } : {}),
       ...(unobservedStopIndices ? { unobservedStopIndices } : {}) });
   }, [onStopEstimatesChange, estimateContext, estimatesUnavailable, stopETAs, boardingSignalKey, activeBusStopIndex, atStopIndex, unobservedKey]);
+  // Follow mode frames the bus together with the stop it is heading for (#673).
+  const nextStopData = activeBusProgress?.nextStopIndex === undefined ? undefined : route.stops[activeBusProgress.nextStopIndex];
+  const nextStopLat = nextStopData?.lat, nextStopLng = nextStopData?.lng;
+  const followNextStop = useMemo(() => nextStopLat === undefined || nextStopLng === undefined ? undefined : { lat: nextStopLat, lng: nextStopLng }, [nextStopLat, nextStopLng]);
   const centerTarget = useMemo(() => {
     return firstBusMarker.position ?? mapCenter;
   }, [firstBusMarker.position, mapCenter]);
@@ -766,7 +798,7 @@ function PassengerMapInner({
           {...MAP_OPTIONS}
           backgroundColor="#f2efec"
         >
-          <MapCenterer target={centerTarget} isCentered={isCentered}
+          <MapCenterer target={centerTarget} nextStop={followNextStop} isCentered={isCentered}
             controlsInset={controlsInset}
             previewPoints={!focusBus ? (routePath.length ? routePath : routeStops) : undefined}
             hasBus={Boolean(firstBusMarker.position)} />

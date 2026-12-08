@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 6.4 | Current | 2026-12-08 |
+| EKI-UIX-001 | 6.5 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -223,7 +223,7 @@ The map notice (`.pp-notice`) shows the worst state among the displayed buses: a
 
 ### 3.2 Tracking header and Thumb drawer
 
-The top line of the tracking view (`components/passenger/PassengerWorkspace.tsx`) holds the 44 px back button and, at the right, the 48 px chat button; **Center on bus** and **Show route overview** continue that column. The top of the map stays clear. A `.pp-float-card` (`--pp-float-bg`, a 0.5 px hairline border, a 14 px radius and a 20 px backdrop blur) appears between Back and chat only when there is something to say: the bus picker when several buses are selectable, the boarding blocked notice, the "Direction pending" or "Bus online · service not started" status, or "Waiting for live bus data…". The status card never holds a stop picker: before the ride starts, or while its direction is pending, stops are chosen in the From → To bar as on a live ride, and the note above the drawer says why boarding waits.
+The top line of the tracking view (`components/passenger/PassengerWorkspace.tsx`) holds the 44 px back button and, at the right, the 48 px chat button; **Center on bus** and **Show route overview** continue that column. The top of the map stays clear. The map camera treats the header, the map-button column, the From → To bar, the timeline peek and the navigation as chrome: **Show route overview** fits the whole route between them, and **Center on bus** frames the bus together with the stop it is heading for (`frontend/src/lib/mapCamera.ts`; zoom 16 at most, 14 at least, otherwise the bus alone). On a rotated map the shift follows the heading; on a tilted map the bus is centred as is. `e2e/passenger-layout/map-chrome.spec.ts` measures this at 375 x 812, 768 x 1024 and 1280 x 585. A `.pp-float-card` (`--pp-float-bg`, a 0.5 px hairline border, a 14 px radius and a 20 px backdrop blur) appears between Back and chat only when there is something to say: the bus picker when several buses are selectable, the boarding blocked notice, the "Direction pending" or "Bus online · service not started" status, or "Waiting for live bus data…". The status card never holds a stop picker: before the ride starts, or while its direction is pending, stops are chosen in the From → To bar as on a live ride, and the note above the drawer says why boarding waits.
 
 The route timeline's 56 px peek says where the bus is: `Next · <stop>` or `At <stop>` (15 px; the prefix in `--text-secondary`, the stop in weight 500), with a **Live** chip (12 px `--status-live` on `--status-live-bg`, with a dot) while the followed bus is `live`. The toggle keeps the accessible name "Route timeline" and takes the summary as its description. The ride status texts stay in a visually hidden `role="status"` region with `aria-live="polite"` in `components/passenger/PassengerBoardingView.tsx`, so changes are still announced:
 

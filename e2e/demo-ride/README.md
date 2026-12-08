@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-013 | 1.0 | Current | 2026-11-25 |
+| EKI-PKG-013 | 1.1 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -22,7 +22,7 @@ For a manual check, start the fixture with `npx vite --config e2e/demo-ride/vite
 
 ## 3. Maps
 
-By default `maps.tsx` replaces the Google Maps SDK: a Web Mercator camera that the real `MapCenterer` drives, markers placed by projection and the real `DirectionsRoute` polylines drawn as SVG over a paper basemap that only suggests the streets around the route. It is not map data.
+By default `maps.tsx` replaces the Google Maps SDK: a Web Mercator camera that the real `MapCenterer` drives, markers placed by projection and the real `DirectionsRoute` polylines drawn as SVG over a paper basemap that only suggests the streets around the route. It is not map data. The camera also answers `getZoom`, `getHeading` and `getTilt`, fits with a continuous zoom and honours asymmetric padding, so `e2e/passenger-layout/map-chrome.spec.ts` can measure the map framing against the real chrome (issue #673).
 
 For screenshots on real tiles, set `EKI_DEMO_ENV_FILE` to a frontend environment file that holds `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` and `NEXT_PUBLIC_GOOGLE_MAP_ID`. The fixture then uses the real SDK and serves on `http://localhost:3001`, an allowed referrer of the shared browser key ([configuration](../../docs/CONFIGURATION.md#4-frontend-variables)). Each page load is a billable Dynamic Maps load. Never commit a key or the file.
 
