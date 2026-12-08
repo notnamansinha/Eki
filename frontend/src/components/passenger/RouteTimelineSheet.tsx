@@ -46,8 +46,15 @@ export default function RouteTimelineSheet({
   live = false,
 }: RouteTimelineSheetProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [showBefore, setShowBefore] = useState(false);
-  const [showAfter, setShowAfter] = useState(false);
+  // The folds belong to one From → To: a new choice opens focused again (#675 D1).
+  const foldSection = `${boardingStopId ?? ""}>${targetStopId}`;
+  const [folds, setFolds] = useState({ section: "", before: false, after: false });
+  const showBefore = folds.section === foldSection && folds.before;
+  const showAfter = folds.section === foldSection && folds.after;
+  const toggleFold = (side: "before" | "after") => setFolds(current => {
+    const open = current.section === foldSection ? current : { section: foldSection, before: false, after: false };
+    return { ...open, [side]: !open[side] };
+  });
   if (!route || !route.stops || route.stops.length === 0) return null;
 
   const nextStopIndex = !preview && !aggregateArrivals
@@ -114,7 +121,7 @@ export default function RouteTimelineSheet({
 
       {/* Timeline */}
       <div className="relative pl-7 pb-4">
-        {focused && foldButton(before, "before", showBefore, () => setShowBefore(open => !open))}
+        {focused && foldButton(before, "before", showBefore, () => toggleFold("before"))}
         {route.stops.map((stop, index) => {
           if (focused && ((index < sectionStart && !showBefore) || (index > sectionEnd && !showAfter))) return null;
           const isTarget = stop.id === targetStopId;
@@ -229,7 +236,7 @@ export default function RouteTimelineSheet({
             </div>
           );
         })}
-        {focused && foldButton(after, "after", showAfter, () => setShowAfter(open => !open))}
+        {focused && foldButton(after, "after", showAfter, () => toggleFold("after"))}
       </div>
     </BottomSheet>
   );

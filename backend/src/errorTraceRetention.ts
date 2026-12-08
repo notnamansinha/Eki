@@ -222,7 +222,9 @@ export class ErrorTraceRetentionProcessor implements SpanProcessor {
     this.expire();
     const traceId = span.spanContext().traceId;
     if (isLocalRoot(span)) { this.rootEnded(traceId, span); return; }
-    const target = this.open.get(traceId)?.spans ?? this.retained.get(traceId)?.spans;
+    // A retained trace in its grace period comes first: another open root of the
+    // same trace may still end without failing, which would drop this span.
+    const target = this.retained.get(traceId)?.spans ?? this.open.get(traceId)?.spans;
     if (!target) return; // its root already ended and was not retained
     if (target.length >= this.maxSpansPerTrace || this.buffered >= this.maxBufferedSpans) {
       this.counters.droppedSpans += 1;

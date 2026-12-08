@@ -69,7 +69,9 @@ async function processRequest(uid: string): Promise<void> {
       check(); await auth.deleteUser(uid).catch((error: any) => {
         if ((error?.code ?? error?.errorInfo?.code) !== "auth/user-not-found") throw error;
       });
-      await rtdb.ref(`_userAuthorization/${uid}`).remove(); await write(writer => writer.delete(ref)); // Mirror first: a failure retries.
+      // Mirror first: a failure retries. RTDB cannot key (so never mirrors) a UID with . # $ [ ].
+      if (!/[.#$[\]]/.test(uid)) await rtdb.ref(`_userAuthorization/${uid}`).remove();
+      await write(writer => writer.delete(ref));
     }, undefined, null, uid);
   } catch (error) {
     // Raw dependencies settle first; a revoked lease cannot publish retry state.

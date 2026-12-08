@@ -25,16 +25,23 @@ export class VehicleSpeedSmoother {
   private lastAt = Number.NEGATIVE_INFINITY;
 
   update(sampleAt: number, speedKmh: number, now: number): number | null {
+    let changed = false;
     if (Number.isFinite(sampleAt) && sampleAt > this.lastAt) {
       this.lastAt = sampleAt;
       if (Number.isFinite(speedKmh) && speedKmh >= ETA_MOVING_MIN_KMH) {
         this.samples.push({ at: sampleAt, kmh: speedKmh });
-        const speed = this.effective();
-        this.recent.push(speed);
-        if (this.recent.length > ETA_STABLE_UPDATES) this.recent.shift();
+        changed = true;
       }
     }
-    this.samples = this.samples.filter((s) => now - s.at <= ETA_SPEED_WINDOW_MS);
+    const kept = this.samples.filter((s) => now - s.at <= ETA_SPEED_WINDOW_MS);
+    // Expiry changes the mean as much as a new fix does: record (and so gate)
+    // the mean of the samples actually kept, never one that includes expired ones.
+    if (kept.length !== this.samples.length) changed = true;
+    this.samples = kept;
+    if (changed && kept.length > 0) {
+      this.recent.push(this.effective());
+      if (this.recent.length > ETA_STABLE_UPDATES) this.recent.shift();
+    }
     if (this.samples.length < ETA_MIN_MOVING_SAMPLES) return null;
     const span = this.samples[this.samples.length - 1].at - this.samples[0].at;
     if (span < ETA_MIN_SPAN_MS) return null;

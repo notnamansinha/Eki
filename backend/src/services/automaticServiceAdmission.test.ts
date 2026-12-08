@@ -1,4 +1,4 @@
-import {beforeEach,expect,it,vi} from "vitest";
+import {beforeAll,beforeEach,expect,it,vi} from "vitest";
 const state=vi.hoisted(()=>({run:vi.fn(),start:vi.fn(),failure:vi.fn(),
   location:{} as Record<string,unknown>,consumed:{} as Record<string,unknown>,blocked:[] as unknown[],stops:[] as unknown[]}));
 vi.mock("../lib/boundedKeyedExecutor",()=>({BoundedKeyedExecutor:class {run(...args:unknown[]){return state.run(...args);}}}));
@@ -20,6 +20,8 @@ vi.mock("./rideSessionStart",()=>({startAssignedService:state.start,RideSessionS
 vi.mock("../lib/backgroundFailureTracker",()=>({recordBackgroundFailure:state.failure}));
 const assignment={busId:"bus",routeId:"route",deviceId:"device",assignmentRevision:1};
 const sample=()=>({lat:23,lng:72,speed:0,heading:0,gpsHdop:1,motionState:"stopped" as const,seq:1,timestamp:Date.now(),deviceSentAt:Date.now()});
+// The first import loads firebase-admin/firestore; keep it outside the 5 s test timeout under load.
+beforeAll(async()=>{await import("./automaticServiceAdmission");},60_000);
 beforeEach(()=>{vi.resetModules();vi.clearAllMocks();state.location={};state.consumed={};state.blocked=[];state.stops=[];state.run.mockReset();state.start.mockReset();});
 async function admitOnce(){
   state.run.mockImplementation((_key:string,work:()=>Promise<void>)=>work());

@@ -222,6 +222,8 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
     if (!confirmDeleteBusId) return;
     const id = confirmDeleteBusId;
     setIsDeleting(true);
+    // A repeated refusal is a new error: clear the banner so it is announced and focused again.
+    setErrorMsg(null);
     try {
       await fleetRequest(`/buses/${encodeURIComponent(id)}`, "DELETE");
       setConfirmDeleteBusId(null);
@@ -297,6 +299,7 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
     if (!confirmDeleteDriverId) return;
     const id = confirmDeleteDriverId;
     setIsDeleting(true);
+    setErrorMsg(null);
     try {
       await fleetRequest(`/drivers/${encodeURIComponent(id)}`, "DELETE");
       setConfirmDeleteDriverId(null);

@@ -272,6 +272,31 @@ describe("field ride: a bus that drives past a stop outside its arrival radius",
     expect(parked.at(-1)!.ride.currentStopIndex).toBe(1);
   });
 
+  // A ~19 s outage hides B; C and the terminal D are pinned off the road, so
+  // no later stop is ever reached. Once telemetry is continuous again the
+  // drive-past credits B (hidden: a gap skip) and then C, instead of the
+  // still-open gap stranding the ride at B.
+  it("credits a stop an ended outage hid once the bus has driven on past it", () => {
+    const offRoad = [at(0), at(300), at(600, -70), at(900, -110)];
+    let ride: TripStateResult = { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true };
+    let previous: { lat: number; lng: number; timestamp: number } | undefined;
+    const skipped: number[] = [], unobserved: number[] = [];
+    for (const north of range(100, 880, 8).filter(n => n < 260 || n > 400)) {
+      const t = 1_000_000 + (north - 100) / 8 * 1000;
+      const position = at(north, 3);
+      ride = reduceTripState({ ...position, previousPosition: previous && { ...previous, motionState: "moving", gpsHdop: 1 },
+        motionState: "moving", gpsHdop: 1, speed: 30, timestamp: t, now: t, stops: offRoad,
+        currentTripState: ride.tripState as "in_service", currentStopIndex: ride.currentStopIndex,
+        hasDepartedOrigin: ride.hasDepartedOrigin, gnssGapSince: ride.gnssGapSince,
+        gnssGapUntil: ride.gnssGapUntil, gnssGapHiddenThrough: ride.gnssGapHiddenThrough });
+      skipped.push(...ride.skippedStopIndices ?? []);
+      unobserved.push(...ride.unobservedStopIndices ?? []);
+      previous = { ...position, timestamp: t };
+    }
+    expect({ index: ride.currentStopIndex, skipped, unobserved, gap: ride.gnssGapSince })
+      .toEqual({ index: 3, skipped: [1], unobserved: [2], gap: undefined });
+  });
+
   it("does not credit a stop for a bus on a road far from the route or driving the wrong way", () => {
     expect(drive(stops, range(0, 880, 8), 400).at(-1)!.ride.currentStopIndex).toBe(1);
     expect(drive(stops, range(880, 0, -8), off, { tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true })

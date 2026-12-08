@@ -261,9 +261,11 @@ describe("a later stop on a leg the ride has not driven yet (stops-gap-premature
     expect({ index: ride.currentStopIndex, unobserved }, trace.join("\n")).toEqual({ index: 2, unobserved: [1] });
   });
 
+  // A restart's outage is unmeasured, so B, driven past once telemetry is
+  // continuous, is credited as a GNSS gap skip rather than stranding the ride.
   it("does not credit E on the first pass while a restart's gap is open", () => {
-    const { ride, trace } = run(lollipop, stem(20, 480, 70), { ...departed, gnssGapSince: 5_000_000 });
-    expect(ride.currentStopIndex, trace.join("\n")).toBe(1);
+    const { ride, skipped, trace } = run(lollipop, stem(20, 480, 70), { ...departed, gnssGapSince: 5_000_000 });
+    expect({ index: ride.currentStopIndex, skipped }, trace.join("\n")).toEqual({ index: 2, skipped: [1] });
   });
 
   // Out-and-back on a narrow road: return pins 8 m east of the outbound pins, 5 m to the

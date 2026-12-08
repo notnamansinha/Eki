@@ -721,12 +721,18 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     // No stop was reached, yet the bus has driven on past the next one along
     // the route (its pin is off the travelled road): credit it as unobserved.
     // Shared locations are ambiguous with another copy and are never credited.
-    if (gnssGap === undefined && nextIndex > 0 && nextIndex < lastIndex && !unobservedStopIndices &&
+    // Once an open gap's outage has ended (telemetry continuous again) the
+    // same evidence holds, or a gap that hid a stop before off-road pins would
+    // strand the ride; a stop the outage could have hidden is then a GNSS gap skip.
+    if ((gnssGap === undefined || gapUntil !== undefined) && nextIndex > 0 && nextIndex < lastIndex &&
+      !skippedStopIndices && !unobservedStopIndices &&
       !reachedStop(nextIndex) && motionState === "moving" && reliableSegmentStart?.motionState === "moving" &&
       !atPassedStopLocation(stops[nextIndex]) &&
       !stops.some((other, at) => at !== nextIndex && haversineMeters(other, stops[nextIndex]) <= SHARED_STOP_LOCATION_M) &&
       progressedPastStop(stops, nextIndex, reliableSegmentStart, position)) {
-      unobservedStopIndices = [nextIndex];
+      if (gnssGap !== undefined && (gapHiddenThrough === undefined || nextIndex <= gapHiddenThrough)) {
+        skippedStopIndices = [nextIndex];
+      } else unobservedStopIndices = [nextIndex];
       nextIndex += 1;
     }
     const skipped = { ...(skippedStopIndices ? { skippedStopIndices } : {}),
@@ -854,6 +860,10 @@ export function visitedStopIndex(input: StopVisitInput): number | null {
   if (index === 0) {
     return !input.hasDepartedOrigin && haversineMeters(position, stops[0]) <= STOP_GEOFENCE_M ? 0 : null;
   }
-  if (index === lastIndex && input.hasDepartedOrigin && observedAt(lastIndex)) return lastIndex;
+  // As for completion: a terminal whose corridor covers the stop before it (a
+  // short last hop, a U-turn pair) is where the bus is only once it is at
+  // least as close to the terminal as to that stop.
+  if (index === lastIndex && input.hasDepartedOrigin && observedAt(lastIndex) &&
+    haversineMeters(position, stops[lastIndex]) <= haversineMeters(position, stops[lastIndex - 1])) return lastIndex;
   return observedAt(index - 1) ? index - 1 : null;
 }

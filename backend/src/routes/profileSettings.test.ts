@@ -364,6 +364,31 @@ describe("settings route", () => {
     }
   });
 
+  it("does not count invisible format characters or UTF-16 halves toward the no-buses headline minimum (#687)", async () => {
+    const settingsPatch = { $ref: "#/components/schemas/SettingsPatch" };
+    for (const v2 of [false, true]) {
+      // Each renders as blank or as "TEA", the junk #687 blocks: zero-width space,
+      // zero-width joiner, word joiner, soft hyphen, BOM, a bidi override and Hangul filler.
+      for (const junk of ["\u200B\u200B\u200B\u200B", "TEA\u200B", "\u200BTEA", " \u200C\u200D TEA \u2060 ", "TE\u00ADA", "\u202ETEA", "\uFEFF\u200BTEA", "\u3164\u3164\u3164\u3164"]) {
+        harness.settings = { noBusesMessage: "No buses running" };
+        const response = await save({ noBusesMessage: junk }, v2);
+        expect(response.status, JSON.stringify(junk)).toBe(400);
+        expect(harness.settings).toEqual({ noBusesMessage: "No buses running" });
+      }
+      // Two emoji are four UTF-16 units but two characters; the documented
+      // minLength counts characters, so the route must agree with the schema.
+      harness.settings = { noBusesMessage: "No buses running" };
+      expect(() => assertSchema(settingsPatch, { noBusesMessage: "\u{1F68C}\u{1F68C}" })).toThrow(/schema mismatch/);
+      expect((await save({ noBusesMessage: "\u{1F68C}\u{1F68C}" }, v2)).status).toBe(400);
+      expect(harness.settings).toEqual({ noBusesMessage: "No buses running" });
+      // Real headlines that merely contain such characters still save, trimmed as before.
+      for (const headline of ["No\u200Bbuses", " \u{1F68C} None today ", "<b>Closed</b>", "Caf\u00E9"]) {
+        expect((await save({ noBusesMessage: headline }, v2)).status, JSON.stringify(headline)).toBe(200);
+        expect(harness.settings.noBusesMessage).toBe(headline.trim());
+      }
+    }
+  });
+
   it("persists only validated fields with server audit metadata", async () => {
     const response = await save({ announcementText: "Service update", announcementActive: true });
 

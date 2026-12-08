@@ -600,4 +600,19 @@ describe("Live Ops field fixes", () => {
     await user.click(container.querySelector('[data-marker*="23.1"]') as HTMLElement);
     expect(selectedCards(container)).toEqual([1]);
   });
+
+  // Review of #734: IDs may contain "_", so a joined "bus_route" key would match both of these.
+  it("keeps the selection on one card when bus and route IDs contain the separator", async () => {
+    state.buses = [{ id: "bus_a", name: "", assignedRoutes: ["r"] }, { id: "bus", name: "", assignedRoutes: ["a_r"] }];
+    state.routes = [{ ...route, id: "r", name: "R", stops: [] }, { ...route, id: "a_r", name: "A R", stops: [] }];
+    state.entries = [
+      { ...fixtureBus("forward", "s1", "bus_a"), routeId: "r" } as ActiveBusEntry,
+      { ...fixtureBus("forward", "s2", "bus"), routeId: "a_r", lat: 23.1, lng: 72.1 } as ActiveBusEntry,
+    ];
+    const user = userEvent.setup(); const { container } = render(<DashboardPanel />);
+    await user.click(screen.getByRole("button", { name: "Open live chat for bus" }).closest("[data-fleet-card]")!.querySelector("button[aria-expanded]")!);
+    expect(selectedCards(container)).toEqual([1]);
+    await user.click(container.querySelector('[data-marker*="23.1"]') as HTMLElement);
+    expect(selectedCards(container)).toEqual([]);
+  });
 });

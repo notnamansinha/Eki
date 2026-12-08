@@ -197,6 +197,15 @@ describe("inline publication in the tracker request", () => {
     expect(scheduleTelemetryRouteProcessing).toHaveBeenCalledOnce();
     expect(getInlinePublishStatus()).toMatchObject({ inlineSkippedNoLease: 1 });
   });
+  it("publishes a retried duplicate fix only once: the repeat is answered as a duplicate with no inline attempt", async () => {
+    const publish = vi.fn(async () => true); lead(publish);
+    const fix = sample();
+    await expect(ingestDeviceTelemetry(id, secret, fix)).resolves.toMatchObject({ ok: true, duplicate: false });
+    await expect(ingestDeviceTelemetry(id, secret, { ...fix })).resolves.toMatchObject({ ok: true, duplicate: true });
+    expect(publish).toHaveBeenCalledOnce();
+    expect(scheduleTelemetryRouteProcessing).not.toHaveBeenCalled();
+    expect(getInlinePublishStatus()).toMatchObject({ inlineAttempts: 1, inlinePublished: 1 });
+  });
   it("is today's behavior with the flag off: the background matcher, no inline attempt", async () => {
     vi.stubEnv("LIVE_PROJECTION_INLINE_PUBLISH", "false");
     const publish = vi.fn(async () => true); lead(publish);

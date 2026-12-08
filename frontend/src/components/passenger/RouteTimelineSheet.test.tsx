@@ -116,3 +116,33 @@ it("lists every stop until both From and To are chosen (#675)", async () => {
   expect(document.querySelectorAll(".pp-stop-row")).toHaveLength(route.stops.length);
   expect(screen.queryByRole("button", { name: /stops? (before|after)/ })).toBeNull();
 });
+
+// Review c2 (#732): the focused section with 0, 1 and every stop behind the bus.
+const sixStops = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"].map((name, i) => ({ ...route.stops[0], id: `s${i}`, name, shortName: name[0] }));
+const timelineRows = () => [...document.querySelectorAll(".pp-stop-row")].map(row => row.querySelector("p")?.textContent);
+const folds = () => screen.queryAllByRole("button", { name: /stops? (before|after)$/ }).map(button => button.textContent);
+it.each([
+  // [what, published progress, rows shown, folds]
+  ["no stop passed (bus at the first stop)", { currentStopIndex: 0, atStopIndex: 0 }, ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"], ["1 stop after"]],
+  ["one stop passed", { currentStopIndex: 1 }, ["Beta", "Gamma", "Delta", "Epsilon"], ["1 stop before", "1 stop after"]],
+  ["every stop passed (bus confirming the terminus)", { currentStopIndex: 5, atStopIndex: 5 }, ["Gamma", "Delta", "Epsilon", "Zeta"], ["2 stops before"]],
+  ["progress past the last stop (unknown)", { currentStopIndex: 6 }, ["Gamma", "Delta", "Epsilon"], ["2 stops before", "1 stop after"]],
+])("focuses From to To with %s", async (_what, progress, rows, expectedFolds) => {
+  render(<RouteTimelineSheet route={{ ...route, stops: sixStops }} boardingStopId="s2" targetStopId="s4" stopETAs={{}} {...progress} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Route timeline" }));
+  expect(timelineRows()).toEqual(rows);
+  expect(folds()).toEqual(expectedFolds);
+});
+
+it("collapses the folds again when the passenger picks another From or To (#675 D1)", async () => {
+  const props = { route: { ...route, stops: sixStops }, stopETAs: {}, targetStopId: "s4" };
+  const view = render(<RouteTimelineSheet {...props} boardingStopId="s2" />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Route timeline" }));
+  await user.click(screen.getByRole("button", { name: "2 stops before" }));
+  expect(timelineRows()[0]).toBe("Alpha");
+  // A new From: the new section opens focused, with the rest folded away.
+  view.rerender(<RouteTimelineSheet {...props} boardingStopId="s3" />);
+  expect(timelineRows()).toEqual(["Delta", "Epsilon"]);
+  expect(folds()).toEqual(["3 stops before", "1 stop after"]);
+});

@@ -127,7 +127,7 @@ function FeedbackCard({
         aria-expanded={expanded}
         aria-controls={`feedback-details-${entry.id}`}
         // Name the row by who, status, kind and time, not the whole card (#523 F5). The time keeps unnamed general entries distinct.
-        aria-labelledby={`feedback-who-${entry.id} feedback-status-${entry.id} feedback-kind-${entry.id} feedback-time-${entry.id}`}
+        aria-labelledby={`feedback-who-${entry.id} feedback-status-${entry.id} feedback-kind-${entry.id}${submittedAt ? ` feedback-time-${entry.id}` : ""}`}
         // The rating, vehicle and comment the name leaves out stay available as the row's description.
         aria-describedby={[`feedback-rating-${entry.id}`, ...(entry.type === "ride" ? [`feedback-vehicle-${entry.id}`] : []), ...(entry.comment ? [`feedback-comment-${entry.id}`] : [])].join(" ")}
         className="flex w-full cursor-pointer select-none items-start gap-3 p-4 text-left transition-colors hover:bg-ui-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-accent"

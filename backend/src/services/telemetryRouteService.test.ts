@@ -136,6 +136,51 @@ describe("reroute itinerary start (#659)", () => {
     // Heading back west at lng 72.009, B2 (lng 72.0031) is still ahead even though it also lies on the outbound leg.
     expect(rerouteFirstStopIndex(outAndBack, "forward", line, { lat: 23, lng: 72.009 }, 270, 3)).toBe(3);
   });
+
+  it("keeps the next stops when the bus turned back before them on a divided out-and-back road", () => {
+    // Out east on the south carriageway to T, back west on the north one 22 m away. The next stop is S1;
+    // the bus turned back at lng 72.002 and heads west on the return carriageway. It matches the return
+    // leg, past T, but it never reached S1 or S2: their road runs the other way.
+    const back = 23.0002;
+    const divided = [
+      { id: "A", lat: 23, lng: 72 }, { id: "S1", lat: 23, lng: 72.003 }, { id: "S2", lat: 23, lng: 72.006 },
+      { id: "T", lat: 23.0001, lng: 72.012 }, { id: "R2", lat: back, lng: 72.006 }, { id: "R1", lat: back, lng: 72.003 },
+      { id: "A2", lat: back, lng: 72 },
+    ];
+    const line = [{ lat: 23, lng: 72 }, { lat: 23, lng: 72.012 }, { lat: back, lng: 72.012 }, { lat: back, lng: 72 }];
+    expect(rerouteFirstStopIndex(divided, "forward", line, { lat: back, lng: 72.0015 }, 270, 1)).toBe(1);
+  });
+
+  it("keeps the next stops when the bus heads back along the return road of a U-shaped loop before reaching them", () => {
+    // Out east, north 300 m at T, back west on a parallel road. The bus turned north before S1 and
+    // heads west between the two roads: it matches the return road, yet S1 and S2 were never reached.
+    const back = 23.0027;
+    const loop = [
+      { id: "A", lat: 23, lng: 72 }, { id: "S1", lat: 23, lng: 72.003 }, { id: "S2", lat: 23, lng: 72.006 },
+      { id: "T", lat: 23.00135, lng: 72.012 }, { id: "R2", lat: back, lng: 72.006 }, { id: "A2", lat: back, lng: 72 },
+    ];
+    const line = [{ lat: 23, lng: 72 }, { lat: 23, lng: 72.012 }, { lat: back, lng: 72.012 }, { lat: back, lng: 72 }];
+    expect(rerouteFirstStopIndex(loop, "forward", line, { lat: 23.0015, lng: 72.0015 }, 270, 1)).toBe(1);
+  });
+
+  it("keeps a stop up to 150 m behind along the road and leaves out one just beyond it", () => {
+    const metresPerDegree = 6_371_000 * Math.PI / 180 * Math.cos(23 * Math.PI / 180);
+    const past = (metres: number) => ({ lat: 23, lng: road[1].lng + metres / metresPerDegree });
+    expect(rerouteFirstStopIndex(road, "forward", path, past(148), 90, 1)).toBe(1);
+    expect(rerouteFirstStopIndex(road, "forward", path, past(152), 90, 1)).toBe(2);
+  });
+
+  it("never leaves out the closing stop of a loop whose first and last stops are together", () => {
+    const loop = [
+      { id: "A", lat: 23, lng: 72 }, { id: "B", lat: 23, lng: 72.01 }, { id: "C", lat: 23.009, lng: 72.01 },
+      { id: "D", lat: 23.009, lng: 72 }, { id: "A2", lat: 23.0001, lng: 72 },
+    ];
+    const line = loop.map(({ lat, lng }) => ({ lat, lng }));
+    // Heading south 200 m before A2 with D (missed) 800 m behind: D is left out, A2 never is.
+    expect(rerouteFirstStopIndex(loop, "forward", line, { lat: 23.0019, lng: 72 }, 180, 3)).toBe(4);
+    // Just after leaving A, 100 m off the road: B is still ahead.
+    expect(rerouteFirstStopIndex(loop, "forward", line, { lat: 23.0009, lng: 72.002 }, 90, 0)).toBe(1);
+  });
 });
 
 describe("reroute result guards", () => {

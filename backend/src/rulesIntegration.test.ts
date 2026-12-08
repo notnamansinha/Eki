@@ -7,6 +7,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   limitToLast,
   onSnapshot,
   orderBy,
@@ -171,6 +172,28 @@ rulesDescribe("Firebase security rules integration", () => {
     await assertFails(getDoc(archived(environment.unauthenticatedContext())));
     await assertFails(setDoc(archived(admin), { text: "Forged" }));
     await assertFails(deleteDoc(archived(admin)));
+  });
+
+  it("serves Live Ops' boarded-passenger query to admins and never to a passenger on the manifest (#737)", async () => {
+    const session = "boarded_session";
+    await environment.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), "users", "boarded_passenger"), { role: "passenger" });
+      await setDoc(doc(context.firestore(), "ride_sessions", session), {
+        driverId: "boarded_operator", busId: "boarded_bus", status: "active",
+        passengers: { boarded_passenger: { userId: "boarded_passenger", userName: "QA Rider", boardingStopId: "s1", alightingStopId: "s2" } },
+      });
+    });
+    // The exact query BoardedPassengers.tsx runs through useCollection.
+    const boarded = (context: ReturnType<typeof environment.authenticatedContext>) =>
+      getDocs(query(collection(context.firestore(), "ride_sessions"), where("__name__", "==", session), limit(1)));
+    const admin = environment.authenticatedContext("admin_1", { role: "admin", admin: true, authorizationVersion: "current" });
+    const result = await assertSucceeds(boarded(admin));
+    expect(result.docs.map((snapshot: { id: string }) => snapshot.id)).toEqual([session]);
+    const passenger = environment.authenticatedContext("boarded_passenger", { role: "passenger" });
+    await assertFails(boarded(passenger));
+    await assertFails(getDoc(doc(passenger.firestore(), "ride_sessions", session)));
+    await assertFails(boarded(environment.authenticatedContext("admin_1", { role: "admin", authorizationVersion: "current" })));
+    await assertFails(boarded(environment.unauthenticatedContext()));
   });
 
   it("allows authenticated RTDB reads but denies every client write", async () => {

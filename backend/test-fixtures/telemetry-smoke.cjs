@@ -51,6 +51,9 @@ async function main() {
   const received = {};
   app.get('/fail/:id', (req, res) => { received.fail = req.headers.traceparent; res.status(503).json({ ok: false }); });
   app.get('/ok', (req, res) => { received.ok = req.headers.traceparent; res.json({ ok: true }); });
+  // Status boundary: a 4xx answer is not a failure; a 5xx answer and a handler that throws (Express answers 500) are.
+  app.get('/status/:code', (req, res) => { received[req.params.code] = req.headers.traceparent; res.status(Number(req.params.code)).json({}); });
+  app.get('/throw/:id', req => { received.throw = req.headers.traceparent; throw new Error('handler failed'); });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const sampledParent = '00-' + 'c'.repeat(32) + '-' + 'd'.repeat(16) + '-01';
@@ -63,7 +66,7 @@ async function main() {
     }, res => { res.resume(); res.on('end', resolve); }).on('error', reject));
   });
   // Unsampled roots at ratio 0: the 503 trace is kept, the 200 trace is not.
-  for (const path of ['/fail/PRIVATE_ID?search=SECRET_SEARCH', '/ok']) {
+  for (const path of ['/fail/PRIVATE_ID?search=SECRET_SEARCH', '/ok', '/status/400', '/status/404', '/status/499', '/status/500', '/status/599', '/throw/PRIVATE_ID']) {
     await new Promise((resolve, reject) => {
       http.get(`http://127.0.0.1:${server.address().port}${path}`, res => { res.resume(); res.on('end', resolve); }).on('error', reject);
     });
@@ -99,6 +102,14 @@ async function main() {
   assert.equal(JSON.stringify(failSpans).includes('PRIVATE_ID'), false);
   assert.equal(JSON.stringify(failSpans).includes('SECRET_SEARCH'), false);
   assert.equal(spans.some(span => span.traceId === traceIdOf(received.ok)), false, 'unsampled 200 trace not exported');
+  for (const code of ['400', '404', '499']) assert.equal(spans.some(span => span.traceId === traceIdOf(received[code])), false, `unsampled ${code} trace not exported`);
+  for (const key of ['500', '599', 'throw']) {
+    const root = spans.find(span => span.traceId === traceIdOf(received[key]) && span.kind === SpanKind.SERVER + 1);
+    assert.ok(root, `unsampled ${key} trace exported`);
+    assert.equal(root.status?.code, 2, `${key} server span has status ERROR`);
+    assert.equal(attribute(root, 'eki.trace.retained'), 'error', `${key} root carries the marker`);
+  }
+  assert.equal(JSON.stringify(spans).includes('PRIVATE_ID'), false);
   assert.equal(spans.some(span => span.name === 'unsampled-root'), false, 'unsampled root not exported');
   const parentChecks = spans.filter(span => span.name === 'parent-check');
   assert.equal(parentChecks.length, 1, 'only the sampled-parent span is exported');

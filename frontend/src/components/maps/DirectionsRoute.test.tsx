@@ -110,6 +110,27 @@ it("keeps the road the bus has covered grey inside the From to To highlight (#67
   expect(tripEnd.lat).toBeCloseTo(stops[2].lat, 6); expect(tripEnd.lng).toBeCloseTo(stops[2].lng, 6);
   view.unmount(); vi.unstubAllGlobals();
 });
+it("highlights the closing leg of a loop route, not the first visit of the shared terminus (#675)", () => {
+  state.map = {};
+  vi.stubGlobal("google", { maps: { Polyline: class {
+    constructor(options: google.maps.PolylineOptions) { Object.assign(this, { options, map: options.map }); state.lines.push(this as unknown as ObservedLine); }
+    setMap(map: google.maps.Map | null) { Object.assign(this, { map }); }
+  } } });
+  // A -> B -> C -> back to A: the terminus shares the origin's point.
+  const stops = [{ lat: 23, lng: 72 }, { lat: 23.01, lng: 72 }, { lat: 23.01, lng: 72.01 }, { lat: 23, lng: 72 }];
+  const view = render(<DirectionsRoute stops={stops} direction="forward" highlightRange={{ from: 2, to: 3 }} />);
+  const highlight = () => state.lines.filter(line => line.map).find(line => line.options.zIndex === 24);
+  const path = highlight()?.options.path as google.maps.LatLngLiteral[];
+  expect(path[0]).toMatchObject(stops[2]);
+  expect(path.at(-1)).toMatchObject(stops[3]);
+  expect(path.some(point => point.lat === stops[1].lat && point.lng === stops[1].lng)).toBe(false);
+  // The whole loop is From 0 -> To 3; a range past the last stop draws nothing.
+  view.rerender(<DirectionsRoute stops={stops} direction="forward" highlightRange={{ from: 0, to: 3 }} />);
+  expect(highlight()?.options.path).toHaveLength(6);
+  view.rerender(<DirectionsRoute stops={stops} direction="forward" highlightRange={{ from: 3, to: 9 }} />);
+  expect(highlight()).toBeUndefined();
+  view.unmount(); vi.unstubAllGlobals();
+});
 it("does not dim the covered road during a reroute, which has no highlight (#675)", () => {
   state.map = {};
   vi.stubGlobal("google", { maps: { Polyline: class {

@@ -179,6 +179,18 @@ describe("fleet and personnel controls", () => {
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^Delete/ }));
     expect((await screen.findByRole("alert")).textContent).toContain(`Failed to delete ${kind}: Still bound to an active ride.`);
   }, 15_000);
+  // Review of #734: the same refusal a second time must be announced again, not only the first.
+  it.each([["vehicle QA Bus", "Vehicle"], ["operator QA Driver", "Operator"]])("announces and focuses a repeated failure to delete %s", async (target, kind) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"Still bound to an active ride."}', { status: 409 })));
+    render(<FleetManagementPanel />); const user = userEvent.setup();
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await user.click(screen.getByRole("button", { name: `Delete ${target}` }));
+      await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^Delete/ }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain(`Failed to delete ${kind}: Still bound to an active ride.`);
+      expect(document.activeElement, `attempt ${attempt}`).toBe(alert);
+    }
+  }, 15_000);
   it("names the vehicle and operator by display name and ID in the delete dialogs", async () => {
     render(<FleetManagementPanel />); const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Delete vehicle QA Bus" }));

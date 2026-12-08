@@ -371,6 +371,27 @@ describe("passenger boarding workflow", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
+  // Review of #734 (break it): tracking is lost while the location check is still running.
+  it("holds a check that fails after tracking was lost mid-check, with no alert or Try again until tracking returns", async () => {
+    let refuse = () => {};
+    gps.mockImplementation((_success, error) => { refuse = () => error({ code: 1 }); });
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    const { arrive } = await prepare(); arrive();
+    await waitFor(() => expect(gps).toHaveBeenCalledOnce());
+    const held = "Boarding resumes when live tracking returns.";
+    arrive({ boardingBlockedReason: held });
+    act(() => refuse());
+    await waitFor(() => expect(screen.getByText(held)).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    arrive({ boardingBlockedReason: undefined });
+    expect(screen.getByRole("alert").textContent).toBe("Location access is required to board this bus.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    // Tracking coming back is not a new stage: nothing is retried by itself.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(gps).toHaveBeenCalledOnce(); expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("tries while the bus is under a minute away, explains calmly that it is still too far, and boards when it is at the stop", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(tooFar())
@@ -775,6 +796,18 @@ describe("before the ride starts", () => {
     expect(screen.getByRole("combobox", { name: "Boarding stop" }).textContent).toContain("Gamma");
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  // Review of #734: only the destination of a wrong-way trip is behind the bus; its
+  // boarding stop is still ahead, so the bus has not passed both stops.
+  it("keeps the wrong-way note when only the wrong-way trip's destination is behind the bus", async () => {
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" initialBoardingStopId="gamma" destinationStopId="alpha"
+      stopEstimates={{ context: "s", minutes: { beta: 2, gamma: 5 }, nextStopIndex: 1 }} />);
+    expect(screen.getByText("This bus reaches Alpha before Gamma. Choose stops in its direction.")).toBeTruthy();
+    expect(screen.queryByText("This bus has passed your stops. Choose stops ahead of it.")).toBeNull();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(gps).not.toHaveBeenCalled(); expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("boarding by proximity when stop progress lags (#668)", () => {
@@ -858,6 +891,49 @@ describe("boarding by proximity when stop progress lags (#668)", () => {
   it("adds no generated check mark after the on-board title", () => {
     const css = readFileSync(join(__dirname, "../../app/passenger/theme.css"), "utf8");
     expect(css).not.toMatch(/\.pp-trip-drawer-title[^{]*::after/);
+  });
+
+  // FR-PAS-053 and frontend/AGENTS.md: location use is shown in a notice before the browser prompt. The
+  // watch (#733) started as soon as both stops were chosen, while the notice shows only once the bar docks.
+  it("shows the location notice before it starts watching the device location", async () => {
+    let noticeShownAtWatch: boolean | undefined;
+    const watchPosition = vi.fn(() => { noticeShownAtWatch ??= screen.queryByText(LOCATION_NOTICE) !== null; return 1; });
+    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { getCurrentPosition: gps, watchPosition, clearWatch: vi.fn() } });
+    await prepare({ busPosition: { lat: 23.01, lng: 72.01 } });
+    await waitFor(() => expect(watchPosition).toHaveBeenCalled());
+    expect(noticeShownAtWatch).toBe(true);
+  });
+
+  // #668 acceptance: at most the agreed number of fixes leave the device (hook and view together).
+  it("sends at most six proximity attempts while the passenger stays beside a bus that keeps refusing", async () => {
+    vi.useFakeTimers();
+    watchAt(23, 72);
+    const fetchMock = vi.fn(async () => tooFar()); vi.stubGlobal("fetch", fetchMock);
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={approaching}
+      initialBoardingStopId="alpha" destinationStopId="beta" busPosition={besideAlpha} />);
+    // One act per step: React renders between the first attempt and each 12 s tick, as a browser does.
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    for (let interval = 0; interval < 10; interval++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_INTERVAL_MS); });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(gps).toHaveBeenCalledTimes(6);
+    expect(screen.getByText(notCloseEnough)).toBeTruthy();
+  });
+
+  it("sends one join for a double tap on the on-the-bus button", async () => {
+    watchAt(23, 72);
+    let release: (response: Response) => void = () => {};
+    const fetchMock = vi.fn().mockResolvedValueOnce(tooFar())
+      .mockImplementation(() => new Promise<Response>(resolve => { release = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { user, joined } = await prepare({ busPosition: besideAlpha });
+    await screen.findByText(notCloseEnough);
+    await user.dblClick(screen.getByRole("button", { name: "I’m on the bus" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await act(async () => { release(new Response('{"joined":true}')); });
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("does not try while the bus is far from the passenger, and offers no on-the-bus button", async () => {

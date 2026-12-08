@@ -119,4 +119,14 @@ describe("versioned live route catalog", () => {
     state.gate = null; publish(2, "new", changed[0]); await drainTelemetryRouteProcessing();
     expect(state.values.get(`activeBuses/new_${id}`)).toMatchObject({ direction: "forward", originStopId: "C", destinationStopId: "D" }); expect(state.reads).toBe(1);
   });
+  it("fences a pending read of a route that the watcher's initial snapshot no longer lists", async () => {
+    // The point read sees the route; it is deleted before the listener's first snapshot, which then omits it.
+    let release!: () => void; state.gate = new Promise<void>(done => { release = done; }); publish(1, "old", stops[0]);
+    await vi.waitFor(() => expect(state.reads).toBe(1)); stop = startTelemetryRouteWatcher();
+    state.route = {}; state.watcher!({ docs: [], docChanges: () => [] });
+    release(); await drainTelemetryRouteProcessing();
+    // While the listener is current a cached entry never expires, so a stale one would stay for the listener's life.
+    state.gate = null; publish(2, "new", stops[0]); await drainTelemetryRouteProcessing();
+    expect(state.values.get(`activeBuses/new_${id}`)?.direction).toBeNull();
+  });
 });

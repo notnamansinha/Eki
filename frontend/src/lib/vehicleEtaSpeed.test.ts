@@ -30,6 +30,19 @@ describe("VehicleSpeedSmoother", () => {
     expect(s.update(75_000, 90, 75_000)).toBeNull();
     expect(s.update(90_000, 90, 90_000)).toBeGreaterThan(50);
   });
+  it("checks the mean after expired samples are dropped, not before (#738 review)", () => {
+    const s = new VehicleSpeedSmoother();
+    expect(feed(s, [30, 30, 30, 30])).toBe(30);
+    // 0 s sample expires at 151 s: the mean is 37.5 (25% above 30), not 36.
+    expect(s.update(151_000, 60, 151_000)).toBeNull();
+  });
+  it("re-checks stability when expiry alone changes the mean (#738 review)", () => {
+    const s = new VehicleSpeedSmoother();
+    for (const [sec, kmh] of [[0, 90], [100, 30], [115, 30], [130, 30]]) s.update(sec * 1000, kmh, sec * 1000);
+    expect(s.update(145_000, 30, 145_000)).toBe(42);
+    // A stopped fix adds no sample, but the 90 km/h one expires: 42 -> 30 is a 40% swing.
+    expect(s.update(160_000, 0, 160_000)).toBeNull();
+  });
   it("drops samples older than 150 s and ignores repeated or older timestamps", () => {
     const s = new VehicleSpeedSmoother();
     feed(s, [40, 40, 40, 40]);
