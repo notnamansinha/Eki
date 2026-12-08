@@ -54,7 +54,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.9 | Current | 2026-12-02 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 3.0 | Current | 2026-12-07 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 3.1 | Current | 2026-12-07 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 3.2 | Current | 2026-12-08 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 3.3 | Current | 2026-12-03 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 7.3 | Current | 2026-12-08 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 7.4 | Current | 2026-12-08 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -88,7 +88,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 6.4 | Current | 2026-12-08 |
+| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 6.5 | Current | 2026-12-08 |
 | EKI-UIX-002 | [Transit Artwork Delivery](context-docs/TRANSIT_ARTWORK.md) | 2.1 | Current | 2026-11-08 |
 
 ### 4.6 Interfaces (API)
@@ -128,7 +128,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 5.4 | Current | 2026-12-02 |
+| EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 5.5 | Current | 2026-12-08 |
 | EKI-OPS-002 | [DNS and Domains](operations/DNS_AND_DOMAINS.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-003 | [ngrok Tunnel for the Backend](operations/NGROK_TUNNEL.md) | 1.4 | Current | 2026-12-02 |
 | EKI-OPS-004 | [Local Web, Phone and Device Testing](operations/LOCAL_TESTING.md) | 1.3 | Current | 2026-11-07 |
@@ -174,28 +174,28 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.6 | Current | 2026-12-02 |
-| EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.2 | Current | 2026-12-02 |
+| EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.3 | Current | 2026-12-08 |
 | EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.7 | Current | 2026-12-02 |
 | EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.2 | Current | 2026-12-03 |
 | EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.2 | Current | 2026-12-03 |
 | EKI-PKG-006 | [Fleet Signing Keys](../hardware/keys/README.md) | 1.0 | Current | 2026-10-30 |
 | EKI-PKG-007 | [Admin Access Browser Checks](../e2e/admin-access/README.md) | 2.2 | Current | 2026-11-11 |
-| EKI-PKG-008 | [Passenger UI Fixture](../e2e/fixtures/README.md) | 2.3 | Current | 2026-11-11 |
+| EKI-PKG-008 | [Passenger UI Fixture](../e2e/fixtures/README.md) | 2.5 | Current | 2026-12-08 |
 | EKI-PKG-009 | [Moving-Marker Simulation](../e2e/motion/README.md) | 1.0 | Current | 2026-10-30 |
 | EKI-PKG-010 | [Production Audit Browser Fixture](../e2e/production-audit/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-PKG-011 | [Live Google Maps Check](../e2e/routing/live-maps/README.md) | 1.2 | Current | 2026-11-03 |
 | EKI-PKG-012 | [Next Lint Directory Matching Adapter](../tools/next-lint-glob/README.md) | 1.0 | Current | 2026-10-30 |
-| EKI-PKG-013 | [Demo Ride Browser Fixture](../e2e/demo-ride/README.md) | 1.0 | Current | 2026-11-25 |
+| EKI-PKG-013 | [Demo Ride Browser Fixture](../e2e/demo-ride/README.md) | 1.1 | Current | 2026-12-08 |
 
 ### 4.13 Testing and QA programme (TST)
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-TST-001 | [Eki Testing and Evidence Index](testing/README.md) | 1.4 | Current | 2026-12-02 |
-| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.5 | Current | 2026-12-02 |
+| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.8 | Current | 2026-12-08 |
 | EKI-TST-003 | [Eki QA Programme](../qa/README.md) | 1.1 | Current | 2026-11-07 |
-| EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.3 | Current | 2026-12-02 |
-| EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.1 | Current | 2026-11-07 |
+| EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.4 | Current | 2026-12-08 |
+| EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.2 | Current | 2026-12-08 |
 | EKI-TST-006 | [Current-Source Execution Ledger](../qa/EXECUTION_EVIDENCE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-007 | [Witnessed Field Acceptance Package](../qa/FIELD_ACCEPTANCE.md) | 1.1 | Current | 2026-12-02 |
 | EKI-TST-008 | [Deterministic GNSS Properties](../qa/GNSS_PROPERTIES.md) | 1.0 | Current | 2026-10-30 |
