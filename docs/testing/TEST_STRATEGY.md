@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-002 | 4.5 | Current | 2026-12-02 |
+| EKI-TST-002 | 4.8 | Current | 2026-12-08 |
 
 ## 1. Purpose and scope
 

@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 7.3 | Current | 2026-12-08 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 7.4 | Current | 2026-12-08 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -88,7 +88,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 6.4 | Current | 2026-12-08 |
+| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 6.5 | Current | 2026-12-08 |
 | EKI-UIX-002 | [Transit Artwork Delivery](context-docs/TRANSIT_ARTWORK.md) | 2.1 | Current | 2026-11-08 |
 
 ### 4.6 Interfaces (API)
@@ -180,19 +180,19 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.2 | Current | 2026-12-03 |
 | EKI-PKG-006 | [Fleet Signing Keys](../hardware/keys/README.md) | 1.0 | Current | 2026-10-30 |
 | EKI-PKG-007 | [Admin Access Browser Checks](../e2e/admin-access/README.md) | 2.2 | Current | 2026-11-11 |
-| EKI-PKG-008 | [Passenger UI Fixture](../e2e/fixtures/README.md) | 2.3 | Current | 2026-11-11 |
+| EKI-PKG-008 | [Passenger UI Fixture](../e2e/fixtures/README.md) | 2.5 | Current | 2026-12-08 |
 | EKI-PKG-009 | [Moving-Marker Simulation](../e2e/motion/README.md) | 1.0 | Current | 2026-10-30 |
 | EKI-PKG-010 | [Production Audit Browser Fixture](../e2e/production-audit/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-PKG-011 | [Live Google Maps Check](../e2e/routing/live-maps/README.md) | 1.2 | Current | 2026-11-03 |
 | EKI-PKG-012 | [Next Lint Directory Matching Adapter](../tools/next-lint-glob/README.md) | 1.0 | Current | 2026-10-30 |
-| EKI-PKG-013 | [Demo Ride Browser Fixture](../e2e/demo-ride/README.md) | 1.0 | Current | 2026-11-25 |
+| EKI-PKG-013 | [Demo Ride Browser Fixture](../e2e/demo-ride/README.md) | 1.1 | Current | 2026-12-08 |
 
 ### 4.13 Testing and QA programme (TST)
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-TST-001 | [Eki Testing and Evidence Index](testing/README.md) | 1.4 | Current | 2026-12-02 |
-| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.5 | Current | 2026-12-02 |
+| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.8 | Current | 2026-12-08 |
 | EKI-TST-003 | [Eki QA Programme](../qa/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.3 | Current | 2026-12-02 |
 | EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.1 | Current | 2026-11-07 |
