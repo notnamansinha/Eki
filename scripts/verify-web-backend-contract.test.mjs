@@ -93,7 +93,9 @@ describe("web/backend contract CLI resolves the URL the way next build does", ()
     });
     assert.notEqual(result.code, 0, result.output);
     assert.match(result.output, /missing from CSP connect-src/);
-    assert.doesNotMatch(result.output, /skipped/);
+    // Checked, not skipped: no SKIPPED line, and the summary counts the failure.
+    assert.doesNotMatch(result.output, /SKIPPED/);
+    assert.match(result.output, /summary: passed 0, skipped 0, failed 1/);
   });
 
   it("passes when the CSP contains the env-file origin", async () => {
@@ -182,7 +184,7 @@ describe("web/backend contract CLI resolves the URL the way next build does", ()
     assert.match(result.output, /Unknown argument/);
   });
 
-  // Each failure prints one "Web/backend contract: FAILED" line and no stack trace.
+  // Each failure prints one "Web/backend contract: FAILED" line, then the summary line, and no stack trace.
   for (const [name, run, reason] of [
     ["an unknown argument", { csp: "connect-src 'self';", args: ["--bogus"] }, /Unknown argument\(s\): --bogus/],
     ["a strict production build without a backend URL", { csp: "connect-src 'self';", shell: { EKI_STRICT_PRODUCTION_BUILD: "true" } },
@@ -196,9 +198,11 @@ describe("web/backend contract CLI resolves the URL the way next build does", ()
       const result = await runVerifier(run);
       assert.equal(result.code, 1, result.output);
       const lines = result.output.split(/\r?\n/).filter((line) => line.includes("Web/backend contract"));
-      assert.equal(lines.length, 1, result.output);
+      assert.equal(lines.length, 2, result.output);
       assert.match(lines[0], /^Web\/backend contract: FAILED: /);
       assert.match(lines[0], reason);
+      // A thrown failure ends with the same countable summary as a skip or a pass.
+      assert.equal(lines[1], "Web/backend contract summary: passed 0, skipped 0, failed 1");
       assert.doesNotMatch(result.output, /^\s+at |file:\/\/|^\w*Error: /m, "no stack trace");
     });
   }

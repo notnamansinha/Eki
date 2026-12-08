@@ -1,7 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { campaignSeeds } from './qa/campaign.mjs';
+import { campaignCommands, campaignSeeds } from './qa/campaign.mjs';
 import { validateCampaign } from './qa/campaign-report.mjs';
+
+test('campaign timeouts for the emulator launcher follow EKI_QA_DEADLINE_SCALE in whole milliseconds', () => {
+  const seeds = [42, 0, 7];
+  const timeout = (suite, env) => campaignCommands(suite, seeds, env)[0].timeout;
+  assert.equal(timeout('browser', {}), 480_000);
+  assert.equal(timeout('emulator', {}), 390_000);
+  assert.equal(timeout('api', {}), 390_000);
+  assert.equal(timeout('browser', { EKI_QA_DEADLINE_SCALE: '2' }), 960_000);
+  assert.equal(timeout('emulator', { EKI_QA_DEADLINE_SCALE: '2' }), 780_000);
+  assert.equal(timeout('api', { EKI_QA_DEADLINE_SCALE: '1.1' }), 429_000);
+  assert.equal(timeout('browser', { EKI_QA_DEADLINE_SCALE: '2.3' }), 1_104_000);
+  assert.equal(timeout('browser', { EKI_QA_DEADLINE_SCALE: '100' }), 4 * 480_000);
+  // The launcher's own deadline (8 or 6 minutes, scaled) never outlives the campaign's timeout.
+  for (const scale of ['1', '1.07', '2', '3.3', '4']) {
+    const env = { EKI_QA_DEADLINE_SCALE: scale };
+    assert.ok(Number.isInteger(timeout('browser', env)) && timeout('browser', env) >= Math.round(8 * 60_000 * Number(scale)), scale);
+    assert.ok(Number.isInteger(timeout('emulator', env)) && timeout('emulator', env) >= Math.round(6 * 60_000 * Number(scale)), scale);
+  }
+  // Suites that do not run the launcher keep fixed budgets.
+  assert.deepEqual(campaignCommands('gnss', seeds, { EKI_QA_DEADLINE_SCALE: '2' }).map(item => item.timeout), [150_000, 150_000, 150_000]);
+  assert.equal(timeout('reviewedUnit', { EKI_QA_DEADLINE_SCALE: '2' }), 300_000);
+  assert.equal(timeout('native', { EKI_QA_DEADLINE_SCALE: '2' }), 360_000);
+  assert.throws(() => campaignCommands('dast', seeds, {}));
+});
 
 test('recorded campaign seeds retain regressions and rotate deterministically with validated provenance', () => {
   const sha = '12345678' + 'a'.repeat(32);

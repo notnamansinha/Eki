@@ -1,5 +1,5 @@
 import { spawnSync, execFileSync } from 'node:child_process';
-import { deadlineScale } from './deadline-scale.mjs';
+import { scaledTimeout } from './deadline-scale.mjs';
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -35,7 +35,7 @@ try {
     // Forty serial mobile/desktop executions can exceed five minutes on a
     // supported Windows host. Keep a finite budget below the launcher deadline
     // while allowing the complete report and shutdown to finish.
-    cwd: root, env: process.env, encoding: 'utf8', timeout: 6 * 60_000 * deadlineScale(), maxBuffer: 8 * 1024 * 1024 });
+    cwd: root, env: process.env, encoding: 'utf8', timeout: scaledTimeout(6 * 60_000), maxBuffer: 8 * 1024 * 1024 });
   process.stdout.write(result.stdout ?? ''); process.stderr.write(result.stderr ?? '');
   writeFileSync(resolve(directory, 'browser-run.log'), (result.stdout ?? '') + (result.stderr ?? ''));
   report.exitCode = result.status; report.runnerError = result.error?.code ?? null;

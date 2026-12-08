@@ -178,6 +178,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     await run();
   } catch (error) {
     console.error(contractFailureLine(error));
+    console.error(contractSummaryLine({ passed: 0, skipped: 0, failed: 1 }));
     process.exitCode = 1;
   }
 }
