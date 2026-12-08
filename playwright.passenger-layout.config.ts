@@ -1,9 +1,19 @@
 import { defineConfig } from "@playwright/test";
-const baseURL = `http://127.0.0.1:${process.env.EKI_QA_PORT || 3100}`;
+const qaPort = Number(process.env.EKI_QA_PORT || 3100);
+const baseURL = `http://127.0.0.1:${qaPort}`;
 // map-chrome.spec.ts measures the map framing on the demo-ride fixture, which has the real
 // From/To dock and a projected camera (e2e/demo-ride); the placeholder dock here has no height.
-const mapChromeURL = `http://127.0.0.1:${process.env.EKI_DEMO_PORT || 3131}`;
+// That fixture gets the port after EKI_QA_PORT, not demo-ride's 3131, so it can run beside
+// playwright.demo-ride.config.ts, and always the synthetic map: EKI_DEMO_ENV_FILE (real tiles,
+// served on localhost:3001) would move it off the URL this config waits on.
+const mapChromePort = qaPort + 1;
+const mapChromeURL = `http://127.0.0.1:${mapChromePort}`;
 const layoutOnly = { testIgnore: /map-chrome\.spec\.ts/ };
+// Playwright starts every web server before any project runs. Start the demo-ride fixture only
+// when a map-chrome project can run: no --project filter, or one that names or globs it.
+const projectFilters = process.argv.flatMap((arg, i, all) =>
+  arg === "--project" ? [all[i + 1] ?? ""] : arg.startsWith("--project=") ? [arg.slice("--project=".length)] : []);
+const runsMapChrome = projectFilters.length === 0 || projectFilters.some(name => name.includes("map-chrome") || name.includes("*"));
 
 export default defineConfig({
   testDir: "./e2e/passenger-layout", workers: 1, timeout: 30_000,
@@ -12,8 +22,9 @@ export default defineConfig({
   webServer: [
     { command: "node node_modules/vite/bin/vite.js --config e2e/fixtures/vite.config.mts",
       url: baseURL, reuseExistingServer: false },
-    { command: "node node_modules/vite/bin/vite.js --config e2e/demo-ride/vite.config.mts",
-      url: mapChromeURL, reuseExistingServer: false },
+    ...(runsMapChrome ? [{ command: "node node_modules/vite/bin/vite.js --config e2e/demo-ride/vite.config.mts",
+      url: mapChromeURL, reuseExistingServer: false,
+      env: { EKI_DEMO_PORT: String(mapChromePort), EKI_DEMO_ENV_FILE: "" } }] : []),
   ],
   projects: [
     { name: "narrow", ...layoutOnly, use: { viewport: { width: 360, height: 800 }, hasTouch: true } },
