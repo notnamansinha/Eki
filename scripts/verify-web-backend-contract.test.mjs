@@ -72,7 +72,7 @@ async function runVerifier({ envFiles = {}, csp, shell = {}, args = [] }) {
     await writeFile(path.join(root, "firebase.json"), JSON.stringify(config(csp)));
     const env = { ...process.env, ...shell };
     // CI is cleared too, so these cases behave the same locally and on a CI runner.
-    for (const name of ["NEXT_PUBLIC_BACKEND_URL", "EKI_STRICT_PRODUCTION_BUILD", "EKI_RUNTIME_SMOKE", "NODE_ENV", "CI"])
+    for (const name of ["NEXT_PUBLIC_BACKEND_URL", "EKI_STRICT_PRODUCTION_BUILD", "EKI_RUNTIME_SMOKE", "NODE_ENV", "CI", "EKI_QA_STRICT"])
       if (!(name in shell)) delete env[name];
     try {
       const { stdout } = await execute(process.execPath, [path.join(root, "scripts/verify-web-backend-contract.mjs"), ...args], { env });
@@ -149,6 +149,21 @@ describe("web/backend contract CLI resolves the URL the way next build does", ()
       assert.match(result.output, /Web\/backend contract: FAILED \(not verified\): no NEXT_PUBLIC_BACKEND_URL/);
       assert.doesNotMatch(result.output, /SKIPPED|PASSED/);
     }
+  });
+
+  it("prints a summary that counts the skip, and EKI_QA_STRICT=1 turns the skip into a failure", async () => {
+    const csp = "default-src 'self'; connect-src 'self';";
+    const skipped = await runVerifier({ csp });
+    assert.equal(skipped.code, 0, skipped.output);
+    assert.match(skipped.output, /summary: passed 0, skipped 1, failed 0/);
+    for (const value of ["1", "true"]) {
+      const strict = await runVerifier({ csp, shell: { EKI_QA_STRICT: value } });
+      assert.equal(strict.code, 1, strict.output);
+      assert.match(strict.output, /FAILED \(not verified\)/);
+      assert.match(strict.output, /summary: passed 0, skipped 0, failed 1/);
+    }
+    const off = await runVerifier({ csp, shell: { EKI_QA_STRICT: "0" } });
+    assert.equal(off.code, 0, off.output);
   });
 
   it("still passes a required check that has a backend URL", async () => {

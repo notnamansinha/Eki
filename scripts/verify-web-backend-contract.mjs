@@ -121,7 +121,8 @@ export async function verifyBackendAvailability(origin, frontendOrigin, fetchImp
 export function contractSkipAllowed(args, env) {
   const unknown = args.filter((arg) => arg !== "--require");
   if (unknown.length) throw new Error(`Unknown argument(s): ${unknown.join(" ")}. Only --require is supported.`);
-  return !args.includes("--require") && !/^(1|true)$/i.test(env.CI ?? "");
+  // EKI_QA_STRICT=1 is the opt-in "a skip is a failure" switch for release QA runs.
+  return !args.includes("--require") && !/^(1|true)$/i.test(env.CI ?? "") && !/^(1|true)$/i.test(env.EKI_QA_STRICT ?? "");
 }
 
 async function run() {
@@ -141,18 +142,26 @@ async function run() {
       console.error(
         `Web/backend contract: FAILED (not verified): ${reason}. A required check cannot be skipped; set NEXT_PUBLIC_BACKEND_URL to the backend this build targets.`,
       );
+      console.error(contractSummaryLine({ passed: 0, skipped: 0, failed: 1 }));
       process.exitCode = 1;
       return;
     }
     console.log(
-      `Web/backend contract: SKIPPED (not verified): ${reason}. This is not a pass; release QA must run npm run verify:web-backend-contract with the deployed backend URL.`,
+      `Web/backend contract: SKIPPED (not verified): ${reason}. This is not a pass; release QA must run npm run verify:web-backend-contract with the deployed backend URL (or set EKI_QA_STRICT=1 to fail on skips).`,
     );
+    console.log(contractSummaryLine({ passed: 0, skipped: 1, failed: 0 }));
     return;
   }
   if (process.env.EKI_RUNTIME_SMOKE === "1") {
     await verifyBackendAvailability(result.origin, process.env.EKI_FRONTEND_ORIGIN);
   }
   console.log("Web/backend contract: PASSED (CSP contract verified).");
+  console.log(contractSummaryLine({ passed: 1, skipped: 0, failed: 0 }));
+}
+
+/** One countable line so a QA log shows skipped checks next to passed ones. */
+export function contractSummaryLine({ passed, skipped, failed }) {
+  return `Web/backend contract summary: passed ${passed}, skipped ${skipped}, failed ${failed}`;
 }
 
 /** The one line every failed check prints, so a QA log never ends in a bare stack trace. */
