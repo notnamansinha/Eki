@@ -1,3 +1,4 @@
+import { SERVICE_AREA } from "@/config/maps";
 import { getDistanceMeters } from "./mapUtils";
 
 /**
@@ -7,17 +8,26 @@ import { getDistanceMeters } from "./mapUtils";
  */
 export const FAR_STOP_CONFIRM_KM = 25;
 
+/** How far a searched place is, and whether that is from the route's stops or the service area. */
+export interface FarStopWarning {
+  km: number;
+  from: "stops" | "service-area";
+}
+
 /**
- * Distance in km from `place` to the nearest existing stop, when it exceeds
- * FAR_STOP_CONFIRM_KM; otherwise null. A route without located stops has nothing to compare, so null.
+ * Returns a warning when `place` is more than FAR_STOP_CONFIRM_KM from the nearest located stop,
+ * or, on a route with no located stops yet, outside the service area (more than its radius from
+ * the centre). Otherwise null.
  */
-export function farStopDistanceKm(
+export function farStopWarning(
   place: { lat: number; lng: number },
   stops: readonly { lat: number; lng: number }[],
-): number | null {
+): FarStopWarning | null {
   const located = stops.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng));
-  if (located.length === 0) return null;
-  const nearestM = Math.min(...located.map((s) => getDistanceMeters(place, s)));
-  const km = nearestM / 1000;
-  return km > FAR_STOP_CONFIRM_KM ? km : null;
+  if (located.length === 0) {
+    const km = getDistanceMeters(place, SERVICE_AREA.center) / 1000;
+    return km > SERVICE_AREA.radiusKm ? { km, from: "service-area" } : null;
+  }
+  const km = Math.min(...located.map((s) => getDistanceMeters(place, s))) / 1000;
+  return km > FAR_STOP_CONFIRM_KM ? { km, from: "stops" } : null;
 }

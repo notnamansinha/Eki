@@ -169,15 +169,22 @@ function encodePolyline(points: { lat: number; lng: number }[]) {
 }
 
 describe("far stop confirmation", () => {
-  const search = async (result: { name: string; lat: number; lng: number }) => {
-    vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.ngrok-free.dev");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ results: [result] }))));
-    await edit(); vi.useFakeTimers();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search for a stop" }), { target: { value: result.name } });
+  const searchBox = () => screen.getByRole("searchbox", { name: "Search for a stop" });
+  const addRoute = async () => { render(<RouteManagementPanel />); await userEvent.setup().click(screen.getByRole("button", { name: "Add Route" })); };
+  const pick = async (result: { name: string; lat: number; lng: number }) => {
+    vi.useFakeTimers();
+    fireEvent.change(searchBox(), { target: { value: result.name } });
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     vi.useRealTimers();
     fireEvent.click(screen.getByRole("button", { name: result.name }));
   };
+  const search = async (result: { name: string; lat: number; lng: number }, open: () => Promise<unknown> = edit) => {
+    vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.ngrok-free.dev");
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify({ results: [result] }))));
+    await open();
+    await pick(result);
+  };
+  const otherStateGota = { name: "Gota", lat: 21.450065, lng: 81.38943 };
 
   it("asks for confirmation, with the distance, before adding a place far from the route", async () => {
     await search({ name: "Gota", lat: 15.5, lng: 73.8 });
@@ -186,6 +193,7 @@ describe("far stop confirmation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText(/Add a distant stop/)).toBeNull();
     expect(screen.queryByText("Gota")).toBeNull();
+    expect(document.activeElement).toBe(searchBox());
   });
 
   it("adds the far place after confirmation", async () => {
@@ -194,10 +202,36 @@ describe("far stop confirmation", () => {
     expect(screen.getByRole("button", { name: /^Gota/ })).toBeTruthy();
   });
 
+  it("rounds the distance up so it never reads as the limit itself", async () => {
+    // 25.04 km due south of Alpha, the nearest stop.
+    await search({ name: "South edge", lat: 22.7748, lng: 72 });
+    expect(screen.getByText(/"South edge" is 26 km from the nearest stop on this route \(more than 25 km\)/)).toBeTruthy();
+  });
+
   it("adds a nearby place without asking", async () => {
     await search({ name: "Nearby", lat: 23.02, lng: 72.02 });
     expect(screen.queryByText(/Add a distant stop/)).toBeNull();
     expect(screen.getByRole("button", { name: /^Nearby/ })).toBeTruthy();
+  });
+
+  it("checks the first stop of a new route against the service area", async () => {
+    await search(otherStateGota, addRoute);
+    expect(screen.getByText(/"Gota" is 925 km from central Ahmedabad, outside the service area \(more than 50 km\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Gota/ })).toBeNull();
+    expect(document.activeElement).toBe(searchBox());
+
+    await pick(otherStateGota);
+    fireEvent.click(screen.getByRole("button", { name: "Add stop" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Gota/ })).toBeTruthy();
+  });
+
+  it("adds a first stop inside the service area without asking", async () => {
+    await search({ name: "Gota Circle", lat: 23.1, lng: 72.54 }, addRoute);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Gota Circle/ })).toBeTruthy();
   });
 });
 

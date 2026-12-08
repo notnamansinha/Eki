@@ -20,6 +20,14 @@ export const MAPS_MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAP_ID ?? "";
 /** Ahmedabad city center - the single fallback map center. */
 export const DEFAULT_CENTER = { lat: 23.0347, lng: 72.5483 } as const;
 
+/**
+ * The Ahmedabad service area. Mirrors the backend's place-search bias circle
+ * (DEFAULT_BIAS and BIAS_RADIUS_METERS in backend/src/routes/places.ts); change
+ * both together. The bias only ranks results, so the route editor uses this to
+ * question a first stop that search found in another city.
+ */
+export const SERVICE_AREA = { center: { lat: 23.0225, lng: 72.5714 }, radiusKm: 50 } as const;
+
 /** Map styling: dark basemap matching the app's dark theme. */
 export const MAP_OPTIONS = {
   disableDefaultUI: true,
