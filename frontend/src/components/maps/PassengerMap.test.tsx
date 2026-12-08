@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import PassengerMap from "./PassengerMap";
 import { StopProjectionCache } from "@/lib/busEta";
+import { stopEstimateLabel } from "@/lib/passengerStopEstimates";
 import { routeInRideDirection } from "@/lib/rideDirection";
 import { LIVE_DELAYED_MS, SIGNAL_LOST_MS } from "@/lib/liveBusFreshness";
 import { route, fixtureBus } from "../../../../e2e/fixtures/state";
@@ -576,6 +577,26 @@ describe("passenger map device and ride contexts", () => {
     expect(screen.getByText(/Earliest arrival across buses/)).toBeTruthy();
     act(() => state.listener?.({ second: state.snapshot.second, bus: state.snapshot.bus }));
     expect(screen.queryByText("Next stop")).toBeNull();
+  });
+  it("labels a stop behind every tracked bus Passed, never Calculating, with two buses (#751)", async () => {
+    state.snapshot = {
+      bus: { ...fixtureBus("forward"), currentStopIndex: 2 },
+      second: { ...fixtureBus("forward", "qa-session-2", "qa-bus-2"), currentStopIndex: 1 },
+    };
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[2]} onStopEstimatesChange={changed} />);
+    const published = changed.mock.calls.at(-1)?.[0];
+    expect(published.nextStopIndex).toBe(1);
+    expect(stopEstimateLabel(published, route.stops[0].id, 0)).toBe("Passed");
+  });
+  it("withholds fleet progress when one of the buses has no valid stop index (#751)", async () => {
+    state.snapshot = {
+      bus: { ...fixtureBus("forward"), currentStopIndex: 2 },
+      second: { ...fixtureBus("forward", "qa-session-2", "qa-bus-2"), currentStopIndex: undefined },
+    };
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[2]} onStopEstimatesChange={changed} />);
+    expect(changed.mock.calls.at(-1)?.[0].nextStopIndex).toBeUndefined();
   });
   it("withholds road ETA for missing, corrupt, or untrusted geometry", async () => {
     const { rerender } = render(<PassengerMap route={{ ...directed, polyline: "" }} targetStop={route.stops[1]} />);
