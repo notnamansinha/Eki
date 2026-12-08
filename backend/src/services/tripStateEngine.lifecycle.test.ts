@@ -1369,6 +1369,19 @@ describe("trip-state engine lifecycle", () => {
     } finally { await stop(); }
   });
 
+  it.each([true, false])("records whether a completed ride was the admin-only return in its terminal checkpoint: %s (#662)", async adminOnlyReturn => {
+    allowCompletion("session-1");
+    const stop = startTripStateEngine(); armRoute();
+    const store = makeNodeRef({ tripState: "in_service", sessionId: "session-1" });
+    const snapshot = queuedSnapshot(store, "bus_1_route_2");
+    try {
+      mocks.rtdbHandlers.get("child_changed")!({ ...snapshot, val: () => ({ ...snapshot.val(), direction: "reverse", adminOnlyReturn }) });
+      await flushMicrotasks(100);
+      const checkpoint = mocks.transactionSet.mock.calls.find(([ref, data]) => ref.collectionName === "bus_locations" && data.terminalJourney)?.[1].terminalJourney;
+      expect(checkpoint).toMatchObject({ sessionId: "session-1", direction: "reverse", adminOnlyReturn });
+    } finally { await stop(); }
+  });
+
   it("treats an in-service ride as gapped only until the engine has seen an earlier fix", async () => {
     allowCompletion("session-1");
     mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });

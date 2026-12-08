@@ -36,6 +36,7 @@ import { hashDeviceSecret, ingestDeviceTelemetry } from "./deviceTelemetryServic
 import type { TelemetryPayload } from "./telemetryPayload";
 import { endpointSnapshotVersion } from "../lib/endpointSnapshotVersion";
 import { AUTOMATIC_RETURN_WINDOW_MS, returnIntentExpired, returnIntentHolds } from "./durableRideRecoveryPolicy";
+import { publicLiveBus } from "./liveBusProjection";
 
 let sequence = 0;
 beforeEach(() => { store.documents.clear(); store.nodes.clear(); store.reads = []; store.writes = []; store.beforePublish = undefined; store.beforeRead = undefined; });
@@ -152,13 +153,13 @@ describe("durable return-session recovery", () => {
 
 describe("durable terminal-intent recovery and the return window", () => {
   const stops = [{ id: "start", lat: 23, lng: 72 }, { id: "end", lat: 23.1, lng: 72.1 }];
-  function completedWithIntent(completedAt: number) {
+  function completedWithIntent(completedAt: number, journey: Record<string, unknown> = {}) {
     const assignment = { busId: `bus_terminal_${++sequence}`, routeId: "route" };
     store.documents.set(`bus_locations/${assignment.busId}`, { terminalJourney: {
       ...assignment, driverId: "driver", sessionId: `evening_${sequence}`, direction: "forward",
       directionEndpointVersion: endpointSnapshotVersion(stops), completedAt, turnaroundEligibleAt: completedAt + 30_000,
       turnaroundSampledAt: completedAt + 30_000, consumedBy: null, currentStopIndex: 1, hasDepartedOrigin: true,
-      originStopId: "start", destinationStopId: "end",
+      originStopId: "start", destinationStopId: "end", ...journey,
     } });
     store.documents.set(`ride_sessions/evening_${sequence}`, { ...assignment, driverId: "driver", status: "completed", terminalArrivalConfirmedAt: completedAt });
     store.documents.set("drivers/driver", { assignedBusId: assignment.busId });
@@ -179,6 +180,21 @@ describe("durable terminal-intent recovery and the return window", () => {
     const ride = completedWithIntent(Date.now() - (22 * 60 + 47) * 60_000);
     await expect(restoreDurableRide(ride.assignment, fixAt(23, 72))).resolves.toBe(false);
     expect(store.writes).toHaveLength(0);
+  });
+
+  it.each([true, false])("restores whether the completed ride was the admin-only return, so it stays off the passenger view: %s (#662)", async adminOnlyReturn => {
+    const ride = completedWithIntent(Date.now() - 2 * 60_000, { direction: "reverse", destinationStopId: "start", originStopId: "end", adminOnlyReturn });
+    store.nodes.set(`activeBuses/${ride.key}`, { busId: ride.assignment.busId, routeId: "route", adminOnlyReturn: !adminOnlyReturn });
+    await expect(restoreDurableRide(ride.assignment, fixAt(23, 72))).resolves.toBe(true);
+    const restored = store.nodes.get(`activeBuses/${ride.key}`)!;
+    expect(restored).toMatchObject({ tripState: "completed", direction: "reverse", adminOnlyReturn });
+    expect(publicLiveBus(restored) === null).toBe(adminOnlyReturn);
+  });
+
+  it("restores a checkpoint written before #662 as passenger-visible", async () => {
+    const ride = completedWithIntent(Date.now() - 2 * 60_000);
+    await expect(restoreDurableRide(ride.assignment, fixAt(23.1, 72.1))).resolves.toBe(true);
+    expect(store.nodes.get(`activeBuses/${ride.key}`)).toMatchObject({ tripState: "completed", adminOnlyReturn: false });
   });
 
   it("still restores an intent past its window for a bus that reappears at the terminal", async () => {

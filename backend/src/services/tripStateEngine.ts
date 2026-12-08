@@ -1358,6 +1358,8 @@ export function startTripStateEngine(): () => Promise<void> {
               turnaroundSampledAt: Math.max(Number(data.timestamp), turnaroundEligibleAt), consumedBy: null,
               currentStopIndex, hasDepartedOrigin: true,
               originStopId: stops[0]?.id ?? null, destinationStopId: stops.at(-1)?.id ?? null,
+              // A completed admin-only return rebuilt from this checkpoint stays off the passenger view.
+              adminOnlyReturn: data.adminOnlyReturn === true,
             },
           }, { merge: true });
           return { completedAtMs: completionTimeMs, eligibleAt: turnaroundEligibleAt };
