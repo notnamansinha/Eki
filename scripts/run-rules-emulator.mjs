@@ -14,6 +14,7 @@ import {
 } from "./qa/emulator-process.mjs";
 import { workingTreeState } from "./qa/working-tree.mjs";
 import { nodeVersionWarning } from "./qa/node-version.mjs";
+import { deadlineScale } from "./qa/deadline-scale.mjs";
 
 /**
  * Runs the Firebase emulator rules-integration suite against isolated copies
@@ -120,7 +121,7 @@ function spawnNpx() {
 
 const child = spawnNpx();
 // Deadline: kill the whole tree (Windows: taskkill /T), not just the npx process.
-const deadline = setTimeout(() => { console.error('Emulator runner deadline exceeded; dependent tests BLOCKED.'); killProcessTree(child); }, scope.minutes * 60_000);
+const deadline = setTimeout(() => { console.error('Emulator runner deadline exceeded; dependent tests BLOCKED.'); killProcessTree(child); }, scope.minutes * 60_000 * deadlineScale());
 
 function finish(code) {
   clearTimeout(deadline);

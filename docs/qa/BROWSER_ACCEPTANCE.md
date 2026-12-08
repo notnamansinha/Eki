@@ -70,7 +70,7 @@ The run writes these files under the ignored `artifacts/qa/` directory: `browser
 
 The progress reporter records each finished test, so a killed run keeps its partial observations. The verdict stays BLOCKED without a final report. Empty, skipped, flaky, timed-out or incomplete results also leave it BLOCKED. The ledger requires the exact test file and title and one first-attempt pass in each viewport.
 
-Deadlines: each fixture server has 90 s to start, the Playwright child stops after 6 minutes and the emulator launcher after 8 minutes. A fixture server that does not start leaves the run BLOCKED with no observed tests. The nightly campaign allows 480 s. CI uploads the evidence with seven-day retention, including failed runs.
+Deadlines: each fixture server has 90 s to start, the Playwright child stops after 6 minutes and the emulator launcher after 8 minutes. A fixture server that does not start leaves the run BLOCKED with no observed tests. `EKI_QA_DEADLINE_SCALE` (1 to 4) multiplies the first two for a slower host; CI keeps the default. The nightly campaign allows 480 s. CI uploads the evidence with seven-day retention, including failed runs.
 
 Passing tests give `PARTIAL` status to the limited case links in `qa/browser-test-map.mjs`. They never complete a case.
 

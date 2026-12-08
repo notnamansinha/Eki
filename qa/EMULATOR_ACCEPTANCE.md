@@ -30,7 +30,7 @@ npm run test:rules
 
 Before any SDK import, `backend/src/test-support/emulatorIsolation.ts` refuses to run unless the project is `demo-eki-qa`, every emulator host is the expected loopback port, `EKI_QA_CONFIRM_DISPOSABLE=1` and `EKI_QA_EXTERNAL_PROVIDERS=mock` are set, no real credential variable is present and the network guard is active. Suites use separate `demo-eki-*` namespaces and run sequentially.
 
-Deadlines: the Vitest child stops after 4 minutes and the launcher after 6 minutes. The nightly campaign allows 390 s.
+Deadlines: the Vitest child stops after 4 minutes and the launcher after 6 minutes. `EKI_QA_DEADLINE_SCALE` (1 to 4) multiplies both for a slower host; CI keeps the default. The nightly campaign allows 390 s.
 
 ## 4. Telemetry chain suite
 
