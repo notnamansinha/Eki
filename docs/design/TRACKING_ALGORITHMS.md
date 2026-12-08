@@ -616,12 +616,12 @@ Age is measured on the server timeline: `serverNow()` is the device clock correc
 | Item | `live` | `delayed` | `gnss_lost` | `lost` or `offline` | Source |
 |---|---|---|---|---|---|
 | Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:534`, `liveBusHealth.ts:93` |
-| "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:580` |
-| Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:735` |
+| "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:677` |
+| Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:834` |
 | New boarding (bus selectable) | Allowed | Allowed | Withheld | Withheld | `frontend/src/lib/passengerAvailability.ts:10` |
 | Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:452` |
 
-Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:159`), and after a live read error (`PassengerWorkspace.tsx:435`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:574`). Stop progress from `currentStopIndex` stays visible in every state.
+Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:159`), and after a live read error (`PassengerWorkspace.tsx:435`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:671-674`). Stop progress from `currentStopIndex` stays visible in every state.
 
 ### 9.4 What the administrator interface withholds
 
