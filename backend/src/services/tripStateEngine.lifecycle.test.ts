@@ -882,7 +882,9 @@ describe("trip-state engine lifecycle", () => {
         originStopId: originId,
         destinationStopId: destinationId,
         automaticTurnaround: true,
-        adminOnlyReturn: true,
+        // Only the reverse ride after a forward one is the admin-only return; a chain that
+        // began in reverse (automatic start at the last stop) turns into a passenger-visible forward ride.
+        adminOnlyReturn: previousDirection === "forward",
         previousSessionId: "session-1",
       }),
     );
@@ -902,7 +904,7 @@ describe("trip-state engine lifecycle", () => {
       originStopId: originId,
       destinationStopId: destinationId,
       automaticTurnaround: true,
-      adminOnlyReturn: true,
+      adminOnlyReturn: previousDirection === "forward",
     });
     expect(store.nodeValue()).not.toHaveProperty("activeRouteId");
     expect(store.nodeValue()).not.toHaveProperty("activeRoutePolyline");
@@ -938,9 +940,9 @@ describe("trip-state engine lifecycle", () => {
     await flushMicrotasks(40);
     expect(mocks.transactionCreate).toHaveBeenCalledWith(
       expect.objectContaining({ collectionName: "ride_sessions" }),
-      expect.objectContaining({ direction: "forward", originStopId: "depot", destinationStopId: "depot_end", automaticTurnaround: true }),
+      expect.objectContaining({ direction: "forward", originStopId: "depot", destinationStopId: "depot_end", automaticTurnaround: true, adminOnlyReturn: false }),
     );
-    expect(store.nodeValue()).toMatchObject({ direction: "forward", tripState: "pre_departure", originStopId: "depot" });
+    expect(store.nodeValue()).toMatchObject({ direction: "forward", tripState: "pre_departure", originStopId: "depot", adminOnlyReturn: false });
     await stop();
   });
 
@@ -1751,12 +1753,18 @@ describe("trip-state direction boundary", () => {
 });
 
 describe("adminOnlyReturnTrip", () => {
-  it("makes the return after a ride admin-only unless the route opts in", () => {
-    expect(adminOnlyReturnTrip(false, {})).toBe(true);
-    expect(adminOnlyReturnTrip(false, undefined)).toBe(true);
-    expect(adminOnlyReturnTrip(false, { returnTripPassengerVisible: true })).toBe(false);
+  it("makes the reverse ride after a forward one admin-only unless the route opts in", () => {
+    expect(adminOnlyReturnTrip("forward", "reverse", {})).toBe(true);
+    expect(adminOnlyReturnTrip("forward", "reverse", undefined)).toBe(true);
+    expect(adminOnlyReturnTrip("forward", "reverse", { returnTripPassengerVisible: false })).toBe(true);
+    expect(adminOnlyReturnTrip("forward", "reverse", { returnTripPassengerVisible: true })).toBe(false);
   });
-  it("makes the service after an admin-only return a normal passenger-visible ride", () => {
-    expect(adminOnlyReturnTrip(true, {})).toBe(false);
+  it("keeps every forward ride passenger-visible, after an admin-only return or a chain that began in reverse", () => {
+    expect(adminOnlyReturnTrip("reverse", "forward", {})).toBe(false);
+    expect(adminOnlyReturnTrip("reverse", "forward", { returnTripPassengerVisible: true })).toBe(false);
+  });
+  it("never makes the next lap of a loop route admin-only", () => {
+    expect(adminOnlyReturnTrip("forward", "forward", {})).toBe(false);
+    expect(adminOnlyReturnTrip("reverse", "reverse", {})).toBe(false);
   });
 });

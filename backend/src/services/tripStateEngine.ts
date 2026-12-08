@@ -28,6 +28,7 @@ import { journeyLocation, newerJourneyLocation } from "./journeyLocation";
 import {
   normalizeRideDirection,
   stopsInRideDirection,
+  type RideDirection,
 } from "../lib/rideDirection";
 import {
   drainDynamicPromises,
@@ -172,18 +173,21 @@ function normalizedDelayMinutes(value: unknown): number {
 }
 
 /**
- * The return after a completed ride is admin-only (not passenger-visible, not
- * boardable) unless the route opts in with `returnTripPassengerVisible: true`
- * (a morning pickup route) or is a loop (the next lap is a normal service).
- * The ride that follows an admin-only return is the next normal service from
- * the first stop, so it is never admin-only.
+ * Whether the ride an automatic turnaround arms is the admin-only return (#662
+ * D1: not passenger-visible, not boardable): the reverse ride from the last
+ * stop Z back to the first stop A, after a forward ride ended at Z. It is
+ * decided by direction, never by alternation, so a chain that began in reverse
+ * (an automatic start at Z) still turns into a passenger-visible forward ride.
+ * Every forward ride stays passenger-visible, and so does a loop route's next
+ * lap (it keeps the completed lap's direction) and the return on a route that
+ * sets `returnTripPassengerVisible: true` (a morning pickup route).
  */
 export function adminOnlyReturnTrip(
-  completedWasAdminOnly: boolean,
+  completedDirection: RideDirection,
+  direction: RideDirection,
   route: Record<string, unknown> | undefined,
-  isLoopLap = false,
 ): boolean {
-  return !completedWasAdminOnly && !isLoopLap && route?.returnTripPassengerVisible !== true;
+  return completedDirection === "forward" && direction === "reverse" && route?.returnTripPassengerVisible !== true;
 }
 
 /**
@@ -322,7 +326,7 @@ async function maybeArmAutomaticTurnaround(
       ) {
         return false;
       }
-      adminOnlyReturn = adminOnlyReturnTrip(completed?.adminOnlyReturn === true, routeDoc.data(), direction === previousDirection);
+      adminOnlyReturn = adminOnlyReturnTrip(previousDirection, direction, routeDoc.data());
       transaction.create(sessionRef, {
         id: sessionRef.id,
         busId,
