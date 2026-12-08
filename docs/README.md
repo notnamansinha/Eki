@@ -128,7 +128,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 5.4 | Current | 2026-12-02 |
+| EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 5.5 | Current | 2026-12-08 |
 | EKI-OPS-002 | [DNS and Domains](operations/DNS_AND_DOMAINS.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-003 | [ngrok Tunnel for the Backend](operations/NGROK_TUNNEL.md) | 1.4 | Current | 2026-12-02 |
 | EKI-OPS-004 | [Local Web, Phone and Device Testing](operations/LOCAL_TESTING.md) | 1.3 | Current | 2026-11-07 |
@@ -174,7 +174,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.6 | Current | 2026-12-02 |
-| EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.2 | Current | 2026-12-02 |
+| EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.3 | Current | 2026-12-08 |
 | EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.7 | Current | 2026-12-02 |
 | EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.2 | Current | 2026-12-03 |
 | EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.2 | Current | 2026-12-03 |
@@ -192,7 +192,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-TST-001 | [Eki Testing and Evidence Index](testing/README.md) | 1.4 | Current | 2026-12-02 |
-| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.5 | Current | 2026-12-02 |
+| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.7 | Current | 2026-12-08 |
 | EKI-TST-003 | [Eki QA Programme](../qa/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.3 | Current | 2026-12-02 |
 | EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.1 | Current | 2026-11-07 |

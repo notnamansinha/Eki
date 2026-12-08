@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-002 | 5.2 | Current | 2026-12-02 |
+| EKI-PKG-002 | 5.3 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -219,7 +219,7 @@ After `next build`, `scripts/compile-hints.mjs` processes the chunks that the la
 
 `scripts/compile-hints.test.mjs` checks the step and that it runs before `scripts/generate-sw.mjs`.
 
-Then `scripts/inline-landing-css.mjs` replaces the render-blocking stylesheet link in `out/index.html` with an inline `<style>` of the same CSS (asset URLs made absolute), so the first paint no longer waits for a second round trip (`index.html` grows from 4.6 to 21.9 KiB gzipped). It leaves the link when the CSS exceeds 24 KiB gzipped. `scripts/inline-landing-css.test.mjs` checks the step.
+Then `scripts/inline-landing-css.mjs` replaces the render-blocking stylesheet link in `out/index.html` with an inline `<style>` of the same CSS (asset URLs made absolute), so the first paint no longer waits for a second round trip (`index.html` grows from 4.6 to 21.9 KiB gzipped). Hydration still waits for React to fetch the same CSS file, as described in the lab budget section below. The step leaves every link in place when the stylesheets together exceed 24 KiB gzipped. `scripts/inline-landing-css.test.mjs` checks the step and that the CSP still allows inline styles; `scripts/compile-hints.test.mjs` checks that it runs after `scripts/compile-hints.mjs` and before `scripts/generate-sw.mjs` and `scripts/update-csp.mjs`.
 
 ### Landing page lab budget (LCP 2.5 s, Android TBT 600 ms)
 
@@ -245,7 +245,9 @@ Measured 2026-12-08 on the `origin/main` code of that day, Node v26.8.2 (the rep
 
 #### After inlining the landing stylesheet (#498)
 
-`scripts/inline-landing-css.mjs` (a post-build step, after `compile-hints.mjs` and before `generate-sw.mjs`) replaces the `<link rel="stylesheet">` in `out/index.html` with a `<style data-href data-precedence="next">` that holds the same CSS, with `url(../media/...)` rewritten to absolute `/_next/static/media/...` paths. `index.html` grows from 4.6 KiB to 21.9 KiB gzipped; other pages are unchanged. The CSP already allows inline styles (`style-src 'unsafe-inline'`). React 19 does not adopt the element as the stylesheet, so after hydration it still fetches the same CSS file once, which also warms the cache for the other routes; that request does not block the first paint. The step leaves the link in place when the CSS would exceed 24 KiB gzipped (`INLINE_CSS_GZIP_BUDGET_BYTES`). `scripts/inline-landing-css.test.mjs` checks it.
+`scripts/inline-landing-css.mjs` (a post-build step, after `compile-hints.mjs` and before `generate-sw.mjs` and `update-csp.mjs`) replaces the `<link rel="stylesheet">` in `out/index.html` with a `<style data-href data-precedence="next">` that holds the same CSS, with `url(../media/...)` rewritten to absolute `/_next/static/media/...` paths; any other relative `url()` stops the build. `index.html` grows from 4.6 KiB to 21.9 KiB gzipped; other pages are unchanged. The CSP already allows inline styles (`style-src 'unsafe-inline'`). Browsers ignore `'unsafe-inline'` when the same directive also lists a hash or a nonce, so the test fails if `style-src` gains one. The step leaves every link in place when the stylesheets together would exceed 24 KiB gzipped (`INLINE_CSS_GZIP_BUDGET_BYTES`). `scripts/inline-landing-css.test.mjs` checks it.
+
+The first paint no longer waits for the CSS, but hydration still does. React 19 does not adopt the inline `<style>`. During the hydration render it looks for a `<link rel="stylesheet">` with the file's URL, finds none, adds its own `<link rel="preload" as="style">` for the same file, and holds the hydration commit until that file has loaded. It then inserts a `<link rel="stylesheet">` after the inline `<style>`, in the same precedence, which is why the `<style>` keeps `data-precedence="next"`. That fetch starts only when React starts hydrating, so on a cold load the hydration commit comes at least one network round trip later. The fetch also puts the file in the HTTP cache for the other routes. A `<link rel="preload" as="style">` written into the exported HTML would start the fetch with the HTML, and React reuses a preload it finds in the document; the CSS would then share the connection with the HTML and the scripts before the first paint. That is a known follow-up option, not part of this step.
 
 Interleaved before/after on the same host: three sessions of 5 cold runs per variant (before = the export without the step, after = the same export with it), Node v26.8.2, host CPU load 77-100% throughout (other work was running, so these numbers are pessimistic):
 
