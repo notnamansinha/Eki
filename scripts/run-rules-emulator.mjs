@@ -13,6 +13,7 @@ import {
   withJdkFirstOnPath,
 } from "./qa/emulator-process.mjs";
 import { workingTreeState } from "./qa/working-tree.mjs";
+import { nodeVersionWarning } from "./qa/node-version.mjs";
 
 /**
  * Runs the Firebase emulator rules-integration suite against isolated copies
@@ -53,6 +54,8 @@ writeFileSync(path.join(evidenceDirectory, `${prefix}-report.json`), JSON.string
   physicalMotionExecuted: false, realProvidersExecuted: false,
   node: process.version, platform: process.platform, firebaseTools: '15.14.0',
 }, null, 2) + '\n');
+const nodeWarning = nodeVersionWarning();
+if (nodeWarning) console.warn(nodeWarning);
 safetyPreflight(process.env); // Reject inherited provider/cloud credentials before tooling starts.
 // Fail fast (naming port and owner) when a previous run's emulators still hold a port.
 try {
