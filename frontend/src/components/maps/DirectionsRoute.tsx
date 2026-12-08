@@ -8,7 +8,7 @@ import { apiRequest } from "@/lib/apiClient";
 import { routeDisplayPath } from "@/lib/routeDisplayPath";
 import { routeLegPaths } from "@/lib/routeLegPaths";
 import { publishedStopIndex } from "@/lib/publishedStopIndex";
-import { routeProgressPaths } from "@/lib/routeProgressPaths";
+import { routeProgressPaths, routeTripRange, sliceRoadPath } from "@/lib/routeProgressPaths";
 
 const geometryRequests = new Map<string, Promise<string>>();
 
@@ -63,6 +63,8 @@ export interface RoutePalette {
 }
 
 const DEFAULT_PALETTE: RoutePalette = { casing: "#09090b", line: "#3b82f6", active: "#3b82f6", passed: "#71717a" };
+/** Stroke of the From → To trip; covered road inside it is drawn just as wide (#675). */
+const TRIP_WEIGHT = 6;
 
 interface DirectionsRouteProps {
   routeId?: string;
@@ -87,6 +89,8 @@ interface DirectionsRouteProps {
   direction: "forward" | "reverse";
   onGeometryReady?: (path: LatLng[]) => void;
   palette?: RoutePalette;
+  /** Stop indices (from < to) of the passenger's From/To trip; only this segment stays emphasised (#675). */
+  highlightRange?: { from: number; to: number };
 }
 
 /**
@@ -94,7 +98,7 @@ interface DirectionsRouteProps {
  * does not call the browser Directions service: rendering a map must not add
  * routing cost, quota pressure, or delay to the live GNSS stream.
  */
-export default function DirectionsRoute({ routeId, stops, polyline, polylineQuality, color, hasBuses = false, nextStopIndices, progressDistanceM, completedStopIndex, hideRemaining = false, progressContext, firstStopIndex = 0, direction, onGeometryReady, palette = DEFAULT_PALETTE }: DirectionsRouteProps) {
+export default function DirectionsRoute({ routeId, stops, polyline, polylineQuality, color, hasBuses = false, nextStopIndices, progressDistanceM, completedStopIndex, hideRemaining = false, progressContext, firstStopIndex = 0, direction, onGeometryReady, palette = DEFAULT_PALETTE, highlightRange }: DirectionsRouteProps) {
   const map = useMap();
   const stopsKey = JSON.stringify(stops);
   const stableStops = useMemo(() => JSON.parse(stopsKey) as LatLng[], [stopsKey]);
@@ -122,6 +126,18 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
       : storedPath;
   }, [repairedPolyline, routeId, stableStops, storedPath]);
   const legs = useMemo(() => routeLegPaths(path, stableStops, firstStopIndex), [path, stableStops, firstStopIndex]);
+  const highlightFrom = highlightRange?.from, highlightTo = highlightRange?.to;
+  const highlightPath = useMemo(() => {
+    if (highlightFrom === undefined || highlightTo === undefined || highlightTo <= highlightFrom) return [];
+    const segment: LatLng[] = [];
+    // legs[i] is the road from stop i-1 to stop i, so From->To is legs From+1..To.
+    for (let index = highlightFrom + 1; index <= highlightTo; index++) segment.push(...(legs.get(index) ?? []));
+    return segment;
+  }, [legs, highlightFrom, highlightTo]);
+  const tripRange = useMemo(() => highlightFrom === undefined || highlightTo === undefined
+    ? undefined : routeTripRange(legs, highlightFrom, highlightTo), [legs, highlightFrom, highlightTo]);
+  // A reroute hides this road's remaining itinerary, so there is no highlight and no dimming.
+  const highlighted = !hideRemaining && highlightPath.length >= 2;
   // Location ticks do not recreate road overlays or reproject the itinerary.
   const activeIndices = JSON.stringify([...new Set(nextStopIndices?.flatMap(value => {
     const index = publishedStopIndex(value, stableStops.length);
@@ -171,15 +187,24 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
       path,
       strokeColor: baseColor,
       strokeWeight: hasBuses ? 5 : 3,
-      strokeOpacity: hasBuses ? 1 : 0.8,
+      strokeOpacity: highlighted ? 0.3 : hasBuses ? 1 : 0.8,
       zIndex: 21,
       map,
     });
+    const highlight = highlighted ? new google.maps.Polyline({
+      path: highlightPath,
+      strokeColor: activeColor,
+      strokeWeight: TRIP_WEIGHT,
+      strokeOpacity: 1,
+      zIndex: 24,
+      map,
+    }) : null;
     return () => {
       outline.setMap(null);
       line.setMap(null);
+      highlight?.setMap(null);
     };
-  }, [map, path, hasBuses, baseColor, hideRemaining, casing, casingOpacity]);
+  }, [map, path, hasBuses, baseColor, hideRemaining, casing, casingOpacity, highlighted, highlightPath, activeColor]);
 
   useEffect(() => {
     if (!map || path.length < 2) return;
@@ -189,10 +214,19 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
     const overlays: google.maps.Polyline[] = [];
     const add = (section: LatLng[], strokeColor: string, zIndex: number) => {
       if (section.length >= 2) overlays.push(new google.maps.Polyline({ path: section, strokeColor,
-        strokeWeight: hasBuses ? 5 : 3, strokeOpacity: 1, zIndex, map }));
+        strokeWeight: hasBuses ? 5 : 3, strokeOpacity: highlighted ? 0.3 : 1, zIndex, map }));
+    };
+    const addCompleted = (sections: ReturnType<typeof routeProgressPaths>) => {
+      add(sections.completed, passedColor, 22);
+      // Inside the From → To trip, covered road is drawn over the highlight so the
+      // passenger still sees how far the bus has come (#675).
+      if (!highlighted || !tripRange || sections.completedDistanceM === undefined) return;
+      const covered = sliceRoadPath(path, tripRange.start, Math.min(tripRange.end, sections.completedDistanceM));
+      if (covered.length >= 2) overlays.push(new google.maps.Polyline({ path: covered, strokeColor: passedColor,
+        strokeWeight: TRIP_WEIGHT, strokeOpacity: 1, zIndex: 25, map }));
     };
     if (completedIndex !== undefined && completedIndex > 0) {
-      add(confirmedPrefix.current?.sections.completed ?? routeProgressPaths(path, legs, completedIndex).completed, passedColor, 22);
+      addCompleted(confirmedPrefix.current?.sections ?? routeProgressPaths(path, legs, completedIndex));
     }
     for (const index of JSON.parse(activeIndices) as number[]) {
       if (singleProgress) {
@@ -203,7 +237,7 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
             !confirmedPrefix.current || confirmedPrefix.current.nextStopIndex !== index)) {
           confirmedPrefix.current = { path, context: progressContext, nextStopIndex: index, sections };
         }
-        add(sections.completed, passedColor, 22);
+        addCompleted(sections);
         if (!hideRemaining) add(sections.active, activeColor, 23);
       } else {
         // A fleet has no shared completed distance. Preserve each active leg.
@@ -211,7 +245,7 @@ export default function DirectionsRoute({ routeId, stops, polyline, polylineQual
       }
     }
     return () => overlays.forEach(line => line.setMap(null));
-  }, [map, path, hasBuses, legs, activeIndices, singleProgress, progressDistanceM, completedIndex, hideRemaining, progressContext, activeColor, passedColor]);
+  }, [map, path, hasBuses, legs, activeIndices, singleProgress, progressDistanceM, completedIndex, hideRemaining, progressContext, activeColor, passedColor, highlighted, tripRange]);
 
   return null;
 }

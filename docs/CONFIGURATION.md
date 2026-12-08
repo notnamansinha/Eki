@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 2.10 | Current | 2026-12-02 |
+| EKI-GEN-005 | 3.1 | Current | 2026-12-07 |
 
 ## 1. Purpose
 
@@ -62,11 +62,12 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 |---|---|---|---|---|
 | `BUS_STALE_MS` | No | `300000` | Age after which the worker removes a live bus record from `activeBuses`, or marks it `offline` if it carries an active ride. Values below `90000` or non-numeric values use the default. | `services/tripStateEngine.ts`, `services/staleBusSweeper.ts` |
 | `AUTOMATIC_TURNAROUND_DWELL_MS` | No | `30000` | Wait after a confirmed completion before a fresh stopped fix at the terminal can arm the opposite direction. `0` is allowed; negative or non-numeric values use the default. | `services/tripStateEngine.ts` |
-| `TERMINAL_ARRIVAL_CONFIRMATION_MS` | No | `2000` | Time that reliable stopped fixes at the final stop must span before the ride completes. Values below `1000` or non-numeric values use the default; there is no upper bound. | `services/tripStateReducer.ts` |
+| `TERMINAL_ARRIVAL_CONFIRMATION_MS` | No | `10000` | Time that reliable stopped fixes at the final stop must span before the ride completes. Values below `1000` or non-numeric values use the default; there is no upper bound. | `services/tripStateReducer.ts` |
 | `LIVE_DEPARTURE_ROUTES_ENABLED` | No | `true` | Enables the billable departure-time Google Routes traffic calculation: one request at arming, reused at departure for up to five minutes. Boolean flag (Section 3.9). | `services/telemetryRouteService.ts`, `lib/booleanEnv.ts` |
-| `REROUTE_MIN_INTERVAL_S` | No | `60` | Minimum seconds between two deviation reroutes of the same ride, counted from the last successful one. The first reroute after a quiet interval and departure routes are never delayed. A whole number; `0` disables the interval (Section 3.9). | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
-| `REROUTE_MAX_PER_LEG` | No | `10` | Deviation reroutes one leg (a session in one direction) may claim; the session total is four times this. A held reroute keeps the last drawn line and the ride stays off route. A whole number; `0` disables both caps. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
-| `REROUTE_TERMINUS_RADIUS_M` | No | `300` | No reroute when only the final stop remains and the bus is within this many metres of it. A whole number; `0` disables the guard. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
+| `REROUTE_MIN_INTERVAL_S` | No | `60` | Minimum seconds between two deviation reroutes of the same ride, counted from the previous attempt, successful or failed; a published reroute restarts it. The first reroute after a quiet interval and departure routes are never delayed. A whole number; `0` disables the interval (Section 3.9). | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
+| `REROUTE_MAX_PER_LEG` | No | `10` | Deviation reroutes one leg (a session in one direction) may claim. A reroute held by a cap returns a ride that has left its last dynamic line to the configured line, with no Routes call. A whole number; `0` disables only this cap, not `REROUTE_MAX_PER_RIDE`. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
+| `REROUTE_MAX_PER_RIDE` | No | `20` | Deviation reroutes one ride (session) may claim across all its legs. At the cap the ride stops rerouting; like the per-leg cap, a ride that has left its last dynamic line goes back to the configured line. The first hold is recorded as `rerouteCapReached` on the private live node (`activeBuses`), as one `reroute_cap_reached` log line and in `ridesCapped` in `/api/health`; no admin API or screen reads it. A whole number; `0` disables the cap. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
+| `REROUTE_TERMINUS_RADIUS_M` | No | `300` | No reroute when only the final stop remains and the bus is within this many metres of it, or has reached it along its road during the leg and drove on. A whole number; `0` disables the guard. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
 | `ABANDONED_RIDE_THRESHOLD_HOURS` | No | `12` | Inactivity after which the worker ends a `pending`, `armed` or `active` session as `interrupted`. Values below `1` use the default. An automatic return that has not departed gets at least 24 hours. | `services/abandonedRideReconciler.ts`, `services/abandonedRideReconciliationLogic.ts` |
 
 ### 3.4 Rate limits and authentication
@@ -142,7 +143,7 @@ Instrumentation starts only when an OTLP endpoint is set and `OTEL_SDK_DISABLED`
 ### 3.9 Parsing rules
 
 - `WORKER_ENABLED`, `LIVE_DEPARTURE_ROUTES_ENABLED` and `RTDB_RETENTION_DRY_RUN` are boolean flags. After trimming and lowercasing, `true`, `1`, `yes` and `on` enable; `false`, `0`, `no` and `off` disable; unset or blank uses the default. Any other value refuses startup with an error that names the variable (`lib/booleanEnv.ts`).
-- `REROUTE_MIN_INTERVAL_S`, `REROUTE_MAX_PER_LEG` and `REROUTE_TERMINUS_RADIUS_M` must be whole numbers from `0` to `1000000`; `0` disables that guard, and any other value refuses startup with an error that names the variable (`lib/rerouteGuard.ts`).
+- `REROUTE_MIN_INTERVAL_S`, `REROUTE_MAX_PER_LEG`, `REROUTE_MAX_PER_RIDE` and `REROUTE_TERMINUS_RADIUS_M` must be whole numbers from `0` to `1000000`; `0` disables that guard, and any other value refuses startup with an error that names the variable (`lib/rerouteGuard.ts`).
 - The `*_RETENTION_DAYS` values must be whole numbers of at least `1`; other values use the default. Values above `36500` are capped at `36500`.
 - The backend reads configuration at startup. Restart it after every change.
 
@@ -283,7 +284,7 @@ These values are source constants, not environment variables. Changing one is a 
 
 | Value | Constant | Source |
 |---|---|---|
-| Stop arrival corridor: 15 m | `STOP_ARRIVAL_GEOFENCE_M` | `backend/src/services/tripStateReducer.ts` |
+| Stop arrival corridor: 40 m | `STOP_ARRIVAL_GEOFENCE_M` | `backend/src/services/tripStateReducer.ts` |
 | Origin departure radius: at most 50 m, shortened on a short first leg ([rule](design/TRACKING_ALGORITHMS.md#73-origin-departure)) | `ORIGIN_DEPARTURE_M`, `MIN_ORIGIN_DEPARTURE_M` | `backend/src/services/tripStateReducer.ts` |
 | GNSS gap: more than 10 s without a fix | `GNSS_GAP_MS` | `backend/src/services/tripStateReducer.ts` |
 | Endpoint radius for direction inference: 10 m | `ENDPOINT_GEOFENCE_M` | `backend/src/lib/automaticRideDirection.ts` |

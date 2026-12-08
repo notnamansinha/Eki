@@ -4154,7 +4154,7 @@
           "Places"
         ],
         "summary": "Search bounded place candidates using the server key",
-        "description": "Trims query to 3 to 200 characters; server-key Places field mask returns at most five normalized candidates. Empty results are valid. Redacted structured errors include code/phase; upstream 429 maps to 503.",
+        "description": "Trims query to 3 to 200 characters; server-key Places field mask returns at most five normalized candidates with regionCode IN and a 50 km locationBias around lat/lng (when both are valid and inside India) or Ahmedabad. The bias only ranks results. Empty results are valid. Redacted structured errors include code/phase; upstream 429 maps to 503.",
         "security": [
           {
             "FirebaseBearer": []
@@ -4169,6 +4169,24 @@
               "type": "string",
               "maxLength": 200,
               "minLength": 3
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "description": "Bias centre latitude in decimal degrees. Used, rounded to two decimals, only with lng when both are finite and inside India (lat 6 to 37.5, lng 68 to 98); otherwise the Ahmedabad centre (23.0225, 72.5714) is used. Never rejected.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "in": "query",
+            "required": false,
+            "description": "Bias centre longitude in decimal degrees. Used, rounded to two decimals, only with lat when both are finite and inside India (lat 6 to 37.5, lng 68 to 98); otherwise the Ahmedabad centre (23.0225, 72.5714) is used. Never rejected.",
+            "schema": {
+              "type": "number"
             }
           }
         ],
@@ -5322,7 +5340,7 @@
           "Sessions"
         ],
         "summary": "Join or update the authenticated passenger manifest entry",
-        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence.",
+        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. A valid position with accuracy >100m returns 400 naming the reported accuracy (not the missing-location message); a passenger beyond 150m gets 403 naming the distance to the bus, rounded to 10m, with code TOO_FAR_FROM_BUS (the other 403s carry no code). Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence.",
         "security": [
           {
             "FirebaseBearer": []
@@ -5670,7 +5688,7 @@
           "Feedback"
         ],
         "summary": "Submit authorized feedback with cooldown and replay protection",
-        "description": "General feedback requires nonempty comment; ride feedback requires completed session membership and matching bus/driver, plus rating 1 to 5 or nonempty comment. Comments <=200 words and <=2000 trimmed characters. Identity/name derived from token/profile. General feedback ignores rating/ride identifiers after type checks.",
+        "description": "General feedback requires nonempty comment; ride feedback requires completed or interrupted session membership and matching bus/driver, plus rating 1 to 5 or nonempty comment. Comments <=200 words and <=2000 trimmed characters. Identity/name derived from token/profile. General feedback ignores rating/ride identifiers after type checks.",
         "security": [
           {
             "FirebaseBearer": []
@@ -6540,7 +6558,7 @@
           "Settings"
         ],
         "summary": "Apply a validated partial global settings update",
-        "description": "One or more allowed bounded strings/announcementActive boolean, rejects unknown keys. Non-announcement strings must be nonblank. Shares validation and Firestore merge/audit logic with legacy PUT.",
+        "description": "One or more allowed bounded strings/announcementActive boolean, rejects unknown keys. Non-announcement strings must be nonblank; noBusesMessage needs at least 4 characters after trimming and is saved trimmed. Shares validation and Firestore merge/audit logic with legacy PUT.",
         "security": [
           {
             "FirebaseBearer": []
@@ -8653,7 +8671,7 @@
           "Sessions"
         ],
         "summary": "Join or update the authenticated passenger manifest entry",
-        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence.",
+        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. A valid position with accuracy >100m returns 400 naming the reported accuracy (not the missing-location message); a passenger beyond 150m gets 403 naming the distance to the bus, rounded to 10m, with code TOO_FAR_FROM_BUS (the other 403s carry no code). Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence.",
         "security": [
           {
             "FirebaseBearer": []
@@ -11497,7 +11515,7 @@
               "routeProcessing": {
                 "type": "object",
                 "additionalProperties": true,
-                "description": "Bounded latest-position matching (8 active, 256 waiting keys) and rerouting (2 active, 64 waiting keys), including coalesced/rejected/expired counts and queue age. One replaceable follow-up per active key; undispatched age is at most 5 seconds. rerouting.guard counts Routes calls by trigger and outcome and held reroutes by reason (interval, leg_cap, session_cap, terminus)."
+                "description": "Bounded latest-position matching (8 active, 256 waiting keys) and rerouting (2 active, 64 waiting keys), including coalesced/rejected/expired counts and queue age. One replaceable follow-up per active key; undispatched age is at most 5 seconds. rerouting.guard counts Routes calls per Google request by trigger and outcome, held reroutes by reason (interval, leg_cap, session_cap, terminus), passed stops left out of reroute itineraries (passedStopsSkipped) and rides that hit the per-ride reroute cap (ridesCapped)."
               },
               "metricWindow": {
                 "type": "object",
@@ -12215,7 +12233,9 @@
           "noBusesMessage": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1
+            "minLength": 4,
+            "pattern": "^\\s*\\S[\\s\\S]{2,}\\S\\s*$",
+            "description": "At most 200 characters as sent and at least 4 after trimming leading and trailing whitespace. Saved trimmed."
           },
           "noBusesSubMessage": {
             "type": "string",

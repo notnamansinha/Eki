@@ -8,7 +8,7 @@
   - button "Track QA route":
     - heading "QA route" [level=3]
     - paragraph: Open for live status
-    - text: /2 stops \d+ min route View status/
+    - text: /2 stops \d+ min scheduled View status/
   - button "Track QA route B":
     - heading "QA route B" [level=3]
     - paragraph: Open for live status

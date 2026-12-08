@@ -13,8 +13,8 @@ export type FeedbackKind = "ride" | "general";
 export interface RideContext {
   /** User is in the session's passenger manifest. */
   isSessionPassenger: boolean;
-  /** Session status is completed (ride feedback only). */
-  sessionCompleted: boolean;
+  /** Session status is completed or interrupted, i.e. the ride ended (ride feedback only). */
+  sessionEnded: boolean;
   /** Submitted busId matches the session's busId. */
   busMatches: boolean;
   /** Submitted driverId matches the session's driverId. */
@@ -82,7 +82,7 @@ export function evaluateFeedback(
   if (!rideContext.isSessionPassenger) {
     return { allowed: false, reason: "eligibility", message: "Only passengers of this ride may review it." };
   }
-  if (!rideContext.sessionCompleted) {
+  if (!rideContext.sessionEnded) {
     return { allowed: false, reason: "state", message: "Ride feedback is available after the ride ends." };
   }
   if (!rideContext.busMatches || !rideContext.driverMatches) {

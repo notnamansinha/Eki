@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 3.9 | Current | 2026-12-02 |
+| EKI-API-001 | 5.1 | Current | 2026-12-07 |
 
 ## 1. Introduction
 
@@ -127,7 +127,7 @@ Responses are JSON. Errors are an object with a required `error` message and opt
 | Field | Meaning |
 |---|---|
 | `error` | Human-readable message. It never contains stack traces, credentials or upstream response bodies. |
-| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, and on every generic edge error in the table below |
+| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, on the boarding proximity refusal (Section 3.6.1), and on every generic edge error in the table below |
 | `phase` | Stage that failed: `authentication`, `validation`, `routing`, `persistence` or `places` |
 | `retryAfterMs` | Delay before retrying, in milliseconds |
 | `outcomeUnknown` | `true` when the change may or may not have been committed |
@@ -402,7 +402,7 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 - Request: `{"boardingStopId","alightingStopId","lat","lng","accuracy"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. `lat`, `lng` and `accuracy` (0 to 100 m) are required the first time; a passenger already in the manifest may change stops without them. Other fields, including a legacy `boardingCode`, are ignored.
 - Checks on first boarding: the live record belongs to this session, is active, is not offline or `uncertain`, and has a fix from the last 60 s; the passenger is within 150 m of that fix. The location comes from the browser and is not proof of presence.
 - Success: 200 `{"joined":true,"sessionId"}`. Adds or updates only the caller's manifest entry; the name and `joinedAt` are set by the backend.
-- Errors: 400 invalid ID, missing location or invalid stops; 403 non-passenger role, no profile or too far from the bus; 404 unknown session; 409 session not `armed` or `active`, direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
+- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
 
 #### 3.6.2 Read the legacy boarding code
 
@@ -497,11 +497,11 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 
 #### 3.7.8 Search places
 
-`GET /api/places/search?q=<text>`
+`GET /api/places/search?q=<text>&lat=<degrees>&lng=<degrees>`
 
 - Caller: administrator.
-- Request: `q`, 3 to 200 characters after trimming.
-- Success: 200 `{"results":[{"name","address","lat","lng"}]}` with at most 5 results from Google Places Text Search; `name` has at most 100 characters and `address` may be absent. An empty list means no match. Results are cached for 5 min per process.
+- Request: `q`, 3 to 200 characters after trimming. `lat` and `lng` are optional decimal degrees for the centre of the search bias; the route editor sends the average position of the route's stops. They are used, rounded to two decimal places, only when both are finite numbers inside India (latitude 6 to 37.5, longitude 68 to 98). Otherwise, including when only one is sent or a value is not a number, the centre is Ahmedabad (23.0225, 72.5714). Such values are ignored, never rejected.
+- Success: 200 `{"results":[{"name","address","lat","lng"}]}` with at most 5 results from Google Places Text Search, with region `IN` and a 50 km bias around the centre. The bias only ranks results; it does not drop distant ones. `name` has at most 100 characters and `address` may be absent. An empty list means no match. Results are cached for 5 min per process, per query and bias centre.
 - Errors with `code`: 400 `INVALID_PLACE_QUERY`; 429 `PLACE_SEARCH_RATE_LIMITED`; 502 `PLACES_UPSTREAM_FAILURE`; 503 `PLACES_NOT_CONFIGURED`, `PLACES_UPSTREAM_RATE_LIMITED`; 504 `PLACES_TIMEOUT`.
 
 ### 3.8 Durable operations
@@ -567,14 +567,14 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 
 - Request: `{"name","authUid","assignedBusId"}`. `name` has 1 to 100 characters; `authUid` must be an existing Firebase Auth account not used by another operator; `assignedBusId` is a bus with at least one route, or `null` or an empty string to unassign.
 - Success: 200 `{"saved":true}`. Demotes a previous account to passenger, sets the profile role to `driver` and publishes the operator's claims, assignment mirror and authorization version, which revokes the account's refresh tokens.
-- Errors: 400 invalid data, unknown account or bus without routes; 409 changing the account or bus during an active ride, or account already used by another operator; 500.
+- Errors: 400 invalid data, unknown account or bus without routes; 409 changing the account or bus during an active ride (including a pending ride that holds the bus lock before its direction resolves), or account already used by another operator; 500.
 
 #### 3.9.5 Delete an operator
 
 `DELETE /api/fleet/drivers/:id`
 
 - Success: 200 `{"deleted":true}`. Demotes the account to passenger (skipped when the Auth account no longer exists) and deletes the operator record and its assignment mirror.
-- Errors: 400 invalid ID; 404 unknown operator; 409 active ride; 500.
+- Errors: 400 invalid ID; 404 unknown operator; 409 active ride, including a pending ride that holds the bus lock; 500.
 
 #### 3.9.6 Read fleet statistics
 
@@ -601,7 +601,7 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 - Caller: user with a profile. The web app does not use this operation: it writes feedback to Firestore directly under equivalent rules ([HTTP contract](../docs/api/HTTP_CONTRACT.md)).
 - Request: `type` (`general` or `ride`), `requestId`, `comment`, `rating`, and for ride feedback `sessionId`, `busId` and `driverId`. Other fields are rejected. The comment has at most 200 words and 2,000 characters; general feedback needs a comment; ride feedback needs a rating from 1 to 5 or a comment.
 - Success: 201 `{"submitted":true}`; 200 for a repeat of the same `requestId` and payload.
-- Errors: 400 invalid payload; 403 no profile, not a passenger of the ride, or ride details do not match; 404 unknown session; 409 ride not yet `completed`, or `requestId` reused; 429 `{"error","retryAfterMs"}` with `Retry-After` within 24 h of the account's previous feedback; 500.
+- Errors: 400 invalid payload; 403 no profile, not a passenger of the ride, or ride details do not match; 404 unknown session; 409 ride not yet `completed` or `interrupted`, or `requestId` reused; 429 `{"error","retryAfterMs"}` with `Retry-After` within 24 h of the account's previous feedback; 500.
 
 #### 3.10.3 List feedback
 
@@ -625,7 +625,7 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 `PUT /api/settings` and `PATCH /api/v2/settings/global`
 
 - Caller: administrator.
-- Request: a non-empty object with any of `serviceStartTime` (1 to 64 characters), `noBusesMessage` (1 to 200), `noBusesSubMessage` (1 to 300), `announcementText` (0 to 500) and `announcementActive` (boolean). Other keys are rejected. Both methods merge the given fields.
+- Request: a non-empty object with any of `serviceStartTime` (1 to 64 characters), `noBusesMessage` (at most 200 characters, and at least 4 after trimming leading and trailing whitespace), `noBusesSubMessage` (1 to 300), `announcementText` (0 to 500) and `announcementActive` (boolean). Other keys are rejected. Both methods merge the given fields. `noBusesMessage` is saved trimmed; the other strings are saved as sent.
 - Success: 200 `{"saved":true}`. Writes `settings/global` with `updatedAt` and `updatedBy`.
 - Errors: 400; 500.
 

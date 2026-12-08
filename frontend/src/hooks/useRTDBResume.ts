@@ -18,10 +18,15 @@ const MIN_SUSPENSION_MS = 30_000;
 const HIDDEN_OFFLINE_MS = MIN_SUSPENSION_MS;
 const RECONNECT_DEBOUNCE_MS = 500;
 const RECONNECT_COOLDOWN_MS = 5_000;
+// How long a first load may show "loading" before it counts as an outage.
+// The 1 Dec field load took about 4 s to its first snapshot (#680).
+export const FIRST_LOAD_GRACE_MS = 10_000;
 
 export interface RTDBResumeState {
   isConnected: boolean;
   isResuming: boolean;
+  /** Waiting for the first snapshot with no disconnect seen: not an error. */
+  isLoading: boolean;
   resumeGeneration: number;
   connectionGeneration: number;
   markSnapshotReceived: () => void;
@@ -52,7 +57,7 @@ export function useRTDBResume(): RTDBResumeState {
       connected = false;
       if (!disconnected) invalidateLiveBusCache();
       disconnected = true;
-      dispatch({ type: "connection", connected: false });
+      dispatch({ type: "connection", connected: false, outage: true });
     };
     const scheduleReconnect = (afterSuspension = false) => {
       suspensionRefresh ||= afterSuspension;
@@ -81,6 +86,11 @@ export function useRTDBResume(): RTDBResumeState {
         }, RECONNECT_COOLDOWN_MS);
       }, RECONNECT_DEBOUNCE_MS + liveBusRetryDelayMs(0));
     };
+    // A page opened offline has no connection to wait for: that is an outage.
+    if (!navigator.onLine) dispatch({ type: "connection", connected: false, outage: true });
+    const firstLoadTimer = window.setTimeout(() => {
+      if (active) dispatch({ type: "first-load-timed-out" });
+    }, FIRST_LOAD_GRACE_MS);
     const connectedRef = ref(rtdb, ".info/connected");
     const unsubscribe = onValue(connectedRef, (snapshot) => {
       if (!active) return;
@@ -142,6 +152,7 @@ export function useRTDBResume(): RTDBResumeState {
       unsubscribe();
       cancelReconnect();
       cancelHiddenTimer();
+      window.clearTimeout(firstLoadTimer);
       if (offlineWhileHidden) goOnline(rtdb);
       if (cooldownTimer !== undefined) window.clearTimeout(cooldownTimer);
       document.removeEventListener("visibilitychange", handleVisibility);
@@ -158,6 +169,7 @@ export function useRTDBResume(): RTDBResumeState {
     isConnected: lifecycle.connected,
     isResuming: !lifecycle.connected || lifecycle.awaitingSnapshot,
     resumeGeneration: lifecycle.resumeGeneration,
+    isLoading: lifecycle.awaitingSnapshot && !lifecycle.outage,
     connectionGeneration: lifecycle.connectionGeneration,
     markSnapshotReceived,
   };

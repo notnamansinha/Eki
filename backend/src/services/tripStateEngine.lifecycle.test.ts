@@ -109,13 +109,16 @@ vi.mock("../lib/firebaseAdmin", () => ({
 
 vi.mock("./tripStateReducer", () => ({
   reduceTripState: mocks.reduceTripState,
+  visitedStopIndex: vi.fn(() => null),
   STOP_GEOFENCE_M: 20,
 }));
 vi.mock("./durableRideRecovery", () => ({ restoreDurableRide: vi.fn(async () => false) }));
+vi.mock("./abandonedRideReconciler", () => ({ reconcileSilentRide: vi.fn(async () => "protected") }));
 
 import { adminOnlyReturnTrip, getTripStateQueueStatus, lifecycleDirection, readIntervalMs, startTripStateEngine } from "./tripStateEngine";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { subscribeRouteCatalog } from "./routeCatalogWatcher";
+import { reconcileSilentRide } from "./abandonedRideReconciler";
 import { WorkerFence } from "../lib/workerFence";
 import { LOCK_CHECK_NEGATIVE_TTL_MS, resetLockCheckNegativeCacheForTests } from "../lib/lockCheckNegativeCache";
 import { endpointSnapshotVersion } from "../lib/endpointSnapshotVersion";
@@ -913,6 +916,137 @@ describe("trip-state engine lifecycle", () => {
     await stop();
   });
 
+  it("starts the next lap of a loop route in the same direction", async () => {
+    vi.setSystemTime(200_000);
+    const loopStops = [{ id: "depot", name: "Depot", lat: 23, lng: 72 }, { id: "s1", name: "S1", lat: 23.005, lng: 72.005 },
+      { id: "s2", name: "S2", lat: 23.005, lng: 71.995 }, { id: "depot_end", name: "Depot", lat: 23.0001, lng: 72 }];
+    mocks.transactionGet.mockImplementation(async (ref: { collectionName?: string; id?: string }) => {
+      if (ref.collectionName === "ride_sessions") return { exists: true, data: () => ({ status: "completed",
+        terminalArrivalConfirmedAt: 190_000, direction: "forward", busId: "bus_1", routeId: "route_loop", driverId: "driver-1" }) };
+      if (ref.collectionName === "drivers") return { exists: true, data: () => ({ assignedBusId: "bus_1" }) };
+      if (ref.collectionName === "buses") return { exists: true, data: () => ({ assignedRoutes: ["route_loop"] }) };
+      if (ref.collectionName === "bus_locations") return { exists: true, data: () => ({ terminalJourney: {
+        sessionId: "session-1", consumedBy: null, direction: "forward", directionEndpointVersion: endpointSnapshotVersion(loopStops) } }) };
+      return { exists: false, data: () => undefined };
+    });
+    const stop = startTripStateEngine();
+    mocks.routeListeners[0].next({ docChanges: () => [{ type: "added", doc: { id: "route_loop", data: () => ({ stops: loopStops }) } }] });
+    const store = makeNodeRef({ busId: "bus_1", routeId: "route_loop", driverId: "driver-1", sessionId: "session-1", status: "offline",
+      deviceState: "online", tripState: "completed", direction: "forward", currentStopIndex: 3, hasDepartedOrigin: true,
+      motionState: "stopped", lat: 23.0001, lng: 72, timestamp: 200_000, turnaroundEligibleAt: 200_000 });
+    mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_loop", val: store.nodeValue, ref: store.ref });
+    await flushMicrotasks(40);
+    expect(mocks.transactionCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ collectionName: "ride_sessions" }),
+      expect.objectContaining({ direction: "forward", originStopId: "depot", destinationStopId: "depot_end", automaticTurnaround: true }),
+    );
+    expect(store.nodeValue()).toMatchObject({ direction: "forward", tripState: "pre_departure", originStopId: "depot" });
+    await stop();
+  });
+
+  it("hands a completed bus back to automatic service once its return window has passed", async () => {
+    const completedAt = 1_000_000;
+    vi.setSystemTime(completedAt + 30_000 + 31 * 60_000);
+    // Every durable check would still allow a turnaround: the bus is away and the window has passed.
+    mocks.transactionGet.mockImplementation(async (ref: { collectionName?: string; id?: string }) => {
+      if (ref.collectionName === "ride_sessions") return { exists: true, data: () => ({ status: "completed",
+        terminalArrivalConfirmedAt: completedAt, direction: "forward", busId: "bus_1", routeId: "route_2", driverId: "driver-1" }) };
+      if (ref.collectionName === "drivers") return { exists: true, data: () => ({ assignedBusId: "bus_1" }) };
+      if (ref.collectionName === "buses") return { exists: true, data: () => ({ assignedRoutes: ["route_2"] }) };
+      if (ref.collectionName === "bus_locations") return { exists: true, data: () => ({ terminalJourney: {
+        sessionId: "session-1", consumedBy: null, direction: "forward", turnaroundEligibleAt: completedAt + 30_000,
+        directionEndpointVersion: endpointSnapshotVersion([{ id: "origin", lat: 23, lng: 72 }, { id: "destination", lat: 23.1, lng: 72.1 }]),
+      } }) };
+      return { exists: false, data: () => undefined };
+    });
+    const stop = startTripStateEngine();
+    armRoute();
+    const store = makeNodeRef({
+      busId: "bus_1", routeId: "route_2", driverId: "driver-1", sessionId: "session-1", status: "offline", deviceState: "online",
+      tripState: "completed", direction: "forward", directionState: "resolved", originStopId: "origin", destinationStopId: "destination",
+      // Stopped back at the origin, far from the completed destination.
+      currentStopIndex: 1, hasDepartedOrigin: true, motionState: "stopped", lat: 23, lng: 72, timestamp: Date.now() - 1_000,
+      completedAt, terminalArrivalConfirmedAt: completedAt, turnaroundEligibleAt: completedAt + 30_000, turnaroundSampledAt: completedAt + 30_000,
+      lastCompletedSessionId: "session-1", lastCompletedAt: completedAt, lastCompletedRouteId: "route_2", routeState: "OFF_ROUTE",
+    });
+    mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_2_expired", val: store.nodeValue, ref: store.ref });
+    await flushMicrotasks(40);
+
+    expect(mocks.transactionCreate).not.toHaveBeenCalled();
+    const node = store.nodeValue() as Record<string, unknown>;
+    for (const field of ["sessionId", "driverId", "tripState", "direction", "currentStopIndex", "completedAt",
+      "turnaroundEligibleAt", "turnaroundSampledAt", "routeState"]) expect(node).not.toHaveProperty(field);
+    expect(node).toMatchObject({ status: "offline", deviceState: "online", lat: 23, lng: 72,
+      lastCompletedSessionId: "session-1", lastCompletedAt: completedAt, lastCompletedRouteId: "route_2" });
+    await stop();
+  });
+
+  it("keeps a completed bus waiting while it is away from the terminal inside the return window", async () => {
+    const completedAt = 1_000_000;
+    vi.setSystemTime(completedAt + 30_000 + 29 * 60_000);
+    const stop = startTripStateEngine();
+    armRoute();
+    const store = makeNodeRef({
+      busId: "bus_1", routeId: "route_2", driverId: "driver-1", sessionId: "session-1", status: "offline", deviceState: "online",
+      tripState: "completed", direction: "forward", currentStopIndex: 1, hasDepartedOrigin: true, motionState: "stopped",
+      lat: 23, lng: 72, timestamp: Date.now() - 1_000, completedAt, turnaroundEligibleAt: completedAt + 30_000,
+    });
+    mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_2_inside_window", val: store.nodeValue, ref: store.ref });
+    await flushMicrotasks(40);
+    expect(store.nodeValue()).toMatchObject({ sessionId: "session-1", tripState: "completed" });
+    await stop();
+  });
+
+  it("hands a completed bus back at once when the route's stops changed inside the return window", async () => {
+    const completedAt = 1_000_000;
+    vi.setSystemTime(completedAt + 30_000 + 5 * 60_000);
+    const stop = startTripStateEngine();
+    armRoute();
+    const store = makeNodeRef({
+      busId: "bus_1", routeId: "route_2", driverId: "driver-1", sessionId: "session-1", status: "offline", deviceState: "online",
+      tripState: "completed", direction: "forward", currentStopIndex: 1, hasDepartedOrigin: true, motionState: "stopped",
+      // Still parked at the completed destination, but its pin has since moved.
+      lat: 23.1, lng: 72.1, timestamp: Date.now() - 1_000, completedAt, turnaroundEligibleAt: completedAt + 30_000,
+      directionEndpointVersion: endpointSnapshotVersion([{ id: "origin", lat: 23, lng: 72 }, { id: "destination", lat: 23.1002, lng: 72.1 }]),
+    });
+    mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_2_pin_moved", val: store.nodeValue, ref: store.ref });
+    await flushMicrotasks(40);
+    expect(mocks.transactionCreate).not.toHaveBeenCalled();
+    expect(store.nodeValue()).not.toHaveProperty("sessionId");
+    expect(store.nodeValue()).toMatchObject({ status: "offline", lat: 23.1, lng: 72.1 });
+    await stop();
+  });
+
+  it("hands a completed bus back when its turnaround is refused because the operator was reassigned", async () => {
+    const completedAt = 1_000_000;
+    vi.setSystemTime(completedAt + 30_000 + 45 * 60_000);
+    const version = endpointSnapshotVersion([{ id: "origin", lat: 23, lng: 72 }, { id: "destination", lat: 23.1, lng: 72.1 }]);
+    mocks.transactionGet.mockImplementation(async (ref: { collectionName?: string; id?: string }) => {
+      if (ref.collectionName === "ride_sessions") return { exists: true, data: () => ({ status: "completed",
+        terminalArrivalConfirmedAt: completedAt, direction: "forward", busId: "bus_1", routeId: "route_2", driverId: "driver-1" }) };
+      if (ref.collectionName === "drivers") return { exists: true, data: () => ({ assignedBusId: "another_bus" }) };
+      if (ref.collectionName === "buses") return { exists: true, data: () => ({ assignedRoutes: ["route_2"] }) };
+      if (ref.collectionName === "bus_locations") return { exists: true, data: () => ({ terminalJourney: {
+        sessionId: "session-1", consumedBy: null, direction: "forward", directionEndpointVersion: version } }) };
+      return { exists: false, data: () => undefined };
+    });
+    const stop = startTripStateEngine();
+    armRoute();
+    // Parked overnight at the completed destination, past the window: the intent still holds there.
+    const store = makeNodeRef({
+      busId: "bus_1", routeId: "route_2", driverId: "driver-1", sessionId: "session-1", status: "offline", deviceState: "online",
+      tripState: "completed", direction: "forward", currentStopIndex: 1, hasDepartedOrigin: true, motionState: "stopped",
+      lat: 23.1, lng: 72.1, timestamp: Date.now() - 1_000, completedAt, turnaroundEligibleAt: completedAt + 30_000,
+      turnaroundSampledAt: completedAt + 30_000, directionEndpointVersion: version,
+    });
+    mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_2_reassigned", val: store.nodeValue, ref: store.ref });
+    await flushMicrotasks(40);
+    expect(mocks.transactionCreate).not.toHaveBeenCalled();
+    expect(store.nodeValue()).not.toHaveProperty("sessionId");
+    expect(store.nodeValue()).not.toHaveProperty("turnaroundClaimId");
+    await stop();
+  });
+
   it("recovers an already durable return on the initial completed-node snapshot before attempting another claim", async () => {
     vi.mocked(restoreDurableRide).mockResolvedValue(true);
     const stop = startTripStateEngine();
@@ -1173,6 +1307,49 @@ describe("trip-state engine lifecycle", () => {
     await stop();
   });
 
+  it("carries when telemetry resumed after this session's GNSS gap and persists it with the gap", async () => {
+    allowCompletion("session-1");
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true,
+      gnssGapSince: 5, gnssGapUntil: 9 });
+    const stop = startTripStateEngine(); gapRoute();
+    const live = { sessionId: "session-1", direction: "forward", status: "active", deviceState: "online", tripState: "in_service",
+      currentStopIndex: 1, hasDepartedOrigin: true, gnssGap: { sessionId: "session-1", since: 5, until: 6 } };
+    const store = makeNodeRef(live);
+    mocks.rtdbHandlers.get("child_changed")!({ ...queuedSnapshot(store, "bus_gap_route_2"), val: () => ({ ...queuedSnapshot(store, "bus_gap_route_2").val(), ...live }) });
+    await flushMicrotasks(50);
+    expect(mocks.reduceTripState).toHaveBeenCalledWith(expect.objectContaining({ gnssGapSince: 5, gnssGapUntil: 6 }));
+    expect(store.nodeValue()).toMatchObject({ gnssGap: { sessionId: "session-1", since: 5, until: 9 } });
+    await stop();
+  });
+
+  it("ignores a resume time from before the gap opened and writes none the reducer did not return", async () => {
+    allowCompletion("session-1");
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true, gnssGapSince: 5 });
+    const stop = startTripStateEngine(); gapRoute();
+    const live = { sessionId: "session-1", direction: "forward", status: "active", deviceState: "online", tripState: "in_service",
+      currentStopIndex: 1, hasDepartedOrigin: true, gnssGap: { sessionId: "session-1", since: 5, until: 4 } };
+    const store = makeNodeRef(live);
+    mocks.rtdbHandlers.get("child_changed")!({ ...queuedSnapshot(store, "bus_gap_route_2"), val: () => ({ ...queuedSnapshot(store, "bus_gap_route_2").val(), ...live }) });
+    await flushMicrotasks(50);
+    // A resume time before the gap opened is not this gap's.
+    expect(mocks.reduceTripState).toHaveBeenCalledWith(expect.objectContaining({ gnssGapSince: 5, gnssGapUntil: null }));
+    expect(store.nodeValue().gnssGap).toEqual({ sessionId: "session-1", since: 5 });
+    await stop();
+  });
+
+  it.each(["forward", "reverse"] as const)("tells the reducer the ride runs %s, so the offside gate protects forward rides only", async direction => {
+    allowCompletion("session-1");
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
+    const stop = startTripStateEngine(); gapRoute();
+    const live = { sessionId: "session-1", direction, status: "active", deviceState: "online", tripState: "in_service",
+      currentStopIndex: 1, hasDepartedOrigin: true };
+    const store = makeNodeRef(live);
+    mocks.rtdbHandlers.get("child_changed")!({ ...queuedSnapshot(store, "bus_dir_route_2"), val: () => ({ ...queuedSnapshot(store, "bus_dir_route_2").val(), ...live }) });
+    await flushMicrotasks(50);
+    expect(mocks.reduceTripState).toHaveBeenCalledWith(expect.objectContaining({ rideDirection: direction }));
+    await stop();
+  });
+
   it("treats an in-service ride as gapped only until the engine has seen an earlier fix", async () => {
     allowCompletion("session-1");
     mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
@@ -1205,6 +1382,146 @@ describe("trip-state engine lifecycle", () => {
     expect(store.nodeValue().currentStopIndex).toBe(3);
     expect(mocks.transactionSet).toHaveBeenCalledWith(expect.objectContaining({ collectionName: "active_rides" }), expect.objectContaining({ currentStopIndex: 3 }), { merge: true });
     await stop();
+  });
+
+  describe("an unreadable or missing route never rewinds stop progress", () => {
+    const fiveStops = Array.from({ length: 5 }, (_, i) => ({ id: `s${i}`, name: `Stop ${i}`, lat: 23 + i * 0.0005, lng: 72 }));
+    const deliverRoute = (routeId: string) => mocks.routeListeners[0].next({ docChanges: () => [{ type: "added", doc: {
+      id: routeId, data: () => ({ stops: fiveStops }) } }] });
+    const ride = (routeId: string) => ({ busId: `bus_${routeId}`, routeId, driverId: "driver-1", sessionId: "session-1",
+      direction: "forward", status: "active", deviceState: "online", tripState: "in_service", currentStopIndex: 3,
+      hasDepartedOrigin: true, lat: 23.0012, lng: 72, motionState: "moving", gpsHdop: 1 });
+    const checkpointIndices = (routeId: string) => mocks.transactionSet.mock.calls
+      .filter(([ref]) => ref.collectionName === "active_rides" && ref.id === `bus_${routeId}_${routeId}`)
+      .map(([, data]) => data.currentStopIndex);
+    const emitter = (store: ReturnType<typeof makeNodeRef>, routeId: string) => (timestamp: number) =>
+      mocks.rtdbHandlers.get("child_changed")!({ key: `bus_${routeId}_${routeId}`,
+        val: () => ({ ...(store.nodeValue() as Record<string, unknown>), timestamp }), ref: store.ref });
+
+    beforeEach(async () => {
+      // The real reducer: with no stops it reports index 0, which is the rewind this guards against.
+      const actual = await vi.importActual<typeof import("./tripStateReducer")>("./tripStateReducer");
+      mocks.reduceTripState.mockImplementation(actual.reduceTripState);
+      allowCompletion("session-1");
+      const get = mocks.transactionGet.getMockImplementation()!;
+      mocks.transactionGet.mockImplementation(async ref => ref.collectionName === "active_rides"
+        ? { exists: true, data: () => ({ sessionId: "session-1", tripState: "in_service", currentStopIndex: 3, hasDepartedOrigin: true }) }
+        : get(ref));
+      vi.setSystemTime(1_000_000);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+
+    it("a rejected route read neither persists nor publishes a lower stop index and requests a replay", async () => {
+      mocks.routeDocumentGet.mockRejectedValueOnce(Object.assign(new Error("14 UNAVAILABLE"), { code: 14 }));
+      const stop = startTripStateEngine();
+      const store = makeNodeRef(ride("route_read"));
+      const emit = emitter(store, "route_read");
+      emit(999_000);
+      await flushMicrotasks(80);
+      expect(checkpointIndices("route_read").every(index => index >= 3)).toBe(true);
+      expect(store.nodeValue()).toMatchObject({ currentStopIndex: 3 });
+      expect(getTripStateQueueStatus().recovery.requested).toBe(true);
+      deliverRoute("route_read");
+      emit(1_000_000);
+      await flushMicrotasks(80);
+      expect(checkpointIndices("route_read")).toEqual([3]);
+      expect(store.nodeValue()).toMatchObject({ currentStopIndex: 3 });
+      await stop();
+    });
+
+    it("uses the route the watcher delivered while a failing read was still in flight", async () => {
+      let fail!: (error: unknown) => void;
+      mocks.routeDocumentGet.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+      const stop = startTripStateEngine();
+      const store = makeNodeRef(ride("route_race"));
+      emitter(store, "route_race")(999_000);
+      await flushMicrotasks();
+      deliverRoute("route_race");
+      fail(Object.assign(new Error("4 DEADLINE_EXCEEDED"), { code: 4 }));
+      await flushMicrotasks(80);
+      expect(checkpointIndices("route_race")).toEqual([3]);
+      expect(store.nodeValue()).toMatchObject({ currentStopIndex: 3 });
+      await stop();
+    });
+
+    it("a missing route keeps the same-session durable index and live progress", async () => {
+      const stop = startTripStateEngine();
+      const store = makeNodeRef({ ...ride("route_missing"), gnssGap: { sessionId: "session-1", since: 990_000 },
+        atStop: { sessionId: "session-1", index: 2 } });
+      emitter(store, "route_missing")(999_000);
+      await flushMicrotasks(80);
+      expect(checkpointIndices("route_missing")).toEqual([]);
+      expect(store.nodeValue()).toMatchObject({ currentStopIndex: 3, gnssGap: { sessionId: "session-1", since: 990_000 },
+        atStop: { sessionId: "session-1", index: 2 } });
+      await stop();
+    });
+  });
+
+  describe("a ride whose tracker returns after a silence beyond the abandoned-ride threshold", () => {
+    const silent = { busId: "bus_silent", routeId: "route_2", driverId: "driver-1", sessionId: "session-1",
+      direction: "forward", status: "active", deviceState: "online", tripState: "in_service", currentStopIndex: 1,
+      hasDepartedOrigin: true, lat: 23.0005, lng: 72, motionState: "stationary", timestamp: 999_000,
+      rideSilence: { sessionId: "session-1", since: 999_000 - 13 * 3_600_000 } };
+    const emit = (store: ReturnType<typeof makeNodeRef>) => mocks.rtdbHandlers.get("child_changed")!({
+      key: "bus_silent_route_2", val: () => store.nodeValue(), ref: store.ref });
+    const checkpoints = () => mocks.transactionSet.mock.calls.filter(([ref]) => ref.collectionName === "active_rides");
+
+    beforeEach(() => {
+      allowCompletion("session-1");
+      mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 2, hasDepartedOrigin: true });
+      vi.setSystemTime(1_000_000);
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+    });
+
+    it("closes an abandoned ride before the waking fix can move or checkpoint it", async () => {
+      vi.mocked(reconcileSilentRide).mockResolvedValueOnce("interrupted");
+      const stop = startTripStateEngine();
+      armRoute();
+      const store = makeNodeRef(silent);
+      emit(store);
+      await flushMicrotasks(80);
+      expect(reconcileSilentRide).toHaveBeenCalledWith("session-1");
+      expect(mocks.reduceTripState).not.toHaveBeenCalled();
+      expect(checkpoints()).toHaveLength(0);
+      expect(store.ref.transaction).not.toHaveBeenCalled();
+      await stop();
+    });
+
+    it("keeps the ride unmoved and asks for a replay when settling it fails, then settles it on retry", async () => {
+      vi.mocked(reconcileSilentRide).mockRejectedValueOnce(new Error("firestore unavailable"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const stop = startTripStateEngine();
+      armRoute();
+      const store = makeNodeRef(silent);
+      emit(store);
+      await flushMicrotasks(80);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Failed to settle silent ride"), expect.any(Error));
+      expect(mocks.reduceTripState).not.toHaveBeenCalled();
+      expect(store.nodeValue()).toHaveProperty("rideSilence");
+      emit(store);
+      await flushMicrotasks(80);
+      expect(reconcileSilentRide).toHaveBeenCalledTimes(2);
+      expect(store.nodeValue()).not.toHaveProperty("rideSilence");
+      await stop();
+    });
+
+    it("lets a ride the reconciler keeps carry on from the fix after its mark is dropped", async () => {
+      vi.mocked(reconcileSilentRide).mockResolvedValueOnce("protected");
+      const stop = startTripStateEngine();
+      armRoute();
+      const store = makeNodeRef(silent);
+      emit(store);
+      await flushMicrotasks(80);
+      expect(mocks.reduceTripState).not.toHaveBeenCalled();
+      expect(store.nodeValue()).not.toHaveProperty("rideSilence");
+      expect(store.nodeValue()).toMatchObject({ sessionId: "session-1", currentStopIndex: 1, tripState: "in_service" });
+      emit(store);
+      await flushMicrotasks(80);
+      expect(reconcileSilentRide).toHaveBeenCalledTimes(1);
+      expect(mocks.reduceTripState).toHaveBeenCalledTimes(1);
+      expect(store.nodeValue()).toMatchObject({ currentStopIndex: 2 });
+      await stop();
+    });
   });
 
   it("retries the same telemetry sample when its durable checkpoint fails", async () => {

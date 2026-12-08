@@ -114,11 +114,20 @@ describe("public live projection", () => {
     expect(routeAvailability({ active: { ...live(), timestamp: 600_001 }, stale: { deviceState: "online", timestamp: 1 }, fresh: { deviceState: "online", timestamp: 600_001 }, done: { ...live(), tripState: "completed" } }, 600_001)).toEqual({ active: 1, available: 1, freshestAt: 600_000, activeReceipts: [600_000], availableReceipts: [600_000] });
   });
   it.each([
-    { deviceState: "offline" }, { automaticServicePaused: true },
+    { deviceState: "offline" }, { automaticServicePaused: true }, { automaticServiceState: "paused" },
     { timestamp: 509_999 }, { timestamp: 610_001 }, { timestamp: NaN },
     { timestamp: 509_999, backendReceivedAt: 600_000 },
   ])("does not advertise an unavailable durable ride: %j", change => {
     expect(routeAvailability({ bus: { ...live(), timestamp: 600_000, ...change } }, 600_000).active).toBe(0);
+  });
+  // A paused bus's node recreated after the stale sweep carries the pause only
+  // as automaticServiceState (admission blocked); passengers read either field.
+  it("does not list a sessionless bus paused only by automaticServiceState", () => {
+    const preview = { busId: "bus1", routeId: "route1", deviceState: "online", status: "offline", timestamp: 600_000 };
+    expect(routeAvailability({ bus: { ...preview, automaticServiceState: "paused" } }, 600_000)).toMatchObject({ active: 0, available: 0 });
+    for (const state of ["awaiting_return", "assignment_required", "setup_pending"]) {
+      expect(routeAvailability({ bus: { ...preview, automaticServiceState: state } }, 600_000)).toMatchObject({ active: 0, available: 1 });
+    }
   });
   it("keeps a fresh bus selectable when another bus on its route goes silent", () => {
     expect(routeAvailability({ stale: { ...live(), timestamp: 500_000 }, fresh: { ...live("s2"), timestamp: 600_000 } }, 600_000)).toMatchObject({ active: 1, activeReceipts: [600_000] });

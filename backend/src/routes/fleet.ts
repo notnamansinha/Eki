@@ -425,6 +425,18 @@ router.delete("/buses/:id", fleetMutation(async (req: Request, res: Response) =>
     res.status(500).json({ error: "Unable to delete vehicle." });
   }
 }));
+/**
+ * A ride owns its operator from the moment it claims the bus lock: a pending
+ * ride writes active_rides only once its direction resolves, which can take
+ * the whole first leg. Firmware maintenance locks carry no driver or session.
+ */
+async function operatorOwnsRide(driverId: string): Promise<boolean> {
+  const [activeRides, locks] = await settleTogether([
+    db.collection("active_rides").where("driverId", "==", driverId).limit(1).get(),
+    db.collection("_active_bus_locks").where("driverId", "==", driverId).limit(50).get(),
+  ]);
+  return !activeRides.empty || locks.docs.some(lock => typeof lock.data()?.sessionId === "string");
+}
 router.put("/drivers/:id", fleetMutation(async (req: Request, res: Response) => {
   const id = req.params.id;
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
@@ -446,12 +458,8 @@ router.put("/drivers/:id", fleetMutation(async (req: Request, res: Response) => 
     const existingDriver = await db.collection("drivers").doc(id).get();
     const previousAuthUid = existingDriver.data()?.authUid;
     const previousBusId = existingDriver.data()?.assignedBusId ?? null;
-    const activeRides = await db.collection("active_rides")
-      .where("driverId", "==", id)
-      .limit(1)
-      .get();
     if (
-      !activeRides.empty &&
+      await operatorOwnsRide(id) &&
       (authUid !== previousAuthUid || assignedBusId !== previousBusId)
     ) {
       res.status(409).json({
@@ -505,11 +513,7 @@ router.delete("/drivers/:id", fleetMutation(async (req: Request, res: Response) 
       res.status(404).json({ error: "Operator not found." });
       return;
     }
-    const activeRides = await db.collection("active_rides")
-      .where("driverId", "==", id)
-      .limit(1)
-      .get();
-    if (!activeRides.empty) {
+    if (await operatorOwnsRide(id)) {
       res.status(409).json({
         error: "An operator with an active ride cannot be deleted before the final stop.",
       });

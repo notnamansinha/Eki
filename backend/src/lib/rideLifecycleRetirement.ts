@@ -1,4 +1,5 @@
 import { withoutLiveRouteContext } from "./liveRouteContext";
+import { MANUAL_END_EARLY_PAUSE_REASON } from "./manualPauseRelease";
 
 /**
  * The one definition of retiring a live ride node. The stop route and the
@@ -7,7 +8,8 @@ import { withoutLiveRouteContext } from "./liveRouteContext";
  *
  * `pause` is true only when an operator ended the ride (End ride early,
  * `interruptionReason: "manual_end_early"`): the bus then stays paused until
- * Resume tracking or a manual start. Any other retirement leaves the pause
+ * Resume tracking, a manual start, or the bus next reporting from the first
+ * stop of its route (manualPauseRelease.ts). Any other retirement leaves the pause
  * fields as they were, because cleanup without an operator pause must not hold
  * the bus paused (automaticServiceAdmission.ts).
  */
@@ -47,7 +49,13 @@ export function retireRideLifecycle(
   return {
     ...retired,
     status: "offline",
-    ...(pause ? { automaticServicePaused: true, automaticServiceState: "paused" } : {}),
+    ...(pause ? {
+      automaticServicePaused: true,
+      automaticServiceState: "paused",
+      automaticPauseReason: MANUAL_END_EARLY_PAUSE_REASON,
+      automaticPauseDeparted: false,
+      automaticPausedAt: { ".sv": "timestamp" },
+    } : {}),
     serviceSetupPending: false,
     lifecycleUpdatedAt: { ".sv": "timestamp" },
   };

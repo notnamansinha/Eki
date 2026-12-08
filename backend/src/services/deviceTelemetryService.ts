@@ -4,7 +4,8 @@ import {
   DeviceCredentialGuard,
   DeviceCredentialThrottledError,
 } from "../lib/deviceCredentialGuard";
-import { scheduleAutomaticServiceAdmission, invalidateAutomaticServiceAdmission, isAutomaticServiceAdmissionDeferred } from "./automaticServiceAdmission";
+import { scheduleAutomaticServiceAdmission, scheduleManualPauseRelease, invalidateAutomaticServiceAdmission, isAutomaticServiceAdmissionDeferred } from "./automaticServiceAdmission";
+import { manualPauseState, type ManualPauseState } from "../lib/manualPauseRelease";
 import {
   createHash,
   randomBytes,
@@ -18,8 +19,9 @@ import { createBoundedSingleFlight, SingleFlightCapacityError, SingleFlightDeadl
 import { BoundedKeyedExecutor, WorkCapacityError } from "../lib/boundedKeyedExecutor";
 import { ExecutionDeadline, TelemetryExecutionFailure, currentExecutionDeadline } from "../lib/executionDeadline";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
-import { evaluateOutageReacquisition, isPlausibleTelemetryTransition } from "../lib/telemetryMotion";
+import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONAL_ANCHOR_CONFIRM_MS, TELEMETRY_REACQUIRE_AFTER_MS } from "../lib/telemetryMotion";
 import { restoreDurableRide } from "./durableRideRecovery";
+import { abandonedRideThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -730,6 +732,23 @@ export function previousTelemetryGpsHdop(
     : null;
 }
 
+/**
+ * Marks the first fix after an open ride was silent longer than the
+ * abandoned-ride threshold with the last fix before that silence. The marker
+ * is sticky for the session, so the leader decides whether the ride was
+ * abandoned from the time the silence began rather than from the waking fix.
+ */
+function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: number): Record<string, unknown> | null {
+  const sessionId = current?.sessionId;
+  if (typeof sessionId !== "string" || !sessionId) return null;
+  if (rideSilenceSince(current) !== null) return current!.rideSilence as Record<string, unknown>;
+  const last = Number(current!.timestamp);
+  return (current!.tripState === "pre_departure" || current!.tripState === "in_service") &&
+    Number.isFinite(last) && receivedAt - last > abandonedRideThresholdMs()
+    ? { sessionId, since: last }
+    : null;
+}
+
 export function nextTelemetryValue(
   current: Record<string, unknown> | null,
   assignment: DeviceAssignment,
@@ -769,8 +788,16 @@ export function nextTelemetryValue(
         }
       : null;
   const ordinaryTransition = isPlausibleTelemetryTransition(previous, sample);
+  // An anchor accepted unchecked carries the time of that acceptance until
+  // ordinary fixes have followed it for PROVISIONAL_ANCHOR_CONFIRM_MS.
+  const provisionalSince = typeof anchor?.provisionalSince === "number" &&
+    Number.isSafeInteger(anchor.provisionalSince) && anchor.provisionalSince <= sample.timestamp
+    ? anchor.provisionalSince
+    : null;
+  const anchorIsProvisional = previous !== null && provisionalSince !== null;
   const reacquisition = ordinaryTransition ? { accepted: false } : evaluateOutageReacquisition(
     previous, sample, current?.rawLocation, current?.plausibilityReacquisition,
+    { provisional: anchorIsProvisional },
   );
   const transitionIsPlausible = ordinaryTransition || reacquisition.accepted;
   const acceptedSample = transitionIsPlausible || !previous
@@ -794,6 +821,22 @@ export function nextTelemetryValue(
   const plausibilityAnchor = (transitionIsPlausible || !previous) && (sample.motionState !== "uncertain" || !previous)
     ? sample
     : previous;
+  // A fix accepted unchecked (a new node, including one created by a GNSS-loss
+  // packet, or more than 5 min of silence) may be a cold-start outlier, and so
+  // may the next few fixes. The anchor stays provisional, so three coherent
+  // fixes can replace it as in the firmware, until ordinary fixes have followed
+  // it for PROVISIONAL_ANCHOR_CONFIRM_MS.
+  const acceptedUnchecked = plausibilityAnchor === sample &&
+    (!previous || sample.timestamp - previous.timestamp > TELEMETRY_REACQUIRE_AFTER_MS);
+  const confirmed = ordinaryTransition && plausibilityAnchor === sample && provisionalSince !== null &&
+    sample.timestamp - provisionalSince > PROVISIONAL_ANCHOR_CONFIRM_MS;
+  const nextProvisionalSince = acceptedUnchecked
+    ? sample.timestamp
+    : anchorIsProvisional && !confirmed ? provisionalSince : null;
+  // Map matching continuity was built on the replaced anchor, which may be the
+  // outlier. Drop it, as a gap of more than 5 min does, so the next match starts
+  // from the true position instead of being pinned to the outlier's projection.
+  const reanchoredProvisional = reacquisition.accepted && anchorIsProvisional;
 
   // Retire only verified obsolete fields. Preserve lifecycle, current matching
   // state, and unknown fields so a rolling deployment cannot erase new state.
@@ -803,6 +846,15 @@ export function nextTelemetryValue(
   delete currentState.plausibilityReacquisition;
   delete currentState.retiredAssignmentRevision;
   delete currentState.deviceTimestamp; // Present only while the accepted sample was clamped.
+  if (reanchoredProvisional) {
+    // Matching of this fix writes fresh ones; until then nothing points at the outlier.
+    delete currentState.routeMatchAnchor;
+    delete currentState.routeMatchHistory;
+    delete currentState.matchedLocation;
+  }
+  const rideSilence = rideSilenceMarker(current, backendReceivedAt);
+  if (rideSilence) currentState.rideSilence = rideSilence;
+  else delete currentState.rideSilence; // Belongs to an earlier session.
 
   return {
     // Device presence is not a ride. Lifecycle fields are introduced only by
@@ -831,6 +883,7 @@ export function nextTelemetryValue(
       speed: plausibilityAnchor.speed,
       gpsHdop: plausibilityAnchor.gpsHdop,
       timestamp: plausibilityAnchor.timestamp,
+      ...(nextProvisionalSince !== null ? { provisionalSince: nextProvisionalSince } : {}),
     },
     busId: assignment.busId,
     routeId: assignment.routeId,
@@ -850,7 +903,7 @@ async function persistTelemetry(
   assignment: DeviceAssignment,
   sample: TelemetryPayload,
   backendReceivedAt: number,
-): Promise<{ committed: boolean; hasSession: boolean; needsServiceSetup: boolean; allowAutomaticAdmission: boolean; claimId: string | null; recoverTerminal: boolean }> {
+): Promise<{ committed: boolean; hasSession: boolean; silenced: boolean; needsServiceSetup: boolean; allowAutomaticAdmission: boolean; claimId: string | null; recoverTerminal: boolean; manualPause: ManualPauseState | null }> {
   const deadline = currentExecutionDeadline();
   deadline?.markWriteDispatched();
   const writeStartedAt = Date.now();
@@ -877,8 +930,12 @@ async function persistTelemetry(
     hasSession:
       value?.status === "active" && typeof value.sessionId === "string" && value.sessionId.length > 0 &&
       (value.tripState === "pre_departure" || value.tripState === "in_service"),
+    // A ride waking from a silence beyond the abandoned-ride threshold is the
+    // leader's to settle: no restore, map matching, direction or reroute first.
+    silenced: rideSilenceSince(value) !== null,
     claimId: typeof value?.turnaroundClaimId === "string" ? value.turnaroundClaimId : null,
     recoverTerminal: typeof value?.sessionId !== "string" || !value.sessionId,
+    manualPause: value?.sessionId ? null : manualPauseState(value),
   };
 }
 
@@ -928,12 +985,16 @@ async function executeDeviceTelemetry(
   }
 
   const persisted = await deadline.dependency("telemetry commit", () => persistTelemetry({ ...assignment, deviceId }, sample, serverReceivedAt));
+  // After "End ride early" the bus stays paused only until it is back at the first stop.
+  if (persisted.committed && persisted.manualPause) {
+    scheduleManualPauseRelease({ ...assignment, deviceId }, sample, persisted.manualPause);
+  }
   const allowAdmission = persisted.needsServiceSetup || (persisted.committed && persisted.allowAutomaticAdmission);
   if (allowAdmission && isAutomaticServiceAdmissionDeferred({ ...assignment, deviceId })) {
     // A restore already found no ride before this setup started; repeating its
     // Firestore reads on every fix would only lead back to the same admission.
     scheduleAutomaticServiceAdmission({ ...assignment, deviceId }, sample);
-  } else if (!persisted.hasSession || persisted.needsServiceSetup) {
+  } else if (!persisted.silenced && (!persisted.hasSession || persisted.needsServiceSetup)) {
     // RTDB already contains the accepted fix at this point. Recover the
     // durable lifecycle immediately in the background so the hardware response
     // is not delayed by an additional Firestore read.
@@ -945,8 +1006,11 @@ async function executeDeviceTelemetry(
     recordServerIngressGap(deviceId, serverReceivedAt);
     // Flag off (default), not the confirmed leader or already late: this
     // schedules the background matcher exactly as before and returns null.
-    const inline = tryInlinePublish(assignment, sample, serverReceivedAt);
-    if (inline) await inline;
+    // A fix that ended a long ride silence drives no route processing (LC-03).
+    if (!persisted.silenced) {
+      const inline = tryInlinePublish(assignment, sample, serverReceivedAt);
+      if (inline) await inline;
+    }
   }
   recordSample(processingLatencySamples, Date.now() - processingStartedAt);
   recordSample(deviceQueueLatencySamples, sample.deviceSentAt - sample.timestamp);

@@ -160,3 +160,56 @@ describe("route editing and operation recovery", () => {
     expect(hasUnsavedChanges()).toBe(false);
   }, 15_000);
 });
+
+function encodePolyline(points: { lat: number; lng: number }[]) {
+  let prevLat = 0, prevLng = 0, out = "";
+  const enc = (v: number) => { let n = v < 0 ? ~(v << 1) : v << 1; let r = ""; while (n >= 0x20) { r += String.fromCharCode((0x20 | (n & 0x1f)) + 63); n >>= 5; } return r + String.fromCharCode(n + 63); };
+  for (const p of points) { const lat = Math.round(p.lat * 1e5), lng = Math.round(p.lng * 1e5); out += enc(lat - prevLat) + enc(lng - prevLng); prevLat = lat; prevLng = lng; }
+  return out;
+}
+
+describe("off-road stop pins", () => {
+  const original = { stops: mocks.route.stops };
+  beforeEach(() => {
+    const route = mocks.route as typeof mocks.route & { polyline?: string };
+    route.stops = [
+      { id: "alpha", name: "Alpha", shortName: "A", lat: 23, lng: 72 },
+      { id: "beta", name: "Beta", shortName: "B", lat: 23.01, lng: 72.0003 },
+    ];
+    route.polyline = encodePolyline([{ lat: 23, lng: 72.0005 }, { lat: 23.01, lng: 72.0005 }]);
+  });
+  afterEach(() => { const route = mocks.route as typeof mocks.route & { polyline?: string }; route.stops = original.stops; delete route.polyline; });
+
+  it("warns in text about pins beyond 40 m, keeps save enabled, and snaps with undo", async () => {
+    const user = await edit();
+    expect(screen.getByText(/Warning: 51 m off the road \(limit 40 m\)/)).toBeTruthy();
+    expect(screen.getByText(/^\d+ m from road$/)).toBeTruthy();
+    expect(screen.getByText(/1 stop is more than 40 m off the road/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Update" }) as HTMLButtonElement).disabled).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Snap stop Alpha to road" }));
+    expect(screen.queryByText(/off the road/)).toBeNull();
+    expect(screen.getAllByText(/m from road/)).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Undo snap" }));
+    expect(screen.getByText(/Warning: 51 m off the road/)).toBeTruthy();
+  });
+
+  it("announces the warning with text and an icon, and keeps the snap controls at 44 px", async () => {
+    const user = await edit();
+    const warning = screen.getAllByRole("status").find(region => /1 stop is more than 40 m off the road/.test(region.textContent ?? ""));
+    expect(warning?.querySelector("svg[aria-hidden='true']")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Snap stop Alpha to road" }).className).toMatch(/\bmin-h-11\b/);
+    expect(screen.getByRole("button", { name: "Snap all" }).className).toMatch(/\bmin-h-11\b/);
+    await user.click(screen.getByRole("button", { name: "Snap all" }));
+    expect(screen.getByRole("button", { name: "Undo snap" }).className).toMatch(/\bmin-h-11\b/);
+  });
+
+  it("snaps every flagged stop at once", async () => {
+    const route = mocks.route as typeof mocks.route & { polyline?: string };
+    route.stops[1] = { ...route.stops[1], lng: 72.001 };
+    await edit();
+    const user = userEvent.setup();
+    expect(screen.getByText(/2 stops are more than 40 m off the road/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Snap all" }));
+    expect(screen.queryByText(/off the road/)).toBeNull();
+  });
+});

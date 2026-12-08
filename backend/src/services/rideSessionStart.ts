@@ -463,18 +463,24 @@ export async function startAssignedService(assignment: ServiceAssignment, option
       .doc(activeRideId(assignment.busId, assignment.routeId))
       .get();
     const recoveryData = recovery.data();
-    if (!recovery.exists || recoveryData?.sessionId !== sessionRef.id) {
-      throw new RideSessionStartError(409, "The existing ride is awaiting lifecycle recovery. Retry after telemetry reconnects.");
+    // Telemetry arms a pending session once its direction is known, before
+    // the worker writes its ride record; it has not left the origin, so it
+    // has no progress to recover and resumes as the pending session did.
+    const armedBeforeRecord = lockClaim.status === "armed" && !recovery.exists;
+    if (!armedBeforeRecord) {
+      if (!recovery.exists || recoveryData?.sessionId !== sessionRef.id) {
+        throw new RideSessionStartError(409, "The existing ride is awaiting lifecycle recovery. Retry after telemetry reconnects.");
+      }
+      claimedTripState = recoveryData.tripState === "in_service"
+        ? "in_service"
+        : "pre_departure";
+      claimedStopIndex = Number.isInteger(recoveryData.currentStopIndex)
+        ? recoveryData.currentStopIndex
+        : 0;
+      claimedHasDepartedOrigin = recoveryData.hasDepartedOrigin === true;
+      claimedDelayMinutes = normalizedDelayMinutes(recoveryData.delayMinutes);
+      claimedDelayUpdatedAt = normalizedDelayRevision(recoveryData.delayUpdatedAt);
     }
-    claimedTripState = recoveryData.tripState === "in_service"
-      ? "in_service"
-      : "pre_departure";
-    claimedStopIndex = Number.isInteger(recoveryData.currentStopIndex)
-      ? recoveryData.currentStopIndex
-      : 0;
-    claimedHasDepartedOrigin = recoveryData.hasDepartedOrigin === true;
-    claimedDelayMinutes = normalizedDelayMinutes(recoveryData.delayMinutes);
-    claimedDelayUpdatedAt = normalizedDelayRevision(recoveryData.delayUpdatedAt);
   }
 
   // Preserve the RTDB claim, pending session and bus lock on an ambiguous

@@ -1,4 +1,6 @@
 import { normalizeRideDirection } from "../lib/rideDirection";
+import { haversineMeters } from "../lib/geo";
+import { TURNAROUND_ARRIVAL_RADIUS_M } from "../lib/automaticRideDirection";
 
 export interface DelayPreference {
   delayMinutes: number;
@@ -103,6 +105,44 @@ export function durableLifecycle(
     delayUpdatedAt:
       typeof value.delayUpdatedAt === "number" ? value.delayUpdatedAt : 0,
   };
+}
+
+/**
+ * How long after its turnaround wait an unconsumed return intent may still arm
+ * the opposite ride while the bus is away from the completed destination. Past
+ * it the intent is void and the bus goes back to normal automatic service;
+ * without a bound, a driver who leaves the terminal within the wait leaves the
+ * bus completed or "awaiting return" indefinitely.
+ */
+export const AUTOMATIC_RETURN_WINDOW_MS = 30 * 60 * 1000;
+
+type Position = { lat?: unknown; lng?: unknown } | null | undefined;
+
+/** True once the return window has passed. An intent without a usable time cannot be bounded, so it is expired. */
+export function returnIntentExpired(
+  intent: { turnaroundEligibleAt?: unknown; completedAt?: unknown } | null | undefined,
+  now: number,
+): boolean {
+  const since = Number(intent?.turnaroundEligibleAt ?? intent?.completedAt);
+  return !Number.isFinite(since) || now - since > AUTOMATIC_RETURN_WINDOW_MS;
+}
+
+/**
+ * True while an unconsumed return intent may still arm: inside its window, or
+ * with the bus back within the turnaround radius of the completed destination
+ * (a bus parked overnight at the terminal still gets its return).
+ */
+export function returnIntentHolds(
+  intent: { turnaroundEligibleAt?: unknown; completedAt?: unknown } | null | undefined,
+  now: number,
+  position: Position,
+  destination: Position,
+): boolean {
+  if (!returnIntentExpired(intent, now)) return true;
+  const at = { lat: Number(position?.lat), lng: Number(position?.lng) };
+  const end = { lat: Number(destination?.lat), lng: Number(destination?.lng) };
+  return [at.lat, at.lng, end.lat, end.lng].every(Number.isFinite) &&
+    haversineMeters(at, end) <= TURNAROUND_ARRIVAL_RADIUS_M;
 }
 
 /** New checkpoints only: legacy history is not proof of qualified service. */

@@ -13,6 +13,7 @@ import {
 } from "../services/chatRateLimit";
 import {
   JOIN_RADIUS_M,
+  MAX_PASSENGER_ACCURACY_M,
   generateBoardingCode,
   normalizeBoardingCode,
   validateLiveBoardingProjection,
@@ -32,6 +33,8 @@ const CHAT_STATUSES = new Set(["armed", "active"]);
 // document cap — so a join-request spammer cannot brick the session doc for
 // every other passenger (issue #75).
 const MAX_PASSENGER_MANIFEST_ENTRIES = 1000;
+/** `code` on the join route's 403 when the passenger is outside JOIN_RADIUS_M of the bus. */
+export const TOO_FAR_FROM_BUS = "TOO_FAR_FROM_BUS";
 
 type AuthenticatedRequest = Request & {
   user?: {
@@ -45,7 +48,12 @@ type AuthenticatedRequest = Request & {
 };
 
 class BoardingPolicyError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(
+    public readonly status: number,
+    message: string,
+    /** Machine-readable reason, for refusals a client handles on its own. */
+    public readonly code?: string,
+  ) {
     super(message);
   }
 }
@@ -62,7 +70,9 @@ class ChatPolicyError extends Error {
 
 function sendBoardingError(res: Response, error: unknown, fallback: string): void {
   if (error instanceof BoardingPolicyError) {
-    res.status(error.status).json({ error: error.message });
+    res.status(error.status).json(error.code
+      ? { error: error.message, code: error.code }
+      : { error: error.message });
     return;
   }
   console.error(`[Sessions] ${fallback}:`, error);
@@ -227,6 +237,17 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
     // fresh proximity check, and the transaction below rechecks membership.
     const requiresProximity = !hasPassenger(passengerManifest(data.passengers), user.uid);
     if (requiresProximity && !passengerPosition) {
+      const reported = req.body?.accuracy;
+      if (
+        typeof reported === "number" && Number.isFinite(reported) &&
+        reported > MAX_PASSENGER_ACCURACY_M &&
+        validatePassengerPosition(req.body?.lat, req.body?.lng, 0)
+      ) {
+        throw new BoardingPolicyError(
+          400,
+          `Your location is too imprecise (about ${Math.round(reported)} m). Move to open sky or turn on precise location, then try again.`,
+        );
+      }
       throw new BoardingPolicyError(400, "Location access is required to board this bus.");
     }
 
@@ -259,7 +280,12 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
       }
       const distanceM = haversineMeters(passengerPosition!, busPosition);
       if (!Number.isFinite(distanceM) || distanceM > JOIN_RADIUS_M) {
-        throw new BoardingPolicyError(403, "You must be near the bus to board.");
+        // Say how far, so the passenger can tell a distant bus from a poor fix.
+        // The code tells the proximity refusal apart from other 403s (a
+        // missing profile), so the client explains only this one as "too far".
+        throw new BoardingPolicyError(403, Number.isFinite(distanceM)
+          ? `You must be near the bus to board: you are about ${Math.round(distanceM / 10) * 10} m away, and boarding needs ${JOIN_RADIUS_M} m or less.`
+          : "You must be near the bus to board.", TOO_FAR_FROM_BUS);
       }
     }
 
