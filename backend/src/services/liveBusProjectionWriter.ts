@@ -8,18 +8,34 @@ export const projectionRouteKey = (routeId: string) => `route:${routeId}`;
 const routePath = (routeId: string) => `publicRouteBuses/${projectionRouteKey(routeId)}`;
 
 type Buses = Record<string, Record<string, unknown>>;
-/** A `publicRouteBuses/route:{routeId}` node as stored. */
-export type RouteNode = { buses?: Buses; revision?: number; _workerGeneration?: number };
 /**
- * The leader's copy of one route's public buses and revision, as last confirmed
- * by the database. `epoch` is the recovery pass in which the claim behind it
- * began. Copies are replaced, never edited in place.
+ * The two children a bus can be published under: the passengers' `buses`, and
+ * `adminBuses` for an admin-only return (#662), which only admins can read.
  */
-type RouteView = Readonly<{ buses: Readonly<Buses>; revision: number; epoch: number }>;
+export type ProjectionChild = "buses" | "adminBuses";
+const CHILDREN: readonly ProjectionChild[] = ["buses", "adminBuses"];
+/** A `publicRouteBuses/route:{routeId}` node as stored. */
+export type RouteNode = { buses?: Buses; adminBuses?: Buses; revision?: number; _workerGeneration?: number };
+/**
+ * The leader's copy of one route's published buses and revision, as last
+ * confirmed by the database. `epoch` is the recovery pass in which the claim
+ * behind it began. Copies are replaced, never edited in place.
+ */
+type RouteView = Readonly<{ buses: Readonly<Buses>; adminBuses: Readonly<Buses>; revision: number; epoch: number }>;
+/** The route's children with `busKey` set to `value` under `child` and removed from the other one. */
+function placed(node: { buses?: Buses; adminBuses?: Buses } | null | undefined, busKey: string, value: Record<string, unknown> | null,
+  child: ProjectionChild): { buses: Buses; adminBuses: Buses } {
+  const next = { buses: { ...(node?.buses ?? {}) }, adminBuses: { ...(node?.adminBuses ?? {}) } };
+  for (const name of CHILDREN) {
+    if (value && name === child) next[name][busKey] = value; else delete next[name][busKey];
+  }
+  return next;
+}
 /**
  * The route a publication leaves for the catalog to count (null when the node
  * is absent), or null when this leader may not publish the catalog: a newer
- * generation owns the route, or the claim did not commit.
+ * generation owns the route, or the claim did not commit. The catalog counts
+ * `buses` only, never an admin-only return.
  */
 export type Publication = { route: { buses?: Buses; revision?: number } | null } | null;
 
@@ -100,22 +116,21 @@ export function createLiveBusProjectionWriter(options: {
     });
     const node = result.snapshot.val() as RouteNode | null;
     const view = result.committed && !isStopped() && node?._workerGeneration === generation && typeof node.revision === "number"
-      ? { buses: { ...node.buses }, revision: node.revision, epoch: claimEpoch } : null;
+      ? { buses: { ...node.buses }, adminBuses: { ...node.adminBuses }, revision: node.revision, epoch: claimEpoch } : null;
     if (view) views.set(routeId, view); else views.delete(routeId);
     return view;
   }
 
   /** The original publication: replaces the route node, so every listener is resent every bus on the route. */
-  async function publishByTransaction(routeId: string, busKey: string, value: Record<string, unknown> | null): Promise<Publication> {
+  async function publishByTransaction(routeId: string, busKey: string, value: Record<string, unknown> | null,
+    child: ProjectionChild): Promise<Publication> {
     views.delete(routeId);
     const result = await workerRtdbTransaction(rtdb.ref(routePath(routeId)), current => {
       counters.transactionAttempts++;
       if (isStopped()) return;
-      const previous = current?.buses?.[busKey] ?? null;
-      if (isDeepStrictEqual(previous, value)) return current?._workerGeneration === generation ? undefined : { ...current };
-      const buses = { ...(current?.buses ?? {}) };
-      if (value) buses[busKey] = value; else delete buses[busKey];
-      return { ...current, buses, revision: Number(current?.revision ?? 0) + 1 };
+      const unchanged = CHILDREN.every(name => isDeepStrictEqual(current?.[name]?.[busKey] ?? null, name === child ? value : null));
+      if (unchanged) return current?._workerGeneration === generation ? undefined : { ...current };
+      return { ...current, ...placed(current, busKey, value, child), revision: Number(current?.revision ?? 0) + 1 };
     });
     if (result.committed && !isStopped()) { counters.committed++; counters.publicBytes += Buffer.byteLength(JSON.stringify(value)); }
     // An abort can also mean a newer generation rejected the write; the catalog
@@ -169,9 +184,12 @@ export function createLiveBusProjectionWriter(options: {
     /**
      * Publishes one bus as a multi-path update of only its changed leaves, so
      * a listener downloads those leaves rather than every bus on the route.
+     * The bus goes under `child` and leaves the other child in the same
+     * update, so it is never listed under both; a null value removes it from both.
      */
-    async publish(routeId: string, busKey: string, value: Record<string, unknown> | null): Promise<Publication> {
-      if (!leafCapable || performance.now() < leafRetryAt) return publishByTransaction(routeId, busKey, value);
+    async publish(routeId: string, busKey: string, value: Record<string, unknown> | null,
+      child: ProjectionChild = "buses"): Promise<Publication> {
+      if (!leafCapable || performance.now() < leafRetryAt) return publishByTransaction(routeId, busKey, value, child);
       let attempted = 0;
       for (let attempt = 0; attempt < 2; attempt++) {
         let view = views.get(routeId);
@@ -185,7 +203,11 @@ export function createLiveBusProjectionWriter(options: {
           if (!claimed) return null;
           view = claimed;
         }
-        const changes = projectionLeafChanges(`buses/${busKey}`, Object.hasOwn(view.buses, busKey) ? view.buses[busKey] : null, value);
+        const changes: Record<string, unknown> = {};
+        for (const name of CHILDREN) {
+          const copy = view[name];
+          projectionLeafChanges(`${name}/${busKey}`, Object.hasOwn(copy, busKey) ? copy[busKey] : null, name === child ? value : null, changes);
+        }
         if (Object.keys(changes).length === 0) return { route: view };
         counters.leafWriteAttempts++;
         attempted = view.revision + 1;
@@ -201,9 +223,7 @@ export function createLiveBusProjectionWriter(options: {
           // drifted copy or a write the SDK resent after a lost acknowledgement.
           continue;
         }
-        const buses = { ...view.buses };
-        if (value) buses[busKey] = value; else delete buses[busKey];
-        const written: RouteView = { buses, revision: attempted, epoch: view.epoch };
+        const written: RouteView = { ...placed(view, busKey, value, child), revision: attempted, epoch: view.epoch };
         // Recovery may have discarded the copy while the write was in flight. Keep
         // the cache empty then, so the next publication claims the route afresh.
         if (views.get(routeId) === view) views.set(routeId, written);
@@ -220,7 +240,7 @@ export function createLiveBusProjectionWriter(options: {
         console.warn("[LiveProjection] Rules refused a valid per-bus projection write after a confirmed claim; using whole-route transactions for 5 minutes. Deploy database.rules.json to restore leaf writes.");
       } else counters.leafWriteDrifts++;
       if (isStopped()) return null;
-      return publishByTransaction(routeId, busKey, value);
+      return publishByTransaction(routeId, busKey, value, child);
     },
   };
 }

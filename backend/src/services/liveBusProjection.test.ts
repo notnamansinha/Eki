@@ -41,12 +41,17 @@ vi.mock("../lib/firebaseAdmin", () => {
         const parts = child.split("/"); let target = next;
         for (const part of parts.slice(0, -1)) target = target[part] ??= {};
         if (value === null) delete target[parts.at(-1)!]; else target[parts.at(-1)!] = structuredClone(value);
-        if (parts[0] === "buses" && parts[1]) touched.add(parts[1]);
+        if ((parts[0] === "buses" || parts[0] === "adminBuses") && parts[1]) touched.add(`${parts[0]}/${parts[1]}`);
       }
-      const allowed = !fixture.denyLeafWrites && typeof current?._workerGeneration === "number" &&
+      // `$other` refuses any child of a route but these four.
+      const known = Object.keys(values).every(child => ["buses", "adminBuses", "revision", "_workerGeneration"].includes(child.split("/")[0]));
+      const allowed = known && !fixture.denyLeafWrites && typeof current?._workerGeneration === "number" &&
         next._workerGeneration === current._workerGeneration && next.revision === current.revision + 1 &&
-        [...touched].every(key => !next.buses?.[key] || (typeof next.buses[key].busId === "string" && typeof next.buses[key].routeId === "string" &&
-          path === `publicRouteBuses/route:${next.buses[key].routeId}` && key === `node:${next.buses[key].busId}_${next.buses[key].routeId}`));
+        [...touched].every(entry => {
+          const [group, key] = entry.split("/"); const bus = next[group]?.[key];
+          return !bus || (typeof bus.busId === "string" && typeof bus.routeId === "string" &&
+            path === `publicRouteBuses/route:${bus.routeId}` && key === `node:${bus.busId}_${bus.routeId}`);
+        });
       if (!allowed) throw Object.assign(new Error("PERMISSION_DENIED: Permission denied"), { code: "PERMISSION_DENIED" });
       write(path, next);
     },
@@ -79,7 +84,7 @@ describe("public live projection", () => {
     expect(fixture.data.publicRouteBuses["route:route1"].buses).toEqual({});
     expect(fixture.data.liveRouteCatalog.values["route:route1"]).toMatchObject({ active: 0, available: 0 });
   });
-  it("keeps an admin-only return trip out of the public view", () => {
+  it("keeps an admin-only return trip out of the passenger contract", () => {
     expect(publicLiveBus({ ...live(), adminOnlyReturn: true })).toBeNull();
     expect(publicLiveBus({ ...live(), adminOnlyReturn: false })).not.toBeNull();
   });
@@ -606,5 +611,89 @@ describe("route catalog prune (issue #577, D6)", () => {
     emitBus("child_changed", "bus2_gone", offline); await settle();
     expect(fixture.data.liveRouteCatalog.values["route:gone"]).toEqual(empty);
     expect(fixture.data.publicRouteBuses["route:gone"].buses).toHaveProperty("node:bus2_gone");
+  });
+});
+
+// #662: the automatic return after a ride is admin-only. It is published for
+// admins under `adminBuses` (admin-read only in database.rules.json), never
+// under the passengers' `buses`, and never counted in the route catalog.
+describe("admin-only return projection (#662)", () => {
+  const adminOnly = (extra: Record<string, unknown> = {}) => ({ ...live("return"), direction: "reverse", adminOnlyReturn: true, ...extra });
+  const adminRecord = (value: Record<string, unknown>) => ({ ...publicLiveBus({ ...value, adminOnlyReturn: false }), adminOnlyReturn: true });
+  it("publishes an admin-only return under adminBuses for admins, never under buses or in the catalog", async () => {
+    start(); await publish(adminOnly());
+    expect(route().adminBuses[node]).toEqual(adminRecord(adminOnly()));
+    expect(route().buses?.[node]).toBeUndefined();
+    expect(fixture.data.liveRouteCatalog.values["route:route1"]).toMatchObject({ active: 0, available: 0 });
+  });
+  it("moves the bus between buses and adminBuses in one write as rides change, and keeps the catalog to passenger rides", async () => {
+    start(); await publish(live("s1"));
+    expect(route().buses[node].sessionId).toBe("s1");
+    await publish(adminOnly());
+    expect(fixture.updates.at(-1)!.values).toEqual({ _workerGeneration: 1, revision: 3,
+      [`buses/${node}`]: null, [`adminBuses/${node}`]: adminRecord(adminOnly()) });
+    expect(route().buses[node]).toBeUndefined();
+    expect(fixture.data.liveRouteCatalog.values["route:route1"].active).toBe(0);
+    // The return completes at the first stop and the next passenger service starts.
+    await publish(live("next"));
+    expect(fixture.updates.at(-1)!.values).toEqual({ _workerGeneration: 1, revision: 4,
+      [`adminBuses/${node}`]: null, [`buses/${node}`]: publicLiveBus(live("next")) });
+    expect(route().adminBuses?.[node]).toBeUndefined();
+    expect(fixture.data.liveRouteCatalog.values["route:route1"].active).toBe(1);
+  });
+  it("removes an admin-only bus from adminBuses when its node is retired or removed", async () => {
+    start(); await publish(adminOnly());
+    await publish({ ...adminOnly(), status: undefined, sessionId: undefined, deviceState: "offline", retiredAssignmentRevision: 2 });
+    expect(route().adminBuses?.[node]).toBeUndefined();
+    await publish(adminOnly({ sessionId: "return-2" }));
+    expect(route().adminBuses[node].sessionId).toBe("return-2");
+    delete fixture.data.activeBuses.bus1_route1; emit("child_removed", adminOnly({ sessionId: "return-2" })); await settle();
+    expect(route().adminBuses?.[node]).toBeUndefined();
+    expect(route().buses?.[node]).toBeUndefined();
+  });
+  it("publishes the admin-only record in the configured packed format", async () => {
+    vi.stubEnv("LIVE_PROJECTION_PUBLIC_FORMAT", "packed");
+    start(); await publish(adminOnly({ seq: 5 }));
+    expect(route().adminBuses[node]).toMatchObject({ busId: "bus1", routeId: "route1", adminOnlyReturn: true, f: expect.stringMatching(/^2;/) });
+    expect(route().adminBuses[node]).not.toHaveProperty("lat");
+  });
+  it("moves the bus the same way through whole-route transactions", async () => {
+    vi.stubEnv("LIVE_PROJECTION_WRITE_MODE", "transaction");
+    start(4); await publish(live("s1")); await publish(adminOnly());
+    expect(route()).toMatchObject({ _workerGeneration: 4, adminBuses: { [node]: adminRecord(adminOnly()) } });
+    expect(route().buses?.[node]).toBeUndefined();
+    await publish(live("next"));
+    expect(route().adminBuses?.[node]).toBeUndefined();
+    expect(route().buses[node].sessionId).toBe("next");
+    expect(fixture.updates).toHaveLength(0);
+  });
+  it("recovery removes an orphaned adminBuses entry", async () => {
+    start(4); await publish(adminOnly());
+    await vi.advanceTimersByTimeAsync(5000); await settle();
+    expect(route().adminBuses[node].sessionId).toBe("return");
+    // The source node went away without a removal event reaching this leader.
+    delete fixture.data.activeBuses.bus1_route1;
+    await vi.advanceTimersByTimeAsync(65_000); await settle();
+    expect(route().adminBuses?.[node]).toBeUndefined();
+  });
+  it("reaches ready while an admin-only return keeps reporting, without rescanning activeBuses on every fix", async () => {
+    let seq = 0;
+    const fix = (motionState: string) => adminOnly({ seq: ++seq, timestamp: Date.now(), motionState });
+    fixture.data.activeBuses = { bus1_route1: fix("moving") };
+    // The previous leader published the forward ride, and a second route is listed:
+    // a startup pass pages activeBuses, then each listed route, over at least four 1 s ticks.
+    const empty = { active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [] };
+    fixture.data.liveRouteCatalog = { _workerGeneration: 1, values: { "route:route1": empty, "route:route2": empty },
+      revisions: { "route:route1": 3, "route:route2": 1 }, generations: { "route:route1": 1, "route:route2": 1 } };
+    fixture.data.publicRouteBuses = { "route:route1": { _workerGeneration: 1, revision: 3, buses: { [node]: publicLiveBus(live("s1")) } },
+      "route:route2": { _workerGeneration: 1, revision: 1, buses: {} } };
+    start(2, 10 * 60_000);
+    // 1 Hz while moving, then the parked tracker's ~3 s heartbeat; all inside the first 60 s recovery interval.
+    for (let second = 0; second < 20; second++) { await publish(fix("moving")); await vi.advanceTimersByTimeAsync(1000); }
+    for (let beat = 0; beat < 10; beat++) { await publish(fix("stopped")); await vi.advanceTimersByTimeAsync(3000); }
+    expect(fixture.data.clientProjectionStatus.public.ready).toBe(true);
+    // Only the startup pass pages activeBuses.
+    expect(fixture.reads.filter(read => read.path === "activeBuses")).toHaveLength(1);
+    expect(route().adminBuses[node]).toMatchObject({ seq, motionState: "stopped", adminOnlyReturn: true });
   });
 });

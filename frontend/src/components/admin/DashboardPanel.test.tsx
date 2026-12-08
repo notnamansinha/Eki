@@ -121,6 +121,14 @@ describe("admin service creation", () => {
     render(<DashboardPanel />);
     expect(screen.getAllByText(/Parked · next service starts automatically/).length).toBeGreaterThan(0);
   });
+  it("names the admin-only return read from the projection's adminBuses, as the fleet store parses it (#662)", async () => {
+    const { fleetRouteBuses } = await import("@/lib/fleetRouteBuses");
+    // As published: the passenger record under adminBuses, which only admins can read.
+    const parsed = fleetRouteBuses({ adminBuses: { "node:qa-bus_qa-route": { ...fixtureBus("reverse"), motionState: "moving", speed: 30 } } });
+    state.entries = Object.values(parsed) as unknown as ActiveBusEntry[];
+    render(<DashboardPanel />);
+    expect(screen.getAllByText(/RETURNING to first stop · admin only/).length).toBeGreaterThan(0);
+  });
   it("does not offer resume while the paused receiver is offline", () => {
     state.entries = [{ ...fixtureBus(), status: "offline", sessionId: undefined, automaticServicePaused: true, deviceState: "offline" } as ActiveBusEntry];
     render(<DashboardPanel />);

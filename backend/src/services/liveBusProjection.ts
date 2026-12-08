@@ -1,6 +1,6 @@
 import { rtdb } from "../lib/firebaseAdmin";
 import { assertWorkerLeadership, bindWorkerCallback, bindWorkerContext, workerRtdbTransaction, workerGeneration } from "../lib/workerFence";
-import { createLiveBusProjectionWriter, projectionRouteKey } from "./liveBusProjectionWriter";
+import { createLiveBusProjectionWriter, projectionRouteKey, type ProjectionChild } from "./liveBusProjectionWriter";
 import { createLatestPendingScheduler } from "../lib/latestPendingScheduler";
 import { LruCache } from "../lib/lruCache";
 import { createPagedLifecycleReplay } from "./pagedLifecycleReplay";
@@ -36,13 +36,32 @@ function pick(value: Record<string, unknown>, fields: readonly string[]) {
   }));
 }
 
-/** Explicit public contract: histories, anchors, claims, retry state and worker metadata never escape. */
+/**
+ * Where and as what one live node is published. The automatic return after a
+ * ride (#662, `adminOnlyReturn`) is not part of the passenger contract: it goes
+ * to `adminBuses`, which database.rules.json lets only an admin read, as the
+ * same fields plus `adminOnlyReturn: true`. Every other bus goes to `buses`.
+ * Null when the node publishes nothing (retired, invalid identity).
+ */
+export function projectLiveBus(value: unknown): { child: ProjectionChild; record: Record<string, unknown> } | null {
+  const record = contractLiveBus(value);
+  if (!record) return null;
+  return (value as Record<string, unknown>).adminOnlyReturn === true
+    ? { child: "adminBuses", record: { ...record, adminOnlyReturn: true } }
+    : { child: "buses", record };
+}
+
+/** The passenger contract: null for an admin-only return, which passengers never see. */
 export function publicLiveBus(value: unknown): Record<string, unknown> | null {
+  const projected = projectLiveBus(value);
+  return projected?.child === "buses" ? projected.record : null;
+}
+
+/** Explicit public contract: histories, anchors, claims, retry state and worker metadata never escape. */
+function contractLiveBus(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const live = value as Record<string, unknown>;
   if (typeof live.retiredAssignmentRevision === "number") return null;
-  // An admin-only return is never part of the passenger contract.
-  if (live.adminOnlyReturn === true) return null;
   if (typeof live.busId !== "string" || !SAFE_ID.test(live.busId) ||
       typeof live.routeId !== "string" || !SAFE_ID.test(live.routeId)) return null;
   const output: Record<string, unknown> = pick(live, PUBLIC_FIELDS);
@@ -256,10 +275,12 @@ export function startLiveBusProjection(): () => Promise<void> {
     const snapshot = await rtdb.ref(`activeBuses/${key}`).once("value");
     counters.sourceReadBytes += Buffer.byteLength(JSON.stringify(snapshot.val()));
     if (stopped) return false;
-    const live = publicLiveBus(snapshot.val());
+    const projected = projectLiveBus(snapshot.val());
+    const live = projected?.record;
     const value = live?.routeId === routeId && key === `${live.busId}_${routeId}` ? formatPublicBus(live, publicFormat) : null;
     assertWorkerLeadership();
-    const publication = await writer.publish(routeId, busKey, value);
+    // The bus leaves the other child in the same write, so it is never under both.
+    const publication = await writer.publish(routeId, busKey, value, projected?.child ?? "buses");
     if (stopped || !publication) return false;
     assertWorkerLeadership();
     await publishCatalog(routeId, publication.route);
@@ -311,12 +332,15 @@ export function startLiveBusProjection(): () => Promise<void> {
         if (position.key) query = query.startAfter(position.key);
         const page = await query.limitToFirst(limit).once("value");
         const items: Item[] = []; let last = ""; let count = 0;
-        page.forEach(child => { count++; last = child.key!; const live = publicLiveBus(child.val());
+        page.forEach(child => { count++; last = child.key!; const live = projectLiveBus(child.val())?.record;
           if (live) items.push({ key: child.key!, routeId: live.routeId as string }); });
         return { items, nextCursor: JSON.stringify(count === limit ? { phase: "live", key: last } : { phase: "views", route: "", key: "" }) };
       }
+      // Each route's `buses`, then its admin-only `adminBuses` (#662), so an
+      // orphan in either child is republished or removed.
+      const viewChild: ProjectionChild = position.child === "adminBuses" ? "adminBuses" : "buses";
       let route = position.route as string;
-      if (!position.key) {
+      if (!position.key && viewChild === "buses") {
         let query = rtdb.ref("liveRouteCatalog/values").orderByKey();
         if (route) query = query.startAfter(route);
         const page = await query.limitToFirst(1).once("value");
@@ -326,7 +350,7 @@ export function startLiveBusProjection(): () => Promise<void> {
       if (!SAFE_ID.test(decodeRoute(route))) return { items: [], nextCursor: JSON.stringify({ phase: "views", route, key: "" }) };
       const routeId = decodeRoute(route), canonicalRoute = projectionRouteKey(routeId);
       let recoveredView: { buses?: Record<string, Record<string, unknown>>; revision?: number } | null = null;
-      if (!position.key && !stopped) {
+      if (!position.key && viewChild === "buses" && !stopped) {
         // One fixed read per recovery page origin, never per telemetry fix.
         // A destination can disappear within the same generation. Restore its
         // revision lineage above the observed catalog without letting a delayed
@@ -341,16 +365,19 @@ export function startLiveBusProjection(): () => Promise<void> {
       }
       if (stopped) return { items: [], nextCursor: null };
       assertWorkerLeadership();
-      let query = rtdb.ref(`publicRouteBuses/${canonicalRoute}/buses`).orderByKey();
+      let query = rtdb.ref(`publicRouteBuses/${canonicalRoute}/${viewChild}`).orderByKey();
       if (position.key) query = query.startAfter(position.key);
       const page = await query.limitToFirst(limit).once("value");
       const items: Item[] = []; let last = ""; page.forEach(child => { last = child.key!; items.push({ key: decodeBus(child.key!), routeId: decodeRoute(route) }); });
-      if (!stopped && !position.key && items.length === 0) {
+      if (!stopped && !position.key && viewChild === "buses" && items.length === 0) {
         // The restored tombstone carries the canonical catalog lineage even
         // when there is no bus task to dispatch.
         await publishCatalog(routeId, recoveredView);
       }
-      return { items, nextCursor: JSON.stringify({ phase: "views", route, key: items.length === limit ? last : "" }) };
+      // A full page continues this child; then `adminBuses` of the same route; then the next route.
+      const next = items.length === limit ? { phase: "views", route, child: viewChild, key: last }
+        : viewChild === "buses" ? { phase: "views", route, child: "adminBuses", key: "" } : { phase: "views", route, key: "" };
+      return { items, nextCursor: JSON.stringify(next) };
     },
     admit: item => schedule(item.key, item.routeId),
     onError: error => recordBackgroundFailure("worker.liveProjectionReplay", "Public view recovery", "[LiveProjection] Recovery failed:", error),
@@ -371,7 +398,9 @@ export function startLiveBusProjection(): () => Promise<void> {
   };
   const receive = bindWorkerCallback((snapshot: import("firebase-admin/database").DataSnapshot) => {
     counters.events++;
-    const raw = snapshot.val(); const live = publicLiveBus(raw); const key = snapshot.key;
+    // An admin-only return projects too (to adminBuses), so it never reaches
+    // the replay request below on every fix and holds readiness back (#662).
+    const raw = snapshot.val(); const live = projectLiveBus(raw)?.record; const key = snapshot.key;
     if (key && !live && typeof raw?.retiredAssignmentRevision === "number" &&
         typeof raw.routeId === "string" && key === `${raw.busId}_${raw.routeId}`) {
       dropGate(key);
@@ -410,7 +439,7 @@ export function startLiveBusProjection(): () => Promise<void> {
     publishNow(key, live.routeId as string, fingerprint);
   });
   const removed = bindWorkerCallback((snapshot: import("firebase-admin/database").DataSnapshot) => {
-    const live = publicLiveBus(snapshot.val());
+    const live = projectLiveBus(snapshot.val())?.record;
     if (snapshot.key) dropGate(snapshot.key);
     if (snapshot.key && live) { fingerprints.delete(snapshot.key); if (!schedule(snapshot.key, live.routeId as string)) replay.request(); }
   });

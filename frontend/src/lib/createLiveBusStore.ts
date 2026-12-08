@@ -7,6 +7,7 @@ import { millisecondsUntilNextPrune, pruneExpiredLiveBuses, type LiveBusSnapshot
 import type { LiveBusDeliverySource } from "./liveBusDelivery";
 import { liveBusRetryDelayMs } from "./liveBusRetry";
 import { expandPackedBus } from "./packedBusFix";
+import { fleetRouteBuses } from "./fleetRouteBuses";
 import { attachServerClock } from "./serverClockSync";
 import {
   recordTelemetryListenerDelivery,
@@ -219,8 +220,8 @@ export function createLiveBusStore(path: string, fleet = false, onIdle = () => {
         if (!current() || !snapshot.key) return;
         if (!fleet) { receiveOne(type, snapshot); return; }
         if (!snapshot.key.startsWith("route:")) return;
-        const raw = snapshot.val() as { buses?: LiveBusSnapshot } | null;
-        const buses = type === "remove" ? {} : raw?.buses ?? {};
+        // The admin fleet reads the admin-only return (adminBuses) beside buses.
+        const buses = type === "remove" ? {} : fleetRouteBuses(snapshot.val());
         for (const [key, value] of Object.entries(cached ?? {})) {
           if (value.routeId === (snapshot.key.startsWith("route:") ? snapshot.key.slice(6) : snapshot.key) && !(key in buses)) receiveOne("remove", { key, val: () => null });
         }
@@ -238,7 +239,7 @@ export function createLiveBusStore(path: string, fleet = false, onIdle = () => {
         retryAttempt = 0;
         const raw = snapshot.val();
         const filtered: LiveBusSnapshot | null = raw ? Object.fromEntries((fleet
-          ? Object.entries(raw as Record<string, { buses?: LiveBusSnapshot }>).filter(([key]) => key.startsWith("route:")).flatMap(([, route]) => Object.entries(route.buses ?? {}))
+          ? Object.entries(raw as Record<string, unknown>).filter(([key]) => key.startsWith("route:")).flatMap(([, route]) => Object.entries(fleetRouteBuses(route)))
           : Object.entries(raw as LiveBusSnapshot)).filter(([key]) => key.startsWith("node:"))) : null;
         recordRealtimePayload("active_buses", filtered);
         const value: LiveBusSnapshot | null = filtered ? Object.fromEntries(Object.entries(filtered).flatMap(([key, bus]) => {
