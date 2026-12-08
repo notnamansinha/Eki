@@ -305,7 +305,7 @@ export const criticalSourceTestMap = [{
 }, {
   caseId: 'PAX06',
   scope: 'Real live-store recovery with mocked SDK listeners invalidates stale data and retries once with bounded jitter; deployed reconnect acceptance remains separate.',
-  sourcePaths: ['frontend/src/lib/createLiveBusStore.ts', 'frontend/src/lib/liveBusStore.ts', 'frontend/src/lib/liveBusRetry.ts', 'frontend/src/lib/packedBusFix.ts', 'frontend/src/hooks/useLiveRouteCatalog.ts'],
+  sourcePaths: ['frontend/src/lib/createLiveBusStore.ts', 'frontend/src/lib/liveBusStore.ts', 'frontend/src/lib/liveBusRetry.ts', 'frontend/src/lib/packedBusFix.ts', 'frontend/src/hooks/useLiveRouteCatalog.ts', 'frontend/src/lib/fleetRouteBuses.ts'],
   tests: [link('frontend/src/lib/packedBusFix.test.ts', 'packed bus fix reader > decodes the backend\'s string into the fields the app validates',
     'The golden string the backend encoder produces decodes to every field the app validates.'),
   link('frontend/src/lib/packedBusFix.test.ts', 'packed bus fix reader > rejects an unknown version, a wrong value count and malformed values',
@@ -318,6 +318,8 @@ export const criticalSourceTestMap = [{
     'The fleet store used by admin Live Ops decodes packed buses from the projection root and from a route change.'),
   link('frontend/src/lib/createLiveBusStore.packed.test.ts', 'live bus store decoding of the packed fix leaf > drops a bus whose f has an unknown version, in the snapshot and in a later change, and keeps the others',
     'A bus with an unreadable f is dropped from the snapshot and from a later change; the other buses stay.'),
+  link('frontend/src/lib/createLiveBusStore.packed.test.ts', 'admin-only return in the admin fleet store (#662) > reads adminBuses beside buses, marks those buses admin-only, and follows a bus moving between them',
+    'The admin fleet store reads the admin-only adminBuses child beside buses, marks those buses adminOnlyReturn, and follows a bus moving between the two children and out of the route.'),
   link('frontend/src/hooks/useLiveRouteCatalog.test.tsx', 'route catalog freshness and access > accepts projection schemaVersion 1 and 2 and rejects any other version',
     'The route catalog accepts projection schemaVersion 1 and 2 and no other.'),
   link('frontend/src/lib/liveBusStoreRecovery.test.ts', 'live bus listener recovery > invalidates stale data and attaches exactly one retry',
