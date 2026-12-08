@@ -30,6 +30,7 @@ import {
 } from "@/lib/routeStopPayload";
 import { stopLabel } from "@/lib/stopLabel";
 import { decodePolyline, type LatLng } from "@/lib/polyline";
+import { FAR_STOP_CONFIRM_KM, farStopDistanceKm } from "@/lib/farStopCheck";
 import { OFF_ROAD_STOP_THRESHOLD_M, stopRoadOffsets, type LinePins, type StopRoadOffset } from "@/lib/stopRoadOffset";
 
 
@@ -372,6 +373,7 @@ function RouteEditor({
   const [saving, setSaving] = useState(false);
   const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number } | null>(null);
   const [editorAlertMsg, setEditorAlertMsg] = useState<string | null>(null);
+  const [farPlace, setFarPlace] = useState<{ name: string; lat: number; lng: number; km: number } | null>(null);
   const [positionMessage, setPositionMessage] = useState("Drag any map pin to fine-tune a stop's location.");
   const [placingManualStop, setPlacingManualStop] = useState(false);
   const [routeIdEdited, setRouteIdEdited] = useState(Boolean(initial.routeId));
@@ -400,6 +402,15 @@ function RouteEditor({
       setEditorAlertMsg("That search result does not include valid map coordinates. Pick another result or use Pick on Map.");
       return;
     }
+    const farKm = farStopDistanceKm(place, state.stops);
+    if (farKm !== null) {
+      setFarPlace({ name: place.name.trim(), lat: place.lat, lng: place.lng, km: farKm });
+      return;
+    }
+    addPlaceStop(place);
+  };
+
+  const addPlaceStop = (place: { name: string; lat: number; lng: number }) => {
     const name = place.name.trim();
     const stop: RouteStop = {
       id: `stop-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -788,6 +799,21 @@ function RouteEditor({
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={farPlace !== null}
+        title="Add a distant stop?"
+        description={farPlace
+          ? `"${farPlace.name}" is ${Math.round(farPlace.km)} km from the nearest stop on this route (more than ${FAR_STOP_CONFIRM_KM} km). Check that you picked the right place before adding it.`
+          : ""}
+        confirmText="Add stop"
+        variant="warning"
+        onConfirm={() => {
+          if (farPlace) addPlaceStop(farPlace);
+          setFarPlace(null);
+        }}
+        onCancel={() => setFarPlace(null)}
+      />
 
       <AlertModal
         isOpen={Boolean(editorAlertMsg)}

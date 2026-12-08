@@ -168,6 +168,39 @@ function encodePolyline(points: { lat: number; lng: number }[]) {
   return out;
 }
 
+describe("far stop confirmation", () => {
+  const search = async (result: { name: string; lat: number; lng: number }) => {
+    vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.ngrok-free.dev");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ results: [result] }))));
+    await edit(); vi.useFakeTimers();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search for a stop" }), { target: { value: result.name } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole("button", { name: result.name }));
+  };
+
+  it("asks for confirmation, with the distance, before adding a place far from the route", async () => {
+    await search({ name: "Gota", lat: 15.5, lng: 73.8 });
+    expect(screen.getByText(/Gota" is \d+ km from the nearest stop/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Gota/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Add a distant stop/)).toBeNull();
+    expect(screen.queryByText("Gota")).toBeNull();
+  });
+
+  it("adds the far place after confirmation", async () => {
+    await search({ name: "Gota", lat: 15.5, lng: 73.8 });
+    fireEvent.click(screen.getByRole("button", { name: "Add stop" }));
+    expect(screen.getByRole("button", { name: /^Gota/ })).toBeTruthy();
+  });
+
+  it("adds a nearby place without asking", async () => {
+    await search({ name: "Nearby", lat: 23.02, lng: 72.02 });
+    expect(screen.queryByText(/Add a distant stop/)).toBeNull();
+    expect(screen.getByRole("button", { name: /^Nearby/ })).toBeTruthy();
+  });
+});
+
 describe("off-road stop pins", () => {
   const original = { stops: mocks.route.stops };
   beforeEach(() => {
