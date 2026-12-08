@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 5.1 | Current | 2026-12-07 |
+| EKI-API-001 | 6.0 | Current | 2026-12-08 |
 
 ## 1. Introduction
 
@@ -401,8 +401,9 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 - Caller: passenger with a `users/{uid}` profile.
 - Request: `{"boardingStopId","alightingStopId","lat","lng","accuracy"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. `lat`, `lng` and `accuracy` (0 to 100 m) are required the first time; a passenger already in the manifest may change stops without them. Other fields, including a legacy `boardingCode`, are ignored.
 - Checks on first boarding: the live record belongs to this session, is active, is not offline or `uncertain`, and has a fix from the last 60 s; the passenger is within 150 m of that fix. The location comes from the browser and is not proof of presence.
+- The automatic return after a ride (a session with `adminOnlyReturn: true`, see the [automatic GNSS service](../docs/operations/AUTOMATIC_GNSS_SERVICE.md#41-admin-only-return-leg-defaults-applied-662)) is never open for boarding.
 - Success: 200 `{"joined":true,"sessionId"}`. Adds or updates only the caller's manifest entry; the name and `joinedAt` are set by the backend.
-- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
+- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, session is the admin-only return ("This trip is not open for boarding."), direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
 
 #### 3.6.2 Read the legacy boarding code
 
@@ -455,6 +456,7 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 | `saveId` | Operation ID for this exact content (Section 2.6) |
 | `expectedVersion` | `0` for `create`; the route's current `configVersion` for `edit` |
 | `stops` | 2 to 100 objects with a unique `id`, `name` (1 to 100 characters), `shortName` (1 to 32 characters), `lat` and `lng` |
+| `returnTripPassengerVisible` | Optional boolean. `true` marks a morning pickup route: the automatic return after a ride stays passenger-visible. `false` makes that return admin-only. Omitted keeps the stored value; a new route without it is `false`. Any other type is `INVALID_ROUTE_DATA` |
 
 - Behaviour: the backend holds a 30 s lease on `saveId`, refuses an edit while a ride, or an active bus lock held by a session, uses the route, reuses the stored forward and reverse geometry when the stop coordinates are unchanged and otherwise computes both directions through Google, then commits only if the version still matches. `configVersion` increases on every save and `geometryVersion` only when geometry is recomputed.
 - Success: 200 `{"saved":true,"status":"succeeded","saveId","routeId","configVersion","geometryVersion","geometryReused", ...geometry}`; a repeat with the same `saveId` returns the same body. 202 `{"status":"processing","saveId","retryAfterMs":1000}` with `Retry-After: 1` while another request holds the lease. Both carry `Location` pointing to the save-operation resource on the same path generation.

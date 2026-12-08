@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-002 | 2.7 | Current | 2026-12-02 |
+| EKI-DAT-002 | 3.0 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -24,6 +24,7 @@ RTDB keeps one current point per bus and route, not a coordinate history. Firest
 |---|---|---|
 | `activeBuses/{busId}_{routeId}` | Authoritative live record: raw fix, matched position, ride lifecycle fields, device presence ([EKI-ADR-003](../design/TELEMETRY_STATE_PARTITION_DECISION.md)) | Backend only |
 | `publicRouteBuses/route:{routeId}/buses` | Allow-listed copy of each live record on the route | Any signed-in user; the `publicRouteBuses` root only by current administrators |
+| `publicRouteBuses/route:{routeId}/adminBuses` | The same copy of a bus on the admin-only return after a ride (#662), which passengers never see | Current administrators only, through the root |
 | `liveRouteCatalog/values` | Live service count per route | Any signed-in user |
 | `clientProjectionStatus/public` | Readiness of the public projection | Any signed-in user |
 | `activeRouteGeometry/{busId}_{routeId}/{version}` | Versioned departure and reroute geometry for an active ride | Any signed-in user |
