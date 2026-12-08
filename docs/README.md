@@ -54,7 +54,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.9 | Current | 2026-12-02 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 3.0 | Current | 2026-12-07 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 3.1 | Current | 2026-12-07 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 3.2 | Current | 2026-12-08 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 3.3 | Current | 2026-12-03 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
@@ -192,10 +192,10 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-TST-001 | [Eki Testing and Evidence Index](testing/README.md) | 1.4 | Current | 2026-12-02 |
-| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.5 | Current | 2026-12-02 |
+| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.6 | Current | 2026-12-08 |
 | EKI-TST-003 | [Eki QA Programme](../qa/README.md) | 1.1 | Current | 2026-11-07 |
-| EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.3 | Current | 2026-12-02 |
-| EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.1 | Current | 2026-11-07 |
+| EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.4 | Current | 2026-12-08 |
+| EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.2 | Current | 2026-12-08 |
 | EKI-TST-006 | [Current-Source Execution Ledger](../qa/EXECUTION_EVIDENCE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-007 | [Witnessed Field Acceptance Package](../qa/FIELD_ACCEPTANCE.md) | 1.1 | Current | 2026-12-02 |
 | EKI-TST-008 | [Deterministic GNSS Properties](../qa/GNSS_PROPERTIES.md) | 1.0 | Current | 2026-10-30 |
