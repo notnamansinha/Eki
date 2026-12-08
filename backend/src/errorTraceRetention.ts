@@ -99,7 +99,11 @@ export interface ErrorTraceRetentionOptions {
   /** Exports retained traces; shut down with this processor. */
   retainedExporter: SpanExporter;
   maxSpansPerTrace?: number;
-  /** Buffered unsampled spans across all traces, retained ones waiting included. */
+  /**
+   * Buffered unsampled child spans across all traces, retained ones waiting
+   * included. A failed trace's local root is always kept, so up to
+   * `maxRetainedTracesPerMinute` roots a minute can sit above this while export is pending.
+   */
   maxBufferedSpans?: number;
   /** A buffered trace whose local root has not ended after this is dropped. */
   rootTtlMillis?: number;
