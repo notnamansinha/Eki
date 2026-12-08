@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-002 | 4.7 | Current | 2026-12-08 |
+| EKI-TST-002 | 4.8 | Current | 2026-12-08 |
 
 ## 1. Purpose and scope
 
@@ -126,7 +126,7 @@ Every configuration except the default and the live Maps check starts its own se
 |---|---|---|---|---|---|
 | `playwright.config.ts` | `npm run test:e2e` | All of `e2e/` except admin-access, routing, passenger-layout, production-audit, no-script and demo-ride | None; `EKI_E2E_BASE_URL`, default `http://127.0.0.1:3000` | mobile 360 x 800, desktop 1280 x 800 | No |
 | `playwright.admin-access.config.ts` | `npm run test:e2e:admin` | `e2e/admin-access.spec.ts`, `e2e/admin-access/*.spec.ts` | Admin fixture, port 3105 | mobile 390 x 844, desktop 1280 x 800 | Yes |
-| `playwright.passenger-layout.config.ts` | `npx playwright test --config playwright.passenger-layout.config.ts` | `e2e/passenger-layout/` | Passenger fixture, `EKI_QA_PORT` or 3100 | narrow 360 x 800, mobile 390 x 844 and reported-phone 440 x 956 (these three with touch), short-desktop 1280 x 585, desktop 1280 x 800 | Yes |
+| `playwright.passenger-layout.config.ts` | `npx playwright test --config playwright.passenger-layout.config.ts` | `e2e/passenger-layout/` | Passenger fixture, `EKI_QA_PORT` or 3100 | narrow 360 x 800, mobile 390 x 844 and reported-phone 440 x 956 (these three with touch), short-desktop 1280 x 585, desktop 1280 x 800; plus three map-chrome projects (375 x 812 and 768 x 1024 with touch, 1280 x 585) that run only `map-chrome.spec.ts` against the demo-ride fixture, which the configuration starts as a second web server | Yes |
 | `playwright.passenger-progress.config.ts` | `npx playwright test --config playwright.passenger-progress.config.ts` | `e2e/passenger-progress/` | Progress fixture, port 3127 | mobile 390 x 844, desktop 1280 x 800 | Yes |
 | `playwright.demo-ride.config.ts` | `npx playwright test --config playwright.demo-ride.config.ts` | `e2e/demo-ride/`: the demo ride in Live routes and a whole ride through the Thumb drawer stop picker, on the page clock | Demo ride fixture, `EKI_DEMO_PORT` or 3131 | mobile 390 x 844 with touch, desktop 1280 x 800 | Yes |
 | `playwright.production-audit.config.ts` | `npx playwright test --config playwright.production-audit.config.ts` | `e2e/production-audit/` | Audit fixture, port 3123 | narrow 360 x 800, mobile 390 x 844, desktop 1280 x 800 | Yes |
