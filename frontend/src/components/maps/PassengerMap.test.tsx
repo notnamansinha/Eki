@@ -130,6 +130,21 @@ describe("published passenger stop progress", () => {
     render(<PassengerMap route={routeInRideDirection(route,"forward")} targetStop={route.stops[1]} preview />);
     expect(state.fitBounds).toHaveBeenLastCalledWith(expect.any(Object),expect.objectContaining({bottom:224}));
   });
+  it("follow mode centres the bus in the area not covered by the sheet and dock (#673)", () => {
+    const frame=document.createElement("div"),viewport=document.createElement("div"),sheet=document.createElement("div");
+    frame.setAttribute("data-passenger-map","");sheet.setAttribute("data-map-sheet","");frame.append(viewport,sheet);
+    viewport.getBoundingClientRect=()=>({top:0,bottom:600,left:0,right:360,width:360,height:600,x:0,y:0,toJSON:()=>({})});
+    sheet.getBoundingClientRect=()=>({top:400,bottom:700,left:0,right:360,width:360,height:300,x:0,y:400,toJSON:()=>({})});
+    map.getDiv.mockReturnValue(viewport);
+    const bus = fixtureBus("forward");
+    state.snapshot = { bus };
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+    act(() => state.listener?.({ bus: { ...bus, seq: 9, timestamp: Date.now() } }));
+    const centre = state.panTo.mock.lastCall?.[0];
+    // Bottom inset 224 > top inset 32, so the camera centre sits south of the bus.
+    expect(centre.lat).toBeLessThan(bus.lat);
+    expect(centre.lng).toBe(bus.lng);
+  });
   it("pads the fit above the From/To dock when it rises higher than the sheet (#673)", () => {
     state.snapshot = {};
     const shell=document.createElement("div"),frame=document.createElement("div"),viewport=document.createElement("div"),sheet=document.createElement("div"),dock=document.createElement("div");

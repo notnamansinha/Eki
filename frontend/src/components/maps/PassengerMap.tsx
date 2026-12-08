@@ -171,6 +171,16 @@ function measureBottomInset(map: google.maps.Map): number {
   return Math.round(Math.min(bounds.height * 0.65, overlap + 24));
 }
 const FOLLOW_PAN_EPSILON_DEG = 0.00002;
+// Follow mode centres the bus in the part of the map not covered by app chrome
+// (header above, sheet/dock/tab bar below), not in the whole map (#673). The
+// camera centre is shifted by half the difference of the two insets, in metres.
+export function followCenter(target: { lat: number; lng: number }, topInset: number, bottomInset: number, zoom: number) {
+  const shiftPx = (bottomInset - topInset) / 2;
+  if (!Number.isFinite(shiftPx) || !Number.isFinite(zoom) || shiftPx === 0) return target;
+  const metresPerPx = (156543.03392 * Math.cos((target.lat * Math.PI) / 180)) / 2 ** zoom;
+  // Bus sits above the map centre when the bottom is the more covered side, so the centre moves south.
+  return { lat: target.lat - (shiftPx * metresPerPx) / 111320, lng: target.lng };
+}
 function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset }: {
   target: { lat: number; lng: number } | null;
   isCentered: boolean;
@@ -223,7 +233,10 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
       const startingFollow = fittedStage.current !== "follow";
       const last = lastPanned.current;
       if (startingFollow || !last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
-        map.panTo(target);
+        const zoom = startingFollow ? 16 : (map.getZoom?.() ?? 16);
+        // Only shift once the map has a measurable size (no layout, no chrome to avoid).
+        const measured = (map.getDiv?.()?.getBoundingClientRect().height ?? 0) > 0;
+        map.panTo(measured ? followCenter(target, topInsetRef.current, measureBottomInset(map), zoom) : target);
         lastPanned.current = { lat: target.lat, lng: target.lng };
       }
       if (startingFollow) map.setZoom(16);
