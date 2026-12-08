@@ -321,8 +321,10 @@ function PassengerMapInner({
     const positions = etaBusPositions.current;
     const projections = stopProjectionCache.current;
     const speeds = etaSpeeds.current;
+    const carried = etaCarry.current;
     return () => {
       speeds.clear();
+      carried.clear();
       selections.clear();
       inputs.clear();
       positions.clear();
@@ -500,6 +502,7 @@ function PassengerMapInner({
       // No bus to compute arrivals for (route empty or bus gone): clear any
       // previous route's arrival timestamps so stale countdowns never outlive
       // the bus that produced them (#67).
+      etaCarry.current.clear();
       if (Object.keys(arrivalTimestampsRef.current).length > 0) {
         arrivalTimestampsRef.current = {};
         let cancelled = false;
@@ -517,12 +520,13 @@ function PassengerMapInner({
           etaSelectionInputs.current.delete(id);
           etaBusPositions.current.delete(id);
           etaSpeeds.current.delete(id);
-          etaCarry.current.delete(id);
         }
       }
       const newArrivals: Record<string, number> = {};
       const arriving = new Set<string>();
       const withinMinute = new Set<string>();
+      // Buses whose carried ETAs continue; every other bus loses them (#666).
+      const carriedBuses = new Set<string>();
 
       for (const bus of Array.from(buses.values())) {
         // Only a live (or briefly delayed) trustworthy fix earns a precise ETA.
@@ -589,18 +593,27 @@ function PassengerMapInner({
           stopPositions,
           busPathPosition,
         });
-        // A displayed minute may not rise while the bus moves at normal speed (#666).
-        let carry = etaCarry.current.get(bus.busId);
-        if (!carry) etaCarry.current.set(bus.busId, carry = new EtaCarryForward());
-        const arrivals = vehicleSpeedKmh === null
-          ? (carry.reset(), rawArrivals)
-          : carry.apply(rawArrivals, now, bus.speed, JSON.stringify([geometryKey, bus.sessionId, bus.routeDirection]));
-        for (const [stopId, arrivalTimestamp] of Object.entries(arrivals)) {
-          // Rounded up as the published minutes are: 0 is at the stop's point, 1 is at most 60 s away.
+        // Boarding reads the estimate itself, rounded up as the published
+        // minutes are: 0 is at the stop's point, 1 is at most 60 s away.
+        for (const [stopId, arrivalTimestamp] of Object.entries(rawArrivals)) {
           const minutes = Math.ceil((arrivalTimestamp - now) / 60_000);
           if (minutes <= 0) arriving.add(stopId);
           if (minutes <= 1) withinMinute.add(stopId);
-          if (vehicleSpeedKmh === null) continue;
+        }
+        if (vehicleSpeedKmh === null) continue;
+        // A one-minute wobble may not raise a displayed minute while a live bus
+        // moves at normal speed (#666). A delayed fix shows the estimate as is.
+        let arrivals = rawArrivals;
+        if (health === "live") {
+          let carry = etaCarry.current.get(bus.busId);
+          if (!carry) etaCarry.current.set(bus.busId, carry = new EtaCarryForward());
+          arrivals = carry.apply(rawArrivals, {
+            now, fixAt: bus.timestamp, fixKmh: bus.speed,
+            resetKey: JSON.stringify([geometryKey, bus.sessionId, bus.routeDirection]),
+          });
+          carriedBuses.add(bus.busId);
+        }
+        for (const [stopId, arrivalTimestamp] of Object.entries(arrivals)) {
           if (
             !newArrivals[stopId] ||
             arrivalTimestamp < newArrivals[stopId]
@@ -608,6 +621,10 @@ function PassengerMapInner({
             newArrivals[stopId] = arrivalTimestamp;
           }
         }
+      }
+      // A skipped, unstable, delayed or departed bus starts afresh next time.
+      for (const id of [...etaCarry.current.keys()]) {
+        if (!carriedBuses.has(id)) etaCarry.current.delete(id);
       }
 
       arrivalTimestampsRef.current = newArrivals;

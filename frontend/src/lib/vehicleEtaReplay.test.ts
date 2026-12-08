@@ -21,26 +21,28 @@ function speedAt(second: number): number {
   return second >= 300 && second < 420 ? 12 + 3 * wave : 34 + 9 * wave;
 }
 
-function ride(sampleEverySeconds: number) {
+function ride(sampleEverySeconds: number, speed: (second: number) => number = speedAt, maxSeconds = 700) {
   const smoother = new VehicleSpeedSmoother();
   const carry = new EtaCarryForward();
-  const rows: { second: number; etaS: number | null; speed: number; moving: boolean }[] = [];
+  const rows: { second: number; etaS: number | null; rawS: number | null; metresLeft: number; speed: number; moving: boolean }[] = [];
   let north = 0;
   const heading = 0;
-  for (let second = 0; second <= 700 && north < STOP_NORTH - 50; second++) {
-    const kmh = speedAt(second);
+  for (let second = 0; second <= maxSeconds && north < STOP_NORTH - 50; second++) {
+    const kmh = speed(second);
     north += kmh / 3.6;
     if (second % sampleEverySeconds !== 0) continue;
     const now = second * 1000;
     const smoothed = smoother.update(now, kmh, now);
     let etaS: number | null = null;
+    let rawS: number | null = null;
     if (smoothed === null) carry.reset();
     else {
       const arrivals = busStopArrivalTimestamps({ busPoint: point(north), heading, speedKmh: smoothed, path,
         remainingStops: [stop], now });
-      etaS = (carry.apply(arrivals, now, kmh, "route-1").thaltej - now) / 1000;
+      rawS = (arrivals.thaltej - now) / 1000;
+      etaS = (carry.apply(arrivals, { now, fixAt: now, fixKmh: kmh, resetKey: "route-1" }).thaltej - now) / 1000;
     }
-    rows.push({ second, etaS, speed: kmh, moving: kmh >= 5 });
+    rows.push({ second, etaS, rawS, metresLeft: STOP_NORTH - north, speed: kmh, moving: kmh >= 5 });
   }
   return rows;
 }
@@ -79,5 +81,32 @@ describe("1 Dec 2026 ETA replay (approximated)", () => {
       if (m !== runMinutes) { runStart = row; runMinutes = m; continue; }
       expect(row.second - runStart.second, `frozen at ${runMinutes} min from ${runStart.second}s`).toBeLessThan(120);
     }
+  });
+});
+
+// Above 15 km/h but under the 25 km/h price speed, the bus falls behind every
+// estimate. The label must still follow it, not count down at clock speed.
+describe("a sustained 18 km/h stretch (synthetic)", () => {
+  // 40 km/h for two minutes, then 18 km/h for the remaining 4.7 km (about 15 minutes).
+  const rows = ride(1, second => second < 120 ? 40 : 18, 1_200);
+  const shown = rows.filter(r => r.etaS !== null);
+
+  it("reaches the stop at 18 km/h after more than ten minutes", () => {
+    expect(rows.at(-1)!.metresLeft).toBeLessThan(60);
+    expect(shown.filter(r => r.speed === 18).length).toBeGreaterThan(600);
+  });
+
+  it("never shows the stop more than a minute before the estimate, or 0 min while the bus is over 500 m away", () => {
+    for (const r of shown) {
+      expect(Math.round((r.rawS! - r.etaS!) * 1000), `at ${r.second}s`).toBeLessThanOrEqual(60_000);
+      if (r.metresLeft > 500) expect(Math.ceil(r.etaS! / 60), `at ${r.second}s`).toBeGreaterThan(0);
+    }
+  });
+
+  it("counts down without a rise once the speed has settled at 18 km/h", () => {
+    const settled = shown.filter(r => r.second >= 120 + 150);
+    settled.forEach((r, i) => {
+      if (i > 0) expect(Math.ceil(r.etaS! / 60), `at ${r.second}s`).toBeLessThanOrEqual(Math.ceil(settled[i - 1].etaS! / 60));
+    });
   });
 });

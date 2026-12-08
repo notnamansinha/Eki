@@ -11,7 +11,7 @@ import { route, fixtureBus } from "../../../../e2e/fixtures/state";
 const state = vi.hoisted(() => ({
   geometries: new Map(), snapshot: {} as Record<string, unknown>, listener: undefined as undefined | ((value: Record<string, unknown>) => void),
   onReadError: undefined as undefined | ((error: Error) => void),
-  unsubscribe: vi.fn(), arrivals: vi.fn(), realSmoother: false, panTo: vi.fn(), setZoom: vi.fn(), fitBounds: vi.fn(),
+  unsubscribe: vi.fn(), arrivals: vi.fn(), realSmoother: false, carryLeadMs: 0, panTo: vi.fn(), setZoom: vi.fn(), fitBounds: vi.fn(),
   markerRenders: new Map<string, number>(),
 }));
 const map = { panTo: state.panTo, setZoom: state.setZoom, fitBounds: state.fitBounds, getDiv: vi.fn<() => HTMLElement | undefined>() };
@@ -33,11 +33,16 @@ vi.mock("@/hooks/useDynamicRouteGeometries", () => ({ useDynamicRouteGeometries:
 vi.mock("@/hooks/useSmoothPosition", () => ({ useSmoothPosition: (position: unknown) => position }));
 // The speed-smoothing gate has its own unit suite and one integration test
 // below; elsewhere it passes the bus speed through so ETA tests stay focused.
+// The carry-forward is real; carryLeadMs moves its output earlier on demand.
 vi.mock("@/lib/vehicleEtaSpeed", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/vehicleEtaSpeed")>();
   return { ...actual, VehicleSpeedSmoother: class {
     private real = new actual.VehicleSpeedSmoother();
     update(at: number, kmh: number, now: number) { return state.realSmoother ? this.real.update(at, kmh, now) : kmh; }
+  }, EtaCarryForward: class extends actual.EtaCarryForward {
+    apply(...args: Parameters<InstanceType<typeof actual.EtaCarryForward>["apply"]>) {
+      return Object.fromEntries(Object.entries(super.apply(...args)).map(([id, at]) => [id, at - state.carryLeadMs]));
+    }
   } };
 });
 vi.mock("@/lib/busEta", async (importOriginal) => ({
@@ -45,7 +50,7 @@ vi.mock("@/lib/busEta", async (importOriginal) => ({
   busStopArrivalTimestamps: state.arrivals,
 }));
 beforeEach(() => {
-  vi.clearAllMocks(); state.listener = undefined; state.onReadError = undefined; state.geometries.clear(); state.realSmoother = false;
+  vi.clearAllMocks(); state.listener = undefined; state.onReadError = undefined; state.geometries.clear(); state.realSmoother = false; state.carryLeadMs = 0;
   map.getDiv.mockReturnValue(undefined);
   state.markerRenders.clear();
   state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 0 } };
@@ -267,6 +272,41 @@ describe("published passenger stop progress", () => {
     expect(changed.mock.lastCall?.[0].withinMinuteStopIds).toBeUndefined();
     expect(changed.mock.lastCall?.[0].arrivingStopIds).toBeUndefined();
     state.realSmoother = false;
+  });
+  it("tells boarding from the estimate itself, not from the carried label (#666)", () => {
+    state.arrivals.mockImplementation(({ now }: { now: number }) => ({ b: now + 90_000 }));
+    state.carryLeadMs = 60_000;
+    state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 1, speed: 40 } };
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    // The carried label says 1 min; the estimate is 90 s (2 min) away, so boarding hears nothing yet.
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: { b: 1 } });
+    expect(changed.mock.lastCall?.[0].withinMinuteStopIds).toBeUndefined();
+    expect(changed.mock.lastCall?.[0].arrivingStopIds).toBeUndefined();
+  });
+  it("drops a bus's carried ETAs over a tracking gap and while it is skipped (#666)", async () => {
+    vi.useFakeTimers();
+    let away = 8 * 60_000;
+    state.arrivals.mockImplementation(({ now }: { now: number }) => ({ b: now + away }));
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1, speed: 40 };
+    let seq = 1;
+    const fix = (extra: object = {}) => act(() => state.listener?.({ bus: { ...bus, seq: ++seq, timestamp: Date.now(), backendReceivedAt: Date.now(), ...extra } }));
+    const shown = () => changed.mock.lastCall?.[0].minutes.b;
+    state.snapshot = { bus };
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    expect(shown()).toBe(8);
+    // A one-minute wobble is carried: still 8, not 9.
+    act(() => { vi.advanceTimersByTime(1_000); }); away = 8 * 60_000 + 30_000; fix();
+    expect(shown()).toBe(8);
+    // 100 s with no fixes (delayed, then lost), then back at 30 km/h, 8 min away: 8, not the old ceiling's 7.
+    await act(async () => { await vi.advanceTimersByTimeAsync(100_000); });
+    away = 8 * 60_000 - 10_000; fix({ speed: 30 });
+    expect(shown()).toBe(8);
+    // Skipped for one fix (no published stop index): the next fix starts afresh, so a 30 s rise shows.
+    act(() => { vi.advanceTimersByTime(1_000); }); fix({ speed: 30, currentStopIndex: undefined });
+    act(() => { vi.advanceTimersByTime(1_000); }); away = 8 * 60_000 + 30_000; fix({ speed: 30 });
+    expect(shown()).toBe(9);
   });
   it("keeps the live ETA responsive: the admin's Live Ops delay does not shift it", async () => {
     vi.useFakeTimers();
