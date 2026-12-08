@@ -1352,6 +1352,23 @@ describe("trip-state engine lifecycle", () => {
     await stop();
   });
 
+  it.each([true, false])("drives an admin-only return straight to the first stop with no straight-line heading test: adminOnlyReturn=%s (#662)", async adminOnlyReturn => {
+    allowCompletion("session-1");
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
+    const stop = startTripStateEngine(); gapRoute();
+    const live = { sessionId: "session-1", direction: "reverse", status: "active", deviceState: "online", tripState: "in_service",
+      currentStopIndex: 1, hasDepartedOrigin: true, adminOnlyReturn };
+    const store = makeNodeRef(live);
+    try {
+      mocks.rtdbHandlers.get("child_changed")!({ ...queuedSnapshot(store, "bus_ret_route_2"), val: () => ({ ...queuedSnapshot(store, "bus_ret_route_2").val(), ...live }) });
+      await flushMicrotasks(50);
+      const input = mocks.reduceTripState.mock.calls.at(-1)![0];
+      // Reverse order of s0..s4: the return tracks only s4 (where it starts) and s0.
+      expect(input.stops.map((stop: { id: string }) => stop.id)).toEqual(adminOnlyReturn ? ["s4", "s0"] : ["s4", "s3", "s2", "s1", "s0"]);
+      expect(input.directTerminalLeg === true).toBe(adminOnlyReturn);
+    } finally { await stop(); }
+  });
+
   it("treats an in-service ride as gapped only until the engine has seen an earlier fix", async () => {
     allowCompletion("session-1");
     mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });

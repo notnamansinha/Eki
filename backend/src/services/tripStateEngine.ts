@@ -1098,8 +1098,10 @@ export function startTripStateEngine(): () => Promise<void> {
       return;
     }
     const directionStops = stopsInRideDirection(naturalStops, direction);
-    // An admin-only return drives straight from the last stop to the first one.
-    const stops = data.adminOnlyReturn === true && directionStops.length > 2
+    // An admin-only return drives straight from the last stop to the first one
+    // (#662 D1): it tracks only those two, so it records no intermediate stop.
+    const directTerminalLeg = data.adminOnlyReturn === true;
+    const stops = directTerminalLeg && directionStops.length > 2
       ? [directionStops[0], directionStops[directionStops.length - 1]]
       : directionStops;
     // A missing or all-invalid route says nothing about position. Keep fleet
@@ -1135,6 +1137,8 @@ export function startTripStateEngine(): () => Promise<void> {
       gnssGapUntil: liveGnssGapUntil(data),
       gnssGapHiddenThrough: liveGnssGapHiddenThrough(data),
       rideDirection: direction,
+      // Its first stop is judged without the straight line from the last one.
+      ...(directTerminalLeg ? { directTerminalLeg: true } : {}),
       timestamp: telemetryTimestamp,
       now: Date.now(),
       gpsHdop: data.gpsHdop,
