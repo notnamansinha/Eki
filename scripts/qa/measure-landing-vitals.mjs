@@ -74,7 +74,13 @@ for (const [name, pr] of Object.entries(profiles)) {
       new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.name === "first-contentful-paint") window.__m.fcp = e.startTime; }).observe({ type: "paint", buffered: true });
       new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__m.lt.push([e.startTime, e.duration]); }).observe({ type: "longtask", buffered: true });
     });
-    await page.goto(url, { waitUntil: "load" });
+    const response = await page.goto(url, { waitUntil: "load" });
+    // A 404 or 403 page would still paint and be measured; stop instead of reporting its numbers.
+    if (!response?.ok()) {
+      await browser.close();
+      server.close();
+      throw new Error(`${url} answered ${response ? response.status() : "no response"}; check the outDir and path arguments.`);
+    }
     await page.waitForTimeout(pr.cpu > 1 ? 8000 : 4000); // settle: let hydration and late long tasks land
     const m = await page.evaluate(() => window.__m);
     // TBT = sum of (duration - 50 ms) of long tasks that start after FCP.
@@ -86,7 +92,12 @@ for (const [name, pr] of Object.entries(profiles)) {
 await browser.close();
 server.close();
 
-const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+// Median; for an even run count, the mean of the two middle values.
+const med = (a) => {
+  const s = [...a].sort((x, y) => x - y);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
 for (const [n, r] of Object.entries(results)) {
   console.log(label, n, "runs[lcp,fcp,tbt,longTasks]", JSON.stringify(r.map((x) => [x.lcp, x.fcp, x.tbt, x.longTasks])));
   for (const k of ["lcp", "fcp", "tbt"]) {
