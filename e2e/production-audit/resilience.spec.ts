@@ -192,6 +192,42 @@ test("rate-limited place search shows the wait message and hostile place names r
   expect(await page.evaluate(() => (window as typeof window & { __pwned?: number }).__pwned)).toBeUndefined();
 });
 
+// A same-name place in another state (#682): search found this "Gota" 925 km from Ahmedabad.
+const otherStateGota = { name: "Gota", address: "Gota, Chhattisgarh", lat: 21.450065, lng: 81.38943 };
+async function pickGota(page: Page, search: ReturnType<Page["getByRole"]>) {
+  await search.fill("gota");
+  await page.getByRole("button", { name: /^Gota/ }).click();
+  return page.getByRole("dialog", { name: "Add a distant stop?" });
+}
+
+test("a place far from the route needs confirmation, and Cancel returns to the search", async ({ page }) => {
+  await page.route("**/api/places/search**", route => route.fulfill({ json: { results: [otherStateGota] } }));
+  const search = await openEditor(page);
+  let dialog = await pickGota(page, search);
+  await expect(dialog).toContainText(/"Gota" is \d+ km from the nearest stop on this route \(more than 25 km\)/);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Gota/ })).toHaveCount(0);
+  dialog = await pickGota(page, search);
+  await dialog.getByRole("button", { name: "Add stop" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Gota/ })).toBeVisible();
+});
+
+test("the first stop of a new route is checked against the service area", async ({ page }) => {
+  await page.route("**/api/places/search**", route => route.fulfill({ json: { results: [otherStateGota] } }));
+  await view(page, "routes");
+  await page.getByRole("button", { name: "Add Route" }).click();
+  const search = page.getByRole("searchbox", { name: "Search for a stop" });
+  const dialog = await pickGota(page, search);
+  await expect(dialog).toContainText(/"Gota" is 925 km from central Ahmedabad, outside the service area \(more than 100 km\)/);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Gota/ })).toHaveCount(0);
+});
+
 test("browser back and forward from tracking keep the app usable", async ({ page }) => {
   await page.getByRole("button", { name: `Track ${routeName}`, exact: true }).click();
   await expect(page.getByRole("button", { name: "Back to home" })).toBeVisible();

@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, useMemo, useCallback, type CSSProperties } from "react";
+import { followCenter, followTarget, followZoom, framesBoth, MAX_FOLLOW_ZOOM } from "@/lib/mapCamera";
 import { Map as GoogleMap, AdvancedMarker, useMap } from "@vis.gl/react-google-maps";
 import RouteTimelineSheet from "@/components/passenger/RouteTimelineSheet";
 import DirectionsRoute, { type RoutePalette } from "@/components/maps/DirectionsRoute";
@@ -34,7 +35,7 @@ import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
 import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
-import { VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
+import { EtaCarryForward, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -171,8 +172,18 @@ function measureBottomInset(map: google.maps.Map): number {
   return Math.round(Math.min(bounds.height * 0.65, overlap + 24));
 }
 const FOLLOW_PAN_EPSILON_DEG = 0.00002;
-function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset }: {
+const SIDE_INSET = 24;
+// The map buttons sit in a column on the right; keep markers and the fitted route out of it (#673).
+function measureRightInset(map: google.maps.Map): number {
+  const viewport = map.getDiv?.();
+  const controls = viewport?.closest<HTMLElement>("[data-passenger-map]")?.querySelector<HTMLElement>("[data-map-camera-controls]");
+  const rect = controls?.getBoundingClientRect();
+  if (!viewport || !rect || rect.width <= 0) return SIDE_INSET;
+  return Math.max(SIDE_INSET, Math.round(viewport.getBoundingClientRect().right - rect.left + 12));
+}
+function MapCenterer({ target, nextStop, isCentered, previewPoints, hasBus, controlsInset }: {
   target: { lat: number; lng: number } | null;
+  nextStop?: { lat: number; lng: number };
   isCentered: boolean;
   previewPoints?: { lat: number; lng: number }[];
   hasBus: boolean;
@@ -188,6 +199,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   useEffect(() => { topInsetRef.current = topInset; }, [topInset]);
   const fittedStage = useRef<string | null>(null);
   const lastPanned = useRef<{ lat: number; lng: number } | null>(null);
+  const lastNextKey = useRef("");
   // Content identity, not array identity: a rebuilt but identical path must not
   // refit over a manual drag, while an edited route path must refit.
   const geometryKey = useMemo(() => {
@@ -198,7 +210,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
   }, [previewPoints]);
   useEffect(() => {
     if (!map) return;
-    if (!isCentered) { fittedStage.current = null; lastPanned.current = null; return; }
+    if (!isCentered) { fittedStage.current = null; lastPanned.current = null; lastNextKey.current = ""; return; }
     if (previewPoints) {
       // Fit once for the route, and once when its first GPS fix arrives.
       // Subsequent fixes must not repeatedly zoom or override a manual drag.
@@ -211,7 +223,7 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
         north: Math.max(result.north, point.lat), south: Math.min(result.south, point.lat),
         east: Math.max(result.east, point.lng), west: Math.min(result.west, point.lng),
       }), { north: -Infinity, south: Infinity, east: -Infinity, west: Infinity });
-      map.fitBounds(bounds, { top: topInsetRef.current, bottom: measureBottomInset(map), left: 32, right: 32 });
+      map.fitBounds(bounds, { top: topInsetRef.current, bottom: measureBottomInset(map), left: SIDE_INSET, right: measureRightInset(map) });
       fittedStage.current = stage;
       return;
     }
@@ -221,15 +233,38 @@ function MapCenterer({ target, isCentered, previewPoints, hasBus, controlsInset 
       // always pans, so the zoom lands on the bus: "Center on bus" after the
       // route overview never cleared lastPanned, as its button is outside the map.
       const startingFollow = fittedStage.current !== "follow";
+      const nextKey = nextStop ? `${nextStop.lat},${nextStop.lng}` : "";
+      const nextChanged = lastNextKey.current !== nextKey;
       const last = lastPanned.current;
-      if (startingFollow || !last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
-        map.panTo(target);
+      if (startingFollow || nextChanged || !last || Math.abs(last.lat - target.lat) > FOLLOW_PAN_EPSILON_DEG || Math.abs(last.lng - target.lng) > FOLLOW_PAN_EPSILON_DEG) {
+        const frame = map.getDiv?.()?.getBoundingClientRect();
+        const tilt = map.getTilt?.() ?? 0;
+        // An unmeasured map has no chrome to avoid, and a tilted one has no linear
+        // screen-to-ground shift: centre on the bus, as before.
+        if (!frame || frame.height <= 0 || tilt !== 0) {
+          map.panTo(target);
+          if (startingFollow) map.setZoom(MAX_FOLLOW_ZOOM);
+        } else {
+          const size = { width: frame.width, height: frame.height };
+          const chrome = { top: topInsetRef.current, bottom: measureBottomInset(map), left: SIDE_INSET, right: measureRightInset(map) };
+          // A rotated map is not framed on the next stop: the shift would need the full view matrix.
+          // Nor is a stop too far to show with the bus at MIN_FOLLOW_ZOOM: the bus is followed alone.
+          const heading = map.getHeading?.() ?? 0;
+          const { next, insets } = followTarget(target, heading === 0 ? nextStop : undefined, size, chrome);
+          const current = map.getZoom?.();
+          // Zoom is only set when following starts, the next stop changes, or a framed pair no longer fits.
+          // A manual wheel zoom while following is otherwise left alone, as are small bus moves.
+          const reframe = startingFollow || nextChanged || current === undefined || (next ? !framesBoth(target, next, current, size, insets) : false);
+          const zoom = reframe ? followZoom(target, next, size, insets) : current;
+          map.panTo(followCenter(target, next, zoom, size, insets, heading));
+          if (zoom !== current) map.setZoom(zoom);
+        }
+        lastNextKey.current = nextKey;
         lastPanned.current = { lat: target.lat, lng: target.lng };
       }
-      if (startingFollow) map.setZoom(16);
       fittedStage.current = "follow";
     }
-  }, [isCentered, target, map, previewPoints, geometryKey, hasBus]);
+  }, [isCentered, target, nextStop, map, previewPoints, geometryKey, hasBus]);
   return null;
 }
 
@@ -316,12 +351,16 @@ function PassengerMapInner({
   // Per-bus speed history is not route state: a route save mid-ride must not
   // restart every bus's stability gate (and blank every ETA for 45 s or more).
   const etaSpeeds = useRef(new Map<string, VehicleSpeedSmoother>());
+  const etaCarry = useRef(new Map<string, EtaCarryForward>());
   useEffect(() => {
     const selections = etaMarkerSelections.current;
     const inputs = etaSelectionInputs.current;
     const positions = etaBusPositions.current;
     const projections = stopProjectionCache.current;
+    // Carried ETA ceilings are per stop, so they are route state and go too.
+    const carried = etaCarry.current;
     return () => {
+      carried.clear();
       selections.clear();
       inputs.clear();
       positions.clear();
@@ -362,7 +401,22 @@ function PassengerMapInner({
   // A fleet has no single progress index. A selected/sole bus always follows
   // its current publication, including corrections and session replacement.
   const progressBus = !preview && buses.size === 1 ? buses.values().next().value : undefined;
-  const activeBusStopIndex = publishedStopIndex(progressBus?.currentStopIndex, route.stops.length);
+  // With several unselected buses a stop is only behind the fleet when it is
+  // behind every one of them, so publish the least advanced bus's index (#751).
+  // Any bus without a valid index, or on a rerouted itinerary whose indices are
+  // not comparable, withholds it rather than guessing.
+  const fleetStopIndex = (() => {
+    if (preview || buses.size < 2) return undefined;
+    let least: number | undefined;
+    for (const bus of buses.values()) {
+      const index = bus.routeSource === "dynamic-reroute" ? undefined : publishedStopIndex(bus.currentStopIndex, route.stops.length);
+      if (index === undefined) return undefined;
+      least = least === undefined ? index : Math.min(least, index);
+    }
+    return least;
+  })();
+  const activeBusStopIndex = progressBus
+    ? publishedStopIndex(progressBus.currentStopIndex, route.stops.length) : fleetStopIndex;
 
   // ── Passenger geolocation (read-only — ESP32 is sole source for bus GPS) ──
   // DPDP notice before consent: explain location use before the browser asks.
@@ -499,6 +553,7 @@ function PassengerMapInner({
       // No bus to compute arrivals for (route empty or bus gone): clear any
       // previous route's arrival timestamps so stale countdowns never outlive
       // the bus that produced them (#67).
+      etaCarry.current.clear();
       if (Object.keys(arrivalTimestampsRef.current).length > 0) {
         arrivalTimestampsRef.current = {};
         let cancelled = false;
@@ -521,6 +576,8 @@ function PassengerMapInner({
       const newArrivals: Record<string, number> = {};
       const arriving = new Set<string>();
       const withinMinute = new Set<string>();
+      // Buses whose carried ETAs continue; every other bus loses them (#666).
+      const carriedBuses = new Set<string>();
 
       for (const bus of Array.from(buses.values())) {
         // Only a live (or briefly delayed) trustworthy fix earns a precise ETA.
@@ -577,7 +634,7 @@ function PassengerMapInner({
           routeVersion: bus.routeVersion, direction: bus.routeDirection, position: busPathPosition,
           sessionId: bus.sessionId, nextStopIndex, stopPositions,
         });
-        const arrivals = busStopArrivalTimestamps({
+        const rawArrivals = busStopArrivalTimestamps({
           busPoint,
           heading: bus.heading,
           speedKmh: vehicleSpeedKmh ?? bus.speed,
@@ -587,12 +644,27 @@ function PassengerMapInner({
           stopPositions,
           busPathPosition,
         });
-        for (const [stopId, arrivalTimestamp] of Object.entries(arrivals)) {
-          // Rounded up as the published minutes are: 0 is at the stop's point, 1 is at most 60 s away.
+        // Boarding reads the estimate itself, rounded up as the published
+        // minutes are: 0 is at the stop's point, 1 is at most 60 s away.
+        for (const [stopId, arrivalTimestamp] of Object.entries(rawArrivals)) {
           const minutes = Math.ceil((arrivalTimestamp - now) / 60_000);
           if (minutes <= 0) arriving.add(stopId);
           if (minutes <= 1) withinMinute.add(stopId);
-          if (vehicleSpeedKmh === null) continue;
+        }
+        if (vehicleSpeedKmh === null) continue;
+        // A one-minute wobble may not raise a displayed minute while a live bus
+        // moves at normal speed (#666). A delayed fix shows the estimate as is.
+        let arrivals = rawArrivals;
+        if (health === "live") {
+          let carry = etaCarry.current.get(bus.busId);
+          if (!carry) etaCarry.current.set(bus.busId, carry = new EtaCarryForward());
+          arrivals = carry.apply(rawArrivals, {
+            now, fixAt: bus.timestamp, fixKmh: bus.speed,
+            resetKey: JSON.stringify([geometryKey, bus.sessionId, bus.routeDirection]),
+          });
+          carriedBuses.add(bus.busId);
+        }
+        for (const [stopId, arrivalTimestamp] of Object.entries(arrivals)) {
           if (
             !newArrivals[stopId] ||
             arrivalTimestamp < newArrivals[stopId]
@@ -600,6 +672,10 @@ function PassengerMapInner({
             newArrivals[stopId] = arrivalTimestamp;
           }
         }
+      }
+      // A skipped, unstable, delayed or departed bus starts afresh next time.
+      for (const id of [...etaCarry.current.keys()]) {
+        if (!carriedBuses.has(id)) etaCarry.current.delete(id);
       }
 
       arrivalTimestampsRef.current = newArrivals;
@@ -677,6 +753,10 @@ function PassengerMapInner({
       ...(atStopIndex !== undefined ? { atStopIndex } : {}),
       ...(unobservedStopIndices ? { unobservedStopIndices } : {}) });
   }, [onStopEstimatesChange, estimateContext, estimatesUnavailable, stopETAs, boardingSignalKey, activeBusStopIndex, atStopIndex, unobservedKey]);
+  // Follow mode frames the bus together with the stop it is heading for (#673).
+  const nextStopData = activeBusProgress?.nextStopIndex === undefined ? undefined : route.stops[activeBusProgress.nextStopIndex];
+  const nextStopLat = nextStopData?.lat, nextStopLng = nextStopData?.lng;
+  const followNextStop = useMemo(() => nextStopLat === undefined || nextStopLng === undefined ? undefined : { lat: nextStopLat, lng: nextStopLng }, [nextStopLat, nextStopLng]);
   const centerTarget = useMemo(() => {
     return firstBusMarker.position ?? mapCenter;
   }, [firstBusMarker.position, mapCenter]);
@@ -754,7 +834,7 @@ function PassengerMapInner({
           {...MAP_OPTIONS}
           backgroundColor="#f2efec"
         >
-          <MapCenterer target={centerTarget} isCentered={isCentered}
+          <MapCenterer target={centerTarget} nextStop={followNextStop} isCentered={isCentered}
             controlsInset={controlsInset}
             previewPoints={!focusBus ? (routePath.length ? routePath : routeStops) : undefined}
             hasBus={Boolean(firstBusMarker.position)} />

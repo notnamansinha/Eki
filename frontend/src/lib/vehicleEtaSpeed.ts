@@ -1,4 +1,5 @@
 import { ETA_SPEED_FLOOR_KMH } from "./etaConstants";
+import { LIVE_DELAYED_MS } from "./liveBusFreshness";
 
 /** Recent moving speed is averaged over this window (#666). */
 export const ETA_SPEED_WINDOW_MS = 150_000;
@@ -53,5 +54,70 @@ export class VehicleSpeedSmoother {
   private effective(): number {
     const mean = this.samples.reduce((sum, s) => sum + s.kmh, 0) / this.samples.length;
     return Math.max(mean, ETA_SPEED_FLOOR_KMH);
+  }
+}
+
+/** At or above this latest fix speed the bus is at normal travel speed (#666). */
+export const ETA_CARRY_NORMAL_MIN_KMH = 15;
+/** The shown arrival never sits further than this before the estimate. */
+export const ETA_CARRY_MAX_LEAD_MS = 60_000;
+/** A fix older than this, or this long after the previous one, is a tracking gap. */
+export const ETA_CARRY_MAX_FIX_GAP_MS = LIVE_DELAYED_MS;
+
+export interface EtaCarryContext {
+  now: number;
+  /** Sample time and speed of the bus's latest fix. */
+  fixAt: number;
+  fixKmh: number;
+  /** Route geometry, session and direction: a change drops the ceilings. */
+  resetKey: string;
+}
+
+/**
+ * Per-bus carry-forward for the displayed ETA of each stop (#666). While the
+ * bus moves at normal speed a dip and recovery in the smoothed speed must not
+ * make the countdown go 8, 9, 8. Each stop keeps a ceiling (the end of the
+ * whole minute it showed) that only lowers, so the label counts down by itself
+ * through such a wobble. The shown time never sits more than a minute before
+ * the estimate: a bus slower than the price speed cannot drift the label away
+ * from it, and a larger rise in the estimate shows, less that one minute. In
+ * the last minute the estimate shows as is, so the label says 1 or 0 only when
+ * the estimate does (boarding reads those). A slow fix (under 15 km/h), a
+ * tracking gap (a fix more than LIVE_DELAYED_MS old, or that long after the
+ * previous one) or a new route version, session or direction drops the
+ * ceilings, so a real delay shows.
+ */
+export class EtaCarryForward {
+  private ceilings = new Map<string, number>();
+  private resetKey: string | undefined;
+  private lastFixAt = Number.NEGATIVE_INFINITY;
+
+  /** Returns arrival timestamps (ms): at most a minute before the estimate. */
+  apply(arrivals: Readonly<Record<string, number>>, { now, fixAt, fixKmh, resetKey }: EtaCarryContext): Record<string, number> {
+    const normal = Number.isFinite(fixKmh) && fixKmh >= ETA_CARRY_NORMAL_MIN_KMH;
+    const continuous = Number.isFinite(fixAt) && now - fixAt <= ETA_CARRY_MAX_FIX_GAP_MS &&
+      fixAt - this.lastFixAt <= ETA_CARRY_MAX_FIX_GAP_MS;
+    if (!normal || !continuous || resetKey !== this.resetKey) this.ceilings.clear();
+    this.resetKey = resetKey;
+    if (Number.isFinite(fixAt)) this.lastFixAt = Math.max(this.lastFixAt, fixAt);
+    const next = new Map<string, number>();
+    const out: Record<string, number> = {};
+    for (const [stopId, arrival] of Object.entries(arrivals)) {
+      // Lowest allowed: a minute before the estimate, and never into the last
+      // minute (60 s or less) before the estimate gets there.
+      const lowest = Math.max(arrival - ETA_CARRY_MAX_LEAD_MS, Math.min(arrival, now + 60_001));
+      const ceiling = this.ceilings.get(stopId);
+      const shown = ceiling === undefined ? arrival : Math.max(Math.min(arrival, ceiling), lowest);
+      out[stopId] = shown;
+      const endOfMinute = now + Math.max(0, Math.ceil((shown - now) / 60_000)) * 60_000;
+      next.set(stopId, Math.max(Math.min(ceiling ?? Infinity, endOfMinute), lowest));
+    }
+    this.ceilings = next;
+    return out;
+  }
+
+  /** No estimate is shown (unstable speed): forget the ceilings. */
+  reset(): void {
+    this.ceilings.clear();
   }
 }

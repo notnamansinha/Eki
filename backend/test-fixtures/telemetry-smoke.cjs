@@ -52,8 +52,10 @@ async function main() {
   app.get('/fail/:id', (req, res) => { received.fail = req.headers.traceparent; res.status(503).json({ ok: false }); });
   app.get('/ok', (req, res) => { received.ok = req.headers.traceparent; res.json({ ok: true }); });
   // Status boundary: a 4xx answer is not a failure; a 5xx answer and a handler that throws (Express answers 500) are.
-  app.get('/status/:code', (req, res) => { received[req.params.code] = req.headers.traceparent; res.status(Number(req.params.code)).json({}); });
-  app.get('/throw/:id', req => { received.throw = req.headers.traceparent; throw new Error('handler failed'); });
+  // Keyed by the requested status (and 'throw') in a Map, so no request value names an object property.
+  const boundary = new Map();
+  app.get('/status/:code', (req, res) => { boundary.set(req.params.code, req.headers.traceparent); res.status(Number(req.params.code)).json({}); });
+  app.get('/throw/:id', req => { boundary.set('throw', req.headers.traceparent); throw new Error('handler failed'); });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const sampledParent = '00-' + 'c'.repeat(32) + '-' + 'd'.repeat(16) + '-01';
@@ -102,9 +104,9 @@ async function main() {
   assert.equal(JSON.stringify(failSpans).includes('PRIVATE_ID'), false);
   assert.equal(JSON.stringify(failSpans).includes('SECRET_SEARCH'), false);
   assert.equal(spans.some(span => span.traceId === traceIdOf(received.ok)), false, 'unsampled 200 trace not exported');
-  for (const code of ['400', '404', '499']) assert.equal(spans.some(span => span.traceId === traceIdOf(received[code])), false, `unsampled ${code} trace not exported`);
+  for (const code of ['400', '404', '499']) assert.equal(spans.some(span => span.traceId === traceIdOf(boundary.get(code))), false, `unsampled ${code} trace not exported`);
   for (const key of ['500', '599', 'throw']) {
-    const root = spans.find(span => span.traceId === traceIdOf(received[key]) && span.kind === SpanKind.SERVER + 1);
+    const root = spans.find(span => span.traceId === traceIdOf(boundary.get(key)) && span.kind === SpanKind.SERVER + 1);
     assert.ok(root, `unsampled ${key} trace exported`);
     assert.equal(root.status?.code, 2, `${key} server span has status ERROR`);
     assert.equal(attribute(root, 'eki.trace.retained'), 'error', `${key} root carries the marker`);

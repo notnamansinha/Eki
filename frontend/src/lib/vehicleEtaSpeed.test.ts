@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { VehicleSpeedSmoother } from "./vehicleEtaSpeed";
+import { ETA_CARRY_MAX_FIX_GAP_MS, EtaCarryForward, VehicleSpeedSmoother } from "./vehicleEtaSpeed";
 
 function feed(s: VehicleSpeedSmoother, speeds: number[], startAt = 0, stepMs = 15_000) {
   let out: number | null = null;
@@ -48,5 +48,74 @@ describe("VehicleSpeedSmoother", () => {
     feed(s, [40, 40, 40, 40]);
     expect(s.update(45_000, 99, 45_000)).toBe(40); // duplicate timestamp ignored
     expect(s.update(45_000, 40, 200_000)).toBeNull(); // all aged out
+  });
+});
+
+describe("EtaCarryForward", () => {
+  const MIN = 60_000;
+  /** A fresh fix taken at `now`. */
+  const at = (now: number, fixKmh = 40, resetKey = "r") => ({ now, fixAt: now, fixKmh, resetKey });
+  const minutes = (shown: number, now: number) => Math.ceil((shown - now) / MIN);
+  it("keeps the displayed minute from rising while the bus moves at normal speed", () => {
+    const c = new EtaCarryForward();
+    expect(c.apply({ a: 8 * MIN - 5_000 }, at(0)).a).toBe(8 * MIN - 5_000);
+    // A dip in smoothed speed says 9 min away: still shown as 8 (ceiling at 8 min from t=0).
+    expect(minutes(c.apply({ a: 9 * MIN - 20_000 }, at(5_000, 30)).a, 5_000)).toBe(8);
+  });
+  it("counts down through a wobble, but never shows more than a minute before the estimate", () => {
+    const c = new EtaCarryForward();
+    const shownMinutes = (t: number, away: number) => minutes(c.apply({ a: t + away }, at(t)).a, t);
+    // A fix every 10 s, and the estimate stays 7:50 away: the bus falls behind the label's countdown.
+    expect(shownMinutes(0, 470_000)).toBe(8);
+    for (let t = 10_000; t < 150_000; t += 10_000) shownMinutes(t, 470_000);
+    // 150 s on: one minute less than the estimate (7), not the 8:00 ceiling's 5:30 (6).
+    expect(shownMinutes(150_000, 470_000)).toBe(7);
+    // An estimate that rises by far more shows, less that one minute.
+    expect(shownMinutes(160_000, 20 * MIN)).toBe(19);
+    // The ceiling followed it up, so it never sits more than a minute below the estimate:
+    // when the estimate comes back down, it shows as is.
+    expect(c.apply({ a: 170_000 + 470_000 }, at(170_000)).a).toBe(170_000 + 470_000);
+  });
+  it("shows 1 or 0 minutes only when the estimate does, since boarding reads them", () => {
+    const c = new EtaCarryForward();
+    // A fix every 10 s; the estimate counts down at half speed from 2:00, so the 2:00 ceiling runs ahead of it.
+    for (let t = 0; t <= 240_000; t += 10_000) {
+      const away = 120_000 - t / 2;
+      const shown = minutes(c.apply({ a: t + away }, at(t)).a, t);
+      const estimate = minutes(t + away, t);
+      expect(shown <= 1, `at ${t / 1000}s`).toBe(estimate <= 1);
+      expect(shown <= 0, `at ${t / 1000}s`).toBe(estimate <= 0);
+      // At 70 s the ceiling alone would say 1 min (50 s left); at 130 s, 0.
+      if (t === 70_000) expect(shown).toBe(2);
+      if (t === 130_000) expect(shown).toBe(1);
+    }
+  });
+  it("allows a rise when the bus is stopped or slow (red light)", () => {
+    const c = new EtaCarryForward();
+    c.apply({ a: 3 * MIN }, at(0));
+    expect(c.apply({ a: 6 * MIN }, at(10_000, 0)).a).toBe(6 * MIN);
+    // The ceiling was dropped: still 6 min later when moving again, not capped to the old 3.
+    expect(c.apply({ a: 6 * MIN }, at(20_000)).a).toBe(6 * MIN);
+  });
+  it("allows a rise after a reroute or session change, and after a gap with no estimate", () => {
+    const c = new EtaCarryForward();
+    c.apply({ a: 3 * MIN }, at(0, 40, "r1"));
+    expect(c.apply({ a: 7 * MIN }, at(5_000, 40, "r2")).a).toBe(7 * MIN);
+    c.reset();
+    expect(c.apply({ a: 9 * MIN }, at(10_000, 40, "r2")).a).toBe(9 * MIN);
+  });
+  it("drops the ceilings after a tracking gap or on a stale fix", () => {
+    const g = ETA_CARRY_MAX_FIX_GAP_MS; // LIVE_DELAYED_MS
+    const gap = new EtaCarryForward();
+    gap.apply({ a: 8 * MIN }, at(0));
+    // Fixes g apart are continuous: the ceiling (8:00 from t=0) still holds.
+    expect(gap.apply({ a: g + 8 * MIN }, at(g)).a).toBe(8 * MIN);
+    // Fixes resume 100 s after the last one: the estimate shows, not the old ceiling.
+    expect(gap.apply({ a: g + 100_000 + 8 * MIN }, at(g + 100_000, 30)).a).toBe(g + 100_000 + 8 * MIN);
+    const stale = new EtaCarryForward();
+    stale.apply({ a: 8 * MIN }, at(0));
+    // The same fix, recalculated once it is older than g: the estimate shows.
+    expect(stale.apply({ a: g + 1 + 8 * MIN }, { now: g + 1, fixAt: 0, fixKmh: 40, resetKey: "r" }).a)
+      .toBe(g + 1 + 8 * MIN);
   });
 });

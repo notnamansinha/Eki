@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useId } from "react";
+import { useState, useEffect, useRef, useMemo, useId, type RefObject } from "react";
 import {
   Map as GoogleMap, AdvancedMarker, useMap, type MapMouseEvent as VisMapMouseEvent,
 } from "@vis.gl/react-google-maps";
@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import AlertModal from "@/components/ui/AlertModal";
-import { MAP_OPTIONS, MAPS_MAP_ID, DEFAULT_CENTER } from "@/config/maps";
+import { MAP_OPTIONS, MAPS_MAP_ID, DEFAULT_CENTER, SERVICE_AREA } from "@/config/maps";
 import { errorMessage } from "@/lib/errors";
 import { ApiError, apiRequest, acknowledgedField, isApiRecord } from "@/lib/apiClient";
 import { placeSearchErrorMessage } from "@/lib/placeSearchErrors";
@@ -30,6 +30,7 @@ import {
 } from "@/lib/routeStopPayload";
 import { stopLabel } from "@/lib/stopLabel";
 import { decodePolyline, type LatLng } from "@/lib/polyline";
+import { FAR_STOP_CONFIRM_KM, farStopWarning, type FarStopWarning } from "@/lib/farStopCheck";
 import { OFF_ROAD_STOP_THRESHOLD_M, stopRoadOffsets, type LinePins, type StopRoadOffset } from "@/lib/stopRoadOffset";
 
 
@@ -45,9 +46,10 @@ interface PlacePrediction {
   lng: number;
 }
 
-function PlacesSearchBox({ onPlaceSelect, biasCenter }: {
+function PlacesSearchBox({ onPlaceSelect, biasCenter, inputRef }: {
   onPlaceSelect: (p: { name: string; lat: number; lng: number }) => void;
   biasCenter?: { lat: number; lng: number };
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const [value, setValue] = useState("");
   const [predictions, setPredictions] = useState<PlacePrediction[]>([]);
@@ -123,6 +125,7 @@ function PlacesSearchBox({ onPlaceSelect, biasCenter }: {
         {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
       </div>
       <input
+        ref={inputRef}
         type="search"
         value={value}
         onChange={(event) => {
@@ -360,6 +363,15 @@ const EMPTY_EDITOR: EditorState = {
   configVersion: 0,
 };
 
+function farPlaceDescription(name: string, far: FarStopWarning): string {
+  // Round up so the distance always reads as more than the limit it broke.
+  const km = Math.ceil(far.km);
+  const where = far.from === "stops"
+    ? `the nearest stop on this route (more than ${FAR_STOP_CONFIRM_KM} km)`
+    : `central Ahmedabad, outside the service area (more than ${SERVICE_AREA.radiusKm} km)`;
+  return `"${name}" is ${km} km from ${where}. Check that you picked the right place before adding it.`;
+}
+
 function RouteEditor({
   initial,
   onSaved,
@@ -373,6 +385,8 @@ function RouteEditor({
   const [saving, setSaving] = useState(false);
   const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number } | null>(null);
   const [editorAlertMsg, setEditorAlertMsg] = useState<string | null>(null);
+  const [farPlace, setFarPlace] = useState<{ name: string; lat: number; lng: number; far: FarStopWarning } | null>(null);
+  const placeSearchRef = useRef<HTMLInputElement>(null);
   const [positionMessage, setPositionMessage] = useState("Drag any map pin to fine-tune a stop's location.");
   const [placingManualStop, setPlacingManualStop] = useState(false);
   const [routeIdEdited, setRouteIdEdited] = useState(Boolean(initial.routeId));
@@ -401,6 +415,15 @@ function RouteEditor({
       setEditorAlertMsg("That search result does not include valid map coordinates. Pick another result or use Pick on Map.");
       return;
     }
+    const far = farStopWarning(place, state.stops);
+    if (far) {
+      setFarPlace({ name: place.name.trim(), lat: place.lat, lng: place.lng, far });
+      return;
+    }
+    addPlaceStop(place);
+  };
+
+  const addPlaceStop = (place: { name: string; lat: number; lng: number }) => {
     const name = place.name.trim();
     const stop: RouteStop = {
       id: `stop-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -599,7 +622,7 @@ function RouteEditor({
 
         <div className="flex flex-col gap-1 flex-1 min-w-[220px]">
           <span className="text-xs text-ui-quiet font-bold uppercase tracking-widest px-1">Search Stop</span>
-          <PlacesSearchBox onPlaceSelect={handlePlaceSelect} biasCenter={searchBias} />
+          <PlacesSearchBox onPlaceSelect={handlePlaceSelect} biasCenter={searchBias} inputRef={placeSearchRef} />
         </div>
 
         <div className="flex flex-col gap-1">
@@ -790,6 +813,23 @@ function RouteEditor({
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={farPlace !== null}
+        title="Add a distant stop?"
+        description={farPlace ? farPlaceDescription(farPlace.name, farPlace.far) : ""}
+        confirmText="Add stop"
+        variant="warning"
+        onConfirm={() => {
+          if (farPlace) addPlaceStop(farPlace);
+          setFarPlace(null);
+        }}
+        onCancel={() => {
+          setFarPlace(null);
+          // The search box cleared itself on select, so let the admin search again straight away.
+          placeSearchRef.current?.focus();
+        }}
+      />
 
       <AlertModal
         isOpen={Boolean(editorAlertMsg)}
