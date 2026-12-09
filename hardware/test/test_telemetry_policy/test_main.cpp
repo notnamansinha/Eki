@@ -601,6 +601,15 @@ void test_stopped_publish_policy_settles_at_one_hertz_and_departs_at_once() {
   TEST_ASSERT_FALSE(decide(1000, false, "stopped", "stopped", MOVING_SPEED_KMH - 0.1, STOPPED_SETTLE_MS));
   // The 1 second floor still applies to a departure.
   TEST_ASSERT_FALSE(decide(999, false, "stopped", "stopped", MOVING_SPEED_KMH, STOPPED_SETTLE_MS));
+  // A settled bus that starts moving between two 3 s heartbeats goes out at the
+  // next 1 s evaluation, not at the next heartbeat.
+  TEST_ASSERT_TRUE(decide(1500, false, "stopped", "stopped", MOVING_SPEED_KMH, 60000));
+  TEST_ASSERT_TRUE(decide(2999, false, "stopped", "stopped", MOVING_SPEED_KMH + 10.0, 60000));
+  // main.cpp passes millis() differences as uint32_t, so a stop that began just
+  // before the 2^32 ms rollover is still settling just after it.
+  const uint32_t stopStartedAt = UINT32_MAX - 499;
+  TEST_ASSERT_TRUE(decide(1000, false, "stopped", "stopped", 0.0, static_cast<uint32_t>(1500u - stopStartedAt)));
+  TEST_ASSERT_FALSE(decide(1000, false, "stopped", "stopped", 0.0, static_cast<uint32_t>(2500u - stopStartedAt)));
   // Hand trace of the cases above (distance, heading and speed deltas are 0):
   //   (999, ...)                      -> below the 1000 ms floor -> false
   //   (1000, settling, speed 0)       -> heartbeat 1000 -> true

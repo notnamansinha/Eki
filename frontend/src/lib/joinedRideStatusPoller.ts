@@ -84,6 +84,8 @@ export class JoinedRideStatusPoller {
     if (this.disposed) return;
     this.handlers = handlers; this.active = true; this.controller ??= new AbortController();
     this.absenceStartedAt ??= this.env.now();
+    // Started while hidden or offline (the bus left while the phone was locked): that time is not waiting either.
+    if (!this.env.isEligible()) this.ineligibleSince ??= this.env.now();
     if (this.ended || this.paused) return;
     if (this.lastCheckAt === null) { this.nextDueAt ??= this.env.now() + this.env.random() * this.firstCheckMaxMs; this.schedule(); return; }
     this.returned(0);

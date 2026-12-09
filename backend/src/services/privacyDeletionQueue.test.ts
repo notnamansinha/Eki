@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const state = vi.hoisted(() => ({ docs: new Map<string, Record<string, any>>(), deleted: [] as string[], rtdbRemoved: [] as string[], tail: Promise.resolve() as Promise<any>, hold: null as Promise<void> | null, claims: {} as Record<string, unknown> }));
+const state = vi.hoisted(() => ({ docs: new Map<string, Record<string, any>>(), deleted: [] as string[], rtdbRemoved: [] as string[], gone: new Set<string>(), fails: new Set<string>(), tail: Promise.resolve() as Promise<any>, hold: null as Promise<void> | null, claims: {} as Record<string, unknown> }));
 vi.mock("../lib/firebaseAdmin", () => {
   function write(path: string, data: Record<string, any>, merge = false) {
     const value = merge ? { ...state.docs.get(path) } : {} as Record<string, any>;
@@ -28,9 +28,12 @@ vi.mock("../lib/firebaseAdmin", () => {
   };
   return { db: { collection: query, collectionGroup: query, batch: writer,
     runTransaction: (work: any) => { const running = state.tail.then(async () => { const batch = writer(); const result = await work({ ...batch, get: (ref: any) => ref.get() }); await batch.commit(); return result; }); state.tail = running.catch(() => {}); return running; } },
-    rtdb: { ref: (path: string) => ({ remove: async () => { state.rtdbRemoved.push(path); } }) },
-    auth: { getUser: async () => ({ customClaims: state.claims, metadata: { creationTime: "2026-01-01T00:00:00Z" } }),
-      deleteUser: async (uid: string) => { state.deleted.push(uid); await state.hold; if (uid.startsWith("poison")) throw Error("temporary Auth failure"); } } };
+    // A key in fails (`auth:<uid>` or `rtdb:<path>`) fails that call once; a deleted Auth user stays deleted.
+    // ref() refuses a key RTDB cannot store, synchronously, as firebase-admin does ("child failed: path argument was an invalid path").
+    rtdb: { ref: (path: string) => { if (/[.#$[\]]/.test(path)) throw Error(`child failed: path argument was an invalid path = "${path}"`); return { remove: async () => { if (state.fails.delete(`rtdb:${path}`)) throw Error("temporary RTDB failure"); state.rtdbRemoved.push(path); } }; } },
+    auth: { getUser: async (uid: string) => { if (state.gone.has(uid)) throw Object.assign(Error("No user"), { code: "auth/user-not-found" }); return { customClaims: state.claims, metadata: { creationTime: "2026-01-01T00:00:00Z" } }; },
+      deleteUser: async (uid: string) => { state.deleted.push(uid); await state.hold; if (state.gone.has(uid)) throw Object.assign(Error("No user"), { code: "auth/user-not-found" });
+        if (uid.startsWith("poison") || state.fails.delete(`auth:${uid}`)) throw Error("temporary Auth failure"); state.gone.add(uid); } } };
 });
 import { recoverPrivacyDeletion, requestPrivacyDeletion, privacyExecutions } from "./privacyDeletionRequests";
 import { recoverFleetLock } from "./httpOperations";
@@ -40,7 +43,7 @@ let tick: () => void;
 let tickMs = 0;
 let stop: (() => void) | undefined;
 beforeEach(() => {
-  state.docs.clear(); state.deleted = []; state.rtdbRemoved = []; state.hold = null; state.claims = {}; state.tail = Promise.resolve();
+  state.docs.clear(); state.deleted = []; state.rtdbRemoved = []; state.gone.clear(); state.fails.clear(); state.hold = null; state.claims = {}; state.tail = Promise.resolve();
   for (let index = 0; index < 20; index++) state.docs.set(`_privacy_deletion_requests/poison_${String(index).padStart(2, "0")}`, { status: "pending", attempts: 0 });
   state.docs.set("_privacy_deletion_requests/user_later", { status: "pending", attempts: 0 });
   vi.spyOn(global, "setInterval").mockImplementation(((work: () => void, ms?: number) => { tick = work; tickMs = Number(ms); return { unref() {} }; }) as any);
@@ -182,5 +185,64 @@ describe("privacy queue recovery", () => {
     state.claims = {}; state.docs.set("_privacy_deletion_requests/new", { status: "pending", targetCreatedAt: "different-account" });
     await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
     expect(state.docs.get("_privacy_deletion_requests/new")?.status).toBe("failed"); expect(state.deleted).toHaveLength(0);
+  });
+  it("deletes a passenger who never had an authorization record and leaves another account's record alone", async () => {
+    state.docs.clear();
+    state.docs.set("users/plain", { role: "passenger" }); state.docs.set("_userAuthorization/other", { role: "passenger", version: "v-other" });
+    await requestPrivacyDeletion("plain");
+    await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+    expect(state.deleted).toEqual(["plain"]);
+    for (const path of ["users/plain", "_userAuthorization/plain", "_privacy_deletion_requests/plain"]) expect(state.docs.has(path)).toBe(false);
+    expect(state.rtdbRemoved).toEqual(["_userAuthorization/plain"]);
+    expect(state.docs.get("_userAuthorization/other")).toEqual({ role: "passenger", version: "v-other" });
+  });
+  it("finishes a partially deleted account whose Auth user and profile are already gone", async () => {
+    state.docs.clear(); state.gone.add("partial");
+    // A request that stopped after Auth deletion, for example on a worker without the mirror step.
+    state.docs.set("_privacy_deletion_requests/partial", { status: "pending", phase: "auth_deletion_dispatched", failures: 1, generation: 3,
+      executorId: "previous", targetCreatedAt: "2026-01-01T00:00:00Z", nextAttemptAt: Date.now() - 1 });
+    state.docs.set("_userAuthorization/partial", { role: "passenger", version: "v1" });
+    state.docs.set("_userAuthorization/other", { role: "passenger", version: "v-other" });
+    await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+    expect(state.docs.has("_privacy_deletion_requests/partial")).toBe(false);
+    expect(state.docs.has("_userAuthorization/partial")).toBe(false);
+    expect(state.rtdbRemoved).toEqual(["_userAuthorization/partial"]);
+    expect(state.deleted).toEqual(["partial"]); // user-not-found counts as deleted
+    expect(state.docs.get("_userAuthorization/other")).toEqual({ role: "passenger", version: "v-other" });
+  });
+  it("retries a failed mirror removal and a failed Auth deletion until both stores are gone", async () => {
+    state.docs.clear();
+    const clock = vi.spyOn(Date, "now"); let now = 2_000_000_000_000; clock.mockImplementation(() => now);
+    for (const [uid, failure] of [["mirror_fails", "rtdb:_userAuthorization/mirror_fails"], ["auth_fails", "auth:auth_fails"]] as const) {
+      state.docs.set(`users/${uid}`, { role: "passenger" }); state.docs.set(`_userAuthorization/${uid}`, { role: "passenger", version: "v1" });
+      state.fails.add(failure);
+      await requestPrivacyDeletion(uid);
+      await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+      const request = state.docs.get(`_privacy_deletion_requests/${uid}`)!;
+      expect(request).toMatchObject({ status: "pending", failures: 1, phase: "auth_deletion_dispatched", lastErrorCode: "DEPENDENCY_FAILURE" });
+      // The Firestore record went with the profile; the mirror is removed only after Auth deletion succeeds.
+      expect(state.docs.has(`_userAuthorization/${uid}`)).toBe(false);
+      expect(state.rtdbRemoved).not.toContain(`_userAuthorization/${uid}`);
+      expect(state.gone.has(uid)).toBe(failure.startsWith("rtdb:"));
+      now = request.nextAttemptAt + 1;
+      await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+      expect(state.docs.has(`_privacy_deletion_requests/${uid}`)).toBe(false);
+      expect(state.rtdbRemoved).toContain(`_userAuthorization/${uid}`);
+      expect(state.gone.has(uid)).toBe(true);
+    }
+    expect(state.deleted).toEqual(["mirror_fails", "mirror_fails", "auth_fails", "auth_fails"]);
+  });
+  it("completes the deletion of a UID that RTDB cannot use as a key, which can have no mirror", async () => {
+    state.docs.clear();
+    // Firestore and Auth accept custom UIDs with ".", "#", "$", "[" or "]"; an RTDB key cannot hold them.
+    for (const uid of ["first.last", "tag#1"]) {
+      state.docs.set(`users/${uid}`, { role: "passenger" });
+      await requestPrivacyDeletion(uid);
+      await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+      expect(state.docs.get(`_privacy_deletion_requests/${uid}`)).toBeUndefined();
+      expect(state.docs.has(`users/${uid}`)).toBe(false);
+    }
+    expect(state.deleted).toEqual(["first.last", "tag#1"]);
+    expect(state.rtdbRemoved).toEqual([]);
   });
 });

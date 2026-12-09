@@ -309,7 +309,9 @@ const isFailedStatus = status => typeof status === 'number' && status >= 500;
  * ratio applies to the non-5xx roots only: the backend keeps every failed
  * trace, marking the ones the ratio did not sample (trace flags 00).
  */
-export function rootTraceRetention(roots, rootSpans, p) {
+export function rootTraceRetention(roots, spans, p) {
+  // OTLP delivery is at least once: a resent payload must not count one span twice.
+  const rootSpans = [...new Map(spans.map(span => [`${span.traceId}:${span.spanId}`, span])).values()];
   const failedSpans = rootSpans.filter(span => isFailedStatus(Number(span.attributes['http.response.status_code'])));
   const failedSent = roots.filter(request => isFailedStatus(request.status)).length;
   const unsampled = failedSpans.filter(span => !span.sampled);

@@ -561,6 +561,22 @@ describe("fleet operation resources", () => {
     expect(audits).toHaveLength(1); expect(audits[0][1]).toMatchObject({ status: "failed", statusCode: 409 });
     expect(state.docs.get("_fleet_reconciliation_locks/singleton")).toEqual({ owner: "leader_reconcile" });
   });
+  it("applies two concurrent admin changes once each after a reconciliation frees the lock", async () => {
+    state.docs.delete("drivers/driver_1"); state.docs.delete("buses/bus_1");
+    state.docs.set("_fleet_reconciliation_locks/singleton", { owner: "leader_reconcile" });
+    // Real (scaled) waits: the change that wins the lock must finish while the other one waits for it.
+    setFleetMutationLockSleepForTests(ms => { lockWaits.push(ms); state.docs.delete("_fleet_reconciliation_locks/singleton");
+      return new Promise<void>(resolve => { setTimeout(resolve, ms / 10); }); });
+    const put = (id: string) => contractFetch(`${base}/api/fleet/buses/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: `Bus ${id}`, assignedRoutes: [] }) });
+    const replies = await Promise.all([put("bus_a"), put("bus_b")]);
+    expect(replies.map(reply => reply.status)).toEqual([200, 200]);
+    expect(state.docs.get("buses/bus_a")).toMatchObject({ name: "Bus bus_a" });
+    expect(state.docs.get("buses/bus_b")).toMatchObject({ name: "Bus bus_b" });
+    const audits = [...state.docs.entries()].filter(([path]) => path.startsWith("_fleet_operations/"));
+    expect(audits.map(([, audit]) => audit.status)).toEqual(["completed", "completed"]);
+    expect(state.docs.has("_fleet_reconciliation_locks/singleton")).toBe(false);
+  });
   it("never repeats an admin change whose handler started before reporting the lock busy", async () => {
     const work = vi.fn(async () => { throw new FleetReconciliationBusy(); });
     await expect(withFleetMutationLock(work, "audit_started")).rejects.toBeInstanceOf(FleetReconciliationBusy);

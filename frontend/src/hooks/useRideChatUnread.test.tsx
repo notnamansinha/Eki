@@ -92,7 +92,7 @@ describe("ride chat unread count", () => {
     deliver(history);
     deliver([...history.slice(1), message("d10")]);
     expect(hook.result.current).toBe(1);
-    deliver([...history.slice(2), message("d10"), message("p1", "qa-passenger"), message("d11")]);
+    deliver([...history.slice(3), message("d10"), message("p1", "qa-passenger"), message("d11")]);
     expect(hook.result.current).toBe(2);
   });
   it("counts at most the window when more than ten messages arrive while closed", async () => {
@@ -100,6 +100,18 @@ describe("ride chat unread count", () => {
     deliver([message("d0")]);
     deliver(Array.from({ length: 10 }, (_, index) => message(`n${index}`)));
     expect(hook.result.current).toBe(10);
+  });
+  it("drops cleared messages from the count and counts only messages sent after the clear", async () => {
+    const { hook, deliver } = await watch();
+    const history = Array.from({ length: 10 }, (_, index) => message(`d${index}`));
+    deliver(history);
+    deliver([...history.slice(2), message("d10"), message("d11")]);
+    expect(hook.result.current).toBe(2);
+    // An administrator's Clear Messages deletes every message in one transaction.
+    deliver([]);
+    expect(hook.result.current).toBe(0);
+    deliver([message("d12")]);
+    expect(hook.result.current).toBe(1);
   });
   it("starts another session at zero and ignores the previous session's listener", async () => {
     const { hook, deliver } = await watch();

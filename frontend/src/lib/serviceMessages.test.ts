@@ -26,4 +26,11 @@ describe("resolveNoBusesMessage", () => {
   it("shows a real headline trimmed", () => {
     expect(resolveNoBusesMessage("  Service ended  ")).toBe("Service ended");
   });
+  it("masks headlines that only look long because of invisible characters or emoji halves (#687)", () => {
+    // Zero-width space, joiners, word joiner, soft hyphen, bidi override: blank or "TEA" on screen.
+    for (const stored of ["\u200B\u200B\u200B\u200B", "TEA\u200B", "\u200BTEA", " \u200C\u200D TEA \u2060 ", "TE\u00ADA", "\u202ETEA", "\u3164\u3164\u3164\u3164", "\u{1F68C}\u{1F68C}"]) {
+      expect(resolveNoBusesMessage(stored), JSON.stringify(stored)).toBe("No buses running");
+    }
+    expect(resolveNoBusesMessage(" No\u200Bbuses ")).toBe("No\u200Bbuses");
+  });
 });

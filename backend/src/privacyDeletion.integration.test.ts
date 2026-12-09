@@ -78,6 +78,53 @@ integration("privacy recovery against actual loopback Firestore", () => {
     expect(await authorizationExists(uid)).toEqual({ firestore: false, rtdb: false });
     expect(state.deleted).toEqual([uid, uid]);
   }, 30000);
+  it("deletes a passenger who never had an authorization record without creating one or touching another", async () => {
+    const uid = "never_synced";
+    await state.firestore!.collection("users").doc(uid).set({ role: "passenger" });
+    await state.realtime!.ref("_userAuthorization/keep").set({ version: "other", role: "passenger" });
+    await requestPrivacyDeletion(uid);
+    await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+    expect(state.deleted).toEqual([uid]);
+    expect((await state.firestore!.collection("_privacy_deletion_requests").doc(uid).get()).exists).toBe(false);
+    expect(await authorizationExists(uid)).toEqual({ firestore: false, rtdb: false });
+    expect((await state.realtime!.ref("_userAuthorization/keep").get()).val()).toEqual({ version: "other", role: "passenger" });
+  }, 30000);
+  it("finishes a partially deleted passenger whose Auth user and profile are already gone", async () => {
+    const uid = "partial"; await syncedPassenger(uid);
+    // The state after an earlier attempt deleted the Firestore records and the Auth user but not the mirror.
+    await state.firestore!.collection("users").doc(uid).delete();
+    await state.firestore!.collection("_userAuthorization").doc(uid).delete();
+    state.gone.add(uid);
+    await state.firestore!.collection("_privacy_deletion_requests").doc(uid).set({ status: "pending", phase: "auth_deletion_dispatched", attempts: 1,
+      failures: 1, generation: 2, executorId: "previous", targetCreatedAt: "2026-01-01", nextAttemptAt: Date.now() - 1 });
+    await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+    expect((await state.firestore!.collection("_privacy_deletion_requests").doc(uid).get()).exists).toBe(false);
+    expect(await authorizationExists(uid)).toEqual({ firestore: false, rtdb: false });
+    expect(state.deleted).toEqual([uid]);
+  }, 30000);
+  it("retries a failed Auth deletion and then removes the mirror", async () => {
+    const uid = "auth_retry"; await syncedPassenger(uid);
+    state.fails.add(uid);
+    await requestPrivacyDeletion(uid);
+    await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+    const ref = state.firestore!.collection("_privacy_deletion_requests").doc(uid);
+    expect((await ref.get()).data()).toMatchObject({ status: "pending", failures: 1, phase: "auth_deletion_dispatched", lastErrorCode: "DEPENDENCY_FAILURE" });
+    expect(await authorizationExists(uid)).toEqual({ firestore: false, rtdb: true });
+    state.fails.delete(uid); await ref.update({ nextAttemptAt: Date.now() - 1 });
+    await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+    expect((await ref.get()).exists).toBe(false);
+    expect(await authorizationExists(uid)).toEqual({ firestore: false, rtdb: false });
+    expect(state.deleted).toEqual([uid, uid]);
+  }, 30000);
+  it("completes the deletion of a UID that RTDB cannot use as a key", async () => {
+    const uid = "first.last";
+    await state.firestore!.collection("users").doc(uid).set({ role: "passenger" });
+    await requestPrivacyDeletion(uid);
+    await runPrivacyDeletionQueue(); await drainPrivacyDeletions(false);
+    expect((await state.firestore!.collection("_privacy_deletion_requests").doc(uid).get()).exists).toBe(false);
+    expect((await state.firestore!.collection("users").doc(uid).get()).exists).toBe(false);
+    expect(state.deleted).toEqual([uid]);
+  }, 30000);
   it("advances past 20 poison passengers, preserves resubmission history and monitors bounded pages", async () => {
     const batch = state.firestore!.batch();
     for (let index = 0; index < 20; index++) { const uid = `poison_${String(index).padStart(2, "0")}`; state.fails.add(uid); batch.set(state.firestore!.collection("_privacy_deletion_requests").doc(uid), { status: "pending", attempts: 0, nextAttemptAt: Date.now() + 60000 }); }

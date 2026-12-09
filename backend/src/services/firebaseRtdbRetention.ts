@@ -52,11 +52,19 @@ export function firebaseRtdbRetentionStore(): RtdbRetentionStore {
       });
     },
     async removeIfUnchanged(path, fingerprint) {
+      let matched = false;
       const outcome = await workerRtdbTransaction(rtdb.ref(path), current => {
-        if (current === null || retentionFingerprint(current) !== fingerprint) return;
+        matched = false;
+        // The SDK first runs this on its local cache, which is empty here (no
+        // listener). Undefined would abort before the server supplies the real
+        // value; null is a compare-and-set that re-runs on that value.
+        if (current === null) return null;
+        if (retentionFingerprint(current) !== fingerprint) return;
+        matched = true;
         return null;
       });
-      return outcome.committed;
+      // A record that was already gone commits null over null: not a deletion.
+      return outcome.committed && matched;
     },
     async forget(path) { await workerDelete(db, inventoryRef(path)); },
     async cleanOrphans(dryRun) {

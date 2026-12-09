@@ -139,3 +139,22 @@ describe("publishedTimetableMinutes", () => {
     expect(publishedTimetableMinutes(stops, { a: "18:00", b: "18:00", d: "18:20" })).toBe(20);
   });
 });
+
+// Review c2 (#724): empty, one-entry and overnight timetables, and stop IDs that are Object keys.
+describe("publishedTimetableMinutes edge cases", () => {
+  const stops = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  it.each([
+    ["an empty timetable", {}],
+    ["one timed stop", { b: "07:05" }],
+    ["an overnight run (wall-clock times carry no date)", { a: "23:30", c: "00:20" }],
+    ["every stop at the same minute", { a: "08:00", b: "08:00", c: "08:00" }],
+    ["only malformed times", { a: "7:05", b: "24:00", c: "08:60" }],
+  ])("gives no span for %s", (_what, times) => {
+    expect(publishedTimetableMinutes(stops, times as Record<string, string>)).toBeNull();
+  });
+  it("ignores inherited Object keys used as stop IDs", () => {
+    const odd = [{ id: "constructor" }, { id: "__proto__" }, { id: "toString" }, { id: "a" }];
+    expect(publishedTimetableMinutes(odd, { a: "08:00" })).toBeNull();
+    expect(publishedTimetableMinutes([...odd, { id: "b" }], { a: "08:00", b: "23:59" })).toBe(959);
+  });
+});

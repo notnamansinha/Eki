@@ -110,6 +110,23 @@ describe("route editor map and place interaction contracts", { timeout: 15_000 }
     expect(sdk.save.mock.calls[0][2].stops[0]).toMatchObject({ name: "Provider stop", lat: 23.04, lng: 72.04 });
   });
 
+  it("biases place search to the stops' centre and does not search again for a move that keeps the sent centre", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify({ results: [{ name: "Gota", address: "Ahmedabad", lat: 23.1, lng: 72.5 }] })));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = await create();
+    await pick(user, 23.1, 72.1); await pick(user, 23.2, 72.2);
+    await user.type(screen.getByRole("searchbox", { name: "Search for a stop" }), "Gota");
+    await screen.findByRole("button", { name: /Gota/ });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/places/search?q=Gota&lat=23.15&lng=72.15");
+    // A 0.001 degree drag moves the centre to 23.1505, still sent as 23.15.
+    sdk.point = { lat: 23.101, lng: 72.1 };
+    await user.click(screen.getByRole("button", { name: "Drag to move stop A" }));
+    await new Promise(resolve => setTimeout(resolve, 450));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a null place search body as unavailable instead of a raw script error", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("null", { status: 200 })));
     const user = await create();
@@ -172,5 +189,24 @@ describe("off-road check against the saved road line", { timeout: 15_000 }, () =
     await user.click(screen.getByRole("button", { name: "Snap all" }));
     await user.click(screen.getByRole("button", { name: "Update" })); await screen.findByText("Route updated!");
     expect(sdk.save.mock.calls[0][2].stops[2]).toMatchObject({ name: "Map stop C", lat: 23.005, lng: 72.003 });
+  });
+
+  it("does not let Undo snap discard a pin dragged after the snap", async () => {
+    const user = await edit();
+    await user.click(screen.getByRole("button", { name: "Snap stop Alpha to road" }));
+    sdk.point = { lat: 23.002, lng: 72.001 };
+    await user.click(screen.getByRole("button", { name: "Drag to move stop A" }));
+    await user.click(screen.getByRole("button", { name: /Undo snap/ }));
+    await user.click(screen.getByRole("button", { name: "Update" })); await screen.findByText("Route updated!");
+    expect(sdk.save.mock.calls[0][2].stops[0]).toMatchObject({ id: "alpha", lat: 23.002, lng: 72.001 });
+  });
+
+  it("Undo snap restores a snapped pin that was not moved again", async () => {
+    const user = await edit();
+    await user.click(screen.getByRole("button", { name: "Snap stop Alpha to road" }));
+    await user.click(screen.getByRole("button", { name: /Undo snap/ }));
+    expect(screen.getByText(/1 stop is more than 40 m off the road/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Update" })); await screen.findByText("Route updated!");
+    expect(sdk.save.mock.calls[0][2].stops[0]).toMatchObject({ id: "alpha", lat: 23, lng: 72 });
   });
 });

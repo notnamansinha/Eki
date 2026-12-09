@@ -348,6 +348,8 @@ function PassengerMapInner({
     sessionId: string | undefined; nextStopIndex: number; stopPositions: ReadonlyMap<string, number | null>;
   }>());
   const stopProjectionCache = useRef(new StopProjectionCache());
+  // Per-bus speed history is not route state: a route save mid-ride must not
+  // restart every bus's stability gate (and blank every ETA for 45 s or more).
   const etaSpeeds = useRef(new Map<string, VehicleSpeedSmoother>());
   const etaCarry = useRef(new Map<string, EtaCarryForward>());
   useEffect(() => {
@@ -355,10 +357,9 @@ function PassengerMapInner({
     const inputs = etaSelectionInputs.current;
     const positions = etaBusPositions.current;
     const projections = stopProjectionCache.current;
-    const speeds = etaSpeeds.current;
+    // Carried ETA ceilings are per stop, so they are route state and go too.
     const carried = etaCarry.current;
     return () => {
-      speeds.clear();
       carried.clear();
       selections.clear();
       inputs.clear();
@@ -777,11 +778,12 @@ function PassengerMapInner({
       )}
       {/* Telemetry silence does not identify which component failed. */}
       {!liveReadFailed && liveUpdatesAvailable && healthNotice && (
-        <div {...(announceHealth ? { role: "status", "aria-live": "polite" as const } : {})}>
+        <div>
           <div className="pp-notice" data-tone={healthNotice.tone === "danger" ? "danger" : "warning"}>
             <WifiOff className="w-4 h-4" aria-hidden="true" />
             <span>
-              <span className="pp-notice-title">{healthNotice.title}</span>
+              {/* Only the title is live: the summary's age ticks every few seconds and must not be re-read (SR-04). */}
+              <span className="pp-notice-title" {...(announceHealth ? { role: "status", "aria-live": "polite" as const } : {})}>{healthNotice.title}</span>
               <span className="pp-notice-detail">{healthNotice.summary}</span>
             </span>
           </div>

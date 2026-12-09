@@ -238,6 +238,17 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     expect(harness.updates).toHaveLength(0);
   });
 
+  // A bus exactly at the limit: 150 m or less boards, anything beyond is the too-far refusal (#669, #733).
+  it("refuses a passenger just beyond the 150 m boarding radius as too far, and boards one just inside it", async () => {
+    const metresPerDegree = 6_371_000 * Math.PI / 180;
+    const beyond = await join({ lat: 23 + 150.5 / metresPerDegree, lng: 72.5, accuracy: 20 });
+    expect(beyond.status).toBe(403);
+    expect((await beyond.json() as { code?: string }).code).toBe("TOO_FAR_FROM_BUS");
+    expect(harness.updates).toHaveLength(0);
+    expect((await join({ lat: 23 + 149.9 / metresPerDegree, lng: 72.5, accuracy: 20 })).status).toBe(200);
+    expect(harness.updates).toHaveLength(1);
+  });
+
   it("requires a destination station so every new manifest entry is useful to administrators", async () => {
     const response = await join({ lat: 23, lng: 72.5, accuracy: 20, alightingStopId: null });
 

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.11 | Current | 2026-12-02 |
+| EKI-ARC-003 | 4.12 | Current | 2026-12-08 |
 
 ## 1. Introduction
 
@@ -110,7 +110,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 | `feedback.ts` | `/api/feedback`, `/api/v2/feedback` | Legacy feedback endpoints, not called by the browser | `feedbackService` |
 | `requests.ts` | `/api/requests` | Admin update and removal of legacy passenger requests | Firestore |
 | `privacy.ts` | `/api/privacy`, `/api/v2/privacy-deletion-requests` | Passenger deletion request, admin list and recovery | `privacyDeletionRequests` |
-| `settings.ts` | `/api/settings`, `/api/v2/settings/global`, `/api/v2/settings/passenger-routes` | Admin update of `settings/global`; admin full replacement of `settings/passengerRoutes` after reading every named route in one `getAll` and checking its stop IDs and `HH:mm` times. Request stop times stay in a `Map`, and the stored object is built from the route document's own stop IDs (`backend/src/routes/settings.ts:162`, `settings.ts:192`) | Firestore, `lib/documentId.ts` |
+| `settings.ts` | `/api/settings`, `/api/v2/settings/global`, `/api/v2/settings/passenger-routes` | Admin update of `settings/global`; admin full replacement of `settings/passengerRoutes` after reading every named route in one `getAll` and checking its stop IDs and `HH:mm` times. Request stop times stay in a `Map`, and the stored object is built from the route document's own stop IDs (`backend/src/routes/settings.ts:170`, `settings.ts:200`) | Firestore, `lib/documentId.ts` |
 | `users.ts` | `/api/users` | Profile bootstrap as `passenger` | Firestore |
 | `operationRecovery.ts` | Shared by `fleet.ts` and `polyline.ts` | Recovery and listing handlers for long-running operations | `httpOperations` |
 
@@ -241,8 +241,8 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 |---|---|---|---|---|
 | Health probes of Firestore and RTDB | Every replica | RTDB every 30 s; Firestore by `_health` query every 60 s, or on the leader by its last lease renewal (no query) | 5 s per probe; result fresh for 75 s | `server.ts`, `backend/src/lib/healthState.ts` |
 | Route catalog watcher | Every replica | One shared Firestore listener per process (the leader's trip-state engine subscribes to the same one) | Entries kept while the listener is current, otherwise cached 5 min; 1,000 routes | `backend/src/services/routeCatalogWatcher.ts:102`, `backend/src/services/telemetryRouteService.ts:190` |
-| Matching scheduler | Every replica | Per accepted fix | 1 running and 1 newest waiting per node; 8 running, 256 waiting nodes, 5 s queue age | `telemetryRouteService.ts:1290`, `backend/src/lib/boundedKeyedExecutor.ts:43` |
-| Reroute scheduler | Every replica | On confirmed deviation | 2 running, 64 waiting nodes | `telemetryRouteService.ts:1335` |
+| Matching scheduler | Every replica | Per accepted fix | 1 running and 1 newest waiting per node; 8 running, 256 waiting nodes, 5 s queue age | `telemetryRouteService.ts:1546`, `backend/src/lib/boundedKeyedExecutor.ts:43` |
+| Reroute scheduler | Every replica | On confirmed deviation | 2 running, 64 waiting nodes | `telemetryRouteService.ts:1610` |
 | Automatic start | Every replica | Per eligible fix | 8 running, 128 waiting, 10 s queue age; 30 s retry | `backend/src/services/automaticServiceAdmission.ts:14` |
 | Durable ride recovery | Every replica | On a node without a ride | 16 running, 1,000 queued; a miss is cached 30 s, or 1 s while a turnaround claim exists | `backend/src/services/durableRideRecovery.ts:12`, `durableRideRecovery.ts:95` |
 | Trip-state engine | Leader | `activeBuses` child events | One event at a time per node; durable writes 8 running, 256 waiting, 5 s | `backend/src/services/tripStateEngine.ts:59`, `tripStateEngine.ts:1288` |
@@ -253,7 +253,7 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 | Public projection readiness and repair | Leader | 1 s and 60 s | One readiness write at a time | `backend/src/services/liveBusProjection.ts:308` |
 | Abandoned-ride reconciliation | Leader | Startup and every hour | Pages of 100 | `backend/src/services/abandonedRideReconciler.ts:18`, `backend/src/lib/reconciliationPages.ts:2` |
 | Fleet authorization reconciliation | Leader | Startup, every hour, and 30 s after the last administrator fleet change | 30 s budget per page; cursor persisted | `workerCoordinator.ts:147`, `workerCoordinator.ts:171` |
-| Privacy deletion queue | Leader | Startup, every 15 min, and when a deletion request is created | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:126` |
+| Privacy deletion queue | Leader | Startup, every 15 min, and when a deletion request is created | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:132` |
 | Retention sweep | Leader | Gate check at startup and every hour; sweeps at most once per 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:207`, `backend/src/services/retentionSweepMarker.ts:14` |
 
 Admission limits and their evidence are in [work admission](../operations/WORK_ADMISSION.md).
@@ -337,7 +337,7 @@ The firmware runs on an ESP32 with a u-blox GNSS receiver on UART. Behaviour and
 |---|---|---|---|
 | Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2266`, `main.cpp:508`, `main.cpp:108` |
 | `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2251` |
-| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2309`, `main.cpp:120`, `telemetry_policy.h:428-429` |
+| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2394`, `main.cpp:120`, `telemetry_policy.h:545-546` |
 | `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2237` |
 
 The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:119`, `main.cpp:261`).
@@ -387,7 +387,7 @@ Native tests are described in the [hardware test guide](../../hardware/test/READ
 | Leader writes | Lost lease during a write | The fence aborts the transaction; the job stops | `backend/src/lib/workerFence.ts:83` |
 | Lifecycle persistence | Firestore write fails or lock check fails | The fingerprint is released for retry and a paged replay is requested | `backend/src/services/tripStateEngine.ts:775` |
 | RTDB transactions | Cold local cache returns `null` | The update returns `null` so the SDK retries against the server value | `backend/src/routes/shifts.ts:398` |
-| Reroute | Provider error, bad geometry, lost publication | Node back to `OFF_ROUTE` with persisted backoff; circuit counts provider failures only | `backend/src/services/telemetryRouteService.ts:991` |
+| Reroute | Provider error, bad geometry, lost publication | Node back to `OFF_ROUTE` with persisted backoff; circuit counts provider failures only | `backend/src/services/telemetryRouteService.ts:1002` |
 | Browser | RTDB disconnect, listener error | "Live tracking paused" notice, cache invalidation, jittered resubscription | `frontend/src/hooks/useRTDBResume.ts`, `frontend/src/lib/liveBusRetry.ts` |
 | Browser | Admin panel exception | Isolated by `AdminPanelErrorBoundary` | `frontend/src/components/admin/AdminPanelErrorBoundary.tsx` |
 | Firmware | `401` | Credential fault latched; publishing stops until restart | `hardware/include/telemetry_policy.h:403` |
@@ -401,7 +401,7 @@ Native tests are described in the [hardware test guide](../../hardware/test/READ
 |---|---|---|
 | Telemetry retry | Fix ordering by time and sequence; a repeat returns `200 duplicate` | `backend/src/services/deviceTelemetryService.ts:246` |
 | Ride start | `Idempotency-Key` header (16 to 128 characters) bound in `_ride_session_creation_keys`; the bus lock admits one non-terminal ride per bus; the RTDB claim admits one live session per node | `backend/src/routes/shifts.ts:476`, `backend/src/services/rideSessionStart.ts:138` |
-| Automatic start | Key `automatic-service-v1` scoped to device, assignment revision and `automaticServiceEpoch` | `backend/src/services/automaticServiceAdmission.ts:103` |
+| Automatic start | Key `automatic-service-v1` scoped to device, assignment revision and `automaticServiceEpoch` | `backend/src/services/automaticServiceAdmission.ts:112` |
 | Boarding | Firestore transaction updates only the caller's manifest entry | `backend/src/routes/sessions.ts:263` |
 | Chat message | Document ID from UID and client `requestId`; message and rate record in one transaction | `sessions.ts:376` |
 | Feedback | Document ID from UID and client `requestId`; cooldown in the same transaction | `frontend/src/lib/feedbackStore.ts:76` |
@@ -434,7 +434,7 @@ Environment variables and their defaults are listed in [configuration](../CONFIG
 | Stale node threshold | `BUS_STALE_MS`, 300 s, minimum 90 s | `backend/src/services/tripStateEngine.ts:110` |
 | Reconciliation page size | 100 | `backend/src/lib/reconciliationPages.ts:2` |
 | Browser API timeout | 10 s | `frontend/src/lib/apiClient.ts:1` |
-| Passenger route schedules | At most 50 routes; times match `^([01]\d\|2[0-3]):[0-5]\d$` | `backend/src/routes/settings.ts:100`, `frontend/src/lib/passengerRouteSchedule.ts:12` |
+| Passenger route schedules | At most 50 routes; times match `^([01]\d\|2[0-3]):[0-5]\d$` | `backend/src/routes/settings.ts:108`, `frontend/src/lib/passengerRouteSchedule.ts:12` |
 | Slow sign-in restoration notice | 8 s | `frontend/src/hooks/useAuth.ts:27` |
 | Navigation network budget in the service worker | 2.5 s | `frontend/src/sw.js:77` |
 | Passenger Live routes sheet on touch screens | 450 ms rise guard; used only when at least 56 px of the panel would be hidden | `frontend/src/components/passenger/PassengerWorkspace.tsx:95` |

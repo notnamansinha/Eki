@@ -17,7 +17,7 @@ vi.mock("../middleware/requireAdmin", () => ({
   },
 }));
 
-import placesRouter from "./places";
+import placesRouter, { resolveBiasCenter } from "./places";
 
 let server: Server;
 let baseUrl = "";
@@ -179,5 +179,55 @@ describe("place search route", () => {
       { latitude: 23.0225, longitude: 72.5714 },
       { latitude: 23.0225, longitude: 72.5714 },
     ]);
+  });
+
+  it("falls back to Ahmedabad for hostile bias values and keeps a foreign query searchable", async () => {
+    const ahmedabad = { lat: 23.0225, lng: 72.5714 };
+    const hostile: unknown[][] = [["NaN", "72"], ["Infinity", "72"], ["23", "-Infinity"], ["", "72"], ["  ", "72"],
+      ["23", "72abc"], ["5.99", "72"], ["37.51", "72"], ["23", "67.99"], ["23", "98.01"], ["-23", "-72"],
+      [["23", "24"], "72"], [23, 72], [undefined, undefined]];
+    for (const [lat, lng] of hostile) expect(resolveBiasCenter(lat, lng), JSON.stringify([lat, lng])).toEqual(ahmedabad);
+    // India's box edges are inclusive.
+    expect(resolveBiasCenter("6", "98")).toEqual({ lat: 6, lng: 98 });
+    expect(resolveBiasCenter(" 37.5 ", "68")).toEqual({ lat: 37.5, lng: 68 });
+
+    const centers: unknown[] = [];
+    mockUpstream(async (init) => {
+      const body = JSON.parse(String(init.body)) as { regionCode: string; locationBias: { circle: { center: unknown } } };
+      expect(body.regionCode).toBe("IN");
+      centers.push(body.locationBias.circle.center);
+      return new Response(JSON.stringify({ places: [{ displayName: { text: "Times Square" }, location: { latitude: 40.758, longitude: -73.9855 } }] }), { status: 200 });
+    });
+    // Repeated parameters arrive as arrays; they are ignored, never a 500.
+    const repeated = searchUrl("Times Square repeated", { lat: "23" });
+    repeated.searchParams.append("lat", "24"); repeated.searchParams.set("lng", "72");
+    const response = await contractFetch(repeated);
+    expect(response.status).toBe(200);
+    // A query outside India is still answered: the bias ranks, it does not filter.
+    await expect(response.json()).resolves.toEqual({ results: [{ name: "Times Square", lat: 40.758, lng: -73.9855 }] });
+    expect(centers).toEqual([{ latitude: 23.0225, longitude: 72.5714 }]);
+  });
+
+  it("caches per query and transmitted bias centre", async () => {
+    let calls = 0;
+    mockUpstream(async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ places: [] }), { status: 200 });
+    });
+    expect((await contractFetch(searchUrl("Cache centre", { lat: "23.041", lng: "72.51" }))).status).toBe(200);
+    // Same centre once rounded to two decimals: served from the cache.
+    expect((await contractFetch(searchUrl("cache CENTRE", { lat: "23.044", lng: "72.512" }))).status).toBe(200);
+    expect(calls).toBe(1);
+    // Another centre is another upstream call.
+    expect((await contractFetch(searchUrl("Cache centre", { lat: "21.17", lng: "72.83" }))).status).toBe(200);
+    expect(calls).toBe(2);
+  });
+
+  it("answers 503 without a Places key whatever the bias", async () => {
+    delete process.env.GOOGLE_MAPS_API_KEY;
+    mockUpstream(async () => { throw new Error("upstream must not be called"); });
+    const response = await contractFetch(searchUrl("No key bias", { lat: "21.17", lng: "72.83" }));
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ code: "PLACES_NOT_CONFIGURED" });
   });
 });

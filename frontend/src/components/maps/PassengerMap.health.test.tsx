@@ -74,6 +74,19 @@ describe("passenger map live health", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  // #647 left the age in the map's live region ("still open" on the PR; CodeRabbit on the #698 stack):
+  // with no trip dock it ticks every 5 s and is re-announced, while SR-04 says only the title is.
+  it("announces only the health title, not the ticking age, when the map is the announcer", async () => {
+    vi.useFakeTimers();
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
+    state.snapshot = { bus };
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+    await act(async () => { state.listener?.({ bus: { ...bus, motionState: "uncertain", signalState: "gnss_lost", timestamp: Date.now(), backendReceivedAt: Date.now(), seq: 2 } }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+    expect(screen.getByText(/^Last known location \d+ s ago/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("GPS signal lost");
+  });
+
   it("does not spam onStopEstimatesChange or re-render in a loop during a long silence", async () => {
     vi.useFakeTimers();
     state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 1 } };

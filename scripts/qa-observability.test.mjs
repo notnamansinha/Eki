@@ -141,6 +141,11 @@ test('root 5xx traces must all be exported, unsampled ones marked, with the rati
   const unmarked = rootTraceRetention(roots, flattenSpans(payload([...okSpans, ...errorSpans.slice(0, 17), server(999, 503, 256, null)])), 0.1);
   assert.equal(unmarked.errors.allKept, false, 'an unsampled 5xx root without the marker fails');
   assert.equal(rootTraceRetention(roots.slice(0, 400), spans.slice(0, 46), 0.1).errors.allKept, false, 'no 5xx sent is not a pass');
+  // OTLP delivery is at least once and the receiver keeps every POST: a payload sent twice
+  // must not let 17 exported 5xx traces stand in for 18.
+  const resent = rootTraceRetention(roots, flattenSpans([...payload([...okSpans, ...errorSpans.slice(0, 17)]), ...payload([errorSpans[16]])]), 0.1);
+  assert.deepEqual([resent.errors.kept, resent.errors.allKept], [17, false], 'a duplicated server span is counted once');
+  assert.equal(resent.band.kept, 46);
 });
 
 test('Prometheus names follow the OTLP translation: unit words, _total for monotonic sums, ratio for unit 1', () => {

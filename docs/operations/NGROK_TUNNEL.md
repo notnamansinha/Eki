@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-003 | 1.4 | Current | 2026-12-02 |
+| EKI-OPS-003 | 1.5 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -155,7 +155,7 @@ The ngrok inspection page at `http://127.0.0.1:4040` shows each request's status
 | Devices receive `429` | `TRUST_PROXY` is not `loopback` | Set it and restart the backend |
 | Deploy fails at the backend readiness step | The origin in `NEXT_PUBLIC_BACKEND_URL` failed the readiness check. The check runs on every production release and on a staging dispatch with `deploy_backend: true`; a staging release that deploys only the frontend skips it. It retries `/health` for up to 90 s while the backend answers 502, 503 or 504 or gives no complete answer within 10 s, and stops at once on any other failure, such as the `404` of an offline tunnel. The staging secret names the Cloud Run service unless it was pointed at a tunnel. | For a tunnel, start the backend and the agent; then rerun Deploy ([CI, deployment and releases](CI_CD_AND_RELEASES.md#52-steps)) |
 
-Telemetry is sent once per second while moving and once every 3 s while stopped, so each device makes about 3,600 requests per hour while moving and about 1,200 while stopped, plus a diagnostic report every five minutes and all browser API traffic. Compare this with the account's request and data limits before every field session [2]. Do not disable TLS verification on a device to work around a tunnel problem.
+Telemetry is sent once per second while moving and once every 3 s while stopped, so each device makes about 3,600 requests per hour while moving and about 1,200 while stopped, plus a diagnostic report every 30 minutes (every 5 minutes while a fault is active) and all browser API traffic. Compare this with the account's request and data limits before every field session [2]. Do not disable TLS verification on a device to work around a tunnel problem.
 
 ## 10. References
 

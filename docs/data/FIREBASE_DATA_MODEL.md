@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 6.0 | Current | 2026-12-08 |
+| EKI-DAT-001 | 6.1 | Current | 2026-12-09 |
 
 ## 1. Purpose
 
@@ -153,7 +153,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `routeDirection`, `routeSessionId`, `routeGeometryVersion` | string, string, integer | Context the match belongs to; `routeSessionId` is `device-only` without a ride |
 | `routeState` | `ON_ROUTE`, `POSSIBLE_OFF_ROUTE`, `OFF_ROUTE`, `REROUTING`, `ON_NEW_ROUTE` | Route adherence |
 | `offRouteSampleCount` | integer | Deviation count, 0 to 2 |
-| `matchedLocation` | object or null | `{lat, lng, segmentIndex, segmentFraction, alongRouteDistanceM, distanceToRouteM, headingDifference, matchConfidence, seq, sampledAt, routeVersion, speed, uncertain?}`. `speed` (km/h) is not public. `uncertain: true` marks a match made from a GNSS-loss fix: it is displayed but never becomes `routeMatchAnchor` (`backend/src/services/telemetryRouteService.ts:700-704`) |
+| `matchedLocation` | object or null | `{lat, lng, segmentIndex, segmentFraction, alongRouteDistanceM, distanceToRouteM, headingDifference, matchConfidence, seq, sampledAt, routeVersion, speed, uncertain?}`. `speed` (km/h) is not public. `uncertain: true` marks a match made from a GNSS-loss fix: it is displayed but never becomes `routeMatchAnchor` (`backend/src/services/telemetryRouteService.ts:703-707`) |
 | `routeMatchAnchor` | object or null | Same shape: the last confident match of a reliable fix, used as the progress anchor |
 | `routeMatchHistory` | array | Up to 4 `{lat, lng, seq, sampledAt}` for the trajectory heading |
 | `matchConfidence`, `distanceToActiveRoute` | number | Latest confidence (0 to 1) and distance to the path in metres |
@@ -181,7 +181,7 @@ Reroute polylines, written once per version so that the live node never carries 
 
 | Item | Value |
 |---|---|
-| Writer | Backend reroute and departure-route activation (`telemetryRouteService.ts:778`) |
+| Writer | Backend reroute and departure-route activation (`telemetryRouteService.ts:944`) |
 | Readers | Backend matcher; passenger map when `routeSource` is `dynamic-reroute` (`frontend/src/hooks/useDynamicRouteGeometries.ts`, `frontend/src/lib/activeRouteGeometry.ts:73`). The admin Live Ops map draws no route lines and does not read this path |
 | Client rule | Read, signed in (`database.rules.json:13`) |
 | Retention | The leader's retention sweep always keeps the node's current `routeVersion` and deletes any other version once a sweep has seen it unreferenced for `GEOMETRY_UNREFERENCED_RETENTION_HOURS` (default 24 h), whatever its `createdAt` (`backend/src/services/rtdbRetention.ts:3-33`, `rtdbRetention.ts:121-127`, `rtdbRetention.ts:152`). A superseded version is normally gone 24 to 48 h after it stops being current; with lazy worker start, add the time to the next worker start. See [RTDB retention](../operations/RTDB_RETENTION.md). |
@@ -240,7 +240,7 @@ Retention: the leader prunes routes deleted in Firestore, 5 minutes after it sta
 
 | Path | Fields | Writer and readers | Retention |
 |---|---|---|---|
-| `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent`. Role sync writes it for every profile, passengers included | Kept; deleted with a passenger account (`privacyDeletionWorker.ts:72`) |
+| `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent`. Role sync writes it for every profile, passengers included | Deleted with a passenger account (`privacyDeletionWorker.ts:73`); kept for operators and administrators |
 | `driverRouteAssignments/{driverId}` | `{ {busId}: { {routeId}: true } }` | Written and removed by fleet management and role sync (`backend/src/routes/fleet.ts:125`, `backend/src/syncRoleClaims.ts:82`); read only by fleet reconciliation | Removed on unassignment |
 | `_deviceRateLimits/{deviceId}` | `{startedAt, count}`, a fixed one-minute window | Distributed device rate limiter (`deviceTelemetryService.ts:547`) | Overwritten each window |
 | `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:307`, `deviceTelemetryService.ts:950`) | Kept |
@@ -286,7 +286,7 @@ Writer: the admin route save, in one transaction with `_route_save_operations` a
 
 ### 4.3 `buses/{busId}`
 
-Fields: `id`, `name` (at most 100) and `assignedRoutes` (string array, at most 50). A legacy `assignedRouteId` is read and removed on save. Optional `active` and `automaticServiceEnabled` flags are read by automatic start (`backend/src/services/automaticServiceAdmission.ts:94`) but no endpoint writes them. Writer: admin fleet endpoints (`fleet.ts:307`). Client rule: read, signed in (`firestore.rules:104`). Retention: admin deletion.
+Fields: `id`, `name` (at most 100) and `assignedRoutes` (string array, at most 50). A legacy `assignedRouteId` is read and removed on save. Optional `active` and `automaticServiceEnabled` flags are read by automatic start (`backend/src/services/automaticServiceAdmission.ts:103`) but no endpoint writes them. Writer: admin fleet endpoints (`fleet.ts:307`). Client rule: read, signed in (`firestore.rules:104`). Retention: admin deletion.
 
 ### 4.4 `drivers/{driverId}`
 
@@ -294,7 +294,7 @@ Fields: `id`, `name`, `authUid` and `assignedBusId` (string or null). The browse
 
 ### 4.5 `settings/global`
 
-Fields: `serviceStartTime` (at most 64), `noBusesMessage` (at most 200), `noBusesSubMessage` (at most 300), `announcementText` (at most 500), `announcementActive` (boolean), `updatedAt` (Timestamp) and `updatedBy` (UID) (`backend/src/routes/settings.ts:20`). Writer: `PATCH /api/v2/settings/global`, which the administrator **Settings** tab calls with only the changed fields, and the legacy `PUT /api/settings`. Both reject unknown keys and blank text other than `announcementText`, and merge the validated fields into the document (`settings.ts:34`). Client rule: read, signed in (`firestore.rules:293`). Browsers apply defaults for fields that are missing or of the wrong type (`frontend/src/hooks/useSettings.ts:27`). The Settings tab accepts a changed `serviceStartTime` only as a clock time such as `6:30 am` or `18:30` and shows the error as the administrator types (`validateServiceStartTime` in `frontend/src/lib/adminValidation.ts`). It applies this check only to a changed value, so a stored value that is not a clock time does not block saving other fields. Every save also checks the whole draft for blank and over-length values.
+Fields: `serviceStartTime` (at most 64), `noBusesMessage` (at most 200), `noBusesSubMessage` (at most 300), `announcementText` (at most 500), `announcementActive` (boolean), `updatedAt` (Timestamp) and `updatedBy` (UID) (`backend/src/routes/settings.ts:20`). Writer: `PATCH /api/v2/settings/global`, which the administrator **Settings** tab calls with only the changed fields, and the legacy `PUT /api/settings`. Both reject unknown keys and blank text other than `announcementText`, and merge the validated fields into the document (`settings.ts:42`). Client rule: read, signed in (`firestore.rules:293`). Browsers apply defaults for fields that are missing or of the wrong type (`frontend/src/hooks/useSettings.ts:27`). The Settings tab accepts a changed `serviceStartTime` only as a clock time such as `6:30 am` or `18:30` and shows the error as the administrator types (`validateServiceStartTime` in `frontend/src/lib/adminValidation.ts`). It applies this check only to a changed value, so a stored value that is not a clock time does not block saving other fields. Every save also checks the whole draft for blank and over-length values.
 
 ### 4.6 `settings/passengerRoutes`
 
@@ -307,7 +307,7 @@ The routes that an administrator publishes in the passenger **Routes** tab, with
 | `updatedAt` | Timestamp | Last save |
 | `updatedBy` | string | UID of the administrator who saved |
 
-Writer: only `PUT /api/v2/settings/passenger-routes` ([API reference](../../backend/API.md)). The backend reads every referenced route in one `getAll`, requires each route to exist and each `stopTimes` to hold exactly the route's current stop IDs with valid times, rebuilds the record from the validated values and writes it as a full replacement, never a merge (`backend/src/routes/settings.ts:177`, `settings.ts:221`). An empty `routes` array unpublishes every route. The 16 KiB request limit allows roughly 450 stop times in total with generated stop IDs. The administrator **Settings** tab takes each stop time as typed text and converts entries such as `830`, `8.30` or `9:45 pm` to `HH:mm` before it saves; it does not save while any stop of a selected route has no valid time (`frontend/src/components/admin/PassengerRoutesSettings.tsx:49`, `PassengerRoutesSettings.tsx:215`).
+Writer: only `PUT /api/v2/settings/passenger-routes` ([API reference](../../backend/API.md)). The backend reads every referenced route in one `getAll`, requires each route to exist and each `stopTimes` to hold exactly the route's current stop IDs with valid times, rebuilds the record from the validated values and writes it as a full replacement, never a merge (`backend/src/routes/settings.ts:185`, `settings.ts:229`). An empty `routes` array unpublishes every route. The 16 KiB request limit allows roughly 450 stop times in total with generated stop IDs. The administrator **Settings** tab takes each stop time as typed text and converts entries such as `830`, `8.30` or `9:45 pm` to `HH:mm` before it saves; it does not save while any stop of a selected route has no valid time (`frontend/src/components/admin/PassengerRoutesSettings.tsx:49`, `PassengerRoutesSettings.tsx:215`).
 
 Readers: every signed-in browser, through a listener (`frontend/src/hooks/usePassengerRouteConfig.ts:47`). The passenger **Routes** tab shows each stored time in 12-hour form, for example `07:05` as `7:05 am` (`frontend/src/lib/passengerRouteSchedule.ts:96`). Client rule: read, signed in; every client write denied (`firestore.rules:293`).
 
@@ -398,7 +398,7 @@ Clients cannot read or write any of these collections, by explicit rule or throu
 | `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields (including `adminOnlyReturn`) on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:760`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:997`) | Deleted at completion, early end or reconciliation |
 | `_active_bus_locks/{busId}` | `busId`, `routeId`, `driverId`, `sessionId`, `direction`, optional `automaticTurnaround`, `adminOnlyReturn` and direction fields, `createdAt`, `updatedAt` | One non-terminal ride per bus; created in the ride-start transaction (`rideSessionStart.ts:420`) | Deleted with the ride's terminal state |
 | `_ride_session_creation_keys/{hash}` | `driverId`, `busId`, `routeId`, `sessionId`, `createdAt` | Idempotency binding of a ride start; the ID is the SHA-256 of the principal scope and the `Idempotency-Key` (`rideSessionStart.ts:138`) | Kept; survives session deletion |
-| `_userAuthorization/{uid}` | As RTDB Section 3.6 | `publishUserAuthorization`; read by rules (`firestore.rules:21`) | Kept; deleted with a passenger account (`privacyDeletionWorker.ts:67`) |
+| `_userAuthorization/{uid}` | As RTDB Section 3.6 | `publishUserAuthorization`; read by rules (`firestore.rules:21`) | Deleted with a passenger account (`privacyDeletionWorker.ts:67`); kept for operators and administrators |
 | `_worker_leases/trip-state-worker` | `ownerId`, `generation`, `renewedAt`, `expiresAt` | Worker coordinator. Release sets `ownerId: null` and an expired time and keeps `generation` (`backend/src/services/workerCoordinator.ts:109`) | Kept |
 | `_reconciliation_cursors/{scan}` | `cursor`, `updatedAt`, for `abandoned-sessions`, `fleet-authorizations` and `privacy-deletions` | Paged scans; advanced in a lease-checked transaction | Kept |
 | `_privacy_deletion_requests/{uid}` | `status`, `attempts`, `failures`, `nextAttemptAt`, `generation`, `executorId`, `deadlineAt`, `phase`, `requestedAt`, `updatedAt`, `targetCreatedAt`, error and recovery audit fields | Passenger deletion queue ([privacy deletion](../operations/PRIVACY_DELETION.md)) | Removed after a successful deletion |
@@ -411,7 +411,7 @@ Clients cannot read or write any of these collections, by explicit rule or throu
 | `_fleet_lock_recoveries/{id}` | Recovered owner, operation, executor, admin UID, `recoveredAt` | Audit of lock recovery | 90 days after `recoveredAt` |
 | `_device_diagnostics/{deviceId}` | Device, bus and route IDs, `firmwareVersion`, uptime, `freeHeapBytes`, `rssiDbm`, counters, `fault`, security state, device time, `receivedAt` | Latest diagnostics report, replaced on each report; read through `GET /api/devices/{deviceId}/diagnostics` | Replaced |
 | `_retention_state/daily_sweep` | `completedAt` (epoch ms) | Marker of the last fully successful retention sweep; the sweep skips while it is under 24 h old (`backend/src/services/retentionSweepMarker.ts`) | Overwritten by each successful sweep |
-| `_rtdb_retention_inventory/{hash}` | `path`, `fingerprint`, `firstSeenAt` | First-seen record for RTDB data without a usable time (`backend/src/services/firebaseRtdbRetention.ts:35`) | Removed with the RTDB entry or as an orphan |
+| `_rtdb_retention_inventory/{hash}` | `path`, `fingerprint`, `firstSeenAt` | First-seen record for undated legacy RTDB data and for each reroute geometry version, with a `referenced:` or `unreferenced:` fingerprint (`backend/src/services/firebaseRtdbRetention.ts:37`) | Removed with the RTDB entry or as an orphan |
 | `_health` | None | Read with `limit(1)` every 30 s by the health probe (`backend/src/server.ts:233`) | Not applicable |
 | `passenger_requests/{uid}` | `passengerId`, `busId`, `type`, `lat`, `lng`, `status`, `createdAt` | Legacy; nothing creates it. Admin `PATCH` and `DELETE /api/requests/{uid}` change or remove it (`backend/src/routes/requests.ts:33`), and passenger account deletion removes it (`privacyDeletionWorker.ts:67`) | Removed by those two paths |
 

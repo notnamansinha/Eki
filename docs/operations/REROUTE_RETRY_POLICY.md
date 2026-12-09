@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-018 | 2.1 | Current | 2026-12-07 |
+| EKI-OPS-018 | 3.0 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -68,11 +68,11 @@ The backoff above limits failed requests only. A ride that keeps leaving each ne
 - A different session starts a fresh guard; a different leg restarts only the leg count. The guard is never cleared by a successful reroute, by returning on route or by a direction reset, and survives a restart.
 - A reached cap is reported as `leg_cap` or `session_cap` even inside the interval, because it lasts the rest of the leg or session.
 - The terminus guard also holds after the bus has been within the radius with only the final stop left and drove on without the ride completing. The matching transaction records the first reliable fix there in `rerouteGuard.terminusReachedAt`, for that leg only, whether the bus was on route or not. It records only a bus that is at the terminus along its configured road (at most the radius of road left, or past it), not one whose road merely passes within the radius earlier and comes back later; such a bus is still rerouted outside the radius.
-- Departure routes (Section 3.5 of the tracking algorithms) are exempt: they neither count nor start the interval.
+- Departure routes (Section 5.5 of the tracking algorithms) are exempt: they neither count nor start the interval.
 - A held reroute only declines the claim. The ride stays `OFF_ROUTE`, the last drawn line stays, and telemetry and the bus marker are never blocked. The terminus guard skips scheduling instead.
 - Exception: when a cap (per leg or per ride) holds while the ride is off a dynamic line, the claim returns the ride to the configured line as a new route version with no Routes call. Without this the last dynamic line stayed drawn, and the ride `OFF_ROUTE` on its own road, for the rest of the leg. The interval hold keeps the last line.
-- Logs and health: one `routes_call` line per Google Routes request (`trigger` of `reroute` or `departure`, `outcome` of `success` or `failure`) and one `reroute_held` line per leg and reason (`interval`, `leg_cap`, `session_cap`, `terminus`). An itinerary of more than 25 intermediate stops is sent as several requests, and each is counted and logged with its own outcome; a request that is never sent (invalid coordinates, no API key) is not. The log message carries the event name; lines hold no positions, polylines or keys. `/api/health` shows the counters under `telemetry.routeProcessing.rerouting.guard` (`routesCalls`, `held`, `passedStopsSkipped`, the passed stops left out of itineraries, and `ridesCapped`, the rides flagged at the per-ride cap; process-local, reset on restart).
-- The per-ride cap is held as `session_cap`. The first such hold of a session, whether or not it also returned the ride to the configured line, records the ride in three places: `rerouteCapReached` (`sessionId`, `limit`, `at`) on the private live node `activeBuses/{busId}_{routeId}`, one `reroute_cap_reached` warning log line (opaque leg hash only) and the `ridesCapped` counter. The public projection does not copy `rerouteCapReached`, and no admin API or screen reads it yet; to find capped rides, use the log or the counter.
+- Logs and health: one `routes_call` line per Google Routes request (`trigger` of `reroute` or `departure`, `outcome` of `success` or `failure`) and one `reroute_held` line per leg and reason (`interval`, `leg_cap`, `session_cap`, `terminus`). An itinerary of more than 25 intermediate stops is sent as several requests, and each is counted and logged with its own outcome; a request that is never sent (invalid coordinates, no API key) is not. The log message carries the event name; lines hold no positions, polylines or keys. `/api/health` shows the counters under `telemetry.routeProcessing.rerouting.guard` (`routesCalls`, `held`, `passedStopsSkipped`, the passed stops left out of itineraries, and `ridesCapped`, the rides flagged at a cap; process-local, reset on restart). Admin route saves and previews (`backend/src/routes/polyline.ts`) and the seed script call Routes directly and log no `routes_call` line, so on a day with an admin save Monitoring's ComputeRoutes count is higher than the `routes_call` count.
+- The per-leg cap is held as `leg_cap` and the per-ride cap as `session_cap`. The first hold of either cap in a session, whether or not it also returned the ride to the configured line, records the ride once, with that cap's limit, in three places: `rerouteCapReached` (`sessionId`, `limit`, `at`) on the private live node `activeBuses/{busId}_{routeId}`, one `reroute_cap_reached` warning log line (opaque leg hash only) and the `ridesCapped` counter. The public projection does not copy `rerouteCapReached`, and no admin API or screen reads it yet; to find capped rides, use the log or the counter. A ride session has one direction (a turnaround starts a new session), so with the defaults the per-leg cap of 10 is the one a ride reaches and the per-ride cap of 20 is not reached.
 - The two caps are independent. `REROUTE_MAX_PER_LEG=0` disables only the per-leg cap; the per-ride cap still applies until `REROUTE_MAX_PER_RIDE` is also `0`. Before issue #660 the session cap was four times the per-leg value, so `0` disabled both.
 - Setting all four values to `0` restores the unguarded behaviour.
 
@@ -86,9 +86,9 @@ The guard values of Section 3.6 are environment settings ([configuration referen
 | Equal jitter | 50 % to 100 % of the ceiling | `backend/src/services/rerouteRetry.ts:12` |
 | Failure count cap | 32 | `backend/src/services/rerouteRetry.ts:18` |
 | Circuit threshold and pause | 5 failures; 60 s ceiling doubling to 300 s, 50 % to 100 % jitter | `backend/src/services/rerouteRetry.ts:47`, `backend/src/services/rerouteRetry.ts:49` |
-| Lost claim age | 60 s | `backend/src/services/telemetryRouteService.ts:288` |
+| Lost claim age | 60 s | `backend/src/services/telemetryRouteService.ts:291` |
 | Route match distance for publication | 45 m | `backend/src/services/routeMatching.ts:8` |
-| Reroute queue | 2 active, 64 waiting rides, newest fix per ride | `backend/src/services/telemetryRouteService.ts:1335` |
+| Reroute queue | 2 active, 64 waiting rides, newest fix per ride | `backend/src/services/telemetryRouteService.ts:1610` |
 | Provider timeout per live request | 3.5 s | `backend/src/lib/googleMaps.ts:24` |
 
 ## 5. Failure modes and recovery

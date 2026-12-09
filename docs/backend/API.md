@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 6.0 | Current | 2026-12-08 |
+| EKI-API-001 | 7.0 | Current | 2026-12-09 |
 
 ## 1. Introduction
 
@@ -538,7 +538,7 @@ All operations in this section require an administrator and return `Cache-Contro
 
 ### 3.9 Fleet administration
 
-All operations in this section require an administrator. Every `/api/fleet` mutation writes an audit record to `_fleet_operations`, runs through a bounded executor and takes the fleet lock shared with reconciliation and privacy deletion. Besides their own statuses, these mutations return 409 with `Retry-After: 1` while the fleet lock is held, and 503 with `Retry-After: 1` when the executor is full or the audit record cannot be written; inspect the current state before retrying a 503. A mutation that finds the lock held waits up to 5 s for it, retrying after 0.25, 0.5 and then 1 s, before it answers 409; it retries only while its change has not started, and stops waiting when the backend begins shutting down.
+All operations in this section require an administrator. Every `/api/fleet` mutation writes an audit record to `_fleet_operations`, runs through a bounded executor and takes the fleet lock shared with reconciliation and privacy deletion. Besides their own statuses, these mutations return 409 with `Retry-After: 1` while the fleet lock is held, and 503 with `Retry-After: 1` when the executor is full or the audit record cannot be written; inspect the current state before retrying a 503. A mutation that finds the lock held waits up to 5 s for it, retrying after 0.25, 0.5 and then 1 s, before it answers 409; it retries only while its change has not started, and stops waiting when the backend begins shutting down. `POST /api/fleet/reconcile` does not wait: it answers 409 at once while the lock is held.
 
 #### 3.9.1 Reconcile fleet authorization
 
@@ -627,7 +627,7 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 `PUT /api/settings` and `PATCH /api/v2/settings/global`
 
 - Caller: administrator.
-- Request: a non-empty object with any of `serviceStartTime` (1 to 64 characters), `noBusesMessage` (at most 200 characters, and at least 4 after trimming leading and trailing whitespace), `noBusesSubMessage` (1 to 300), `announcementText` (0 to 500) and `announcementActive` (boolean). Other keys are rejected. Both methods merge the given fields. `noBusesMessage` is saved trimmed; the other strings are saved as sent.
+- Request: a non-empty object with any of `serviceStartTime` (1 to 64 characters), `noBusesMessage` (at most 200 characters, and at least 4 visible characters after trimming leading and trailing whitespace: the minimum counts Unicode code points and ignores default-ignorable characters such as zero-width spaces and joiners, soft hyphens, byte order marks and bidi controls), `noBusesSubMessage` (1 to 300), `announcementText` (0 to 500) and `announcementActive` (boolean). Other keys are rejected. Both methods merge the given fields. `noBusesMessage` is saved trimmed; the other strings are saved as sent.
 - Success: 200 `{"saved":true}`. Writes `settings/global` with `updatedAt` and `updatedBy`.
 - Errors: 400; 500.
 

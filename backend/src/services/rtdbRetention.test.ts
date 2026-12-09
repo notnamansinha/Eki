@@ -155,6 +155,14 @@ describe("unreferenced geometry retention", () => {
     expect(f.records.has(version(NOW))).toBe(false);
     expect(f.records.has(version(replaced))).toBe(true);
   });
+  it("measures the period from the recorded first-seen time when that sweep's clock ran ahead", async () => {
+    const f = fixture({ [version(NOW)]: { polyline: "superseded" } });
+    // A sweep on a clock 2 h fast records a first-seen time 2 h in the future.
+    await runRtdbRetentionSweep(f.store, { now: NOW + 2 * HOUR, dryRun: false });
+    expect(await runRtdbRetentionSweep(f.store, { now: NOW + HOUR, dryRun: false })).toMatchObject({ geometryGrace: 1, deleted: 0 });
+    expect((await runRtdbRetentionSweep(f.store, { now: NOW + DAY + 2 * HOUR - 1, dryRun: false })).deleted).toBe(0);
+    expect((await runRtdbRetentionSweep(f.store, { now: NOW + DAY + 2 * HOUR, dryRun: false })).deleted).toBe(1);
+  });
   it("always keeps the current version, however long it has been current", async () => {
     const f = fixture({ [bus]: { routeVersion: OLD }, [version(OLD)]: { polyline: "current", createdAt: OLD } });
     for (const now of [NOW, NOW + DAY, NOW + 200 * DAY]) {

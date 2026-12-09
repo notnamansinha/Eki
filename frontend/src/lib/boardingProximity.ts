@@ -56,6 +56,7 @@ export function useBoardingProximity(
   const [fix, setFix] = useState<DeviceFix>();
   const [count, setCount] = useState({ key, attempt: Math.min(Math.max(resumeFrom, 0), MAX_PROXIMITY_ATTEMPTS) });
   const [denied, setDenied] = useState(false);
+  const [watchGeneration, setWatchGeneration] = useState(0);
   if (count.key !== key) setCount({ key, attempt: 0 });
 
   useEffect(() => {
@@ -69,7 +70,22 @@ export function useBoardingProximity(
       { enableHighAccuracy: true, maximumAge: 10_000 },
     );
     return () => navigator.geolocation.clearWatch(watch);
-  }, [enabled]);
+  }, [enabled, watchGeneration]);
+
+  // The browser removes a watch it refused; once location is allowed again, watch again.
+  useEffect(() => {
+    if (!enabled || !denied || typeof navigator === "undefined" || typeof navigator.permissions?.query !== "function") return;
+    let current = true;
+    let status: PermissionStatus | undefined;
+    const changed = () => { if (status && status.state !== "denied") setWatchGeneration(generation => generation + 1); };
+    // Through a promise, so a browser that cannot query this permission only skips the re-watch.
+    Promise.resolve().then(() => navigator.permissions.query({ name: "geolocation" })).then(result => {
+      if (!current) return;
+      status = result;
+      result.addEventListener("change", changed);
+    }, () => {});
+    return () => { current = false; status?.removeEventListener("change", changed); };
+  }, [enabled, denied]);
 
   const busLat = bus?.lat;
   const busLng = bus?.lng;

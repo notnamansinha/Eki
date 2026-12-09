@@ -293,7 +293,8 @@ test("a tracker whose automatic service is paused is hidden from passengers and 
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/?workspace&unstarted&paused");
   await page.getByRole("button", { name: "Track Synthetic campus route", exact: true }).click();
-  await expect(page.getByText(/^(Waiting for live bus data…|Connecting to live bus)/)).toBeVisible();
+  // The route's data has arrived (no longer "Connecting to live bus"), so the checks below see the paused bus hidden.
+  await expect(page.getByText("Waiting for live bus data…", { exact: true })).toBeVisible();
   await expect(page.getByText("Tracking paused", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Service is paused for this bus. Its location is shown, but there is no live ride to board.")).toHaveCount(0);
   await expect(page.getByText("Bus online · service not started")).toHaveCount(0);

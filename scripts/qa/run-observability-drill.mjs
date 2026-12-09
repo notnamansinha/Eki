@@ -215,6 +215,8 @@ async function startBackend(phase, sampler, logs) {
     if (ready) break;
     if (child.exitCode !== null || Date.now() > deadline) {
       child.kill();
+      // The log named below is otherwise written only after a phase starts.
+      writeFileSync(resolve(workDirectory, `${phase}-backend.log`), redact(`${logs.stdout}\n--- stderr ---\n${logs.stderr}`, secrets));
       throw new Error(`The ${phase} backend did not start; see ${workDirectory}/${phase}-backend.log`);
     }
     await sleep(250);

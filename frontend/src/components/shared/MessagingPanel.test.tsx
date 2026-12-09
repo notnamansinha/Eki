@@ -65,7 +65,7 @@ describe("ride chat user workflows", () => {
     expect(screen.getByText("Operator").parentElement?.textContent).toContain("Campus Driver");
   });
   it("reads the session's latest 200 messages, a window apart from the passenger unread badge's latest 10", async () => {
-    // The same query lets Firestore serve the open panel from the badge's watch target.
+    // The panel keeps its own 200-message query; the badge listens to a separate latest-10 query.
     panel();
     await waitFor(() => expect(mocks.listen).toHaveBeenCalledOnce());
     expect(mocks.listen.mock.calls[0][0]).toEqual({ path: ["ride_sessions", "qa-session", "messages"],

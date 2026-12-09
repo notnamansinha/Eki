@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 3.3 | Current | 2026-12-07 |
+| EKI-API-003 | 3.4 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -62,7 +62,7 @@ The events in Figure 1:
 | Direction resolved | Telemetry at an endpoint, or departure evidence on the first leg | Direction written to the session and active bus lock; never chosen by a client. A `pending` session becomes `armed`, so passengers at the origin can board and the operator can chat before departure; only Departure makes it `active` |
 | Departure | Telemetry leaves the origin | `active`, `startTime` set |
 | Completion | Telemetry confirms the stopped arrival at the final stop | `completed` |
-| Turnaround | A fresh stopped fix at the destination at least `AUTOMATIC_TURNAROUND_DWELL_MS` (default 30 s) after completion; up to 30 min later, or later still while the bus is back within 75 m of the destination | New `armed` session in the opposite direction (the same direction on a loop route, whose first and last stops are within 30 m) with `automaticTurnaround: true` and `previousSessionId` |
+| Turnaround | A fresh stopped fix at the destination at least `AUTOMATIC_TURNAROUND_DWELL_MS` (default 30 s) after completion; up to 30 min later, or later still while the bus is back within 120 m of the destination (`TURNAROUND_ARRIVAL_RADIUS_M`) | New `armed` session in the opposite direction (the same direction on a loop route, whose first and last stops are within 30 m) with `automaticTurnaround: true` and `previousSessionId` |
 | Return window passed | No turnaround 30 min after the dwell and the bus is away from the destination; at once when the route's stop pins changed since completion; or another operator or route assignment, found by automatic admission or by the next turnaround attempt | The completed session is unchanged; its unconsumed return intent is dropped and the next qualified fix starts a new automatic service |
 | End ride early | `POST /api/shifts/stop` (Section 5) | `interrupted`, `interruptionReason: "manual_end_early"` |
 | Inactivity | Hourly abandoned-ride reconciler: no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h); 24 h for a turnaround session that never departed. The same decision runs at once in the worker leader when the receiver reports again after such a silence | `interrupted`, `interruptionReason: "abandoned_session_timeout"`; the matching active bus lock and progress records are released |
