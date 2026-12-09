@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HomePage from "./page";
+import { DEVELOPER_CREDIT } from "@/config/branding";
 
 const fixture = vi.hoisted(() => ({
   auth: { user: null as null | { role: string }, loading: true, loginReady: true, restoreSlow: false,
@@ -150,5 +151,26 @@ describe("install guide discoverability", () => {
     const link = screen.getByRole("link", { name: "Install the app" });
     expect(link.getAttribute("href")).toBe("/install");
     expect(link.closest("footer")).not.toBeNull();
+  });
+});
+
+describe("developer credit (#752)", () => {
+  it("shows the credit in the sign-in footer, desktop only, without taking focus or clicks", () => {
+    fixture.auth.loading = false;
+    render(<HomePage />);
+    const credit = screen.getByText(DEVELOPER_CREDIT);
+    expect(credit.textContent).toBe("Developed by CLeF");
+    expect(credit.closest("footer")).not.toBeNull();
+    expect(credit.className).toContain("hidden");
+    expect(credit.className).toContain("lg:block");
+    expect(credit.className).toContain("pointer-events-none");
+    expect(credit.className).toContain("absolute");
+    expect(credit.tabIndex).toBe(-1);
+    expect(credit.querySelector("a, button")).toBeNull();
+  });
+  it("is not rendered while redirecting a signed-in user", () => {
+    fixture.auth.user = { role: "passenger" }; fixture.auth.loading = false;
+    render(<HomePage />);
+    expect(screen.queryByText(DEVELOPER_CREDIT)).toBeNull();
   });
 });
