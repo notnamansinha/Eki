@@ -197,8 +197,9 @@ export default function HomePage() {
         <span className="text-xs font-bold drop-shadow-md">© 2026 Eki Transit</span>
         <InstallGuideLink />
         <span className="text-xs font-bold uppercase tracking-widest drop-shadow-md">Ahmedabad, India</span>
-        {/* #752: absolutely placed inside the footer's bottom padding so it never shifts the layout. */}
-        <p className="pointer-events-none absolute inset-x-0 bottom-0.5 hidden select-none text-center text-[10px] leading-none text-white/90 drop-shadow-md lg:block">
+        {/* #752: placed in the footer's bottom padding so it never shifts the layout.
+            globals.css (.transit-landing-credit) decides where it shows. */}
+        <p className="transit-landing-credit pointer-events-none absolute inset-x-0 bottom-0.5 select-none text-center text-xs leading-none text-white drop-shadow-md">
           {DEVELOPER_CREDIT}
         </p>
       </footer>

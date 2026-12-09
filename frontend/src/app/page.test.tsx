@@ -155,16 +155,16 @@ describe("install guide discoverability", () => {
 });
 
 describe("developer credit (#752)", () => {
-  it("shows the credit in the sign-in footer, desktop only, without taking focus or clicks", () => {
+  it("shows the credit in the sign-in footer without taking focus or clicks", () => {
     fixture.auth.loading = false;
     render(<HomePage />);
     const credit = screen.getByText(DEVELOPER_CREDIT);
-    expect(credit.textContent).toBe("Developed by CLeF");
     expect(credit.closest("footer")).not.toBeNull();
-    expect(credit.className).toContain("hidden");
-    expect(credit.className).toContain("lg:block");
-    expect(credit.className).toContain("pointer-events-none");
-    expect(credit.className).toContain("absolute");
+    // jsdom applies no stylesheet: e2e/admin-access/landing-layout.spec.ts checks
+    // in a browser where .transit-landing-credit shows and that it clears the footer row.
+    for (const token of ["transit-landing-credit", "pointer-events-none", "absolute", "text-xs"]) {
+      expect(credit.classList.contains(token), token).toBe(true);
+    }
     expect(credit.tabIndex).toBe(-1);
     expect(credit.querySelector("a, button")).toBeNull();
   });

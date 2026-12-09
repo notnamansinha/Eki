@@ -80,3 +80,45 @@ for (const viewport of [{ width: 1280, height: 585 }, { width: 390, height: 844 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
+
+// #752: the developer credit shows on desktops only (at least 64rem wide, a fine
+// pointer, taller than 32rem), inside the footer's bottom padding.
+for (const { viewport, touch = false, shown } of [
+  { viewport: { width: 1280, height: 585 }, shown: true },
+  { viewport: { width: 1280, height: 800 }, shown: true },
+  { viewport: { width: 1920, height: 878 }, shown: true },
+  { viewport: { width: 1024, height: 520 }, shown: true },
+  { viewport: { width: 1280, height: 500 }, shown: false },
+  { viewport: { width: 1000, height: 800 }, shown: false },
+  { viewport: { width: 390, height: 844 }, shown: false },
+  { viewport: { width: 1194, height: 834 }, touch: true, shown: false },
+]) {
+  const where = `${viewport.width}x${viewport.height}${touch ? " on a touch screen" : ""}`;
+  test(`developer credit is ${shown ? "shown below the footer row" : "hidden"} at ${where}`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL, viewport, hasTouch: touch, isMobile: touch });
+    try {
+      const page = await context.newPage();
+      await page.goto("/?landing&restoreHang");
+      await expect(page.getByRole("button", { name: "Continue with Google", exact: true })).toBeEnabled();
+      const credit = page.locator(".transit-landing-credit");
+      await expect(credit).toHaveCount(1);
+      if (!shown) {
+        await expect(credit).toBeHidden();
+        return;
+      }
+      await expect(credit).toBeVisible();
+      const geometry = await page.locator(".transit-landing footer").evaluate(footer => {
+        const note = footer.querySelector(".transit-landing-credit")!;
+        const box = note.getBoundingClientRect();
+        const rowBottom = Math.max(...Array.from(footer.children)
+          .filter(child => child !== note)
+          .map(child => child.getBoundingClientRect().bottom));
+        return { top: box.top, bottom: box.bottom, rowBottom, fontSize: parseFloat(getComputedStyle(note).fontSize) };
+      });
+      expect(geometry.fontSize).toBeGreaterThanOrEqual(12);
+      expect(geometry.top).toBeGreaterThanOrEqual(geometry.rowBottom);
+      expect(geometry.bottom).toBeLessThanOrEqual(viewport.height);
+      expect(await page.evaluate(() => scrollY === 0 && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    } finally { await context.close(); }
+  });
+}
