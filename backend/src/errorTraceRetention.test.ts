@@ -319,6 +319,24 @@ describe("error trace retention", () => {
     expect(processor.stats()).toMatchObject({ bufferedSpans: 0, openTraces: 0 });
   });
 
+  it("adds a late child of a retained root to its trace while another root of the same remote trace is still open", async () => {
+    const { tracer, child, processor, exporter } = setup({ lateSpanGraceMillis: 20 });
+    // Two requests that carry the same unsampled traceparent are two local roots of one trace.
+    const remote = trace.setSpanContext(ROOT_CONTEXT, {
+      traceId: "5".repeat(32), spanId: "6".repeat(16), traceFlags: TraceFlags.NONE, isRemote: true,
+    });
+    const failed = tracer.startSpan("GET /fail", { kind: SpanKind.SERVER }, remote);
+    const passed = tracer.startSpan("GET /ok", { kind: SpanKind.SERVER }, remote);
+    const failedHandler = child(failed, "request handler");
+    failed.setStatus({ code: SpanStatusCode.ERROR });
+    failed.end();
+    failedHandler.end(); // inside the grace period, as Express 5 handler spans do
+    passed.end(); // the other root ends without failing
+    await new Promise(resolve => setTimeout(resolve, 80));
+    expect(exporter.spans.map(span => span.name)).toEqual(["GET /fail", "request handler"]);
+    expect(processor.stats()).toMatchObject({ bufferedSpans: 0, openTraces: 0 });
+  });
+
   it("exports pending retained traces on forceFlush and shutdown", async () => {
     for (const drain of ["forceFlush", "shutdown"] as const) {
       const { server, processor, exporter, sampled } = setup({ lateSpanGraceMillis: 60_000 });

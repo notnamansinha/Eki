@@ -183,6 +183,28 @@ describe("aborted checks, hidden time and tapped checks", () => {
     expect(h.handlers.onPaused).toHaveBeenCalledWith(true);
   });
 
+  it("time hidden before the poller started does not count towards the absence limit either", async () => {
+    // The bus left the live data while the phone was locked; the rider unlocks it 35 min later.
+    const h = harness({ random: [0] });
+    h.setVisible(false); h.poller.start(h.handlers); await h.advance(35 * 60_000);
+    expect(h.checks).toHaveLength(0);
+    h.setVisible(true); h.poller.resume("return"); await h.advance(1);
+    expect(h.checks).toHaveLength(1);
+    expect(h.handlers.onPaused).not.toHaveBeenCalled();
+  });
+
+  it("flapping connectivity never fires two checks closer than the jittered 15 s step", async () => {
+    const h = harness({ random: [0] });
+    h.poller.start(h.handlers); await h.advance(1);
+    for (let i = 0; i < 120; i++) {
+      const online = i % 2 === 1; h.setOnline(online);
+      h.poller.resume(online ? "online" : "return"); await h.advance(1_500);
+    }
+    const gaps = h.checks.slice(1).map((at, i) => at - h.checks[i]);
+    expect(gaps.length).toBeGreaterThan(0);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(15_000 * 0.8);
+  });
+
   it("a poller made for a tap checks at once, not after 0-5 s", async () => {
     const h = harness({ random: [0.99] }); const t0 = h.time();
     const tapped = new JoinedRideStatusPoller(h.env, 0);

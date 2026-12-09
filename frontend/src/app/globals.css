@@ -233,6 +233,21 @@ body {
   }
 }
 
+/* #752: the developer credit sits in the footer's bottom padding, so it never
+   moves the sign-in form or the footer row. It shows on desktops only: windows
+   at least 64rem wide with a mouse or trackpad (the same test as the desktop
+   route schedules), and taller than 32rem. Shorter windows cut that padding to
+   0.75rem to fit sign-in, which leaves no room for the credit's 12px line. */
+.transit-landing-credit {
+  display: none;
+}
+
+@media (min-width: 64rem) and (any-pointer: fine) and (not (max-height: 32rem)) {
+  .transit-landing-credit {
+    display: block;
+  }
+}
+
 /* The mobile home retains its full-width shell. Give the desktop list the height
    freed by the shallower artwork, with its own scrollbar above the dock. */
 .passenger-home-count,

@@ -137,7 +137,8 @@ describe("reroute success rate guard", () => {
     expect(callsAfterLeg).toEqual([1, 2, 3, 4, 4]);
     expect(bus().rerouteGuard).toMatchObject({ sessionCount: 4 });
     expect(service.getRouteProcessingStatus().rerouting.guard.held.session_cap).toBeGreaterThan(0);
-    expect(bus().rerouteCapReached).toMatchObject({ sessionId: "s1", limit: 4 });
+    // Flagged once, at the first cap that held (the per-leg cap of 1 on the first leg).
+    expect(bus().rerouteCapReached).toMatchObject({ sessionId: "s1", limit: 1 });
     expect(service.getRouteProcessingStatus().rerouting.guard.ridesCapped).toBe(1);
   });
 

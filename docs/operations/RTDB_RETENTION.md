@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-022 | 1.3 | Current | 2026-12-02 |
+| EKI-OPS-022 | 1.4 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -50,7 +50,7 @@ The current clients keep profiles and messages in Firestore. RTDB `users` and `m
 |---|---|---|
 | Legacy retention period | 180 days | `backend/src/services/rtdbRetention.ts:5` |
 | `GEOMETRY_UNREFERENCED_RETENTION_HOURS` | `24` by default; a whole number from 24 to 4,320, anything else refuses startup. The staging manifest sets `24` | `backend/src/services/rtdbRetention.ts:14-33`, `backend/src/services/retentionSweeper.ts:101` |
-| Publisher stall limit | 1 day | `backend/src/services/rtdbRetention.ts:7`, `backend/src/services/telemetryRouteService.ts:819` |
+| Publisher stall limit | 1 day | `backend/src/services/rtdbRetention.ts:7`, `backend/src/services/telemetryRouteService.ts:973` |
 | Time fields (legacy trees) | `timestamp`, `createdAt`, `updatedAt`, `sentAt`, `endTime`, `completedAt` | `backend/src/services/rtdbRetention.ts:35` |
 | Nesting and size bound | 32 levels, 100,000 nodes | `backend/src/services/rtdbRetention.ts:72` |
 | RTDB page size | 25 keys | `backend/src/services/firebaseRtdbRetention.ts:8` |
@@ -90,7 +90,7 @@ $env:LEGACY_RTDB_RETIRED = "true"; npm run retention:rtdb -- --dry-run; Remove-I
 
 After reviewing the dry run, run `npm run retention:rtdb -- --apply` from `backend/`.
 
-Expected result: a summary with `"dryRun": false`. `changedDuringDeletion` counts records that changed between the read and the delete and were therefore kept. A failure prints a message without database contents; check credentials and connectivity, then run again.
+Expected result: a summary with `"dryRun": false`. `changedDuringDeletion` counts records that changed between the read and the delete and were therefore kept, and records that were already gone, which this run did not delete. A failure prints a message without database contents; check credentials and connectivity, then run again.
 
 ## 6. Verification
 
@@ -101,6 +101,7 @@ Expected result: a summary with `"dryRun": false`. `changedDuringDeletion` count
 | The sweep and the command pass the configured period; an invalid period refuses startup | `backend/src/services/retentionDailyGate.test.ts`, `backend/src/rtdbRetentionCli.test.ts` |
 | The staging manifest deploys the 24 h period with the RTDB dry run on | `scripts/deploy-backend-manifest.test.mjs` |
 | Firebase adapter: fingerprint recheck on transaction retry, dry-run inventory reads without writes, window restart for changed content | `backend/src/services/firebaseRtdbRetention.test.ts` |
+| Deletion from a cold SDK cache, as in every sweep (no listener holds these trees); a replaced record is kept and one already gone is not counted as deleted; two sweeps racing on one version count one deletion | `backend/src/services/firebaseRtdbRetention.test.ts`; against the emulators, `backend/src/rtdbRetention.integration.test.ts` (run by `npm run test:rules`) |
 | Command-line arguments | `backend/src/rtdbRetentionCli.test.ts` |
 | Category isolation and RTDB sweep ordering | `backend/src/services/retentionSweepExecution.test.ts` |
 | Daily gate, marker only after success, RTDB dry-run switch; hourly gate checks on a long-lived leader (a skipped first check is followed by a sweep within an hour of falling due, no second sweep in a day, no overlapping sweeps, no hourly dry-run repeats) | `backend/src/services/retentionDailyGate.test.ts`, `retentionSweepMarker.test.ts` |

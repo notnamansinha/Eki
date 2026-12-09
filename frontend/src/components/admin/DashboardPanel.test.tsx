@@ -112,6 +112,23 @@ describe("admin service creation", () => {
     expect(screen.getByText("Completed")).toBeTruthy();
     expect(screen.queryByText("Service paused")).toBeNull();
   });
+  it("names the admin-only return and a parked return instead of a silent gap (#662)", () => {
+    state.entries = [{ ...fixtureBus("reverse"), adminOnlyReturn: true, tripState: "in_service", motionState: "moving" } as ActiveBusEntry];
+    const { unmount } = render(<DashboardPanel />);
+    expect(screen.getAllByText(/RETURNING to first stop/).length).toBeGreaterThan(0);
+    unmount();
+    state.entries = [{ ...fixtureBus("reverse"), adminOnlyReturn: true, tripState: "in_service", motionState: "stopped" } as ActiveBusEntry];
+    render(<DashboardPanel />);
+    expect(screen.getAllByText(/Parked · next service starts automatically/).length).toBeGreaterThan(0);
+  });
+  it("names the admin-only return read from the projection's adminBuses, as the fleet store parses it (#662)", async () => {
+    const { fleetRouteBuses } = await import("@/lib/fleetRouteBuses");
+    // As published: the passenger record under adminBuses, which only admins can read.
+    const parsed = fleetRouteBuses({ adminBuses: { "node:qa-bus_qa-route": { ...fixtureBus("reverse"), motionState: "moving", speed: 30 } } });
+    state.entries = Object.values(parsed) as unknown as ActiveBusEntry[];
+    render(<DashboardPanel />);
+    expect(screen.getAllByText(/RETURNING to first stop · admin only/).length).toBeGreaterThan(0);
+  });
   it("does not offer resume while the paused receiver is offline", () => {
     state.entries = [{ ...fixtureBus(), status: "offline", sessionId: undefined, automaticServicePaused: true, deviceState: "offline" } as ActiveBusEntry];
     render(<DashboardPanel />);
@@ -599,5 +616,20 @@ describe("Live Ops field fixes", () => {
     expect(selectedCards(container)).toEqual([]);
     await user.click(container.querySelector('[data-marker*="23.1"]') as HTMLElement);
     expect(selectedCards(container)).toEqual([1]);
+  });
+
+  // Review of #734: IDs may contain "_", so a joined "bus_route" key would match both of these.
+  it("keeps the selection on one card when bus and route IDs contain the separator", async () => {
+    state.buses = [{ id: "bus_a", name: "", assignedRoutes: ["r"] }, { id: "bus", name: "", assignedRoutes: ["a_r"] }];
+    state.routes = [{ ...route, id: "r", name: "R", stops: [] }, { ...route, id: "a_r", name: "A R", stops: [] }];
+    state.entries = [
+      { ...fixtureBus("forward", "s1", "bus_a"), routeId: "r" } as ActiveBusEntry,
+      { ...fixtureBus("forward", "s2", "bus"), routeId: "a_r", lat: 23.1, lng: 72.1 } as ActiveBusEntry,
+    ];
+    const user = userEvent.setup(); const { container } = render(<DashboardPanel />);
+    await user.click(screen.getByRole("button", { name: "Open live chat for bus" }).closest("[data-fleet-card]")!.querySelector("button[aria-expanded]")!);
+    expect(selectedCards(container)).toEqual([1]);
+    await user.click(container.querySelector('[data-marker*="23.1"]') as HTMLElement);
+    expect(selectedCards(container)).toEqual([]);
   });
 });

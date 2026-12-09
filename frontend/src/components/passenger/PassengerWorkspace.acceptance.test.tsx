@@ -567,6 +567,31 @@ describe("scoped passenger acceptance", () => {
     expect(screen.getByText("Light feedback")).toBeTruthy();
   });
 
+  // #716 review (CodeRabbit): choosing stops, then Back, stops streaming the route; that is not a ride end.
+  it("does not end a followed ride or the service when the passenger goes Back without boarding", async () => {
+    const user = await followRide();
+    await user.click(screen.getByRole("button", { name: "Back to home" }));
+    vi.useFakeTimers();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.queryByText("Light feedback")).toBeNull();
+    expect(screen.queryByText(/Service ended/)).toBeNull();
+  });
+
+  // #716 review (CodeRabbit, left open): the bus completes the followed ride and arms its return in one
+  // delivery (a phone back from the background gets only the latest record). Observing the return ride
+  // replaced the followed one before its end was seen, so its light prompt was lost.
+  it("asks lightly about a followed ride whose bus arms its return in the same delivery", async () => {
+    await followRide();
+    vi.useFakeTimers();
+    await act(async () => {
+      emit("A", { bus_A: { ...bus("next"), tripState: "pre_departure", direction: "reverse", lastCompletedSessionId: "old", lastCompletedAt: Date.now(), lastCompletedRouteId: "A" } });
+      await flush();
+    });
+    expect(screen.getByText("Route ended")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.getByText("Light feedback")).toBeTruthy();
+  });
+
   // #716 review: "Service ended" showed after every outbound ride, though the automatic return arms on
   // the same route about 30 s later.
   it("waits for the next bus, not service ended, when a joined ride completes and the bus still reports", async () => {

@@ -494,7 +494,10 @@ async function saveRoute(req: Request, res: Response) {
   const saveId = typeof req.body?.saveId === "string" ? req.body.saveId : "";
   const expectedVersion = req.body?.expectedVersion;
   const stops = validateStops(req.body?.stops);
+  // Optional: omitted keeps the stored value (#662, morning pickup route flag).
+  const returnTripPassengerVisible = req.body?.returnTripPassengerVisible;
   if (
+    (returnTripPassengerVisible !== undefined && typeof returnTripPassengerVisible !== "boolean") ||
     routeId === null ||
     !isSafeDocumentId(routeId) ||
     !name ||
@@ -539,6 +542,7 @@ async function saveRoute(req: Request, res: Response) {
     name,
     color,
     stops,
+    ...(returnTripPassengerVisible === undefined ? {} : { returnTripPassengerVisible }),
   });
   const leaseOwner = randomBytes(16).toString("hex");
   let claimed = false;
@@ -679,6 +683,10 @@ async function saveRoute(req: Request, res: Response) {
       name,
       color,
       stops,
+      // A full set would otherwise drop the flag on every unrelated edit.
+      returnTripPassengerVisible: typeof returnTripPassengerVisible === "boolean"
+        ? returnTripPassengerVisible
+        : claim.existingRoute?.returnTripPassengerVisible === true,
       waypoints,
       ...geometry,
       geometrySignature,

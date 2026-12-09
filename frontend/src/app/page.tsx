@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import TransitArtwork from "@/components/shared/TransitArtwork";
 import InstallGuideLink from "@/components/shared/InstallGuideLink";
+import { DEVELOPER_CREDIT } from "@/config/branding";
 
 const WORKSPACES = ["/admin", "/passenger"] as const;
 
@@ -196,6 +197,11 @@ export default function HomePage() {
         <span className="text-xs font-bold drop-shadow-md">© 2026 Eki Transit</span>
         <InstallGuideLink />
         <span className="text-xs font-bold uppercase tracking-widest drop-shadow-md">Ahmedabad, India</span>
+        {/* #752: placed in the footer's bottom padding so it never shifts the layout.
+            globals.css (.transit-landing-credit) decides where it shows. */}
+        <p className="transit-landing-credit pointer-events-none absolute inset-x-0 bottom-0.5 select-none text-center text-xs leading-none text-white drop-shadow-md">
+          {DEVELOPER_CREDIT}
+        </p>
       </footer>
     </main>
   );

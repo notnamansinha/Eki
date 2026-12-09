@@ -50,6 +50,10 @@ describe("admin form validation", () => {
     expect(validateSettingsInput({ ...valid, noBusesMessage: " " })).toBe("No-buses headline is required.");
     expect(validateSettingsInput({ ...valid, noBusesMessage: "TEA" })).toMatch(/at least 4 characters/);
     expect(validateSettingsInput({ ...valid, noBusesMessage: " Closed " })).toBeNull();
+    // Same rule as the API (#687): invisible characters and emoji halves do not count.
+    for (const junk of ["\u200B\u200B\u200B\u200B", "TEA\u200B", "TE\u00ADA", "\u{1F68C}\u{1F68C}"]) {
+      expect(validateSettingsInput({ ...valid, noBusesMessage: junk }), JSON.stringify(junk)).toMatch(/at least 4 characters/);
+    }
     expect(validateSettingsInput({ ...valid, announcementText: "x".repeat(501) })).toBe("Announcement text must be 500 characters or fewer.");
   });
 

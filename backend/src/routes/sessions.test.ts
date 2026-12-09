@@ -13,6 +13,7 @@ const harness = vi.hoisted(() => ({
   joinUid: "passenger_1",
   sessionDirection: "forward" as unknown,
   sessionStatus: "active",
+  adminOnlyReturn: false,
   completeBeforeTransaction: false,
   livePosition: { lat: 23, lng: 72.5 } as { lat: unknown; lng: unknown },
 }));
@@ -35,6 +36,7 @@ vi.mock("../lib/firebaseAdmin", () => {
   });
   const sessionData = () => ({
     status: harness.sessionStatus,
+    adminOnlyReturn: harness.adminOnlyReturn,
     busId: "bus_1",
     routeId: "route_1",
     direction: harness.sessionDirection,
@@ -126,6 +128,7 @@ beforeEach(() => {
   harness.joinUid = "passenger_1";
   harness.sessionDirection = "forward";
   harness.sessionStatus = "active";
+  harness.adminOnlyReturn = false;
   harness.completeBeforeTransaction = false;
   harness.livePosition = { lat: 23, lng: 72.5 };
 });
@@ -194,6 +197,12 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     expect(args[keyIndex + 1]).toBeInstanceOf(FieldValue);
   });
 
+  it("never lets a passenger board an admin-only return trip", async () => {
+    harness.adminOnlyReturn = true;
+    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+    expect(response.status).toBe(409);
+    expect(harness.updates).toHaveLength(0);
+  });
   it("rejects a first-time passenger without coordinates before live lookup", async () => {
     const response = await join({});
 
@@ -227,6 +236,17 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     expect(body.error).toContain("about 1110 m away");
     expect(body.error).toContain("150 m or less");
     expect(harness.updates).toHaveLength(0);
+  });
+
+  // A bus exactly at the limit: 150 m or less boards, anything beyond is the too-far refusal (#669, #733).
+  it("refuses a passenger just beyond the 150 m boarding radius as too far, and boards one just inside it", async () => {
+    const metresPerDegree = 6_371_000 * Math.PI / 180;
+    const beyond = await join({ lat: 23 + 150.5 / metresPerDegree, lng: 72.5, accuracy: 20 });
+    expect(beyond.status).toBe(403);
+    expect((await beyond.json() as { code?: string }).code).toBe("TOO_FAR_FROM_BUS");
+    expect(harness.updates).toHaveLength(0);
+    expect((await join({ lat: 23 + 149.9 / metresPerDegree, lng: 72.5, accuracy: 20 })).status).toBe(200);
+    expect(harness.updates).toHaveLength(1);
   });
 
   it("requires a destination station so every new manifest entry is useful to administrators", async () => {

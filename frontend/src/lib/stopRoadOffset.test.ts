@@ -23,6 +23,28 @@ describe("stopRoadOffsets", () => {
     expect(far.snapPoint!.lat).toBeCloseTo(23.005, 5);
   });
 
+  it("handles a far-off pin, two stops on the same point and a line with a repeated vertex", () => {
+    // A pin 5 km out (e.g. in the sea) is measured and snaps onto the line itself.
+    const [far] = stopRoadOffsets([{ lat: 23.005, lng: 72 + metresEast(5_000) }], road);
+    expect(far.offRoad).toBe(true);
+    // Within 0.5%: this helper uses 111,320 m per degree, the snapper a 6,371 km sphere.
+    expect(Math.abs(far.distanceM! - 5_000)).toBeLessThan(25);
+    expect(far.snapPoint).toMatchObject({ lng: 72 });
+    // Duplicate vertices give a zero-length segment; no NaN may leak out.
+    const repeated = [road[0], road[0], { lat: 23.005, lng: 72 }, { lat: 23.005, lng: 72 }, road[1]];
+    const [first, second, bad] = stopRoadOffsets([
+      { lat: 23.005, lng: 72 + metresEast(54) },
+      { lat: 23.005, lng: 72 + metresEast(54) },
+      { lat: Number.NaN, lng: 72 },
+    ], repeated);
+    expect(first).toEqual(second);
+    expect(first.distanceM).toBeCloseTo(54, 0);
+    expect(Number.isFinite(first.snapPoint!.lat) && Number.isFinite(first.snapPoint!.lng)).toBe(true);
+    expect(bad).toEqual({ distanceM: null, offRoad: false, snapPoint: null, changedSinceLine: false });
+    // A line of one repeated point is not a road line.
+    expect(stopRoadOffsets([{ lat: 23, lng: 72.001 }], [road[0]])[0].distanceM).toBeNull();
+  });
+
   it("reports no offset when there is no road line", () => {
     expect(stopRoadOffsets([{ lat: 23, lng: 72 }], [])).toEqual([
       { distanceM: null, offRoad: false, snapPoint: null, changedSinceLine: false },

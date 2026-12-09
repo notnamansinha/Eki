@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 5.1 | Current | 2026-12-07 |
+| EKI-API-001 | 7.0 | Current | 2026-12-09 |
 
 ## 1. Introduction
 
@@ -401,8 +401,9 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 - Caller: passenger with a `users/{uid}` profile.
 - Request: `{"boardingStopId","alightingStopId","lat","lng","accuracy"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. `lat`, `lng` and `accuracy` (0 to 100 m) are required the first time; a passenger already in the manifest may change stops without them. Other fields, including a legacy `boardingCode`, are ignored.
 - Checks on first boarding: the live record belongs to this session, is active, is not offline or `uncertain`, and has a fix from the last 60 s; the passenger is within 150 m of that fix. The location comes from the browser and is not proof of presence.
+- The automatic return after a ride (a session with `adminOnlyReturn: true`, see the [automatic GNSS service](../operations/AUTOMATIC_GNSS_SERVICE.md#41-admin-only-return-leg-defaults-applied-662)) is never open for boarding.
 - Success: 200 `{"joined":true,"sessionId"}`. Adds or updates only the caller's manifest entry; the name and `joinedAt` are set by the backend.
-- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
+- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, session is the admin-only return ("This trip is not open for boarding."), direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
 
 #### 3.6.2 Read the legacy boarding code
 
@@ -455,6 +456,7 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 | `saveId` | Operation ID for this exact content (Section 2.6) |
 | `expectedVersion` | `0` for `create`; the route's current `configVersion` for `edit` |
 | `stops` | 2 to 100 objects with a unique `id`, `name` (1 to 100 characters), `shortName` (1 to 32 characters), `lat` and `lng` |
+| `returnTripPassengerVisible` | Optional boolean. `true` marks a morning pickup route: the automatic return after a ride stays passenger-visible. `false` makes that return admin-only. Omitted keeps the stored value; a new route without it is `false`. Any other type is `INVALID_ROUTE_DATA` |
 
 - Behaviour: the backend holds a 30 s lease on `saveId`, refuses an edit while a ride, or an active bus lock held by a session, uses the route, reuses the stored forward and reverse geometry when the stop coordinates are unchanged and otherwise computes both directions through Google, then commits only if the version still matches. `configVersion` increases on every save and `geometryVersion` only when geometry is recomputed.
 - Success: 200 `{"saved":true,"status":"succeeded","saveId","routeId","configVersion","geometryVersion","geometryReused", ...geometry}`; a repeat with the same `saveId` returns the same body. 202 `{"status":"processing","saveId","retryAfterMs":1000}` with `Retry-After: 1` while another request holds the lease. Both carry `Location` pointing to the save-operation resource on the same path generation.
@@ -536,7 +538,7 @@ All operations in this section require an administrator and return `Cache-Contro
 
 ### 3.9 Fleet administration
 
-All operations in this section require an administrator. Every `/api/fleet` mutation writes an audit record to `_fleet_operations`, runs through a bounded executor and takes the fleet lock shared with reconciliation and privacy deletion. Besides their own statuses, these mutations return 409 with `Retry-After: 1` while the fleet lock is held, and 503 with `Retry-After: 1` when the executor is full or the audit record cannot be written; inspect the current state before retrying a 503. A mutation that finds the lock held waits up to 5 s for it, retrying after 0.25, 0.5 and then 1 s, before it answers 409; it retries only while its change has not started, and stops waiting when the backend begins shutting down.
+All operations in this section require an administrator. Every `/api/fleet` mutation writes an audit record to `_fleet_operations`, runs through a bounded executor and takes the fleet lock shared with reconciliation and privacy deletion. Besides their own statuses, these mutations return 409 with `Retry-After: 1` while the fleet lock is held, and 503 with `Retry-After: 1` when the executor is full or the audit record cannot be written; inspect the current state before retrying a 503. A mutation that finds the lock held waits up to 5 s for it, retrying after 0.25, 0.5 and then 1 s, before it answers 409; it retries only while its change has not started, and stops waiting when the backend begins shutting down. `POST /api/fleet/reconcile` does not wait: it answers 409 at once while the lock is held.
 
 #### 3.9.1 Reconcile fleet authorization
 
@@ -625,7 +627,7 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 `PUT /api/settings` and `PATCH /api/v2/settings/global`
 
 - Caller: administrator.
-- Request: a non-empty object with any of `serviceStartTime` (1 to 64 characters), `noBusesMessage` (at most 200 characters, and at least 4 after trimming leading and trailing whitespace), `noBusesSubMessage` (1 to 300), `announcementText` (0 to 500) and `announcementActive` (boolean). Other keys are rejected. Both methods merge the given fields. `noBusesMessage` is saved trimmed; the other strings are saved as sent.
+- Request: a non-empty object with any of `serviceStartTime` (1 to 64 characters), `noBusesMessage` (at most 200 characters, and at least 4 visible characters after trimming leading and trailing whitespace: the minimum counts Unicode code points and ignores default-ignorable characters such as zero-width spaces and joiners, soft hyphens, byte order marks and bidi controls), `noBusesSubMessage` (1 to 300), `announcementText` (0 to 500) and `announcementActive` (boolean). Other keys are rejected. Both methods merge the given fields. `noBusesMessage` is saved trimmed; the other strings are saved as sent.
 - Success: 200 `{"saved":true}`. Writes `settings/global` with `updatedAt` and `updatedBy`.
 - Errors: 400; 500.
 

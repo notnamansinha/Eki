@@ -448,8 +448,9 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
     await f.send(23.004, 233_000, "stopped"); await f.send(23.004, 234_000, "stopped"); await f.send(23.004, 235_000, "stopped");
     expect(f.live()).toMatchObject({ direction: "forward", tripState: "completed" });
     expect([...state.docs.keys()].filter(path => path.startsWith("completed_trips/"))).toHaveLength(3);
-    // Three journeys plus one fresh computation after deliberate active-node erasure.
-    expect(state.compute).toHaveBeenCalledTimes(4);
+    // The two passenger-visible journeys compute a route each. The admin-only return,
+    // including its restore after deliberate active-node erasure, makes no Routes call (#662 D5).
+    expect(state.compute).toHaveBeenCalledTimes(2);
   });
   it("isolates interleaved buses and routes", async () => {
     const a = await fixture(), b = await fixture(false);
@@ -542,7 +543,9 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
     expect(f.live()).toMatchObject({ direction: "reverse", tripState: "pre_departure", previousSessionId: f.sessionId });
     const returns = [...state.docs.values()].filter(value => value.previousSessionId === f.sessionId && value.id);
     expect(returns).toHaveLength(1);
-    expect(publicLiveBus(f.live())).toMatchObject({ direction: "reverse", tripState: "pre_departure" });
+    // The return after a ride is admin-only: live for admins, absent from the passenger view.
+    expect(f.live()).toMatchObject({ adminOnlyReturn: true });
+    expect(publicLiveBus(f.live())).toBeNull();
     await f.send(23.004, 57_000 + gap + 45 * 60_000, "stopped");
     expect(f.live().tripState).toBe("pre_departure");
     expect(state.docs.get(`ride_sessions/${returns[0].id}`)?.status).toBe("armed");

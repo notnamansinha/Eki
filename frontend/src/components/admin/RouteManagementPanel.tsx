@@ -57,8 +57,9 @@ function PlacesSearchBox({ onPlaceSelect, biasCenter, inputRef }: {
   const [searchError, setSearchError] = useState("");
   const [searchNotice, setSearchNotice] = useState("");
 
-  const biasLat = biasCenter?.lat;
-  const biasLng = biasCenter?.lng;
+  // At the precision sent, so a pin move that keeps the sent centre does not search again.
+  const biasLat = biasCenter?.lat.toFixed(2);
+  const biasLng = biasCenter?.lng.toFixed(2);
 
   useEffect(() => {
     if (value.trim().length < 3) {
@@ -78,7 +79,7 @@ function PlacesSearchBox({ onPlaceSelect, biasCenter, inputRef }: {
         const token = await currentUser.getIdToken();
         if (controller.signal.aborted) return;
         const biasParams = biasLat !== undefined && biasLng !== undefined
-          ? `&lat=${biasLat.toFixed(2)}&lng=${biasLng.toFixed(2)}`
+          ? `&lat=${biasLat}&lng=${biasLng}`
           : "";
         const payload = await apiRequest<{ results?: PlacePrediction[] }>(
           `/api/places/search?q=${encodeURIComponent(value)}${biasParams}`,
@@ -351,6 +352,8 @@ interface EditorState {
   stops: RouteStop[];
   polyline?: string;
   configVersion: number;
+  /** Morning pickup route: the return after a ride stays passenger-visible. */
+  returnTripPassengerVisible?: boolean;
 }
 
 const EMPTY_EDITOR: EditorState = {
@@ -399,7 +402,7 @@ function RouteEditor({
       lng: located.reduce((sum, s) => sum + s.lng, 0) / located.length,
     };
   }, [state.stops]);
-  const draftKey = (draft: EditorState) => JSON.stringify([draft.routeId, draft.name, draft.color, draft.stops]);
+  const draftKey = (draft: EditorState) => JSON.stringify([draft.routeId, draft.name, draft.color, draft.stops, draft.returnTripPassengerVisible === true]);
   useUnsavedChanges(draftKey(state) !== draftKey(initial));
 
   const setField = <K extends keyof EditorState>(k: K, v: EditorState[K]) =>
@@ -520,12 +523,12 @@ function RouteEditor({
   const offsets = useMemo(() => stopRoadOffsets(state.stops, roadPath, linePins), [state.stops, roadPath, linePins]);
   const offRoadCount = offsets.filter(o => o.offRoad).length;
   const uncheckedCount = offsets.filter(o => o.changedSinceLine).length;
-  const [lastSnap, setLastSnap] = useState<{ id: string; lat: number; lng: number }[] | null>(null);
+  const [lastSnap, setLastSnap] = useState<{ id: string; lat: number; lng: number; snapped: LatLng }[] | null>(null);
 
   const snapStops = (indices: number[]) => {
     const moved = indices.filter(i => offsets[i]?.offRoad && offsets[i].snapPoint);
     if (moved.length === 0) return;
-    setLastSnap(moved.map(i => ({ id: state.stops[i].id, lat: state.stops[i].lat, lng: state.stops[i].lng })));
+    setLastSnap(moved.map(i => ({ id: state.stops[i].id, lat: state.stops[i].lat, lng: state.stops[i].lng, snapped: offsets[i].snapPoint! })));
     setLinePins(pins => {
       const next = new Map(pins);
       for (const i of moved) next.set(state.stops[i].id, [...(pins.get(state.stops[i].id) ?? []), offsets[i].snapPoint!]);
@@ -543,7 +546,8 @@ function RouteEditor({
     setState(s => ({
       ...s,
       stops: s.stops.map(stop => {
-        const prev = lastSnap.find(p => p.id === stop.id);
+        // A pin moved again since the snap keeps its newer position.
+        const prev = lastSnap.find(p => p.id === stop.id && p.snapped.lat === stop.lat && p.snapped.lng === stop.lng);
         return prev ? { ...stop, lat: prev.lat, lng: prev.lng } : stop;
       }),
       polyline: undefined,
@@ -639,6 +643,16 @@ function RouteEditor({
             ))}
           </div>
         </div>
+
+        <label htmlFor={`${editorId}-return-visible`} className="flex items-center gap-2 h-11 px-1 text-xs text-ui-muted font-medium max-w-[260px]">
+          <input
+            id={`${editorId}-return-visible`}
+            type="checkbox"
+            checked={state.returnTripPassengerVisible === true}
+            onChange={e => setField("returnTripPassengerVisible", e.target.checked)}
+          />
+          Morning pickup route: the return trip is visible to passengers
+        </label>
 
         <div className="flex gap-2 shrink-0 self-end">
           <button
@@ -867,6 +881,7 @@ export default function RouteManagementPanel() {
       configVersion: Number.isSafeInteger(route.configVersion)
         ? Number(route.configVersion)
         : 0,
+      returnTripPassengerVisible: route.returnTripPassengerVisible === true,
     });
 
   const handleSaved = (savedEditor: EditorState) => {

@@ -34,11 +34,21 @@ describe("admin feedback Firestore workflow", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Feedback Console" })).toBeTruthy();
   });
   it("names each entry by who, status and kind, not the whole card (#523 F5)", async () => {
+    const general = fixtures.entry;
+    fixtures.entry = { ...general, timestamp: { seconds: 1_795_000_000, nanoseconds: 0 } } as unknown as typeof general;
+    try {
+      render(<FeedbackPanel />); await screen.findByText("QA Passenger");
+      const row = screen.getByRole("button", { expanded: false });
+      const time = document.querySelector("time")!.textContent;
+      expect(time).not.toBe("—");
+      expect(screen.getByRole("button", { name: `QA Passenger new General feedback ${time}` })).toBe(row);
+    } finally { fixtures.entry = general; }
+  });
+  // #647 review (finding 2): the time is in the name only when there is one, not the "—" placeholder.
+  it("names an entry without a submitted time by who, status and kind alone", async () => {
     render(<FeedbackPanel />); await screen.findByText("QA Passenger");
-    const row = screen.getByRole("button", { expanded: false });
-    const name = row.getAttribute("aria-labelledby")!.split(" ").map(id => document.getElementById(id)?.textContent).join(" ");
-    expect(name).toBe(`QA Passenger new General feedback ${document.querySelector("time")!.textContent}`);
-    expect(screen.getByRole("button", { name })).toBe(row);
+    expect(document.querySelector("time")!.textContent).toBe("—");
+    expect(screen.getByRole("button", { name: "QA Passenger new General feedback" })).toBeTruthy();
   });
   it("describes each entry by its rating, vehicle and comment (#523 F5)", async () => {
     const text = (row: HTMLElement) => (row.getAttribute("aria-describedby") ?? "").split(" ").map(id => document.getElementById(id)?.textContent).join(" | ");

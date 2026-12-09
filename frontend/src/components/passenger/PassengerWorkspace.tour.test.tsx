@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, configure, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import PassengerWorkspace from "./PassengerWorkspace";
-import { setScenario } from "../../../../e2e/fixtures/state";
+import { route as fixtureRoute, setScenario } from "../../../../e2e/fixtures/state";
 import type { PassengerMapProps } from "@/components/maps/PassengerMap";
 import type { RouteData } from "@/hooks/useRoutes";
 import { stopEstimateContext } from "@/lib/passengerStopEstimates";
@@ -342,6 +342,37 @@ describe("app tour", () => {
     await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("QA route"));
     const hidden = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement | null)?.value;
     expect([hidden("boarding-stop"), hidden("destination-station")]).toEqual(["a", "b"]);
+  });
+
+  // Review c2 (#726): the route the tour hands back was edited meanwhile and lost the passenger's To.
+  it("hands back the passenger's route without a To stop that an edit removed during the tour", async () => {
+    setScenario("forward");
+    markTourSeen("qa-passenger");
+    const gamma = { id: "c", name: "Gamma", shortName: "C", lat: 23.02, lng: 72.02 };
+    const qa = { ...fixtureRoute, stops: [...fixtureRoute.stops, gamma] };
+    mocks.routes = [qa, mocks.unpublishedCopy, mocks.vaishnodevi] as RouteData[];
+    render(<PassengerWorkspace />);
+    const user = userEvent.setup();
+    const hidden = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement | null)?.value;
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await user.click(await screen.findByRole("combobox", { name: "Boarding stop" }));
+    await user.click(await screen.findByRole("option", { name: "Alpha" }));
+    await user.click(await screen.findByRole("option", { name: "Gamma" }));
+    expect([hidden("boarding-stop"), hidden("destination-station")]).toEqual(["a", "c"]);
+    await user.click(screen.getByRole("button", { name: "Profile" }));
+    await user.click(await screen.findByRole("button", { name: "Replay app tour" }));
+    await tourCard();
+    await next();
+    await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("Vaishnodevi Circle"));
+    // An admin removes Gamma while the tour holds the selection.
+    mocks.routes = [{ ...qa, stops: fixtureRoute.stops }, mocks.unpublishedCopy, mocks.vaishnodevi] as RouteData[];
+    setScenario("forward");
+    await user.click(screen.getByRole("button", { name: "Skip tour" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((await screen.findByRole("button", { name: "Track QA route" })).textContent).toContain("Selected");
+    await user.click(screen.getByRole("button", { name: "Track QA route" }));
+    await waitFor(() => expect(screen.getByTestId("tracking-map").textContent).toContain("QA route"));
+    expect([hidden("boarding-stop"), hidden("destination-station")]).toEqual(["a", ""]);
   });
 
   // A/B run 1, N04 (1 Dec 2026): Replay app tour wiped the From → To chosen on route_02.

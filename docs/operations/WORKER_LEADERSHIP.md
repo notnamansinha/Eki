@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-026 | 2.5 | Current | 2026-12-02 |
+| EKI-OPS-026 | 2.6 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -75,6 +75,8 @@ With `LIVE_PROJECTION_INLINE_PUBLISH=true` the tracker request uses the leader's
 4. Reply 202. A publication that is slow (`inlineTimeouts`), refused because a successor owns the route (`inlineDenied`) or failed (`inlineFailed`) does not change the reply: the match is queued and the listener publishes as it does with the flag off, so nothing is lost. A lease that lapses mid-request counts as `inlineSkippedNoLease`.
 
 Because the inline publication runs in the same per-route queue as the listener's, `revision` rises by one per publication and the listener's later pass finds no changed leaves. The 202 still means the ordered live-node transaction committed.
+
+The inline wait runs inside the telemetry ingestion executor (`backend/src/services/deviceTelemetryService.ts:51`, 8 running and 32 waiting requests, 2 s queue age), so with the flag on each fix holds one of the 8 slots for its commit plus up to the cap. Measure the 202 p99 again before the fleet exceeds about 10 trackers per instance.
 
 Owner checklist before the flag stays on, and before the 3 s stopped heartbeat firmware ([#588](https://github.com/notnamansinha/Eki/issues/588)) goes out:
 

@@ -889,5 +889,8 @@ describe("40 m stop arrival radius (issue #656)", () => {
   it("an out-and-back stop 30 m from its return copy is not credited twice by one dwell", () => {
     const stops = [road(0), road(300), road(330), road(0, 5)];
     expect(base(stops, { ...road(300), terminalArrival: null }).currentStopIndex).toBe(2);
+    // Closer to the turnaround copy than to the stop before it: only the U-turn
+    // pair rule (a moving pass along its own leg) keeps it from being credited.
+    expect(base(stops, { ...road(320), terminalArrival: null }).currentStopIndex).toBe(2);
   });
 });

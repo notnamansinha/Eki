@@ -26,6 +26,21 @@ describe("route stop save payload", () => {
     expect(result.lng).toBe(72.5566);
   });
 
+  it("sends the pickup-route return flag only when it is set", () => {
+    const base = {
+      mode: "edit" as const, routeId: "route-1", name: "Morning", color: "#3B82F6",
+      stops: [
+        { id: "a", name: "A", lat: 23, lng: 72 },
+        { id: "b", name: "B", lat: 23.1, lng: 72.1 },
+      ],
+    };
+    const on = prepareRouteSavePayload({ ...base, returnTripPassengerVisible: true });
+    const unset = prepareRouteSavePayload(base);
+    if (!on.ok || !unset.ok) throw new Error("expected valid payloads");
+    expect(on.value.body.returnTripPassengerVisible).toBe(true);
+    expect(unset.value.body).not.toHaveProperty("returnTripPassengerVisible");
+  });
+
   it("generates a safe route ID from the display name", () => {
     expect(routeIdFromName("  Ahmedabad University → Club O7  ")).toBe(
       "route-ahmedabad-university-club-o7",

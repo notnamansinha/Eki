@@ -129,6 +129,28 @@ describe("shared route catalog listener", () => {
     expect(state.listeners).toHaveLength(2);
   });
 
+  it("gives a subscriber that joins during the reconnect backoff the reattached listener's initial snapshot, without a second listener", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const telemetry = recorder(), tripState = recorder();
+    stops.push(subscribeRouteCatalog(telemetry.subscriber));
+    state.listeners[0].next(snapshot(["a"], [["added", "a"]]));
+    state.listeners[0].error(new Error("disconnect"));
+    // The trip engine starts (leadership) while the shared listener waits to reattach.
+    stops.push(subscribeRouteCatalog(tripState.subscriber));
+    expect(state.listeners).toHaveLength(1);
+    expect(tripState.seen).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state.listeners).toHaveLength(2);
+    state.listeners[1].next(snapshot(["b"], [["added", "b"]]));
+    expect(tripState.seen).toEqual([{ initial: true, changes: ["added:b"] }]);
+    expect(telemetry.seen.at(-1)).toEqual({ initial: true, changes: ["added:b"] });
+    // A delivered snapshot resets the backoff to 1 s.
+    state.listeners[1].error(new Error("disconnect again"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state.listeners).toHaveLength(3);
+  });
+
   it("keeps delivering to the other subscriber when one throws", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const healthy = recorder();

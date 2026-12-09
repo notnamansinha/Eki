@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-031 | 1.0 | Current | 2026-11-30 |
+| EKI-OPS-031 | 1.1 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -59,7 +59,7 @@ Each line names the mistake and its extra cost per month at 100 daily users on t
 | Set a minimum instance outside a logged demo (an owner-approved demo may hold one instance for its window, then sets the minimum back to 0) | Hides the 4.2 to 4.9 s cold start and bills idle time (E34) | about Rs1,504 |
 | Turn CPU always-allocated on (instance billing) | Bills every running second (E39) | about Rs1,058 |
 | Create an uptime check, synthetic monitor, status page or OTel exporter against Cloud Run | Keeps the service awake (E17, E39); use the passive alerts from #572 | about Rs23, and about Rs5,026 on instance billing |
-| Resize the service from 1 vCPU and 512 MiB, or raise `maxScale` above 1 | Doubles CPU and memory cost (E40); `maxScale` above 1 also needs distributed rate limiting (Section 9) | about Rs153 to Rs161 |
+| Resize the service from 1 vCPU and 512 MiB, or raise the revision `maxScale` (`autoscaling.knative.dev/maxScale`) above 1 or the service `maxScale` (`run.googleapis.com/maxScale`) above 2 | Doubles CPU and memory cost (E40); a revision `maxScale` above 1 also needs distributed rate limiting (Section 9) | about Rs153 to Rs161 |
 | Paste the Cloud Run URL where link previews are fetched | Crawlers wake the backend (E12) | about Rs142 |
 | Enforce App Check | See Section 8 (E27) | Rs0 at 100 users, about Rs899 at 1,000 users |
 | Run replays, load tests or DAST scans against the cloud | See Section 5 (E33) | about Rs79 per 10 replays |
@@ -120,7 +120,8 @@ A session that the log does not list is a forgotten device: switch it off and di
 
 ```bash
 # Expect cpu-throttling 'true', revision minScale '0', maxScale '1', cpu '1', memory 512Mi,
-# and the service-level run.googleapis.com/minScale (under metadata.annotations) absent or '0'
+# and, under metadata.annotations, the service-level run.googleapis.com/minScale absent or '0'
+# and run.googleapis.com/maxScale '2'
 gcloud run services describe eki-backend-staging --region asia-south2 --project bustrack-be165 \
   --format="yaml(metadata.annotations,spec.template.metadata.annotations,spec.template.spec.containers[0].resources.limits)"
 gcloud scheduler jobs list --location asia-south2 --project bustrack-be165     # expect eki-workers-up and eki-workers-down PAUSED or none; after #633, the daily eki-worker-tick is also listed, ENABLED
@@ -169,7 +170,7 @@ App Check stays off at launch. Every Hosting deploy forces Firestore and RTDB en
 
 | Item | Rule |
 |---|---|
-| Staging rate-limit mode | The manifest on `main` sets `HTTPS_DEVICE_RATE_LIMIT_MODE=local` with `RATE_LIMIT_SHARD_FACTOR=1` (#618), which holds only while `maxScale` is 1. Restore `distributed` before `maxScale` goes above 1 or a second backend runs |
+| Staging rate-limit mode | The manifest on `main` sets `HTTPS_DEVICE_RATE_LIMIT_MODE=local` with `RATE_LIMIT_SHARD_FACTOR=1` (#618), which holds only while the revision `maxScale` is 1. Restore `distributed` before the revision `maxScale` goes above 1 or a second backend runs |
 | Devices per IP | The manifest sets `HTTPS_INGRESS_DEVICES_PER_IP=3`, which is `ceil(1.5 x senders sharing one public IP)` (#618). Raise it before adding trackers and for load tests |
 | Credential guard | `GET /api/health` reports refusals under `credentialGuard`. A log-based alert on its per-minute summary line may be added under #572 |
 | Budgets, alert recipients, Maps cap, flood guard | Copy the values from #572, #574 and #576 here when they are set: `TBD` |

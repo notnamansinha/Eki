@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-015 | 1.5 | Current | 2026-12-02 |
+| EKI-OPS-015 | 1.6 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -31,7 +31,7 @@ The [worker](WORKER_LEADERSHIP.md) scans for due requests when it acquires the l
 - One deletion runs at a time per process, with at most 20 waiting (one per UID) and a 2 s limit on undispatched queue age. If the queue is full, the scan keeps its cursor; the work remains durable for a later scan.
 - An execution claims the request (`status: processing`, executor ID, new generation, `deadlineAt`) and has a 30 s monotonic budget. Every write checks the claim and the worker lease in the same transaction.
 - Inside the fleet lock (`_fleet_reconciliation_locks/singleton`) the worker rechecks eligibility, then deletes the account's `messageRateLimits` documents in pages of 200. A full page ends the turn and requeues the request, due at once, so other requests get a turn. Nothing schedules an earlier scan for it, so the next 200 documents are deleted by the next scan: the 15 min timer, or a scan started sooner by a new request. An account with more than 200 rate-limit documents therefore takes up to 15 min longer per further page of 200.
-- When no rate-limit documents remain, the worker rechecks eligibility, sets `phase: auth_deletion_dispatched`, deletes `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}` and the Firestore copy of `_userAuthorization/{uid}`, deletes the Auth user (an already missing user counts as success), removes the RTDB copy of `_userAuthorization/{uid}` and finally deletes the queue record. `npm run sync-role-claims` writes the authorization record for every profile, passengers included, and a fleet demotion leaves one behind; a passenger who never had one is unaffected. If the RTDB removal fails, the request returns to `pending` and the retry finds the Auth user already gone. Removing the record cannot grant access: the rules and `authorizationIsCurrent` deny a token whose version has no matching record.
+- When no rate-limit documents remain, the worker rechecks eligibility, sets `phase: auth_deletion_dispatched`, deletes `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}` and the Firestore copy of `_userAuthorization/{uid}`, deletes the Auth user (an already missing user counts as success), removes the RTDB copy of `_userAuthorization/{uid}` (skipped for a UID that RTDB cannot use as a key, one containing `.`, `#`, `$`, `[` or `]`, which can never have an RTDB copy) and finally deletes the queue record. `npm run sync-role-claims` writes the authorization record for every profile, passengers included, and a fleet demotion leaves one behind; a passenger who never had one is unaffected. If the RTDB removal fails, the request returns to `pending` and the retry finds the Auth user already gone. Removing the record cannot grant access: role-gated rules and `authorizationIsCurrent` deny a token whose version has no matching record, and reads that need only sign-in never consult it.
 
 ### 3.3 Retry and failure
 
@@ -63,11 +63,11 @@ None of these values is configurable at run time.
 | Admission and admin control single flight | 8 fills, 16 waiters per fill, 3 s caller deadline | `backend/src/services/privacyDeletionRequests.ts:9` |
 | Consecutive failures before `failed` | 5 | `backend/src/services/privacyDeletionRequests.ts:7` |
 | Admin list page | 20 records | `backend/src/services/privacyDeletionRequests.ts:68` |
-| Scan interval and page | 15 min and on request creation, 20 requests | `backend/src/services/privacyDeletionWorker.ts:10`, `backend/src/services/privacyDeletionWorker.ts:96` |
+| Scan interval and page | 15 min and on request creation, 20 requests | `backend/src/services/privacyDeletionWorker.ts:10`, `backend/src/services/privacyDeletionWorker.ts:98` |
 | Execution queue | 1 active, 20 waiting, 2 s queue age | `backend/src/services/privacyDeletionWorker.ts:11` |
 | Execution budget | 30 s | `backend/src/services/privacyDeletionWorker.ts:21` |
 | Rate-limit deletion page | 200 documents | `backend/src/services/privacyDeletionWorker.ts:9` |
-| Backoff | 1 min doubling, up to 20 % jitter, 1 h cap; 60 s when the lock is busy. Each is the earliest retry time; the retry runs at the next scan after it (section 3.3) | `backend/src/services/privacyDeletionWorker.ts:81` |
+| Backoff | 1 min doubling, up to 20 % jitter, 1 h cap; 60 s when the lock is busy. Each is the earliest retry time; the retry runs at the next scan after it (section 3.3) | `backend/src/services/privacyDeletionWorker.ts:83` |
 
 ## 5. Monitoring and recovery
 

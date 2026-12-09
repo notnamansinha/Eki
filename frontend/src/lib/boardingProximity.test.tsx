@@ -30,6 +30,18 @@ describe("boarding proximity", () => {
     expect(isBoardingInRange({ ...stop, accuracy: 5 }, stop, undefined)).toBe(false);
   });
 
+  // A bus exactly at the limit counts, as on the server (distance <= 150 m); a hostile accuracy never widens it.
+  it("is in range with the bus exactly at the boarding radius and not a hair beyond it", () => {
+    const bus = metresNorth(180);
+    const exact = distanceWithAllowance(stop, bus, 0) - BUS_RADIUS_M;
+    expect(distanceWithAllowance(stop, bus, exact)).toBe(BUS_RADIUS_M);
+    expect(isBoardingInRange({ ...stop, accuracy: exact }, bus, stop)).toBe(true);
+    expect(isBoardingInRange({ ...stop, accuracy: exact - 1e-6 }, bus, stop)).toBe(false);
+    for (const accuracy of [Number.NaN, -500, Number.POSITIVE_INFINITY]) {
+      expect(isBoardingInRange({ ...stop, accuracy }, metresNorth(BUS_RADIUS_M + 60), stop)).toBe(false);
+    }
+  });
+
   it("forgives at most 50 m of reported accuracy", () => {
     const raw = distanceWithAllowance(stop, metresNorth(400), 0);
     expect(distanceWithAllowance(stop, metresNorth(400), 30)).toBeCloseTo(raw - 30, 0);
@@ -118,6 +130,25 @@ describe("boarding proximity hook", () => {
     expect(result.current).toMatchObject({ distanceM: undefined, denied: true });
     act(() => fail(2));
     expect(result.current.denied).toBe(false);
+  });
+
+  // The browser removes a watch it refused (Geolocation API, PERMISSION_DENIED). After the passenger turns
+  // location back on, "Turn on location to board." stayed and no proximity attempt could follow.
+  it("watches again once location is allowed after a denial", async () => {
+    let state = "denied";
+    let changed: (() => void) | undefined;
+    const status = { get state() { return state; }, addEventListener: (_type: string, listener: () => void) => { changed = listener; }, removeEventListener: vi.fn() };
+    Object.assign(navigator, { permissions: { query: vi.fn(async () => status) } });
+    const watch = vi.spyOn(navigator.geolocation, "watchPosition");
+    const { result } = renderHook(() => useBoardingProximity(true, metresNorth(400), stop));
+    act(() => fail(1));
+    expect(result.current.denied).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    state = "granted";
+    act(() => changed?.());
+    expect(watch).toHaveBeenCalledTimes(2);
+    act(() => deliver(stop.lat, stop.lng, 10));
+    expect(result.current).toMatchObject({ denied: false, distanceM: 400 });
   });
 
   it("does not watch the device while disabled, and stops watching when disabled", () => {

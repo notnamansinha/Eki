@@ -7,6 +7,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   limitToLast,
   onSnapshot,
   orderBy,
@@ -173,6 +174,28 @@ rulesDescribe("Firebase security rules integration", () => {
     await assertFails(deleteDoc(archived(admin)));
   });
 
+  it("serves Live Ops' boarded-passenger query to admins and never to a passenger on the manifest (#737)", async () => {
+    const session = "boarded_session";
+    await environment.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), "users", "boarded_passenger"), { role: "passenger" });
+      await setDoc(doc(context.firestore(), "ride_sessions", session), {
+        driverId: "boarded_operator", busId: "boarded_bus", status: "active",
+        passengers: { boarded_passenger: { userId: "boarded_passenger", userName: "QA Rider", boardingStopId: "s1", alightingStopId: "s2" } },
+      });
+    });
+    // The exact query BoardedPassengers.tsx runs through useCollection.
+    const boarded = (context: ReturnType<typeof environment.authenticatedContext>) =>
+      getDocs(query(collection(context.firestore(), "ride_sessions"), where("__name__", "==", session), limit(1)));
+    const admin = environment.authenticatedContext("admin_1", { role: "admin", admin: true, authorizationVersion: "current" });
+    const result = await assertSucceeds(boarded(admin));
+    expect(result.docs.map((snapshot: { id: string }) => snapshot.id)).toEqual([session]);
+    const passenger = environment.authenticatedContext("boarded_passenger", { role: "passenger" });
+    await assertFails(boarded(passenger));
+    await assertFails(getDoc(doc(passenger.firestore(), "ride_sessions", session)));
+    await assertFails(boarded(environment.authenticatedContext("admin_1", { role: "admin", authorizationVersion: "current" })));
+    await assertFails(boarded(environment.unauthenticatedContext()));
+  });
+
   it("allows authenticated RTDB reads but denies every client write", async () => {
     const passenger = environment.authenticatedContext("passenger_1", { role: "passenger" });
     const admin = environment.authenticatedContext("admin_1", { role: "admin", admin: true, authorizationVersion: "current" });
@@ -292,6 +315,47 @@ rulesDescribe("Firebase security rules integration", () => {
       await assertFails(update(route(writer), valid));
       await assertSucceeds(update(route(writer), { _workerGeneration: 7, revision: 3, "buses/node:bus_3_route_1": { busId: "bus_3", routeId: "route_1", lat: 25 } }));
       await assertSucceeds(update(route(writer), { _workerGeneration: 7, revision: 4, "buses/node:bus_3_route_1": null }));
+    } finally {
+      await environment.withSecurityRulesDisabled(context => set(ref(context.database(), "publicRouteBuses/route:route_1"),
+        { _workerGeneration: 7, revision: 1, buses: { "node:bus_1_route_1": { busId: "bus_1", routeId: "route_1", lat: 23 } } }));
+    }
+  });
+
+  it("lets only admins read the admin-only return under adminBuses, which only the fenced projection writer writes (#662)", async () => {
+    const writer = environment.authenticatedContext("eki:live-projection-writer");
+    const passenger = environment.authenticatedContext("route_viewer", { role: "passenger" });
+    const admin = environment.authenticatedContext("fleet_viewer", { role: "admin", admin: true, authorizationVersion: "current" });
+    const route = (context: ReturnType<typeof environment.authenticatedContext>) => ref(context.database(), "publicRouteBuses/route:route_1");
+    const returning = { busId: "bus_1", routeId: "route_1", lat: 23, sessionId: "return", direction: "reverse", adminOnlyReturn: true };
+    try {
+      // Seeded state: generation 7, revision 1. The bus moves from buses to adminBuses in one fenced write.
+      await assertSucceeds(update(route(writer), { _workerGeneration: 7, revision: 2, "buses/node:bus_1_route_1": null, "adminBuses/node:bus_1_route_1": returning }));
+      expect((await assertSucceeds(get(ref(admin.database(), "publicRouteBuses/route:route_1/adminBuses")))).val()).toEqual({ "node:bus_1_route_1": returning });
+      expect((await assertSucceeds(get(ref(admin.database(), "publicRouteBuses")))).val()["route:route_1"].adminBuses).toEqual({ "node:bus_1_route_1": returning });
+      for (const reader of [passenger, writer, environment.authenticatedContext("role_only", { role: "admin" }), environment.unauthenticatedContext()]) {
+        await assertFails(get(ref(reader.database(), "publicRouteBuses/route:route_1/adminBuses")));
+        await assertFails(get(ref(reader.database(), "publicRouteBuses/route:route_1/adminBuses/node:bus_1_route_1")));
+      }
+      // The passengers' view of the route no longer lists the bus.
+      expect((await assertSucceeds(get(ref(passenger.database(), "publicRouteBuses/route:route_1/buses")))).val()).toBeNull();
+      // The same identity rule as buses, the same fences, and nobody else writes it.
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 3, "adminBuses/node:bus_4_route_1": { busId: "bus_4", routeId: "route_2" } }));
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 3, "adminBuses/node:bus_4_route_1": { routeId: "route_1" } }));
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 3, "adminBuses/node:bus_1_route_1/f": "2;".padEnd(257, "1") }));
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 2, "adminBuses/node:bus_1_route_1/lat": 24 }));
+      await assertFails(update(route(writer), { _workerGeneration: 8, revision: 3, "adminBuses/node:bus_1_route_1/lat": 24 }));
+      await assertFails(set(ref(writer.database(), "publicRouteBuses/route:route_1/adminBuses/node:bus_1_route_1/lat"), 24));
+      for (const other of [passenger, admin, environment.unauthenticatedContext()]) {
+        await assertFails(update(route(other), { _workerGeneration: 7, revision: 3, "adminBuses/node:bus_1_route_1/lat": 24 }));
+      }
+      // Any other child of a route is still refused.
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 3, "otherBuses/node:bus_1_route_1": { busId: "bus_1", routeId: "route_1" } }));
+      await assertFails(update(route(writer), { _workerGeneration: 7, revision: 3, extra: 1 }));
+      await assertSucceeds(update(route(writer), { _workerGeneration: 7, revision: 3, "adminBuses/node:bus_1_route_1/lat": 24 }));
+      // The next passenger service moves it back.
+      await assertSucceeds(update(route(writer), { _workerGeneration: 7, revision: 4, "adminBuses/node:bus_1_route_1": null,
+        "buses/node:bus_1_route_1": { busId: "bus_1", routeId: "route_1", lat: 23 } }));
+      expect((await assertSucceeds(get(ref(admin.database(), "publicRouteBuses/route:route_1/adminBuses")))).val()).toBeNull();
     } finally {
       await environment.withSecurityRulesDisabled(context => set(ref(context.database(), "publicRouteBuses/route:route_1"),
         { _workerGeneration: 7, revision: 1, buses: { "node:bus_1_route_1": { busId: "bus_1", routeId: "route_1", lat: 23 } } }));

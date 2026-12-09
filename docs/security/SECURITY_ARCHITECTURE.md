@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 5.7 | Current | 2026-12-02 |
+| EKI-SEC-002 | 6.1 | Current | 2026-12-09 |
 
 ## 1. Introduction
 
@@ -282,13 +282,14 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 
 ### 5.3 Realtime Database rules
 
-`database.rules.json` denies reads and writes at the root, and no path allows a client write. The backend's Admin SDK bypasses the rules, except for the projection writer: a second Admin app whose auth override is `{uid: 'eki:live-projection-writer'}`. `publicRouteBuses/{routeId}` grants it a write only when the stored `_workerGeneration` is a number equal to the one written and the written `revision` is the stored one plus 1, so a former worker leader cannot overwrite its successor's projection. A route node may hold only `buses`, `revision` and `_workerGeneration`, both counters must be numbers, and any other child is refused. Its reads are not narrowed: as a signed-in `auth` it reads what any signed-in client reads (route buses, `activeRouteGeometry`, `liveRouteCatalog/values` and `clientProjectionStatus/public`), but not a route node or `activeBuses`. Ordinary sign-in cannot produce that uid; a custom token for it needs the project's service-account signing rights, which already amount to Admin access. See [live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md).
+`database.rules.json` denies reads and writes at the root, and no path allows a client write. The backend's Admin SDK bypasses the rules, except for the projection writer: a second Admin app whose auth override is `{uid: 'eki:live-projection-writer'}`. `publicRouteBuses/{routeId}` grants it a write only when the stored `_workerGeneration` is a number equal to the one written and the written `revision` is the stored one plus 1, so a former worker leader cannot overwrite its successor's projection. A route node may hold only `buses`, `adminBuses`, `revision` and `_workerGeneration`, both counters must be numbers, and any other child is refused. Its reads are not narrowed: as a signed-in `auth` it reads what any signed-in client reads (route buses, `activeRouteGeometry`, `liveRouteCatalog/values` and `clientProjectionStatus/public`), but not a route node or `activeBuses`. Ordinary sign-in cannot produce that uid; a custom token for it needs the project's service-account signing rights, which already amount to Admin access. See [live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md).
 
 | Path | Client read |
 |---|---|
 | `activeBuses` | Denied (backend-only canonical live state) |
 | `publicRouteBuses` (root) | Administrator with a current `authorizationVersion` |
 | `publicRouteBuses/{routeId}/buses` | Any signed-in user |
+| `publicRouteBuses/{routeId}/adminBuses` | Administrator with a current `authorizationVersion`, through the root read only (no grant of its own). Holds the admin-only return after a ride (#662) |
 | `liveRouteCatalog/values` | Any signed-in user |
 | `clientProjectionStatus/public` | Any signed-in user |
 | `activeRouteGeometry` | Any signed-in user |
@@ -402,7 +403,7 @@ The retention sweeper in `backend/src/services/retentionSweeper.ts` deletes reco
 
 ### 9.3 Deletion
 
-A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, `_userAuthorization/{uid}` in Firestore and RTDB, the user's message rate-limit documents and the queue record. Removing the authorization record grants nothing, because the rules deny a token whose `authorizationVersion` has no matching record. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
+A passenger requests deletion with `POST /api/v2/privacy-deletion-requests`; the UID comes from the verified token. The worker deletes the Auth account, `users/{uid}`, `feedbackCooldowns/{uid}`, `passenger_requests/{uid}`, `_userAuthorization/{uid}` in Firestore and RTDB, the user's message rate-limit documents and the queue record. Removing the authorization record grants nothing: role-gated rules and `requireAdmin` deny a token whose `authorizationVersion` has no matching record, and reads that need only sign-in (for example `publicRouteBuses/{routeId}/buses`) never consult it. Feedback, manifest entries and chat messages are retained with their stored names until retention removes them. Driver and administrator accounts are excluded and follow institutional offboarding. [Privacy deletion](../operations/PRIVACY_DELETION.md) describes the queue, limits and recovery.
 
 ### 9.4 Logs and metrics
 

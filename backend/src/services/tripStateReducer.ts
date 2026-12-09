@@ -65,6 +65,15 @@ export interface TripStateInput {
    * the offside gate applies to forward rides (and when this is omitted) only.
    */
   rideDirection?: RideDirection;
+  /**
+   * The ride drives straight to its terminal with no stops tracked in between:
+   * the admin-only return after a ride (#662), whose `stops` are just its
+   * origin and terminal. The straight line between those two says nothing
+   * about the road the bus takes to the terminal, so passing the terminal
+   * needs a moving pass through its arrival corridor but no heading test
+   * against that line. Stopping within the completion radius is unchanged.
+   */
+  directTerminalLeg?: boolean;
 }
 
 export interface TripStateResult {
@@ -721,12 +730,18 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     // No stop was reached, yet the bus has driven on past the next one along
     // the route (its pin is off the travelled road): credit it as unobserved.
     // Shared locations are ambiguous with another copy and are never credited.
-    if (gnssGap === undefined && nextIndex > 0 && nextIndex < lastIndex && !unobservedStopIndices &&
+    // Once an open gap's outage has ended (telemetry continuous again) the
+    // same evidence holds, or a gap that hid a stop before off-road pins would
+    // strand the ride; a stop the outage could have hidden is then a GNSS gap skip.
+    if ((gnssGap === undefined || gapUntil !== undefined) && nextIndex > 0 && nextIndex < lastIndex &&
+      !skippedStopIndices && !unobservedStopIndices &&
       !reachedStop(nextIndex) && motionState === "moving" && reliableSegmentStart?.motionState === "moving" &&
       !atPassedStopLocation(stops[nextIndex]) &&
       !stops.some((other, at) => at !== nextIndex && haversineMeters(other, stops[nextIndex]) <= SHARED_STOP_LOCATION_M) &&
       progressedPastStop(stops, nextIndex, reliableSegmentStart, position)) {
-      unobservedStopIndices = [nextIndex];
+      if (gnssGap !== undefined && (gapHiddenThrough === undefined || nextIndex <= gapHiddenThrough)) {
+        skippedStopIndices = [nextIndex];
+      } else unobservedStopIndices = [nextIndex];
       nextIndex += 1;
     }
     const skipped = { ...(skippedStopIndices ? { skippedStopIndices } : {}),
@@ -776,8 +791,12 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
       // The corridor can reach back to a stop just before the terminal: a bus
       // rolling up to that stop is not passing the terminal until it is at
       // least as close to the terminal as to that stop.
+      // A direct leg's only "leg" is the straight line from its origin, so it
+      // takes a real moving pass without the heading test against that line.
+      const movedThrough = Boolean(reliableSegmentStart && motionState === "moving" &&
+        reliableSegmentStart.motionState === "moving" && haversineMeters(reliableSegmentStart, position) >= MIN_RECOVERY_TRAVEL_M);
       const passedNow = hasDepartedOrigin && distinguishable(lastIndex) && closerThanPrevious &&
-        reachedStop(lastIndex) && travelledThrough(lastIndex);
+        reachedStop(lastIndex) && (input.directTerminalLeg === true ? movedThrough : travelledThrough(lastIndex));
       const passedAt = priorPassedAt ?? (passedNow && Number.isSafeInteger(input.timestamp) ? input.timestamp : undefined);
       const withinCompletionRadius = distinguishable(lastIndex) && closerThanPrevious &&
         haversineMeters(position, terminal) <= TERMINAL_COMPLETION_RADIUS_M;
@@ -854,6 +873,10 @@ export function visitedStopIndex(input: StopVisitInput): number | null {
   if (index === 0) {
     return !input.hasDepartedOrigin && haversineMeters(position, stops[0]) <= STOP_GEOFENCE_M ? 0 : null;
   }
-  if (index === lastIndex && input.hasDepartedOrigin && observedAt(lastIndex)) return lastIndex;
+  // As for completion: a terminal whose corridor covers the stop before it (a
+  // short last hop, a U-turn pair) is where the bus is only once it is at
+  // least as close to the terminal as to that stop.
+  if (index === lastIndex && input.hasDepartedOrigin && observedAt(lastIndex) &&
+    haversineMeters(position, stops[lastIndex]) <= haversineMeters(position, stops[lastIndex - 1])) return lastIndex;
   return observedAt(index - 1) ? index - 1 : null;
 }

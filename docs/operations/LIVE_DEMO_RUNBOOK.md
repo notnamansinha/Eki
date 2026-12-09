@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-005 | 1.9 | Current | 2026-12-07 |
+| EKI-OPS-005 | 1.10 | Current | 2026-12-08 |
 
 ## 1. Purpose
 
@@ -85,7 +85,7 @@ Open the deployed frontend in two signed-in sessions: one administrator (Live Op
 5. Parked at an intermediate stop, disconnect the GNSS antenna. Expected: the passenger view shows `GPS signal lost` at once. Reconnect it. Expected: the live state returns.
 6. Parked, unplug the device for more than five minutes. Expected: the passenger view shows `Updates delayed` after 12 s and `Live tracking lost` after 30 s, and Live Ops shows `Service paused`; after five minutes the ride leaves the passenger map, while Live Ops keeps the bus at its last position with `Last seen`. Restore power. Expected: the same ride and its stop progress return without any admin action.
 7. Parked, stop the backend for one minute, then start it again. Expected: the passenger view shows the same delay and loss states, then the same ride recovers. Refresh both browsers. Expected: the same ride and progress appear.
-8. In a safe dry run, drive past one intermediate stop without entering 40 m of it. Expected: after the bus reaches a later stop, the missed stop shows `Passed · not confirmed`, never as an arrival.
+8. In a safe dry run, drive past one intermediate stop without entering 40 m of it. Expected: after the bus drives through a later stop in the route direction (one not sharing a passed stop's location), or has driven on about 60 m past the missed stop along the route, the missed stop shows `Passed · not confirmed`, never as an arrival.
 9. Stop within 120 m of the final stop, and nearer to it than to the stop before it, for at least 10 s; or drive through the final stop's pin and then stop anywhere for at least 10 s. Expected: the ride completes on both views and appears in History. After the 30 s turnaround wait, a stopped fix within 120 m of the final stop starts the return service in the opposite direction.
 
 Repeat the full rehearsal after any change to the domain, root CA, Wi-Fi or device credentials, firmware, or route pins.

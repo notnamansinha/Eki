@@ -832,19 +832,6 @@ export default function PassengerWorkspace() {
     return undefined;
   }, [activeBuses, completedRide]);
 
-  // Follow a ride the passenger chose From/To for without boarding, and note when service ends on this route (#664, #665).
-  const watchedSessionId = activeBusOnRoute?.sessionId;
-  const watchedBusId = activeBusOnRoute?.busId;
-  const watchedDriverId = activeBusOnRoute && "driverId" in activeBusOnRoute ? activeBusOnRoute.driverId : undefined;
-  useEffect(() => {
-    if (!watchedSessionId || !watchedBusId || !effectiveRouteId || trackingSimulated) return;
-    if (!selectedBoardingStopId || !effectiveDestinationStopId || trackedRideRef.current?.sessionId === watchedSessionId) return;
-    watchedRideRef.current = observeRide(
-      watchedRideRef.current,
-      { sessionId: watchedSessionId, busId: watchedBusId, routeId: effectiveRouteId, driverId: watchedDriverId || "" },
-    );
-  }, [watchedSessionId, watchedBusId, watchedDriverId, effectiveRouteId, selectedBoardingStopId, effectiveDestinationStopId, trackingSimulated]);
-
   // Ride ends on the tracked route (#664, #665). A ride that only dropped out of the live list is not
   // over: passengers stop seeing a bus that is offline or silent for 5 minutes while its ride goes on.
   // So a ride ends only on evidence in the route's live records (rideEndEvidence), and the route reads
@@ -880,6 +867,21 @@ export default function PassengerWorkspace() {
     const ended = end?.routeId === routeId && !routeServiceContinues(records, routeId, availabilityNow) ? end : null;
     queueMicrotask(() => setServiceEnded(ended));
   }, [activeBuses, availableBuses, availabilityNow, streamRouteId, liveReadyRoutes, completedRide]);
+
+  // Follow a ride the passenger chose From/To for without boarding, and note when service ends on this route (#664, #665).
+  // Declared after the ride-end effect, which runs first in a commit: a bus that completes the followed ride and arms
+  // its return in one delivery ends the followed ride before the return replaces it.
+  const watchedSessionId = activeBusOnRoute?.sessionId;
+  const watchedBusId = activeBusOnRoute?.busId;
+  const watchedDriverId = activeBusOnRoute && "driverId" in activeBusOnRoute ? activeBusOnRoute.driverId : undefined;
+  useEffect(() => {
+    if (!watchedSessionId || !watchedBusId || !effectiveRouteId || trackingSimulated) return;
+    if (!selectedBoardingStopId || !effectiveDestinationStopId || trackedRideRef.current?.sessionId === watchedSessionId) return;
+    watchedRideRef.current = observeRide(
+      watchedRideRef.current,
+      { sessionId: watchedSessionId, busId: watchedBusId, routeId: effectiveRouteId, driverId: watchedDriverId || "" },
+    );
+  }, [watchedSessionId, watchedBusId, watchedDriverId, effectiveRouteId, selectedBoardingStopId, effectiveDestinationStopId, trackingSimulated]);
 
   useEffect(() => {
     if (!completedRide) return;

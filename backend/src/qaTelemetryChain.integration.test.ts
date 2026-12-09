@@ -31,6 +31,7 @@ const device = "qa_device", bus = "qa_bus", route = "qa_route", session = "qa_se
 const secret = "synthetic-device-credential-only";
 const node = `activeBuses/${bus}_${route}`;
 const publicNode = `publicRouteBuses/route:${route}/buses/node:${bus}_${route}`;
+const adminNode = `publicRouteBuses/route:${route}/adminBuses/node:${bus}_${route}`;
 const stops = [{ id: "origin", name: "Synthetic origin", lat: 23, lng: 72 },
   { id: "middle", name: "Synthetic middle", lat: 23.0018, lng: 72 },
   { id: "end", name: "Synthetic end", lat: 23.0036, lng: 72 }];
@@ -216,12 +217,14 @@ integration("authenticated telemetry to durable lifecycle and public emulator pr
     stopEngine = new WorkerFence("qa-worker", 41, performance.now() + 300000).run(startTripStateEngine);
     expect((await send(stopped(3))).status).toBe(202);
     await vi.waitFor(async () => expect((await state.realtime!.ref(node).get()).val()).toMatchObject({
-      direction: "reverse", tripState: "pre_departure", previousSessionId: session,
+      direction: "reverse", tripState: "pre_departure", previousSessionId: session, adminOnlyReturn: true,
     }), { timeout: 15000 });
     expect((await send(stopped(4))).status).toBe(202);
-    await vi.waitFor(async () => expect((await state.realtime!.ref(publicNode).get()).val()).toMatchObject({
-      direction: "reverse", tripState: "pre_departure", previousSessionId: session,
+    // The return after a ride is admin-only (#662): projected for admins under adminBuses, never to the passenger view.
+    await vi.waitFor(async () => expect((await state.realtime!.ref(adminNode).get()).val()).toMatchObject({
+      busId: bus, routeId: route, direction: "reverse", tripState: "pre_departure", previousSessionId: session, adminOnlyReturn: true,
     }), { timeout: 10000 });
+    expect((await state.realtime!.ref(publicNode).get()).exists()).toBe(false);
     const sessions = await state.firestore!.collection("ride_sessions").get();
     expect(sessions.docs.filter(doc => doc.data().previousSessionId === session)).toHaveLength(1);
     const returnSession = sessions.docs.find(doc => doc.data().previousSessionId === session)!;

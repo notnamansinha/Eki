@@ -75,6 +75,14 @@ describe("production security configuration", () => {
     expect(fenced).not.toContain("||");
     // Every bus written keeps its identity, and that identity matches the keys it is stored under.
     expect(database.rules.publicRouteBuses.$routeId.buses.$busKey[".validate"]).toBe("newData.hasChildren(['busId', 'routeId']) && newData.child('busId').isString() && newData.child('routeId').isString() && $routeId === 'route:' + newData.child('routeId').val() && $busKey === 'node:' + newData.child('busId').val() + '_' + newData.child('routeId').val()");
+    // The admin-only return (#662) is published beside buses under adminBuses with the same identity rule,
+    // and no read grant of its own: only the admin read at publicRouteBuses reaches it.
+    const adminBuses = database.rules.publicRouteBuses.$routeId.adminBuses;
+    expect(adminBuses[".write"]).toBe(false);
+    expect(adminBuses).not.toHaveProperty(".read");
+    expect(adminBuses.$busKey).toEqual(database.rules.publicRouteBuses.$routeId.buses.$busKey);
+    expect(database.rules.publicRouteBuses.$routeId).not.toHaveProperty(".read");
+    expect(database.rules.publicRouteBuses.$routeId.$other[".validate"]).toBe(false);
     expect(workspaceFile("backend/src/lib/firebaseAdmin.ts")).toContain("databaseAuthVariableOverride: { ...RTDB_FENCED_WRITER_AUTH }");
     const syncRoles = workspaceFile("backend/src/syncRoleClaims.ts");
     expect(syncRoles).toContain("driverRouteAssignments/");

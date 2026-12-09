@@ -255,7 +255,10 @@ export function startTelemetryRouteWatcher(): () => void {
       if (stopped) return;
       if (initial) {
         const present = new Set(snapshot.docs.map(doc => doc.id));
-        for (const [id] of routeCache) if (!present.has(id)) invalidateTelemetryRoute(id);
+        // Pending point reads too: one that read a route this snapshot omits must not cache it.
+        const known = new Set(routeLoads.keys());
+        for (const [id] of routeCache) known.add(id);
+        for (const id of known) if (!present.has(id)) invalidateTelemetryRoute(id);
       }
       for (const change of snapshot.docChanges()) {
         const id = change.doc.id;
@@ -786,8 +789,16 @@ export function rerouteFirstStopIndex(
     // The stop must also lie behind the bus on the ground, so a projection onto
     // the wrong leg of a shared road can never drop a stop still ahead.
     const bearing = haversineMeters(fix, stop) > STOP_ARRIVAL_GEOFENCE_M ? trajectoryHeading([fix, stop], 0) : undefined;
+    // The stop's own road must not run against the bus. On an out-and-back or
+    // U-shaped route a bus that turned back before its next stop matches the
+    // return leg, past stops on the outbound road it never reached.
+    const stopRoadHeading = projection
+      ? trajectoryHeading([configuredPath[projection.segmentIndex], configuredPath[projection.segmentIndex + 1]], 1)
+      : undefined;
     if (!projection || projection.isAmbiguous || projection.alongRouteDistanceM < previousAlongM ||
         bus.alongRouteDistanceM - projection.alongRouteDistanceM <= PASSED_STOP_BEHIND_M ||
+        stopRoadHeading === undefined || Math.abs(((stopRoadHeading - headingDegrees + 540) % 360) - 180) >
+          180 - PASSED_STOP_MAX_HEADING_DIFFERENCE_DEG ||
         bearing === undefined || Math.abs(((bearing - headingDegrees + 540) % 360) - 180) <= 90) break;
     previousAlongM = projection.alongRouteDistanceM;
     first++;
@@ -1017,7 +1028,9 @@ interface DeparturePlan {
   reuse: boolean;
 }
 
-function departureRoutePlan(live: Record<string, unknown>, route: StoredRoute, now: number): DeparturePlan | null {
+export function departureRoutePlan(live: Record<string, unknown>, route: StoredRoute, now: number): DeparturePlan | null {
+  // #662 D5 (default applied): the admin-only return leg makes no Routes call.
+  if (live.adminOnlyReturn === true) return null;
   if (!readBooleanEnv("LIVE_DEPARTURE_ROUTES_ENABLED", true) || live.status !== "active" ||
     typeof live.sessionId !== "string" || !resolvedDirection(live.direction) ||
     (live.tripState !== "pre_departure" && live.tripState !== "in_service")) return null;
@@ -1142,12 +1155,13 @@ async function requestReroute(
     const guardConfig = readRerouteGuardConfig();
     const leg = rerouteLegKey(expectedSessionId, direction);
     // An object, so the transaction callback may assign it (RTDB may rerun the callback).
-    const hold: { reason: RerouteHeldReason | null } = { reason: null };
+    const hold: { reason: RerouteHeldReason | null; flagged: boolean } = { reason: null, flagged: false };
     const started = await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
       // An empty local SDK cache must retry against the authoritative server value.
       if (current === null) return null;
       hold.reason = null;
       const live = current as Record<string, unknown> | null;
+      hold.flagged = (live?.rerouteCapReached as { sessionId?: unknown } | undefined)?.sessionId === expectedSessionId;
       const retry = readRerouteRetry(live?.rerouteRetry, context);
       if (
         !live || !telemetryRouteSnapshotIsCurrent(assignment.routeId, route.cacheGeneration) ||
@@ -1155,6 +1169,8 @@ async function requestReroute(
         live.routeVersion !== expectedVersion ||
         live.status !== "active" ||
         live.tripState !== "in_service" ||
+        // #662 D5 (default applied): no billable reroute on the admin-only return leg.
+        live.adminOnlyReturn === true ||
         live.sessionId !== expectedSessionId ||
         resolvedDirection(live.direction) !== direction ||
         (retry !== null && now < retry.nextAttemptAt)
@@ -1189,7 +1205,10 @@ async function requestReroute(
     if (hold.reason) {
       recordRerouteHeld(hold.reason, leg);
       // Flag the ride whether or not the hold also saved the configured-line fallback.
-      if (hold.reason === "session_cap") await flagRerouteCapReached(nodeKey, expectedSessionId, guardConfig.maxPerSession, leg);
+      // A session has one direction, so with the default settings the per-leg
+      // cap is the one that stops its rerouting: flag either cap, once.
+      if (rerouteHoldLastsLeg(hold.reason) && !hold.flagged) await flagRerouteCapReached(nodeKey, expectedSessionId,
+        hold.reason === "leg_cap" ? guardConfig.maxPerLeg : guardConfig.maxPerSession, leg);
     }
     if (!started.committed || hold.reason) return;
 
@@ -1475,7 +1494,8 @@ async function processTelemetryRoute(
     transaction.committed &&
     adherence.shouldReroute &&
     committed?.status === "active" &&
-    committed?.tripState === "in_service"
+    committed?.tripState === "in_service" &&
+    committed?.adminOnlyReturn !== true
   ) {
     const remaining = guardConfig.terminusRadiusM > 0
       ? remainingRerouteStops(route.stops, direction,

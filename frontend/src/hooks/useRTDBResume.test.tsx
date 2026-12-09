@@ -157,6 +157,30 @@ describe("RTDB resume gate", () => {
     ready(); visibility(false); await advance(20_000); visibility(true); await advance(5_000);
     visibility(false); await advance(10_000); expect(sdk.offline).not.toHaveBeenCalled();
   });
+  // Review c2: flapping around the 30 s threshold. Each return owes exactly one
+  // forced handshake and one resume generation; a re-hide before it fires
+  // neither starts a second hidden timer nor loses the reconnect.
+  it("flaps around the 30 s threshold with one offline, one handshake and one resume generation per return", async () => {
+    const hook = ready(); const start = hook.result.current;
+    visibility(false); await advance(29_999); visibility(true); await advance(1);
+    visibility(false); await advance(29_999); visibility(true); await advance(10_000);
+    expect(sdk.offline).not.toHaveBeenCalled(); expect(hook.result.current.resumeGeneration).toBe(start.resumeGeneration);
+    visibility(false); await advance(30_000); connection(false); expect(sdk.offline).toHaveBeenCalledOnce();
+    visibility(true); await advance(300); visibility(false); await advance(60_000);
+    expect(sdk.offline).toHaveBeenCalledOnce(); expect(sdk.online).not.toHaveBeenCalled();
+    visibility(true); await advance(2_000);
+    expect(sdk.offline).toHaveBeenCalledTimes(2); expect(sdk.online).toHaveBeenCalledOnce();
+    expect(hook.result.current.resumeGeneration).toBe(start.resumeGeneration + 1);
+    connection(true);
+    expect(hook.result.current.connectionGeneration).toBe(start.connectionGeneration + 1);
+    await advance(10_000); expect(sdk.online).toHaveBeenCalledOnce();
+  });
+  it("reopens the shared socket once when unmounted between the return and its handshake", async () => {
+    const hook = ready(); visibility(false); await advance(30_000); connection(false);
+    visibility(true); await advance(300); hook.unmount();
+    expect(sdk.online).toHaveBeenCalledOnce(); await advance(5_000);
+    expect(sdk.offline).toHaveBeenCalledOnce(); expect(sdk.online).toHaveBeenCalledOnce();
+  });
   it("returns while the browser is offline, then reopens the socket on online", async () => {
     ready(); visibility(false); await advance(30_000);
     expect(sdk.offline).toHaveBeenCalledOnce(); connection(false);

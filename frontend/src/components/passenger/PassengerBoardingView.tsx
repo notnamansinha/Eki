@@ -232,6 +232,8 @@ export default function PassengerBoardingView({
   // With both stops set the bar slides into a drawer on the right edge; ‹
   // pulls it back out, and a tap on the map or Escape tucks it away again.
   const [expanded, setExpanded] = useState(false);
+  // The trip has docked, where the location notice shows; the device is watched only after that.
+  const [noticeShown, setNoticeShown] = useState(false);
   const joinAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const sessionRef = useRef(sessionId);
@@ -335,6 +337,7 @@ export default function PassengerBoardingView({
   // Chosen before the direction was known, and the bus turned out to run the other way.
   const wrongWay = rideOrderKnown && boardingIndex >= 0 && alightingIndex >= 0 && alightingIndex < boardingIndex;
   const docked = stopsChosen && !expanded && picker === null;
+  if (docked && !noticeShown) setNoticeShown(true);
   // Still on board while changed stops are being sent.
   const onBoard = hasJoined && joinState !== "error";
   const detailFor = (index: number) => stopEstimateLabel(stopEstimates, stops[index].id, index);
@@ -367,9 +370,11 @@ export default function PassengerBoardingView({
   const boardingVisit = boardingIndex >= 0 ? progress?.states[boardingIndex] : undefined;
   // Gone past the destination too: the trip is over before boarding, so
   // nothing is checked or sent. At the destination it may still be boarding.
-  // A confirmed trip still being restored is a passenger on board.
+  // A confirmed trip still being restored is a passenger on board. Only a trip
+  // in ride order has both stops behind a destination that is: a wrong-way
+  // trip's boarding stop can still be ahead, and keeps its own note.
   const restorePending = Boolean(restoredBoarding) && shownConfirmed !== sessionId;
-  const tripPassed = rideOrderKnown && !hasJoined && !restorePending && alightingIndex >= 0 && isBehindBus(progress?.states[alightingIndex]);
+  const tripPassed = rideOrderKnown && !hasJoined && !restorePending && stopsChosen && isBehindBus(progress?.states[alightingIndex]);
   // Published minutes round up, so 1 means at most 60 s away.
   const boardingMinutes = boarding && !stopEstimates?.unavailable ? stopEstimates?.minutes[boarding.id] : undefined;
   // While the ETA is withheld until the bus's speed is stable (#666), the map
@@ -403,10 +408,11 @@ export default function PassengerBoardingView({
   // lags (#668). Those attempts are counted per ride and boarding stop, apart
   // from the stage key, and only while boarding could go ahead: not while it
   // waits (no ride, direction pending, tracking lost) or once the bus has
-  // passed both stops.
+  // passed both stops. The watch waits for the docked drawer's location notice,
+  // so the notice comes before the browser's location prompt (FR-PAS-053).
   const nearFor = `${sessionId}|${boardingStopId}`;
   const proximity = useBoardingProximity(
-    !demo && Boolean(sessionId) && stopsChosen && !hasJoined && !boardingBlockedReason && !tripPassed,
+    !demo && noticeShown && Boolean(sessionId) && stopsChosen && !hasJoined && !boardingBlockedReason && !tripPassed,
     busPosition, boarding, nearFor, attempts?.near?.key === nearFor ? attempts.near.attempt : 0);
   // A check made beside the bus, for whatever reason, is that moment's proximity attempt.
   const nearAttempt = proximity.inRange ? Math.max(proximity.attempt, 1) : 0;

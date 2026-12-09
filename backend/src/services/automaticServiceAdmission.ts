@@ -14,7 +14,8 @@ import {
 
 type AdmissionState = "assignment_required" | "paused" | "awaiting_return" | "setup_pending";
 class AdmissionBlocked extends Error {
-  constructor(readonly state: AdmissionState) { super(state); }
+  /** manualPausedAt: set when bus_locations holds an End ride early pause. */
+  constructor(readonly state: AdmissionState, readonly manualPausedAt?: number) { super(state); }
 }
 const executor = new BoundedKeyedExecutor<string>({maxConcurrent:8,maxPending:128,maxPendingPerKey:1,maxQueueAgeMs:10000});
 const pending = new Map<string,Promise<void>>();
@@ -23,12 +24,16 @@ const invalidated = new Set<string>();
 const retryAt = new Map<string,number>();
 const safeId = /^[A-Za-z0-9_-]{1,128}$/;
 
-async function publishBlocked(assignment:DeviceAssignment,state:AdmissionState) {
+async function publishBlocked(assignment:DeviceAssignment,state:AdmissionState,manualPausedAt?:number) {
   await rtdb.ref(`activeBuses/${assignment.busId}_${assignment.routeId}`).transaction(value=>{
+    // A node recreated after the stale sweep removed the paused one (or under a new route key) has lost the
+    // End ride early pause. Restore it so the first-stop release (scheduleManualPauseRelease) can still run.
+    const restorePause=manualPausedAt!==undefined && value?.automaticServicePaused!==true;
     if (!value || value.sessionId || value.busId!==assignment.busId || value.routeId!==assignment.routeId ||
         Number(value.retiredAssignmentRevision)>Number(assignment.assignmentRevision??0) ||
-        value.automaticServiceState===state) return;
-    return {...value,automaticServiceState:state};
+        (value.automaticServiceState===state && !restorePause)) return;
+    return {...value,automaticServiceState:state,...(restorePause?{automaticServicePaused:true,
+      automaticPauseReason:MANUAL_END_EARLY_PAUSE_REASON,automaticPauseDeparted:false,automaticPausedAt:manualPausedAt}:{})};
   },undefined,false);
 }
 
@@ -90,7 +95,11 @@ async function admit(assignment:DeviceAssignment,sample:TelemetryPayload,rearms=
   if (drivers.size!==1) throw new AdmissionBlocked("assignment_required");
   const driverId=drivers.docs[0].id;
   const locationData=location.data();
-  if (locationData?.automaticServicePaused===true) throw new AdmissionBlocked("paused");
+  if (locationData?.automaticServicePaused===true) {
+    const pausedAt=Number(locationData.automaticPausedAt);
+    throw new AdmissionBlocked("paused",locationData.automaticPauseReason===MANUAL_END_EARLY_PAUSE_REASON
+      ? (Number.isFinite(pausedAt) && pausedAt>0 ? pausedAt : Date.now()) : undefined);
+  }
   const endpointVersion=endpointSnapshotVersion(route.data()?.stops);
   if (locationData?.terminalJourney) {
     const journey=locationData.terminalJourney;
@@ -179,7 +188,7 @@ export function scheduleAutomaticServiceAdmission(assignment:DeviceAssignment,sa
           // projection. Configuration backoff must not discard that repair fix.
           retryAt.delete(key);
         }
-        if (error instanceof AdmissionBlocked) await publishBlocked(assignment,error.state);
+        if (error instanceof AdmissionBlocked) await publishBlocked(assignment,error.state,error.manualPausedAt);
         else if (error instanceof RideSessionStartError || error instanceof SessionCreationConflict) {
           console.warn("[Devices] Automatic service setup pending:",error.message);
           await publishBlocked(assignment,error instanceof RideSessionStartError && (error.reason==="terminal_session" || error.reason==="interrupted_session") ? "paused" : "setup_pending");
@@ -249,7 +258,10 @@ export function scheduleManualPauseRelease(assignment:DeviceAssignment,sample:Te
     const locationRef=db.collection("bus_locations").doc(assignment.busId);
     const released=await db.runTransaction(async transaction=>{
       const data=(await transaction.get(locationRef)).data();
-      if (data?.automaticServicePaused!==true || data?.automaticPauseReason!==MANUAL_END_EARLY_PAUSE_REASON) return false;
+      // Admission reads only bus_locations: when it holds no pause, a pause left on the live node
+      // alone (shifts.ts retires it even when bus_locations was not paused) would strand the bus.
+      if (data?.automaticServicePaused!==true) return true;
+      if (data?.automaticPauseReason!==MANUAL_END_EARLY_PAUSE_REASON) return false;
       transaction.set(locationRef,{automaticServicePaused:false,automaticServiceEpoch:FieldValue.increment(1),
         automaticPauseReason:FieldValue.delete(),automaticPausedAt:FieldValue.delete()},{merge:true});
       return true;

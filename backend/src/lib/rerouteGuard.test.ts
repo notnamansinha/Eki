@@ -67,6 +67,21 @@ describe("reroute guard decision", () => {
       .toEqual({ held: "session_cap" });
   });
 
+  it("claims exactly the cap: the last claim below it is allowed and the next one held", () => {
+    const legs = readRerouteGuardConfig({ REROUTE_MAX_PER_LEG: "0" });
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 19, leg, legCount: 19, notBefore: 0 }, "s1", leg, 1, legs))
+      .toMatchObject({ held: null, guard: { sessionCount: 20 } });
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 20, leg, legCount: 20, notBefore: 0 }, "s1", leg, 1, legs))
+      .toEqual({ held: "session_cap" });
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 9, leg, legCount: 9, notBefore: 0 }, "s1", leg, 1, config))
+      .toMatchObject({ held: null, guard: { legCount: 10 } });
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 10, leg, legCount: 10, notBefore: 0 }, "s1", leg, 1, config))
+      .toEqual({ held: "leg_cap" });
+    // The interval ends exactly at notBefore.
+    expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 1, leg, legCount: 1, notBefore: 61_000 }, "s1", leg, 61_000, config))
+      .toMatchObject({ held: null });
+  });
+
   it("reports a reached cap rather than the interval, since the cap lasts the leg", () => {
     expect(decideRerouteClaim({ sessionId: "s1", sessionCount: 10, leg, legCount: 10, notBefore: 9e12 }, "s1", leg, 1, config))
       .toEqual({ held: "leg_cap" });

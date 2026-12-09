@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   location: {} as Record<string, unknown>,
@@ -38,6 +38,8 @@ const paused = (extra: Record<string, unknown> = {}) => ({
 });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// The first import loads firebase-admin/firestore; outside the 5 s test timeout under load.
+beforeAll(async () => { await import("./automaticServiceAdmission"); }, 60_000);
 beforeEach(() => {
   vi.resetModules();
   state.location = { automaticServicePaused: true, automaticPauseReason: "manual_end_early" };
@@ -80,5 +82,40 @@ it("ignores stale, low-quality or uncertain fixes and throttles checks per bus",
   state.node = paused({ automaticPauseDeparted: true });
   scheduleManualPauseRelease(assignment, sample(23.0003), { departed: true, pausedAt: 1 });
   await flush();
+  expect(state.location).not.toHaveProperty("released");
+});
+
+it("still releases the pause after the stale sweep removed the paused live node (tracker off for more than BUS_STALE_MS)", async () => {
+  // End ride early 20 minutes ago. The retired node is offline with no ride, so once the tracker
+  // was silent for BUS_STALE_MS the stale sweep removed it (staleBusSweeper.ts). The next fix
+  // recreates it as a presence-only node without the pause fields; bus_locations is still paused.
+  const { scheduleAutomaticServiceAdmission, scheduleManualPauseRelease } = await import("./automaticServiceAdmission");
+  const { manualPauseState } = await import("../lib/manualPauseRelease");
+  state.location = { automaticServicePaused: true, automaticPauseReason: "manual_end_early", automaticPausedAt: Date.now() - 20 * 60_000 };
+  state.node = { busId: "bus", routeId: "route", status: "offline", deviceState: "online" };
+  const atFirstStop = sample(23.0003);
+  // As deviceTelemetryService does: admission for a node with no ride and no pause...
+  scheduleAutomaticServiceAdmission(assignment, atFirstStop);
+  await flush();
+  // ...then, on the next fixes, the release check for a node carrying an End ride early pause.
+  for (const fix of [sample(23.0003), sample(23.0004)]) {
+    const pause = manualPauseState(state.node);
+    if (pause) scheduleManualPauseRelease(assignment, fix, pause);
+    await flush();
+  }
+  expect(state.location).toMatchObject({ automaticServicePaused: false });
+});
+
+it("clears an End ride early pause that only the live node carries, so the bus is not stranded", async () => {
+  // End ride early on a stale node whose session the reconciler had already interrupted: no lock and
+  // no active ride, so shifts.ts never paused bus_locations, but it retired the node with the pause.
+  // Admission reads bus_locations, yet is never scheduled while the node says paused.
+  const { scheduleManualPauseRelease } = await import("./automaticServiceAdmission");
+  state.location = {};
+  state.node = paused({ automaticPauseDeparted: true });
+  scheduleManualPauseRelease(assignment, sample(23.0003), { departed: true, pausedAt: Date.now() });
+  await flush();
+  expect(state.node).toMatchObject({ automaticServicePaused: false });
+  expect(state.node).not.toHaveProperty("automaticPauseReason");
   expect(state.location).not.toHaveProperty("released");
 });
