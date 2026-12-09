@@ -10,9 +10,9 @@ permissions:
 jobs:
   web:
     runs-on: ubuntu-latest
-    # The browser resilience suites push a green run past 18 min when the
-    # Chromium install is slow; keep headroom so a slow mirror isn't a failure.
-    timeout-minutes: 30
+    # Green runs took 24.5 to 29.9 min on 9 December 2026, and a 30 min limit
+    # cancelled 5 of 33 with every test passing: keep a 15 min margin.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
