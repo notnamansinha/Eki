@@ -76,3 +76,30 @@ describe("live bus store decoding of the packed fix leaf", () => {
     expect(trace.mock.calls[1][0]).toBe(trace.mock.calls[0][0] + 1);
   });
 });
+
+// #662: the automatic return after a ride is published under `adminBuses`,
+// which only an admin can read. The fleet store reads it beside `buses`.
+describe("admin-only return in the admin fleet store (#662)", () => {
+  const returning = { ...slow, busId: "bus2", sessionId: "return", direction: "reverse" };
+  const expanded = { ...full, busId: "bus2", sessionId: "return", direction: "reverse" };
+  it("reads adminBuses beside buses, marks those buses admin-only, and follows a bus moving between them", async () => {
+    const { createLiveBusStore } = await import("./createLiveBusStore");
+    const next = vi.fn();
+    fixture.disposals.push(createLiveBusStore("publicRouteBuses", true).subscribeSnapshot(next)); await flush();
+    fixture.values[0].next(snapshot({ "route:A": { buses: { "node:bus1_A": full }, adminBuses: { "node:bus2_A": { ...returning, f: F } } } }));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": full, "node:bus2_A": { ...expanded, adminOnlyReturn: true } }, "listener");
+    // The return completes and the next passenger service starts: the bus moves to buses.
+    fixture.changes[0].next(snapshot({ buses: { "node:bus1_A": full, "node:bus2_A": { ...expanded, sessionId: "next", direction: "forward" } } }, "route:A"));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": full, "node:bus2_A": { ...expanded, sessionId: "next", direction: "forward" } }, "listener");
+    // The next return moves it back, and a bus that leaves adminBuses leaves the fleet.
+    fixture.changes[0].next(snapshot({ buses: { "node:bus1_A": full }, adminBuses: { "node:bus2_A": returning } }, "route:A"));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": full, "node:bus2_A": { ...returning, adminOnlyReturn: true } }, "listener");
+    fixture.changes[0].next(snapshot({ buses: { "node:bus1_A": full } }, "route:A"));
+    expect(next).toHaveBeenLastCalledWith({ "node:bus1_A": full }, "listener");
+  });
+  it("keeps passenger route stores on buses only, and the fleet store on the admin-read root", async () => {
+    const { subscribeLiveBusesByRoute, subscribeLiveBuses } = await import("./liveBusStore");
+    fixture.disposals.push(subscribeLiveBusesByRoute("A", vi.fn()), subscribeLiveBuses(vi.fn())); await flush();
+    expect(fixture.values.map(listener => listener.path).sort()).toEqual(["publicRouteBuses", "publicRouteBuses/route:A/buses"]);
+  });
+});

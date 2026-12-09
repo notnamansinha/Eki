@@ -4,6 +4,7 @@ import { nextTelemetryValue } from "./deviceTelemetryService";
 import { evaluateRouteAdherence, matchRoutePosition, plausibleProgressBound } from "./routeMatching";
 import type { TelemetryPayload } from "./telemetryPayload";
 import {
+  departureRoutePlan,
   directionProjectionNeedsSync,
   invalidateTelemetryRoute,
   isReliableMovingSample,
@@ -374,5 +375,15 @@ describe("route matching after a provisional anchor is replaced (field replay, 2
       expect(step.adherence.shouldReroute).toBe(false);
       expect(step.adherence.routeState).toBe("ON_ROUTE");
     }
+  });
+});
+
+describe("admin-only return makes no Routes calls (#662 D5 default)", () => {
+  const route = { configVersion: 1, geometrySignature: "sig" } as never;
+  const live = { status: "active", sessionId: "s1", direction: "reverse", tripState: "in_service" };
+  it("plans a departure route for a normal ride but never for an admin-only return", () => {
+    expect(departureRoutePlan(live, route, 1_000)).not.toBeNull();
+    expect(departureRoutePlan({ ...live, adminOnlyReturn: true }, route, 1_000)).toBeNull();
+    expect(departureRoutePlan({ ...live, adminOnlyReturn: true, tripState: "pre_departure" }, route, 1_000)).toBeNull();
   });
 });

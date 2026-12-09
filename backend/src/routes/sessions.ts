@@ -208,6 +208,9 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
     if (!session.exists || !data) {
       throw new BoardingPolicyError(404, "Ride session was not found.");
     }
+    if (data.adminOnlyReturn === true) {
+      throw new BoardingPolicyError(409, "This trip is not open for boarding.");
+    }
     if (!BOARDING_STATUSES.has(String(data.status))) {
       throw new BoardingPolicyError(409, "This ride is no longer boarding.");
     }

@@ -322,6 +322,16 @@ describe.each([false, true])("transactional route saves v2=%s", mode => {
     expect(harness.routes.get("route-1")).not.toHaveProperty("type");
   });
 
+  it("keeps the pickup-route return flag across edits and saves it when sent (#662)", async () => {
+    harness.routes.set("route-1", storedRoute({ returnTripPassengerVisible: true }));
+    mockRoutesApi();
+    expect((await save(routeBody())).status).toBe(200);
+    expect(harness.routes.get("route-1")).toMatchObject({ returnTripPassengerVisible: true });
+    expect((await save(routeBody({ returnTripPassengerVisible: false, expectedVersion: 2, saveId: "save-2" }))).status).toBe(200);
+    expect(harness.routes.get("route-1")).toMatchObject({ returnTripPassengerVisible: false });
+    expect((await save(routeBody({ returnTripPassengerVisible: "yes", expectedVersion: 3, saveId: "save-3" }))).status).toBe(400);
+  });
+
   it("ignores obsolete route type input and does not persist it", async () => {
     harness.routes.set("route-1", storedRoute());
     mockRoutesApi();

@@ -65,6 +65,15 @@ export interface TripStateInput {
    * the offside gate applies to forward rides (and when this is omitted) only.
    */
   rideDirection?: RideDirection;
+  /**
+   * The ride drives straight to its terminal with no stops tracked in between:
+   * the admin-only return after a ride (#662), whose `stops` are just its
+   * origin and terminal. The straight line between those two says nothing
+   * about the road the bus takes to the terminal, so passing the terminal
+   * needs a moving pass through its arrival corridor but no heading test
+   * against that line. Stopping within the completion radius is unchanged.
+   */
+  directTerminalLeg?: boolean;
 }
 
 export interface TripStateResult {
@@ -776,8 +785,12 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
       // The corridor can reach back to a stop just before the terminal: a bus
       // rolling up to that stop is not passing the terminal until it is at
       // least as close to the terminal as to that stop.
+      // A direct leg's only "leg" is the straight line from its origin, so it
+      // takes a real moving pass without the heading test against that line.
+      const movedThrough = Boolean(reliableSegmentStart && motionState === "moving" &&
+        reliableSegmentStart.motionState === "moving" && haversineMeters(reliableSegmentStart, position) >= MIN_RECOVERY_TRAVEL_M);
       const passedNow = hasDepartedOrigin && distinguishable(lastIndex) && closerThanPrevious &&
-        reachedStop(lastIndex) && travelledThrough(lastIndex);
+        reachedStop(lastIndex) && (input.directTerminalLeg === true ? movedThrough : travelledThrough(lastIndex));
       const passedAt = priorPassedAt ?? (passedNow && Number.isSafeInteger(input.timestamp) ? input.timestamp : undefined);
       const withinCompletionRadius = distinguishable(lastIndex) && closerThanPrevious &&
         haversineMeters(position, terminal) <= TERMINAL_COMPLETION_RADIUS_M;

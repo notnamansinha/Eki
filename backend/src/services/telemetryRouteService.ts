@@ -1017,7 +1017,9 @@ interface DeparturePlan {
   reuse: boolean;
 }
 
-function departureRoutePlan(live: Record<string, unknown>, route: StoredRoute, now: number): DeparturePlan | null {
+export function departureRoutePlan(live: Record<string, unknown>, route: StoredRoute, now: number): DeparturePlan | null {
+  // #662 D5 (default applied): the admin-only return leg makes no Routes call.
+  if (live.adminOnlyReturn === true) return null;
   if (!readBooleanEnv("LIVE_DEPARTURE_ROUTES_ENABLED", true) || live.status !== "active" ||
     typeof live.sessionId !== "string" || !resolvedDirection(live.direction) ||
     (live.tripState !== "pre_departure" && live.tripState !== "in_service")) return null;
@@ -1155,6 +1157,8 @@ async function requestReroute(
         live.routeVersion !== expectedVersion ||
         live.status !== "active" ||
         live.tripState !== "in_service" ||
+        // #662 D5 (default applied): no billable reroute on the admin-only return leg.
+        live.adminOnlyReturn === true ||
         live.sessionId !== expectedSessionId ||
         resolvedDirection(live.direction) !== direction ||
         (retry !== null && now < retry.nextAttemptAt)
@@ -1475,7 +1479,8 @@ async function processTelemetryRoute(
     transaction.committed &&
     adherence.shouldReroute &&
     committed?.status === "active" &&
-    committed?.tripState === "in_service"
+    committed?.tripState === "in_service" &&
+    committed?.adminOnlyReturn !== true
   ) {
     const remaining = guardConfig.terminusRadiusM > 0
       ? remainingRerouteStops(route.stops, direction,

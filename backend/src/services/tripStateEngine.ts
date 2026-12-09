@@ -28,6 +28,7 @@ import { journeyLocation, newerJourneyLocation } from "./journeyLocation";
 import {
   normalizeRideDirection,
   stopsInRideDirection,
+  type RideDirection,
 } from "../lib/rideDirection";
 import {
   drainDynamicPromises,
@@ -172,6 +173,24 @@ function normalizedDelayMinutes(value: unknown): number {
 }
 
 /**
+ * Whether the ride an automatic turnaround arms is the admin-only return (#662
+ * D1: not passenger-visible, not boardable): the reverse ride from the last
+ * stop Z back to the first stop A, after a forward ride ended at Z. It is
+ * decided by direction, never by alternation, so a chain that began in reverse
+ * (an automatic start at Z) still turns into a passenger-visible forward ride.
+ * Every forward ride stays passenger-visible, and so does a loop route's next
+ * lap (it keeps the completed lap's direction) and the return on a route that
+ * sets `returnTripPassengerVisible: true` (a morning pickup route).
+ */
+export function adminOnlyReturnTrip(
+  completedDirection: RideDirection,
+  direction: RideDirection,
+  route: Record<string, unknown> | undefined,
+): boolean {
+  return completedDirection === "forward" && direction === "reverse" && route?.returnTripPassengerVisible !== true;
+}
+
+/**
  * Claims and arms the next ride after a completed bus has dwelled stopped at
  * the endpoint: the opposite direction, or the same one for a loop route. RTDB supplies the cross-replica claim; Firestore supplies
  * the durable unique-bus lock. A crash after the durable commit is recovered
@@ -259,15 +278,17 @@ async function maybeArmAutomaticTurnaround(
   const busRef = db.collection("buses").doc(busId);
   let durableCreated = false;
   let returnVoid = false;
+  let adminOnlyReturn = false;
   try {
     durableCreated = await workerTransaction(db, async (transaction) => {
       returnVoid = false;
-      const [lock, completedSession, driver, bus, fleet] = await Promise.all([
+      const [lock, completedSession, driver, bus, fleet, routeDoc] = await Promise.all([
         transaction.get(lockRef),
         transaction.get(completedSessionRef),
         transaction.get(driverRef),
         transaction.get(busRef),
         transaction.get(db.collection("bus_locations").doc(busId)),
+        transaction.get(db.collection("routes").doc(routeId)),
       ]);
       const completed = completedSession.data();
       const assignedRoutes = Array.isArray(bus.data()?.assignedRoutes)
@@ -305,11 +326,13 @@ async function maybeArmAutomaticTurnaround(
       ) {
         return false;
       }
+      adminOnlyReturn = adminOnlyReturnTrip(previousDirection, direction, routeDoc.data());
       transaction.create(sessionRef, {
         id: sessionRef.id,
         busId,
         driverId,
         routeId,
+        adminOnlyReturn,
         direction,
         originStopId: origin.id,
         destinationStopId: destination.id,
@@ -334,6 +357,7 @@ async function maybeArmAutomaticTurnaround(
         directionEndpointVersion: endpointSnapshotVersion(naturalStops),
         directionFirestoreSynced: true,
         automaticTurnaround: true,
+        adminOnlyReturn,
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -355,6 +379,7 @@ async function maybeArmAutomaticTurnaround(
         directionEndpointVersion: endpointSnapshotVersion(naturalStops),
         directionFirestoreSynced: true,
         automaticTurnaround: true,
+        adminOnlyReturn,
         previousSessionId,
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -396,6 +421,7 @@ async function maybeArmAutomaticTurnaround(
         directionEndpointVersion: endpointSnapshotVersion(naturalStops),
         directionFirestoreSynced: true,
         automaticTurnaround: true,
+        adminOnlyReturn,
         previousSessionId,
         completedAt: null,
         turnaroundEligibleAt: null,
@@ -430,7 +456,7 @@ const EXPIRED_COMPLETION_FIELDS = [
   "originStopId", "destinationStopId", "tripState", "currentStopIndex", "hasDepartedOrigin", "terminalArrival",
   "terminalArrivalConfirmedAt", "gnssGap", "atStop", "unobservedStops", "delayMinutes", "delayUpdatedAt",
   "automaticTurnaround", "previousSessionId", "completedAt", "turnaroundEligibleAt", "turnaroundSampledAt",
-  "turnaroundClaimId", "turnaroundClaimedAt",
+  "turnaroundClaimId", "turnaroundClaimedAt", "adminOnlyReturn",
 ] as const;
 
 /**
@@ -1071,7 +1097,13 @@ export function startTripStateEngine(): () => Promise<void> {
       persistFleetState(data, new Date().toISOString());
       return;
     }
-    const stops = stopsInRideDirection(naturalStops, direction);
+    const directionStops = stopsInRideDirection(naturalStops, direction);
+    // An admin-only return drives straight from the last stop to the first one
+    // (#662 D1): it tracks only those two, so it records no intermediate stop.
+    const directTerminalLeg = data.adminOnlyReturn === true;
+    const stops = directTerminalLeg && directionStops.length > 2
+      ? [directionStops[0], directionStops[directionStops.length - 1]]
+      : directionStops;
     // A missing or all-invalid route says nothing about position. Keep fleet
     // visibility but never reduce, checkpoint or publish progress against it.
     if (stops.length === 0) {
@@ -1105,6 +1137,8 @@ export function startTripStateEngine(): () => Promise<void> {
       gnssGapUntil: liveGnssGapUntil(data),
       gnssGapHiddenThrough: liveGnssGapHiddenThrough(data),
       rideDirection: direction,
+      // Its first stop is judged without the straight line from the last one.
+      ...(directTerminalLeg ? { directTerminalLeg: true } : {}),
       timestamp: telemetryTimestamp,
       now: Date.now(),
       gpsHdop: data.gpsHdop,
@@ -1324,6 +1358,8 @@ export function startTripStateEngine(): () => Promise<void> {
               turnaroundSampledAt: Math.max(Number(data.timestamp), turnaroundEligibleAt), consumedBy: null,
               currentStopIndex, hasDepartedOrigin: true,
               originStopId: stops[0]?.id ?? null, destinationStopId: stops.at(-1)?.id ?? null,
+              // A completed admin-only return rebuilt from this checkpoint stays off the passenger view.
+              adminOnlyReturn: data.adminOnlyReturn === true,
             },
           }, { merge: true });
           return { completedAtMs: completionTimeMs, eligibleAt: turnaroundEligibleAt };

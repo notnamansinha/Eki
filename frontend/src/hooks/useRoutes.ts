@@ -37,6 +37,8 @@ export interface RouteData {
   reverseDuration?: string;
   /** Optimistic-concurrency version for all admin edits. Legacy routes are v0. */
   configVersion?: number;
+  /** Morning pickup route: its automatic return stays passenger-visible. Default (absent) is admin-only (#662). */
+  returnTripPassengerVisible?: boolean;
   /** Increments only when route-shaping inputs produce new road geometry. */
   geometryVersion?: number;
   /** View-only travel order for an active ride; never persisted on route documents. */

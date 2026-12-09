@@ -91,6 +91,13 @@ function servicePresentation(entry: ActiveBusEntry) {
   if (isServicePaused(entry)) {
     return {label:"Service paused",color:"text-ui-warning",bg:"bg-ui-warning/10",dot:"bg-ui-warning"};
   }
+  // #662 D7 (default applied): the admin-only return is named, and a parked bus
+  // says so, instead of reading as a silent gap before the next service.
+  if (entry.adminOnlyReturn === true && entry.sessionId && entry.tripState !== "completed") {
+    return entry.motionState === "stopped"
+      ? {label:"Parked · next service starts automatically",color:"text-ui-muted",bg:"bg-ui-soft",dot:"bg-ui-hover"}
+      : {label:"RETURNING to first stop · admin only",color:"text-brand-accent",bg:"bg-brand-accent/10",dot:"bg-brand-accent"};
+  }
   return TRIP_STATE[rideServiceState(entry)];
 }
 function timeSince(t?: string | number): string {
