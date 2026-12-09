@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-002 | 4.8 | Current | 2026-12-08 |
+| EKI-TST-002 | 4.9 | Current | 2026-12-10 |
 
 ## 1. Purpose and scope
 
@@ -36,7 +36,7 @@ The QA test maps (`qa/*-test-map.mjs`) and the execution ledger label every obse
 | Tool | Version | Needed for |
 |---|---|---|
 | Node.js | 24 (CI version) | Every JavaScript suite |
-| npm dependencies | `npm ci` from `package-lock.json` | Every suite; Playwright `^1.64.1` and Stryker 10.1.1 are development dependencies in the root [`package.json`](../../package.json), and Vitest `^4.1.12` in the backend and frontend `package.json` files |
+| npm dependencies | `npm ci` from `package-lock.json` | Every suite; Playwright `^1.65.2` and Stryker 10.1.1 are development dependencies in the root [`package.json`](../../package.json), and Vitest `^4.1.12` in the backend and frontend `package.json` files |
 | Java | 21 (CI version) | Firebase emulators: `test:rules`, `qa:browser`, `qa:api`, `qa:dast`, nightly emulator, browser and API campaigns |
 | Docker | Docker Desktop or Docker Engine; image `zaproxy/zap-stable:2.17.0`, pinned by digest in [`scripts/qa/dast-plan.mjs`](../../scripts/qa/dast-plan.mjs), and image `mcr.microsoft.com/playwright:v1.64.1-noble`, pinned by digest in [`scripts/qa/visual-plan.mjs`](../../scripts/qa/visual-plan.mjs) | `qa:dast` and `qa:dast:staging` (ZAP image); `qa:visual`, whose browsers run in the Playwright image |
 | Firebase CLI | 15.14.0, fetched by `npx --yes firebase-tools@15.14.0` inside `scripts/run-rules-emulator.mjs` | Emulator suites; no global install is needed |
