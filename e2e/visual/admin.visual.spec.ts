@@ -38,7 +38,9 @@ test("ride history", async ({ page }) => {
 test("feedback", async ({ page }) => {
   await openTab(page, "Feedback");
   await expect(page.getByText("Please add the library stop to the evening route.")).toBeVisible();
-  await capture(page, "admin-feedback", { tree: main(page) });
+  // One anti-aliased corner pixel of the filter controls has differed between runs
+  // (qa/VISUAL_BASELINES.md, Section 5); the accessibility tree is still exact.
+  await capture(page, "admin-feedback", { tree: main(page), maxDiffPixels: 10 });
 });
 
 test("settings", async ({ page }) => {
