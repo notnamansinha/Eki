@@ -9,7 +9,7 @@ const { load } = require('js-yaml');
 const files = ['.github/workflows/deep-qa.yml', '.github/workflows/weekly-reliability.yml'];
 const allowedActions = new Set([
   'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
-  'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1',
+  'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
   'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0',
   'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3',
   'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
