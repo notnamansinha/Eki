@@ -11,8 +11,8 @@ import { resolve } from 'node:path';
  * connect when their versions match. Bump the tag and digest together with
  * @playwright/test, then regenerate and review the baselines.
  */
-export const VISUAL_IMAGE_TAG = 'v1.64.1-noble';
-export const VISUAL_IMAGE_DIGEST = 'sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f';
+export const VISUAL_IMAGE_TAG = 'v1.65.2-noble';
+export const VISUAL_IMAGE_DIGEST = 'sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5';
 export const VISUAL_IMAGE = `mcr.microsoft.com/playwright@${VISUAL_IMAGE_DIGEST}`;
 export const VISUAL_CONFIG = 'playwright.visual.config.ts';
 export const SERVER_PORT_IN_CONTAINER = 3000;

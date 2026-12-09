@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-001 | 2.10 | Current | 2026-12-07 |
+| EKI-ARC-001 | 2.11 | Current | 2026-12-10 |
 
 ## 1. Introduction
 
@@ -293,7 +293,7 @@ Declared versions come from the `package.json` files, the GitHub workflows, `bac
 | Security middleware | Helmet, `express-rate-limit` | `^8.3.0`, `^8.7.1` | 8.3.0, 8.7.1 |
 | Logging and tracing | Pino, OpenTelemetry Node SDK | `^10.4.0`, `^0.300.0` | 10.4.0, 0.300.0 |
 | Unit and component tests | Vitest | `^4.1.12` | 4.1.12 |
-| Browser tests | Playwright | `^1.64.1` | 1.64.1 |
+| Browser tests | Playwright | `^1.65.2` | 1.65.2 |
 | Firmware platform | PlatformIO `espressif32`, board `esp32dev` | `espressif32@7.0.1`; CI installs `platformio==6.2.0` from `hardware/requirements.txt` | Pinned |
 | Firmware libraries | TinyGPSPlus, ArduinoJson | `1.1.0`, `7.4.3` | Pinned |
 | Deployment CLI | Firebase CLI | `firebase-tools@15.14.0` | Pinned |
