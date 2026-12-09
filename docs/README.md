@@ -69,7 +69,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.10 | Current | 2026-12-07 |
+| EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.11 | Current | 2026-12-10 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.3 | Current | 2026-12-07 |
 | EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.12 | Current | 2026-12-08 |
 | EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 4.0 | Current | 2026-12-09 |
@@ -192,7 +192,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-TST-001 | [Eki Testing and Evidence Index](testing/README.md) | 1.4 | Current | 2026-12-02 |
-| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.8 | Current | 2026-12-08 |
+| EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.9 | Current | 2026-12-10 |
 | EKI-TST-003 | [Eki QA Programme](../qa/README.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.4 | Current | 2026-12-08 |
 | EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.2 | Current | 2026-12-08 |

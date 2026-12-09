@@ -18,6 +18,13 @@ test('the browser image is pinned by digest and matches the installed Playwright
   assert.equal(imageVersion(VISUAL_IMAGE_TAG), installedPlaywrightVersions(repositoryRoot).test);
 });
 
+test('the test strategy names the image the runner pins', () => {
+  // Readers prepare their Docker host from this table.
+  const strategy = readFileSync(resolve(repositoryRoot, 'docs/testing/TEST_STRATEGY.md'), 'utf8');
+  assert.ok(strategy.includes(`\`mcr.microsoft.com/playwright:${VISUAL_IMAGE_TAG}\``), `TEST_STRATEGY does not name ${VISUAL_IMAGE_TAG}`);
+  assert.equal(strategy.match(/mcr\.microsoft\.com\/playwright:v[\d.]+-\w+/g)?.length, 1, 'TEST_STRATEGY names one Playwright image');
+});
+
 test('a version mismatch names both versions and the file to update', () => {
   assert.throws(() => assertImageMatches({ test: '1.65.0', core: '1.65.0' }, 'v1.64.1-noble'),
     /VISUAL_IMAGE_MISMATCH: the baseline image is Playwright 1\.64\.1 but @playwright\/test 1\.65\.0, playwright-core 1\.65\.0 is installed.*visual-plan\.mjs/);
