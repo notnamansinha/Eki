@@ -387,7 +387,11 @@ integration("R14 actual SDK publisher fences, recovery and listener isolation", 
             backendBytes: backendRead.bytes, backendBytesPerFix: backendRead.bytes / fixes, backendSockets: backendRead.sockets,
             // The 60 s recovery pass rereads source pages and reclaims routes: backend
             // download that is not per fix. Listeners receive nothing from an unchanged claim.
-            recoveryReads: after.reconstructionReads - before.reconstructionReads, routeClaims: after.routeClaims - before.routeClaims });
+            recoveryReads: after.reconstructionReads - before.reconstructionReads, routeClaims: after.routeClaims - before.routeClaims,
+            // A fix whose time falls in the next 30 s receipt republishes the route catalog, a
+            // transaction that downloads the whole catalog: a heartbeat (at most 2 a minute per
+            // bus), not per fix. A window crosses such a boundary whenever the clock says so.
+            catalogWrites: after.catalogTransactionAttempts - before.catalogTransactionAttempts });
         } finally { listener.close(); fleet.close(); }
       }
       await stop!(); stop = undefined;
@@ -413,7 +417,7 @@ integration("R14 actual SDK publisher fences, recovery and listener isolation", 
     for (const result of results) expect(result.backendSockets).toBeGreaterThan(0);
     expect(backendPerFix("transaction", 10)).toBeGreaterThan(3 * backendPerFix("transaction", 1));
     for (const buses of [1, 5, 10]) expect(backendPerFix("leaf", buses)).toBeLessThan(backendPerFix("transaction", buses));
-    const quiet = results.filter(result => result.mode === "leaf" && result.recoveryReads === 0 && result.routeClaims === 0).map(result => result.backendBytesPerFix as number);
+    const quiet = results.filter(result => result.mode === "leaf" && result.recoveryReads === 0 && result.routeClaims === 0 && result.catalogWrites === 0).map(result => result.backendBytesPerFix as number);
     expect(quiet.length).toBeGreaterThanOrEqual(2);
     expect(Math.max(...quiet) - Math.min(...quiet)).toBeLessThanOrEqual(0.1 * Math.min(...quiet));
   }, 120_000);
