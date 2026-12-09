@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 5.6 | Current | 2026-12-08 |
+| EKI-DAT-001 | 6.1 | Current | 2026-12-09 |
 
 ## 1. Purpose
 
@@ -54,6 +54,7 @@ Figure 1. Main entities. `LIVE_NODE` is the RTDB path `activeBuses/{busId}_{rout
 | RTDB | `activeBuses/{busId}_{routeId}` | Backend | None |
 | RTDB | `activeRouteGeometry/{busId}_{routeId}/{routeVersion}` | Backend | Read, signed in |
 | RTDB | `publicRouteBuses/route:{routeId}/buses` | Leader | Read, signed in; root read by a current admin |
+| RTDB | `publicRouteBuses/route:{routeId}/adminBuses` | Leader | Read by a current admin only (through the root) |
 | RTDB | `liveRouteCatalog/values` | Leader | Read, signed in |
 | RTDB | `clientProjectionStatus/public` | Leader | Read, signed in |
 | RTDB | `_userAuthorization/{uid}` | Backend | None (read by rules) |
@@ -135,6 +136,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `turnaroundEligibleAt`, `turnaroundSampledAt` | epoch ms | Earliest return arming time and the minimum fix time for it |
 | `turnaroundClaimId`, `turnaroundClaimedAt` | string, epoch ms | Cross-replica turnaround claim; stale after 60 s |
 | `automaticTurnaround`, `previousSessionId` | boolean, string | Set on an automatically armed return ride |
+| `adminOnlyReturn` | boolean | The automatic return after a ride (#662): the reverse ride a turnaround arms after a forward ride, unless the route sets `returnTripPassengerVisible: true`. Published to admins only (`adminBuses`, Section 3.3), never boardable. Kept while the completed return waits to turn around; the next forward ride is never admin-only |
 | `serviceSetupPending` | boolean | Automatic start is still writing its projections |
 | `automaticServicePaused` | boolean | Set by End ride early; released automatically when the bus reports from within 100 m of the first stop (`automaticPauseReason`, `automaticPauseDeparted`, `automaticPausedAt` track this) |
 | `automaticServiceState` | `assignment_required`, `paused`, `awaiting_return`, `setup_pending`, null | Why automatic start is blocked |
@@ -193,10 +195,11 @@ The browser-readable projection of live nodes, materialized by the leader (`back
 | Field | Type | Meaning |
 |---|---|---|
 | `buses/node:{busId}_{routeId}` | object | Public view of one live node (below) |
+| `adminBuses/node:{busId}_{routeId}` | object | The admin-only return after a ride (#662): the same view plus `adminOnlyReturn: true`, in the same format. Only a current admin can read it. A bus is listed under `buses` or `adminBuses`, never both: the publication that moves it removes it from the other child in the same update. `liveRouteCatalog` counts `buses` only |
 | `revision` | integer | Increments on every publication that changes the route. A leaf update must carry the stored value plus 1 |
 | `_workerGeneration` | integer | Generation of the leader that last claimed the route. A leaf update must carry the same value |
 
-The public view (`liveBusProjection.ts:37`) contains only `busId`, `routeId`, `driverId`, `sessionId`, `lat`, `lng`, `speed`, `heading`, `timestamp`, `seq`, `deviceSentAt`, `backendReceivedAt`, `receivedAt`, `status`, `deviceState`, `signalState`, `motionState`, `tripState`, `currentStopIndex`, `delayMinutes`, `direction`, `directionState`, `originStopId`, `destinationStopId`, `automaticServicePaused`, `automaticServiceState`, `activeRouteId`, `routeVersion`, `routeSource`, `routeState`, `routeDirection`, `routeGeometryVersion`, `routeComputedAt`, `routeTrafficState`, `mapMatchSeq`, `mapMatchSampledAt`, `mapMatchUpdatedAt`, `matchConfidence` and `distanceToActiveRoute`, plus:
+The public view (`liveBusProjection.ts:61`) contains only `busId`, `routeId`, `driverId`, `sessionId`, `lat`, `lng`, `speed`, `heading`, `timestamp`, `seq`, `deviceSentAt`, `backendReceivedAt`, `receivedAt`, `status`, `deviceState`, `signalState`, `motionState`, `tripState`, `currentStopIndex`, `delayMinutes`, `direction`, `directionState`, `originStopId`, `destinationStopId`, `automaticServicePaused`, `automaticServiceState`, `activeRouteId`, `routeVersion`, `routeSource`, `routeState`, `routeDirection`, `routeGeometryVersion`, `routeComputedAt`, `routeTrafficState`, `mapMatchSeq`, `mapMatchSampledAt`, `mapMatchUpdatedAt`, `matchConfidence` and `distanceToActiveRoute`, plus:
 
 | Field | Condition |
 |---|---|
@@ -207,12 +210,12 @@ The public view (`liveBusProjection.ts:37`) contains only `busId`, `routeId`, `d
 | `atStopIndex` | `atStop.sessionId` equals `sessionId` |
 | `unobservedStopIndices` | `unobservedStops.sessionId` equals `sessionId`; sorted, indices below 500 |
 
-A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`, is not published.
+A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`, is not published. A node with `adminOnlyReturn: true` is published under `adminBuses` (`projectLiveBus`, `liveBusProjection.ts:46`), so passengers and `GET /api/buses` never see it.
 
 | Item | Value |
 |---|---|
-| Readers | Passenger map (one route's `buses`), and admin Live Ops and fleet management (whole root) (`frontend/src/lib/liveBusStore.ts:17`, `frontend/src/lib/createLiveBusStore.ts:182`) |
-| Client rule | `buses` read, signed in; root read, current admin (`database.rules.json:17`). No client write. The backend's projection writer (`auth.uid` `eki:live-projection-writer`, set by an Admin SDK auth override) may update a route node under the generation and revision conditions above; every bus it writes keeps string `busId` and `routeId` values that match its keys, `route:{routeId}` and `node:{busId}_{routeId}`; a route node may hold only `buses`, `revision` and `_workerGeneration` (numbers for the two counters), and any other child is refused; removing a bus or one of its other fields is allowed (`database.rules.json:20-30`) |
+| Readers | Passenger map (one route's `buses`), and admin Live Ops and fleet management (whole root, `buses` and `adminBuses`, the latter marked `adminOnlyReturn: true` by `frontend/src/lib/fleetRouteBuses.ts`) (`frontend/src/lib/liveBusStore.ts:17`, `frontend/src/lib/createLiveBusStore.ts:182`) |
+| Client rule | `buses` read, signed in; root read, current admin (`database.rules.json:17`). `adminBuses` has no read grant of its own, so only the root's admin read reaches it. No client write. The backend's projection writer (`auth.uid` `eki:live-projection-writer`, set by an Admin SDK auth override) may update a route node under the generation and revision conditions above; every bus it writes, under `buses` or `adminBuses`, keeps string `busId` and `routeId` values that match its keys, `route:{routeId}` and `node:{busId}_{routeId}`; a route node may hold only `buses`, `adminBuses`, `revision` and `_workerGeneration` (numbers for the two counters), and any other child is refused; removing a bus or one of its other fields is allowed (`database.rules.json:20-40`) |
 | Retention | Follows `activeBuses`: an entry is removed when its source node is removed. The node of a route deleted in Firestore is removed with its catalog entries (Section 3.4) |
 
 
@@ -274,6 +277,7 @@ Writer: `POST /api/users/bootstrap` creates a missing profile as `passenger` (`b
 | `distanceMeters`, `forwardDistanceMeters`, `reverseDistanceMeters` | number | Provider distances |
 | `duration`, `forwardDuration`, `reverseDuration` | string | Provider durations such as `1200s` |
 | `configVersion` | integer | Increments on every save |
+| `returnTripPassengerVisible` | boolean | Optional. `true` on a morning pickup route keeps the automatic return after a ride passenger-visible; absent or `false` makes it admin-only. Set in the route editor; a save that omits it keeps the stored value |
 | `geometryVersion` | integer | Increments only when route-shaping inputs change |
 | `geometrySignature` | SHA-256 hex | Signature of the ordered coordinates and routing contract |
 | `updatedAt` | Timestamp | Save time |
@@ -332,6 +336,7 @@ The durable record of one ride.
 | `interruptionReason`, `interruptedBy`, `reconciledAt` | string, UID, Timestamp | `manual_end_early` or `abandoned_session_timeout` |
 | `failureReason` | string | `shift_conflict` |
 | `automaticTurnaround`, `previousSessionId`, `directionFirestoreSynced` | boolean, string, boolean | Automatic return ride |
+| `adminOnlyReturn` | boolean | The automatic return after a ride (#662, Section 3.1): never boardable; History labels it `Return trip (admin only)` |
 | `boardingCode`, `boardingCodeIssuedAt` | 8-character string, Timestamp | Issued by the legacy boarding code endpoint, `POST /api/sessions/{sessionId}/boarding-code` or `POST /api/v2/ride-sessions/{sessionId}/boarding-code`, which the Eki web app does not call. Boarding does not check it (`backend/src/routes/sessions.ts:175`) |
 | `path` | legacy | Declared in the admin history type only; no code writes or reads it |
 
@@ -364,7 +369,7 @@ A per-bus lifecycle projection, written when lifecycle state changes rather than
 | `lastKnownLocation` | `{lat, lng, sampledAt, seq, receivedAt}` | Last raw fix; keeps an offline bus on the admin map |
 | `automaticServicePaused` | boolean | Set by End ride early; cleared by a manual start |
 | `automaticServiceEpoch` | integer | Automatic start generation; one automatic ride per epoch |
-| `terminalJourney` | object | `{busId, routeId, driverId, sessionId, direction, directionEndpointVersion, completedAt, turnaroundEligibleAt, turnaroundSampledAt, consumedBy, currentStopIndex, hasDepartedOrigin, originStopId, destinationStopId}`, the completion checkpoint for the automatic return |
+| `terminalJourney` | object | `{busId, routeId, driverId, sessionId, direction, directionEndpointVersion, completedAt, turnaroundEligibleAt, turnaroundSampledAt, consumedBy, currentStopIndex, hasDepartedOrigin, originStopId, destinationStopId, adminOnlyReturn}`, the completion checkpoint for the automatic return. A completed admin-only return rebuilt from it stays admin-only; a checkpoint without `adminOnlyReturn` is a passenger ride |
 
 Writers: leader (`tripStateEngine.ts:446`, `tripStateEngine.ts:1176`), ride start and stop. Readers: admin Live Ops (`frontend/src/hooks/useBusLocations.ts:15`), the analytics endpoint and automatic start. Client rule: read by a current admin (`firestore.rules:94`). Retention: kept per bus.
 
@@ -390,8 +395,8 @@ Clients cannot read or write any of these collections, by explicit rule or throu
 | Collection | Fields | Writer and purpose | Retention |
 |---|---|---|---|
 | `devices/{deviceId}` | `deviceId`, `busId`, `routeId`, `enabled`, `assignmentRevision`, `secretHash` (salt and scrypt key in hex), `credentialRotatedAt`, `updatedAt`, optional `disabledAt` and `pendingAssignmentRetirement` | Provisioning script and admin device endpoints (`backend/src/provisionDevice.ts:80`, `backend/src/routes/devices.ts:427`); one device per bus and route | Admin |
-| `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:760`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:997`) | Deleted at completion, early end or reconciliation |
-| `_active_bus_locks/{busId}` | `busId`, `routeId`, `driverId`, `sessionId`, `direction`, optional `automaticTurnaround` and direction fields, `createdAt`, `updatedAt` | One non-terminal ride per bus; created in the ride-start transaction (`rideSessionStart.ts:420`) | Deleted with the ride's terminal state |
+| `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields (including `adminOnlyReturn`) on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:760`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:997`) | Deleted at completion, early end or reconciliation |
+| `_active_bus_locks/{busId}` | `busId`, `routeId`, `driverId`, `sessionId`, `direction`, optional `automaticTurnaround`, `adminOnlyReturn` and direction fields, `createdAt`, `updatedAt` | One non-terminal ride per bus; created in the ride-start transaction (`rideSessionStart.ts:420`) | Deleted with the ride's terminal state |
 | `_ride_session_creation_keys/{hash}` | `driverId`, `busId`, `routeId`, `sessionId`, `createdAt` | Idempotency binding of a ride start; the ID is the SHA-256 of the principal scope and the `Idempotency-Key` (`rideSessionStart.ts:138`) | Kept; survives session deletion |
 | `_userAuthorization/{uid}` | As RTDB Section 3.6 | `publishUserAuthorization`; read by rules (`firestore.rules:21`) | Deleted with a passenger account (`privacyDeletionWorker.ts:67`); kept for operators and administrators |
 | `_worker_leases/trip-state-worker` | `ownerId`, `generation`, `renewedAt`, `expiresAt` | Worker coordinator. Release sets `ownerId: null` and an expired time and keeps `generation` (`backend/src/services/workerCoordinator.ts:109`) | Kept |

@@ -34,6 +34,8 @@ export interface ActiveBusEntry {
   unobservedStopIndices?: number[];
   delayMinutes?: number;
   sessionId?: string;
+  /** Automatic return to the first stop after a ride: admin-only, not boardable (#662). */
+  adminOnlyReturn?: boolean;
   automaticServicePaused?: boolean;
   automaticServiceState?: "assignment_required" | "paused" | "awaiting_return" | "setup_pending";
   /** Untrusted RTDB value; resolve through normalizeRideDirection before use. */

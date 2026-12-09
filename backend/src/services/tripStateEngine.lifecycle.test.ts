@@ -115,7 +115,7 @@ vi.mock("./tripStateReducer", () => ({
 vi.mock("./durableRideRecovery", () => ({ restoreDurableRide: vi.fn(async () => false) }));
 vi.mock("./abandonedRideReconciler", () => ({ reconcileSilentRide: vi.fn(async () => "protected") }));
 
-import { getTripStateQueueStatus, lifecycleDirection, readIntervalMs, startTripStateEngine } from "./tripStateEngine";
+import { adminOnlyReturnTrip, getTripStateQueueStatus, lifecycleDirection, readIntervalMs, startTripStateEngine } from "./tripStateEngine";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { reconcileSilentRide } from "./abandonedRideReconciler";
@@ -882,6 +882,9 @@ describe("trip-state engine lifecycle", () => {
         originStopId: originId,
         destinationStopId: destinationId,
         automaticTurnaround: true,
+        // Only the reverse ride after a forward one is the admin-only return; a chain that
+        // began in reverse (automatic start at the last stop) turns into a passenger-visible forward ride.
+        adminOnlyReturn: previousDirection === "forward",
         previousSessionId: "session-1",
       }),
     );
@@ -901,6 +904,7 @@ describe("trip-state engine lifecycle", () => {
       originStopId: originId,
       destinationStopId: destinationId,
       automaticTurnaround: true,
+      adminOnlyReturn: previousDirection === "forward",
     });
     expect(store.nodeValue()).not.toHaveProperty("activeRouteId");
     expect(store.nodeValue()).not.toHaveProperty("activeRoutePolyline");
@@ -936,9 +940,9 @@ describe("trip-state engine lifecycle", () => {
     await flushMicrotasks(40);
     expect(mocks.transactionCreate).toHaveBeenCalledWith(
       expect.objectContaining({ collectionName: "ride_sessions" }),
-      expect.objectContaining({ direction: "forward", originStopId: "depot", destinationStopId: "depot_end", automaticTurnaround: true }),
+      expect.objectContaining({ direction: "forward", originStopId: "depot", destinationStopId: "depot_end", automaticTurnaround: true, adminOnlyReturn: false }),
     );
-    expect(store.nodeValue()).toMatchObject({ direction: "forward", tripState: "pre_departure", originStopId: "depot" });
+    expect(store.nodeValue()).toMatchObject({ direction: "forward", tripState: "pre_departure", originStopId: "depot", adminOnlyReturn: false });
     await stop();
   });
 
@@ -1348,6 +1352,36 @@ describe("trip-state engine lifecycle", () => {
     await stop();
   });
 
+  it.each([true, false])("drives an admin-only return straight to the first stop with no straight-line heading test: adminOnlyReturn=%s (#662)", async adminOnlyReturn => {
+    allowCompletion("session-1");
+    mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
+    const stop = startTripStateEngine(); gapRoute();
+    const live = { sessionId: "session-1", direction: "reverse", status: "active", deviceState: "online", tripState: "in_service",
+      currentStopIndex: 1, hasDepartedOrigin: true, adminOnlyReturn };
+    const store = makeNodeRef(live);
+    try {
+      mocks.rtdbHandlers.get("child_changed")!({ ...queuedSnapshot(store, "bus_ret_route_2"), val: () => ({ ...queuedSnapshot(store, "bus_ret_route_2").val(), ...live }) });
+      await flushMicrotasks(50);
+      const input = mocks.reduceTripState.mock.calls.at(-1)![0];
+      // Reverse order of s0..s4: the return tracks only s4 (where it starts) and s0.
+      expect(input.stops.map((stop: { id: string }) => stop.id)).toEqual(adminOnlyReturn ? ["s4", "s0"] : ["s4", "s3", "s2", "s1", "s0"]);
+      expect(input.directTerminalLeg === true).toBe(adminOnlyReturn);
+    } finally { await stop(); }
+  });
+
+  it.each([true, false])("records whether a completed ride was the admin-only return in its terminal checkpoint: %s (#662)", async adminOnlyReturn => {
+    allowCompletion("session-1");
+    const stop = startTripStateEngine(); armRoute();
+    const store = makeNodeRef({ tripState: "in_service", sessionId: "session-1" });
+    const snapshot = queuedSnapshot(store, "bus_1_route_2");
+    try {
+      mocks.rtdbHandlers.get("child_changed")!({ ...snapshot, val: () => ({ ...snapshot.val(), direction: "reverse", adminOnlyReturn }) });
+      await flushMicrotasks(100);
+      const checkpoint = mocks.transactionSet.mock.calls.find(([ref, data]) => ref.collectionName === "bus_locations" && data.terminalJourney)?.[1].terminalJourney;
+      expect(checkpoint).toMatchObject({ sessionId: "session-1", direction: "reverse", adminOnlyReturn });
+    } finally { await stop(); }
+  });
+
   it("treats an in-service ride as gapped only until the engine has seen an earlier fix", async () => {
     allowCompletion("session-1");
     mocks.reduceTripState.mockReturnValue({ tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true });
@@ -1745,5 +1779,22 @@ describe("trip-state direction boundary", () => {
     expect(readIntervalMs("0", 30_000, 0)).toBe(0);
     expect(readIntervalMs("4500.9", 30_000, 0)).toBe(4_500);
     expect(readIntervalMs("-1", 30_000, 0)).toBe(30_000);
+  });
+});
+
+describe("adminOnlyReturnTrip", () => {
+  it("makes the reverse ride after a forward one admin-only unless the route opts in", () => {
+    expect(adminOnlyReturnTrip("forward", "reverse", {})).toBe(true);
+    expect(adminOnlyReturnTrip("forward", "reverse", undefined)).toBe(true);
+    expect(adminOnlyReturnTrip("forward", "reverse", { returnTripPassengerVisible: false })).toBe(true);
+    expect(adminOnlyReturnTrip("forward", "reverse", { returnTripPassengerVisible: true })).toBe(false);
+  });
+  it("keeps every forward ride passenger-visible, after an admin-only return or a chain that began in reverse", () => {
+    expect(adminOnlyReturnTrip("reverse", "forward", {})).toBe(false);
+    expect(adminOnlyReturnTrip("reverse", "forward", { returnTripPassengerVisible: true })).toBe(false);
+  });
+  it("never makes the next lap of a loop route admin-only", () => {
+    expect(adminOnlyReturnTrip("forward", "forward", {})).toBe(false);
+    expect(adminOnlyReturnTrip("reverse", "reverse", {})).toBe(false);
   });
 });

@@ -78,6 +78,7 @@ export function durableLifecycle(
     destinationStopId:
       typeof value.destinationStopId === "string" ? value.destinationStopId : null,
     automaticTurnaround: value.automaticTurnaround === true,
+    adminOnlyReturn: value.adminOnlyReturn === true,
     directionState: "resolved",
     directionEndpointVersion: typeof value.directionEndpointVersion === "string" ? value.directionEndpointVersion : null,
     directionFirestoreSynced: value.directionFirestoreSynced === true,
@@ -153,6 +154,9 @@ export function durableTerminalLifecycle(value: Record<string, unknown> | undefi
     !Number.isFinite(value.turnaroundSampledAt) || value.hasDepartedOrigin !== true ||
     !Number.isInteger(value.currentStopIndex)) return null;
   return { ...value, status: "offline", tripState: "completed", terminalArrival: null,
+    // A completed admin-only return (#662) stays admin-only while it waits to turn around;
+    // a checkpoint written before #662 has no flag and was a passenger ride.
+    adminOnlyReturn: value.adminOnlyReturn === true,
     terminalArrivalConfirmedAt: value.completedAt, directionState: "resolved",
     turnaroundClaimId: null, turnaroundClaimedAt: null,
     lastCompletedSessionId: value.sessionId, lastCompletedAt: value.completedAt, lastCompletedRouteId: value.routeId };

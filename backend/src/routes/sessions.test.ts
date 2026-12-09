@@ -13,6 +13,7 @@ const harness = vi.hoisted(() => ({
   joinUid: "passenger_1",
   sessionDirection: "forward" as unknown,
   sessionStatus: "active",
+  adminOnlyReturn: false,
   completeBeforeTransaction: false,
   livePosition: { lat: 23, lng: 72.5 } as { lat: unknown; lng: unknown },
 }));
@@ -35,6 +36,7 @@ vi.mock("../lib/firebaseAdmin", () => {
   });
   const sessionData = () => ({
     status: harness.sessionStatus,
+    adminOnlyReturn: harness.adminOnlyReturn,
     busId: "bus_1",
     routeId: "route_1",
     direction: harness.sessionDirection,
@@ -126,6 +128,7 @@ beforeEach(() => {
   harness.joinUid = "passenger_1";
   harness.sessionDirection = "forward";
   harness.sessionStatus = "active";
+  harness.adminOnlyReturn = false;
   harness.completeBeforeTransaction = false;
   harness.livePosition = { lat: 23, lng: 72.5 };
 });
@@ -194,6 +197,12 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     expect(args[keyIndex + 1]).toBeInstanceOf(FieldValue);
   });
 
+  it("never lets a passenger board an admin-only return trip", async () => {
+    harness.adminOnlyReturn = true;
+    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+    expect(response.status).toBe(409);
+    expect(harness.updates).toHaveLength(0);
+  });
   it("rejects a first-time passenger without coordinates before live lookup", async () => {
     const response = await join({});
 

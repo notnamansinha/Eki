@@ -51,6 +51,14 @@ describe("ride-history controls", () => {
       expect(ended.textContent!.includes(serviceDate(end))).toBe(dated);
     } finally { Object.assign(session, original); }
   });
+  it("labels the admin-only return leg in History (#662)", () => {
+    const session = state.sessions[0] as Record<string, unknown>;
+    Object.assign(session, { adminOnlyReturn: true });
+    try {
+      render(<RideHistoryPanel />);
+      expect(screen.getByRole("button", { expanded: false }).textContent).toContain("Return trip (admin only)");
+    } finally { delete session.adminOnlyReturn; }
+  });
   it("keeps a same-day ride end as a time only", () => {
     render(<RideHistoryPanel />);
     const row = screen.getByRole("button", { expanded: false });

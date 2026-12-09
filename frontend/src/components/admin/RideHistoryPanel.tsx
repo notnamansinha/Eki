@@ -56,6 +56,8 @@ interface RideSession {
   path?: { lat: number; lng: number; timestamp: TimestampValue }[];
   stopsReached?: RideStopRecord[] | Record<string, RideStopRecord>;
   direction?: "forward" | "reverse" | null;
+  /** Automatic return to the first stop: admin-only, never boarded (#662). */
+  adminOnlyReturn?: boolean;
   originStopId?: string | null;
   destinationStopId?: string | null;
   lastKnownLocation?: { lat: number; lng: number; sampledAt: TimestampValue };
@@ -509,6 +511,7 @@ const RideHistoryRow = memo(function RideHistoryRow({
             </span>
             <span className="flex items-center gap-1">
               <MapPin className="size-3" />
+              {session.adminOnlyReturn === true && <span className="font-semibold text-ui-ink">Return trip (admin only) · </span>}
               Direction: {persistedDirectionLabelState(
                 normalizeRideDirection(session.direction),
                 routeStops,

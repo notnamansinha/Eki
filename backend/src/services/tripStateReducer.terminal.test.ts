@@ -149,3 +149,62 @@ describe("terminal completion radius and pass-through (issue #661)", () => {
     expect(states.at(-1)!.tripState).toBe("completed");
   });
 });
+
+// #662: the admin-only return runs on [Z, A] only (no intermediate stops). The
+// straight Z→A line says nothing about how the road reaches A, so the final
+// stop must not be judged against it.
+describe("direct terminal leg of an admin-only return (#662)", () => {
+  // A is the first stop; the route leaves A eastward, turns north, and ends at Z 5.5 km north of A.
+  const A = at(0, 0), B = at(0, 1000), C = at(3000, 1000), Z = at(5500, 0);
+  const fullReturn = [Z, C, B, A];
+  const direct = [Z, A];
+  type Point = { north: number; east: number; motion: "moving" | "stopped"; speed: number };
+  const drive = (points: Point[], stops: typeof direct, directTerminalLeg?: boolean) => {
+    let ride: Ride = { tripState: "in_service", currentStopIndex: stops.length - 1, hasDepartedOrigin: true };
+    let prev: { lat: number; lng: number; timestamp: number; motionState: "moving" | "stopped"; gpsHdop: number } | undefined;
+    const states: Ride[] = [];
+    points.forEach((point, i) => {
+      const p = at(point.north, point.east), t = 2_000_000 + i * 1000;
+      ride = reduceTripState({ ...p, previousPosition: prev, motionState: point.motion, gpsHdop: 1, speed: point.speed, timestamp: t, now: t,
+        stops, currentTripState: ride.tripState as "in_service", currentStopIndex: ride.currentStopIndex, hasDepartedOrigin: true,
+        terminalArrival: ride.terminalArrival, gnssGapSince: ride.gnssGapSince, rideDirection: "reverse",
+        ...(directTerminalLeg === undefined ? {} : { directTerminalLeg }) });
+      states.push(ride);
+      prev = { ...p, timestamp: t, motionState: point.motion, gpsHdop: 1 };
+    });
+    return states;
+  };
+  const parked = (north: number, east: number, count = 20): Point[] => Array.from({ length: count }, () => ({ north, east, motion: "stopped", speed: 0 }));
+  // From the east along the road 20 m north of A's pin, through its corridor, and parked 200 m beyond it.
+  const fromEast: Point[] = [];
+  for (let east = 400; east >= -200; east -= 8) fromEast.push({ north: 20, east, motion: "moving", speed: 28 });
+  const passAndParkBeyond = [...fromEast, ...parked(20, -200)];
+
+  it("completes the full reversed list when the bus passes the first stop from the east and parks 200 m beyond", () => {
+    expect(drive(passAndParkBeyond, fullReturn).at(-1)!.tripState).toBe("completed");
+  });
+  it("would strand [Z, A] judged against the straight Z→A line", () => {
+    expect(drive(passAndParkBeyond, direct).at(-1)!.tripState).toBe("in_service");
+  });
+  it("completes [Z, A] for the admin-only return: passing the first stop moving is enough, whatever the line from Z", () => {
+    const states = drive(passAndParkBeyond, direct, true);
+    expect(states.some(state => state.terminalArrival?.passedAt !== undefined)).toBe(true);
+    expect(states.at(-1)).toMatchObject({ tripState: "completed", currentStopIndex: 1 });
+    // No stop between Z and A exists to be credited or recorded.
+    expect(states.every(state => !state.unobservedStopIndices && !state.skippedStopIndices)).toBe(true);
+  });
+  it("still completes a normal admin-only return that stops near the first stop", () => {
+    const fromNorth: Point[] = [];
+    for (let north = 600; north >= 30; north -= 10) fromNorth.push({ north, east: 0, motion: "moving", speed: 30 });
+    expect(drive([...fromNorth, ...parked(30, 0)], direct, true).at(-1)).toMatchObject({ tripState: "completed", currentStopIndex: 1 });
+    // Stopped 90 m short of the pin on the eastern approach, without passing it: inside the 120 m completion radius.
+    expect(drive([...fromEast.filter(point => point.east >= 90), ...parked(20, 90)], direct, true).at(-1)!.tripState).toBe("completed");
+  });
+  it("still needs a moving pass through the first stop's corridor: parked jitter or a pass outside it never completes", () => {
+    // A pass 60 m from the pin, outside its 40 m corridor, then parked 200 m beyond.
+    const wide: Point[] = fromEast.map(point => ({ ...point, north: 60 }));
+    expect(drive([...wide, ...parked(60, -200)], direct, true).at(-1)!.tripState).toBe("in_service");
+    // Parked 200 m away the whole time.
+    expect(drive(parked(20, 200, 40), direct, true).at(-1)!.tripState).toBe("in_service");
+  });
+});
