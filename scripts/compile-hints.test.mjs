@@ -92,7 +92,24 @@ test("moves a flat source map down one line, marks it and refuses other map shap
   const flat = shiftSourceMapOneLine({ version: 3, mappings: "AAAA,CAAC" });
   assert.equal(flat.mappings, ";AAAA,CAAC");
   assert.equal(flat[SHIFTED_MAP_MARKER], 1);
-  assert.throws(() => shiftSourceMapOneLine({ version: 3, sections: [] }), /Unsupported source map/);
+  assert.throws(() => shiftSourceMapOneLine({ version: 3 }), /Unsupported source map/);
+  assert.throws(() => shiftSourceMapOneLine({ version: 3, sections: [{ offset: { line: 0, column: 0 }, url: "a.map" }] }), /Unsupported source map/);
+  assert.throws(() => shiftSourceMapOneLine({ version: 3, sections: [{ offset: { line: "0", column: 0 }, map: { mappings: "" } }] }), /Unsupported source map/);
+});
+
+test("moves an index source map down one line by moving every section's offset", () => {
+  // Next.js 16.5's bundler emits index maps: each section's mappings are relative to its own offset.
+  const sections = [
+    { offset: { line: 0, column: 147 }, map: { version: 3, sources: ["a.ts"], names: [], mappings: "AAAA,CAAC" } },
+    { offset: { line: 30, column: 925 }, map: { version: 3, sources: ["b.ts"], names: [], mappings: "AACA;AACA" } },
+  ];
+  const moved = shiftSourceMapOneLine({ version: 3, sources: [], sections });
+  assert.deepEqual(moved.sections.map(section => section.offset), [{ line: 1, column: 147 }, { line: 31, column: 925 }]);
+  // The section maps themselves are untouched: only where they start moves.
+  assert.deepEqual(moved.sections.map(section => section.map), sections.map(section => section.map));
+  assert.equal(moved[SHIFTED_MAP_MARKER], 1);
+  assert.equal(sections[0].offset.line, 0, "the input is not edited in place");
+  assert.equal(shiftSourceMapOneLine(moved).sections[0].offset.line, 2, "each call moves one more line");
 });
 
 test("marks an export's landing chunks once, shifts their maps and leaves other chunks alone", () => withExport(async ({ outDir, chunks }) => {

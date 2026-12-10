@@ -174,7 +174,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.6 | Current | 2026-12-02 |
-| EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.3 | Current | 2026-12-08 |
+| EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.4 | Current | 2026-12-10 |
 | EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.7 | Current | 2026-12-02 |
 | EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.2 | Current | 2026-12-03 |
 | EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.2 | Current | 2026-12-03 |
