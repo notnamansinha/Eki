@@ -90,10 +90,20 @@ export function sourceMapPathname(source, src) {
   return decodeURIComponent(url.pathname);
 }
 
-/** Move every mapping of a flat source map down one generated line, and mark the map as moved. */
+/**
+ * Move every mapping of a source map down one generated line, and mark the map as moved.
+ * A flat map gets an empty first line. An index map (Next.js 16.5's bundler emits these)
+ * places each section's own map at a generated line and column, so every offset moves
+ * down one line and the section maps stay as they are. Anything else is refused.
+ */
 export function shiftSourceMapOneLine(map) {
-  if (typeof map.mappings !== "string") throw new Error("Unsupported source map: expected a flat map with mappings.");
-  return { ...map, mappings: `;${map.mappings}`, [SHIFTED_MAP_MARKER]: 1 };
+  if (typeof map.mappings === "string") return { ...map, mappings: `;${map.mappings}`, [SHIFTED_MAP_MARKER]: 1 };
+  const indexed = Array.isArray(map.sections) && map.sections.every((section) =>
+    section && typeof section.map === "object" && section.map !== null &&
+    Number.isInteger(section.offset?.line) && Number.isInteger(section.offset?.column));
+  if (!indexed) throw new Error("Unsupported source map: expected a flat map with mappings or an index map whose sections carry their own maps.");
+  const sections = map.sections.map((section) => ({ ...section, offset: { ...section.offset, line: section.offset.line + 1 } }));
+  return { ...map, sections, [SHIFTED_MAP_MARKER]: 1 };
 }
 
 /** The file in the export directory that a site path such as `/_next/static/chunks/a.js` serves. */

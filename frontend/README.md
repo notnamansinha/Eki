@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-002 | 5.3 | Current | 2026-12-08 |
+| EKI-PKG-002 | 5.4 | Current | 2026-12-10 |
 
 ## 1. Purpose
 
@@ -212,9 +212,9 @@ With `EKI_STRICT_PRODUCTION_BUILD=true`, which `npm run build:production` sets, 
 
 After `next build`, `scripts/compile-hints.mjs` processes the chunks that the landing page loads at start-up: every `/_next/static/chunks/*.js` file that `out/index.html` loads with a `<script src>`, except the `nomodule` polyfill. All but one of them are root chunks that every page loads.
 
-- The step adds V8's `//# allFunctionsCalledOnLoad` comment as the first line of each chunk and moves the chunk's source map down one line. Chromium then compiles the whole file on the background thread that streams it, instead of compiling each Turbopack module on the main thread when hydration first runs it. Other browsers ignore the comment.
+- The step adds V8's `//# allFunctionsCalledOnLoad` comment as the first line of each chunk and moves the chunk's source map down one line: a flat map gets an empty first line, and an index map (the form Next.js 16.5's bundler emits) has every section offset moved down one line. Chromium then compiles the whole file on the background thread that streams it, instead of compiling each Turbopack module on the main thread when hydration first runs it. Other browsers ignore the comment.
 - Eager compilation also compiles functions that never run. It uses background CPU time and memory, and a streamed chunk runs only after it is compiled.
-- The build fails when a chunk's source map reference is not a single `//# sourceMappingURL=` line inside `/_next/static/`, or when the chunks exceed 170 KiB gzipped (`LANDING_JS_GZIP_BUDGET_BYTES` in the script). The budget message lists each chunk's size.
+- The build fails when a chunk's source map reference is not a single `//# sourceMappingURL=` line inside `/_next/static/`, when a map is neither flat nor an index map whose sections carry their own maps, or when the chunks exceed 170 KiB gzipped (`LANDING_JS_GZIP_BUDGET_BYTES` in the script). The budget message lists each chunk's size.
 - Chunk names do not change, and Hosting serves them as immutable for one year, so a browser can keep an unmarked copy until a later release renames the chunk. The step therefore adds only comments.
 
 `scripts/compile-hints.test.mjs` checks the step and that it runs before `scripts/generate-sw.mjs`.
