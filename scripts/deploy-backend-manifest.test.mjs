@@ -84,6 +84,16 @@ describe("backend deploy manifest", () => {
     assert.equal(env.LEGACY_RTDB_RETIRED, "false");
   });
 
+  it("writes out the reroute spacing, the per-ride cap of 20 and the terminus radius (#660, #594 D4)", () => {
+    const service = yaml.load(manifest.replace(/^\$\{TRAFFIC\}\r?$/m, "").replace(/\$\{[A-Z_]+\}/g, "0"));
+    const env = Object.fromEntries(service.spec.template.spec.containers[0].env.map((entry) => [entry.name, entry.value]));
+    assert.equal(env.REROUTE_MIN_INTERVAL_S, "60");
+    assert.equal(env.REROUTE_MAX_PER_RIDE, "20");
+    // One leg per ride: a lower per-leg cap would always stop the ride before the per-ride cap.
+    assert.ok(Number(env.REROUTE_MAX_PER_LEG) >= Number(env.REROUTE_MAX_PER_RIDE), "the per-leg cap must not undercut the per-ride cap");
+    assert.equal(env.REROUTE_TERMINUS_RADIUS_M, "300");
+  });
+
   it("renders every manifest placeholder the job provides", () => {
     const rendered = new Set([...candidateStep.run.matchAll(/envsubst '([^']+)'/g)].flatMap(([, list]) => list.match(/[A-Z_]+/g)));
     const used = new Set([...manifest.replace(/^\s*#.*$/gm, "").matchAll(/\$\{([A-Z_]+)\}/g)].map(([, name]) => name));
