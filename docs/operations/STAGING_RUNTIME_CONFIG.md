@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-029 | 1.13 | Current | 2026-12-12 |
+| EKI-OPS-029 | 1.14 | Current | 2026-12-13 |
 
 ## 1. Purpose
 
@@ -46,6 +46,7 @@ These values were read from the live project on 2026-10-31 and the Cloud Run ser
 | `WORKER_ENABLED` | `true` | The serving revision `eki-backend-staging-00009-7sh` runs `true`, so the workers run while an instance is up and the instance takes the worker lease within about 5 s of the workers starting (measured on 2026-11-03, before lazy start; with `lazy` the workers start on the first authenticated trigger). The handoff was rehearsed on 2026-11-02 ([issue #374](https://github.com/notnamansinha/Eki/issues/374)). `false` keeps an instance out of leader election; it does not stop the HTTP server. Set `WORKER_ENABLED=false` before starting a local backend against this project to keep it out of the election ([worker leadership](WORKER_LEADERSHIP.md)). |
 | `WORKER_START_MODE` | `lazy` | Workers start on the first authenticated tracker, admin or passenger-deletion request, or the daily tick, not on every wake. Rollback: set `eager` in the manifest and redeploy ([Section 9](#9-daily-worker-tick)). |
 | `WORKER_TICK_AUDIENCE`, `WORKER_TICK_SERVICE_ACCOUNT` | The tick URL and `eki-worker-tick@bustrack-be165.iam.gserviceaccount.com` | OIDC audience and signer accepted by `POST /internal/worker-tick`. |
+| `REROUTE_MIN_INTERVAL_S`, `REROUTE_MAX_PER_LEG`, `REROUTE_MAX_PER_RIDE`, `REROUTE_TERMINUS_RADIUS_M` | `60`, `20`, `20`, `300` | The #660 decision of 2026-12-02: at least 60 s between reroutes of a ride, whether the last one succeeded or failed, and at most 20 per ride. A ride has one leg, so the per-leg cap is set to 20 as well; at its code default of 10 it would always stop the ride first. No reroute within 300 m of the terminus with only the final stop left ([reroute retry policy](REROUTE_RETRY_POLICY.md), #594 D4). |
 | `LIVE_PROJECTION_INLINE_PUBLISH` | `false` | When `true`, an accepted tracker fix on the worker leader waits for its route match and one publication before the 202 ([worker leadership](WORKER_LEADERSHIP.md#35-inline-publication-of-a-committed-fix)). Enable it only after #616 is deployed and through the manifest. |
 | `LIVE_PROJECTION_INLINE_CAP_MS` | `400` | How long that request waits; at most 1000. |
 | `LIVE_PROJECTION_INLINE_SKIP_AFTER_MS` | `900` | The step is skipped once the request is this old; at most 1500. |
