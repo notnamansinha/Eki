@@ -157,11 +157,27 @@ jobs:
         run: |
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
           image_tag="${REGION}-docker.pkg.dev/${GCP_PROJECT}/${AR_REPOSITORY}/backend:${GITHUB_SHA}"
-          docker build -f backend/Dockerfile --build-arg "EKI_SOURCE_SHA=${GITHUB_SHA}" -t "$image_tag" .
+          # One image manifest and no attestations. With the containerd image store
+          # (Docker 29 runners), a default build pushes an OCI image index plus a
+          # provenance manifest. Cloud Run then serves the index's linux/amd64 child,
+          # whose digest never equals the index digest, so "Require the serving
+          # revision to be this build" failed after a good rollout (12-12, revision
+          # 00011). Each deploy also added three registry versions against the
+          # keep-5 cleanup policy (issue #578).
+          docker build --provenance=false --sbom=false -f backend/Dockerfile --build-arg "EKI_SOURCE_SHA=${GITHUB_SHA}" -t "$image_tag" .
           docker push "$image_tag"
           digest_ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$image_tag")"
+          # Stop before any revision exists if the registry holds an index anyway.
+          media_type="$(docker buildx imagetools inspect --raw "$digest_ref" | jq -r '.mediaType // empty')"
+          case "$media_type" in
+            application/vnd.oci.image.manifest.v1+json|application/vnd.docker.distribution.manifest.v2+json) ;;
+            *)
+              echo "::error::${digest_ref} is ${media_type:-of an unknown media type}, not one image manifest. Cloud Run would serve a different digest than release evidence expects."
+              exit 1
+              ;;
+          esac
           echo "IMAGE=${digest_ref}" >> "$GITHUB_ENV"
-          echo "Image: ${digest_ref}"
+          echo "Image: ${digest_ref} (${media_type})"
       - name: Deploy a candidate revision that receives no traffic
         run: |
           # The revision that serves traffic now, not merely the newest one: an
