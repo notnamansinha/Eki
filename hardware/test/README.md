@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-005 | 1.2 | Current | 2026-12-02 |
+| EKI-PKG-005 | 1.3 | Current | 2026-12-13 |
 
 ## 1. Purpose
 
@@ -39,6 +39,7 @@ Each suite is a folder with a `test_main.cpp` that includes production headers f
 | `test_json_payload` | Allocator exhaustion, missing fields and small buffers never produce a partial payload |
 | `test_reset_stats` | Reset counters: fresh boot, configuration change, corruption, out-of-range reasons, saturation and readable reason names |
 | `test_dns_resolution_policy` | DNS slot sharing, deadlines, owner retention, stale completions, network epochs, invalid hostnames and rollover |
+| `test_boot_warmup_policy` | The boot warm-up waits for the station link, is sent once per boot even when the link drops and returns, is armed again after a new boot, and keeps its time limits |
 | `test_bounded_dns_resolver` | The production resolver with the stubs in `test_bounded_dns_resolver/stubs/`: cache hits, stalled DNS and TCP/IP queues, queue rejection, DNS failure, offline admission, and disconnect and reconnect |
 
 Use the runner output for the number of cases at a given commit.
