@@ -11,6 +11,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const steps = yaml.load(readFileSync(path.join(root, ".github/workflows/deploy.yml"), "utf8")).jobs["deploy-backend-staging"].steps;
 const rtdbStep = steps.find((step) => step.name === "Require the Hosting build to target the RTDB instance the backend will use");
 const candidateStep = steps.find((step) => step.name === "Deploy a candidate revision that receives no traffic");
+const buildStep = steps.find((step) => step.name === "Build and push the backend image");
 const manifest = readFileSync(path.join(root, "deploy/cloud-run/staging.service.yaml"), "utf8");
 
 const works = (command, args) => spawnSync(command, args).status === 0;
@@ -205,6 +206,70 @@ describe("backend deploy manifest", () => {
         assert.notEqual(unlabelled.status, 0, `source "${sourceSha}" must refuse`);
         assert.equal(unlabelled.service, undefined);
         assert.match(unlabelled.stdout, /is not a full commit SHA; refusing to deploy/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // 12-12: the runner's Docker pushed an OCI image index (amd64 image plus a
+  // provenance manifest). Cloud Run served the amd64 child, so release evidence
+  // compared two different digests and failed after a good rollout.
+  it("pushes one image manifest and hands no image index to the deploy (issue #578)", { skip: !(works("bash", ["-c", "true"]) && works("jq", ["-n", "1"])) && "no bash or jq" }, () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "eki-build-"));
+    try {
+      writeFileSync(path.join(dir, "step.sh"), buildStep.run);
+      writeFileSync(path.join(dir, "gcloud"), "#!/bin/sh\nexit 0\n");
+      // A fake docker: records the build arguments, answers RepoDigests with a
+      // digest reference and the registry manifest with $FAKE_MEDIA_TYPE.
+      writeFileSync(path.join(dir, "docker"), [
+        "#!/bin/sh",
+        'case "$1" in',
+        '  build) printf "%s\\n" "$@" > "$FAKE_BUILD_ARGS" ;;',
+        "  push) ;;",
+        '  inspect) echo "asia-south2-docker.pkg.dev/eki-test-project-0000/eki/backend@sha256:0123" ;;',
+        '  buildx) [ "$2 $3 $4" = "imagetools inspect --raw" ] || exit 9; printf \'{"schemaVersion":2,"mediaType":"%s"}\\n\' "$FAKE_MEDIA_TYPE" ;;',
+        "  *) exit 9 ;;",
+        "esac",
+        "",
+      ].join("\n"));
+      chmodSync(path.join(dir, "gcloud"), 0o755);
+      chmodSync(path.join(dir, "docker"), 0o755);
+      const build = (mediaType) => {
+        const githubEnv = path.join(dir, "github_env");
+        rmSync(githubEnv, { force: true });
+        const result = spawnSync("bash", ["-e", path.join(dir, "step.sh")], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+            FAKE_BUILD_ARGS: path.join(dir, "build_args"),
+            FAKE_MEDIA_TYPE: mediaType,
+            GITHUB_ENV: githubEnv,
+            GITHUB_SHA: "f925ebd723949c3470cf2bf0eb9581638148ad6d",
+            GCP_PROJECT: "eki-test-project-0000",
+            REGION: "asia-south2",
+            AR_REPOSITORY: "eki",
+          },
+        });
+        return { ...result, env: existsSync(githubEnv) ? readFileSync(githubEnv, "utf8") : "" };
+      };
+
+      for (const manifestType of ["application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"]) {
+        const single = build(manifestType);
+        assert.equal(single.status, 0, single.stderr);
+        assert.equal(single.env.trim(), "IMAGE=asia-south2-docker.pkg.dev/eki-test-project-0000/eki/backend@sha256:0123");
+      }
+      const args = readFileSync(path.join(dir, "build_args"), "utf8").split(/\r?\n/);
+      assert.ok(args.includes("--provenance=false"), "the build must not attach a provenance attestation");
+      assert.ok(args.includes("--sbom=false"), "the build must not attach an SBOM attestation");
+
+      for (const indexType of ["application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json", ""]) {
+        const index = build(indexType);
+        assert.notEqual(index.status, 0, `"${indexType}" must stop the job`);
+        assert.equal(index.env, "", "no image may reach the candidate step");
+        assert.match(index.stdout, /not one image manifest/);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
