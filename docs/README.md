@@ -158,7 +158,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-028 | [ngrok Removal and Managed Firebase Backend Migration](operations/NGROK_REMOVAL_AND_FIREBASE_BACKEND_MIGRATION.md) | 1.6 | Proposed | 2026-12-02 |
 | EKI-OPS-029 | [Staging Runtime Configuration](operations/STAGING_RUNTIME_CONFIG.md) | 1.13 | Current | 2026-12-12 |
 | EKI-OPS-030 | [Running the Backend on a VPS (Backup Path)](../deploy/vps/README.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-031 | [Cost Guardrails Runbook](operations/COST_GUARDRAILS.md) | 1.2 | Current | 2026-12-12 |
+| EKI-OPS-031 | [Cost Guardrails Runbook](operations/COST_GUARDRAILS.md) | 1.3 | Current | 2026-12-13 |
 
 ### 4.11 Hardware and firmware (HW)
 

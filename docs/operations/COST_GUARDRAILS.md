@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-031 | 1.2 | Current | 2026-12-12 |
+| EKI-OPS-031 | 1.3 | Current | 2026-12-13 |
 
 ## 1. Purpose
 
@@ -17,7 +17,7 @@ Two projects matter: `bustrack-be165` (staging and, until a production project e
 | Role | Holder | Duty |
 |---|---|---|
 | Cost owner | Repository owner | Accountable for this runbook, the monthly review and the bill |
-| Backup maintainer | `TBD: name the backup maintainer here` | Runs the checks when the owner is away |
+| Backup maintainer | Maintainer `suryaraj09` (GitHub), who also receives the alert emails | Runs the checks when the owner is away |
 
 Both roles need read access to both billing accounts. Until that access exists, the review covers only the billing export that the owner can read, and the Maps account is checked by its administrator.
 
@@ -177,10 +177,12 @@ App Check stays off at launch. Every Hosting deploy forces Firestore and RTDB en
 | Devices per IP | The manifest sets `HTTPS_INGRESS_DEVICES_PER_IP=3`, which is `ceil(1.5 x senders sharing one public IP)` (#618). Raise it before adding trackers and for load tests |
 | Credential guard | `GET /api/health` reports refusals under `credentialGuard`. A log-based alert on its per-minute summary line may be added under #572 |
 | Budgets (#572 D2) | Main billing account: `500 RS`, Rs500 a month for the whole account with credits, alerts at 50, 100 and 200 % of actual and 100 % of forecast; `eki-cloud-run-gross`, Rs500 a month for Cloud Run only without credits, alerts at 50, 100 and 200 %; the older project budget (Rs500, 50/90/100 %) is still there. The Maps key's account has no budget yet: the maintainer login cannot reach it (#572, #574 D2) |
-| Alert policies and recipients (#572 D3, D4) | In `bustrack-be165`, all on one email channel (the owner): RTDB download over 300 MB a day; Firestore reads over 35,000 a day; Cloud Run billable time over 2 h a day; Cloud Run requests over 25,000 a day; Auth SMS sent (expected 0); live projection leaf-write fallback (#580 D6); log ingestion over 25 GiB in a month (#589 D6); Firestore reads over 25,000 a day (#596 D1 trigger); daily worker tick missing (#591). A second maintainer email (D4) and the Maps loads alert in `bustrack-501917` are still to be added |
-| Maps and Routes caps (#574 D3, D7) | `bustrack-be165`: `routes.googleapis.com` `compute_routes_requests` 500 a day and `places.googleapis.com` `SearchTextRequest` 100 a day (set 2026-12-12; 30-day peaks were 40 and 55). The Maps JavaScript load cap (1,000 a day) in `bustrack-501917` is not set yet: it needs access to that project |
+| Alert policies and recipients (#572 D3, D4) | Every `EKI` policy emails two recipients, the owner and the maintainer (#572 D4), through one email channel each in `bustrack-be165` and in `bustrack-501917`. Delivery was tested on 2026-12-13 with a temporary policy. In `bustrack-be165`: RTDB download over 300 MB a day; Firestore reads over 35,000 a day; Cloud Run billable time over 2 h a day; Cloud Run requests over 25,000 a day; Auth SMS sent (expected 0); live projection leaf-write fallback, 2 or more warnings in 15 min (log metric `eki_projection_leaf_fallback`, #580 D6); log ingestion over 25 GiB in a month (#589 D6); Firestore reads over 25,000 a day (#596 D1 trigger); daily worker tick missing (#591). In `bustrack-501917`: Maps map loads over 800 a day (#574 D4) |
+| Maps and Routes caps (#574 D3, D7) | `bustrack-501917`, which owns the browser Maps key and Map ID: "Map loads" (`maps-backend` `billable_default`) 1,000 a day, set 2026-12-13, with the alert at 800. Raise it to 2,150 production plus 100 dev once the project bills on the main account and the India SKU is confirmed (#574 D2, D3). `bustrack-be165`: `routes.googleapis.com` `compute_routes_requests` 500 a day and `places.googleapis.com` `SearchTextRequest` 100 a day (set 2026-12-12). 30-day peaks were 62, 40 and 55 |
 | Flood guard (#576 D3, D4) | 20 failed credential checks per client IP and 10 per device ID in 15 min, then 429 with `Retry-After: 10`. Staging test on 2026-12-12, outside the service block: 25 wrong-secret posts from one IP to an unknown device ID returned 401 until 20 counted failures, then 429. Repeats of the same wrong secret are answered from the rejected-credential cache without counting, so the 429 came at the 24th post. The test cost about 2 Firestore reads and 5.4 billable seconds |
 | Daily worker tick (#591) | Cloud Scheduler `eki-worker-tick`, 23:30 Asia/Kolkata, POST `/internal/worker-tick` with an OIDC token from `eki-worker-tick@`. The log-based metric `eki_worker_tick_accepted` counts `[Worker] Tick accepted`; the alert fires about 25 h after the last one |
+| Reroute terminus radius (#594 D4) | `REROUTE_TERMINUS_RADIUS_M` stays at its default, 300 m: no reroute when only the final stop remains and the bus is within 300 m of it. Measured on 2026-12-13 against the 83 final-segment reroutes of the 10-20 storm: their start points were 49 m to about 1.6 km from the destination, and 300 m covers 21 of them. Covering all would need about 1.7 km, which would also stop real diversions on most of a last leg. That storm is now bounded by the 60 s spacing and the caps of 10 per leg and 20 per ride (#634, #717), and by terminus completion (#714). Raise R only if `routes_call` logs show `leg_cap` hits near a terminus |
+| Live projection rollback (#580 D7, D8) | Roll back when a bus is missing from the passenger map for over 120 s while its tracker posts, when fix-to-listener p95 stays over 3 s for 10 min, or when new projection errors appear after a deploy. Method: move 100 % of traffic to the previous revision (Section 2) and keep the rules. Set `LIVE_PROJECTION_WRITE_MODE=transaction` in the manifest by PR only if transaction mode must stay on for more than a day. A fallback warning alone is not a rollback trigger: fix the rules forward. If a measurement disagrees with the model, keep leaf mode while it beats the old path (backend under 22.8 KB per ping, listener under 2.84 KB/s), investigate when it is more than 15 % above the model (13.11 KB per ping, 1.171 KB/s), and re-price in #583 |
 
 ## 10. Idle APIs and secrets
 
@@ -220,7 +222,7 @@ These APIs have no use today, and the secret is empty. Check in the monthly revi
 
 | Date | Reviewer | Review | Result | Issues opened |
 |---|---|---|---|---|
-| TBD | TBD | TBD | TBD | TBD |
+| 2026-12-12 | Owner's maintenance session | First monthly review (Section 7.1) | Within every rule except one: 26 instance starts in 31 days (25 autoscaling, 1 deployment); bill far under budget (November net Rs1.30, December to date Rs1.06); Google sign-in only and 0 SMS; Artifact Registry 5 versions, about 432 MB; legacy RTDB `null`; App Check `UNENFORCED`; device list matches the registry. **Finding:** the idle APIs `firebasestorage`, `cloudfunctions`, `cloudbuild` and `firebaseapphosting` had 147, 34, 19 and 1 calls; trace the callers before disabling any | None (finding recorded on [issue #579](https://github.com/notnamansinha/Eki/issues/579)) |
 
 ### 12.3 Restore drills
 
