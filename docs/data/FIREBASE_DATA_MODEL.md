@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 6.1 | Current | 2026-12-09 |
+| EKI-DAT-001 | 6.2 | Current | 2026-12-12 |
 
 ## 1. Purpose
 
@@ -230,7 +230,7 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 
 Writer: leader. Reader: the passenger route list (`frontend/src/hooks/useLiveRouteCatalog.ts:42`). Client rule: `values` read, signed in (`database.rules.json:24`).
 
-Retention: the leader prunes routes deleted in Firestore, 5 minutes after it starts and then hourly (`backend/src/services/routeCatalogPrune.ts`). A `route:{routeId}` key in `values`, `revisions` or `generations` whose `routes/{routeId}` document no longer exists, with no `activeBuses` node naming the route and no bus in `publicRouteBuses/route:{routeId}/buses`, loses its three entries and its `publicRouteBuses` node. Both writes are fenced worker transactions, and each route is pruned in the same queue as its publications. A run costs one catalog read and one Firestore read per catalog route; a deleted route adds one indexed `activeBuses` query and two transactions.
+Retention: the leader prunes routes deleted in Firestore, 5 minutes after it starts and then hourly (`backend/src/services/routeCatalogPrune.ts`). A `route:{routeId}` key in `values`, `revisions` or `generations` whose `routes/{routeId}` document no longer exists, with no `activeBuses` node naming the route and no bus in `publicRouteBuses/route:{routeId}/buses`, loses its three entries and its `publicRouteBuses` node. Both writes are fenced worker transactions, and each route is pruned in the same queue as its publications. A recovery pass never works on a route while that route is being pruned, and the leader remembers the routes it pruned: a pass that listed one before the prune skips it, rather than restoring its node and catalog entry, until a bus on that route registers it again. Recovery does not wait for publications, so a bus that keeps updating does not hold up readiness. A run costs one catalog read and one Firestore read per catalog route; a deleted route adds one indexed `activeBuses` query and two transactions.
 
 ### 3.5 `clientProjectionStatus/public`
 

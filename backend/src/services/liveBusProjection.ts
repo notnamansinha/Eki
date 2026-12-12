@@ -210,6 +210,10 @@ export function startLiveBusProjection(): () => Promise<void> {
   const fingerprints = new LruCache<string, string>(1000);
   const catalogFingerprints = new LruCache<string, string>(1000);
   const registeredRoutes = new LruCache<string, boolean>(1000);
+  // Routes this leader pruned from the catalog (issue #577, D6). A recovery
+  // pass that listed one before the prune removed it skips it, rather than
+  // restoring its node and catalog entry. A bus on the route registers it again.
+  const prunedRoutes = new LruCache<string, boolean>(1000);
   // Startup coverage must not wait for a continuously updating fleet to go
   // globally idle. Remember successful publications and only wait for keys
   // whose first publication (or failed recovery) has not settled yet.
@@ -226,15 +230,25 @@ export function startLiveBusProjection(): () => Promise<void> {
   let stopped = false;
   let initialized = false, readyPublished = false, readinessWrite: Promise<void> | null = null, stopPromise: Promise<void> | null = null;
   const report = (error: unknown) => recordBackgroundFailure("worker.liveProjection", "Public live projection", "[LiveProjection] Materialization/recovery failed:", error);
-  const routeTails = new Map<string, Promise<void>>();
-  /** One publication at a time per route, so the leader's copy changes in the order its writes land. */
-  const inRoute = <T>(routeId: string, work: () => Promise<T>): Promise<T> => {
-    const task = (routeTails.get(routeId) ?? Promise.resolve()).then(work);
-    const tail = task.then(() => {}, () => {});
-    routeTails.set(routeId, tail);
-    void tail.then(() => { if (routeTails.get(routeId) === tail) routeTails.delete(routeId); });
-    return task;
+  /** A per-route FIFO: work for one route runs one item at a time, in order. */
+  const routeQueue = () => {
+    const tails = new Map<string, Promise<void>>();
+    return <T>(routeId: string, work: () => Promise<T>): Promise<T> => {
+      const task = (tails.get(routeId) ?? Promise.resolve()).then(work);
+      const tail = task.then(() => {}, () => {});
+      tails.set(routeId, tail);
+      void tail.then(() => { if (tails.get(routeId) === tail) tails.delete(routeId); });
+      return task;
+    };
   };
+  /** One publication at a time per route, so the leader's copy changes in the order its writes land. */
+  const inRoute = routeQueue();
+  // One recovery pass's work on a route at a time, and never beside that
+  // route's catalog prune. Publications do not use it, so recovery (and
+  // readiness) never waits for a route whose bus keeps updating. Run beside the
+  // prune, a pass that listed a deleted route just before the prune restored
+  // its node and catalog entry just after (staging, 2026-12-12).
+  const inRecovery = routeQueue();
   // Revisions belong to one publisher generation: catalogGenerations keeps
   // every route's previous lineage when the catalog first advances to a successor.
   async function publishCatalog(routeId: string, view: { buses?: Record<string, Record<string, unknown>>; revision?: number } | null) {
@@ -269,6 +283,7 @@ export function startLiveBusProjection(): () => Promise<void> {
       if (registered.committed) { counters.committedCatalogWrites++; counters.catalogPublicBytes += Buffer.byteLength(JSON.stringify(registered.snapshot.val()?.values ?? null)); }
       if (stopped) return false;
       registeredRoutes.set(routeId, true);
+      prunedRoutes.delete(routeId);
     }
     // Replay and queued notifications read current authority, never publish an old captured session.
     counters.sourceReads++;
@@ -348,36 +363,40 @@ export function startLiveBusProjection(): () => Promise<void> {
         if (!route) return { items: [], nextCursor: null };
       }
       if (!SAFE_ID.test(decodeRoute(route))) return { items: [], nextCursor: JSON.stringify({ phase: "views", route, key: "" }) };
-      const routeId = decodeRoute(route), canonicalRoute = projectionRouteKey(routeId);
-      let recoveredView: { buses?: Record<string, Record<string, unknown>>; revision?: number } | null = null;
-      if (!position.key && viewChild === "buses" && !stopped) {
-        // One fixed read per recovery page origin, never per telemetry fix.
-        // A destination can disappear within the same generation. Restore its
-        // revision lineage above the observed catalog without letting a delayed
-        // older publication bypass the ordinary revision fence.
-        const floorSnapshot = await rtdb.ref(`liveRouteCatalog/revisions/${canonicalRoute}`).once("value");
-        counters.reconstructionReads++;
-        counters.reconstructionReadBytes += Buffer.byteLength(JSON.stringify(floorSnapshot.val()));
+      const listed = route, routeId = decodeRoute(listed), canonicalRoute = projectionRouteKey(routeId);
+      const nextRoute = JSON.stringify({ phase: "views", route: listed, key: "" });
+      return inRecovery(routeId, async () => {
+        if (prunedRoutes.get(routeId)) return { items: [], nextCursor: nextRoute };
+        let recoveredView: { buses?: Record<string, Record<string, unknown>>; revision?: number } | null = null;
+        if (!position.key && viewChild === "buses" && !stopped) {
+          // One fixed read per recovery page origin, never per telemetry fix.
+          // A destination can disappear within the same generation. Restore its
+          // revision lineage above the observed catalog without letting a delayed
+          // older publication bypass the ordinary revision fence.
+          const floorSnapshot = await rtdb.ref(`liveRouteCatalog/revisions/${canonicalRoute}`).once("value");
+          counters.reconstructionReads++;
+          counters.reconstructionReadBytes += Buffer.byteLength(JSON.stringify(floorSnapshot.val()));
+          if (stopped) return { items: [], nextCursor: null };
+          const observed = Number(floorSnapshot.val() ?? 0);
+          const floor = Number.isSafeInteger(observed) && observed >= 0 ? observed : 0;
+          recoveredView = await writer.restoreLineage(routeId, floor);
+        }
         if (stopped) return { items: [], nextCursor: null };
-        const observed = Number(floorSnapshot.val() ?? 0);
-        const floor = Number.isSafeInteger(observed) && observed >= 0 ? observed : 0;
-        recoveredView = await writer.restoreLineage(routeId, floor);
-      }
-      if (stopped) return { items: [], nextCursor: null };
-      assertWorkerLeadership();
-      let query = rtdb.ref(`publicRouteBuses/${canonicalRoute}/${viewChild}`).orderByKey();
-      if (position.key) query = query.startAfter(position.key);
-      const page = await query.limitToFirst(limit).once("value");
-      const items: Item[] = []; let last = ""; page.forEach(child => { last = child.key!; items.push({ key: decodeBus(child.key!), routeId: decodeRoute(route) }); });
-      if (!stopped && !position.key && viewChild === "buses" && items.length === 0) {
-        // The restored tombstone carries the canonical catalog lineage even
-        // when there is no bus task to dispatch.
-        await publishCatalog(routeId, recoveredView);
-      }
-      // A full page continues this child; then `adminBuses` of the same route; then the next route.
-      const next = items.length === limit ? { phase: "views", route, child: viewChild, key: last }
-        : viewChild === "buses" ? { phase: "views", route, child: "adminBuses", key: "" } : { phase: "views", route, key: "" };
-      return { items, nextCursor: JSON.stringify(next) };
+        assertWorkerLeadership();
+        let query = rtdb.ref(`publicRouteBuses/${canonicalRoute}/${viewChild}`).orderByKey();
+        if (position.key) query = query.startAfter(position.key);
+        const page = await query.limitToFirst(limit).once("value");
+        const items: Item[] = []; let last = ""; page.forEach(child => { last = child.key!; items.push({ key: decodeBus(child.key!), routeId }); });
+        if (!stopped && !position.key && viewChild === "buses" && items.length === 0) {
+          // The restored tombstone carries the canonical catalog lineage even
+          // when there is no bus task to dispatch.
+          await publishCatalog(routeId, recoveredView);
+        }
+        // A full page continues this child; then `adminBuses` of the same route; then the next route.
+        const next = items.length === limit ? { phase: "views", route: listed, child: viewChild, key: last }
+          : viewChild === "buses" ? { phase: "views", route: listed, child: "adminBuses", key: "" } : null;
+        return { items, nextCursor: next ? JSON.stringify(next) : nextRoute };
+      });
     },
     admit: item => schedule(item.key, item.routeId),
     onError: error => recordBackgroundFailure("worker.liveProjectionReplay", "Public view recovery", "[LiveProjection] Recovery failed:", error),
@@ -471,14 +490,15 @@ export function startLiveBusProjection(): () => Promise<void> {
   }), 1000); timer.unref();
   const recover = setInterval(() => replay.request(), 60_000); recover.unref();
   // Catalog entries of routes deleted in Firestore (issue #577, D6). Each
-  // route is pruned in its publication queue, and the publisher then forgets
-  // the route, so a route created again under the same ID registers afresh.
+  // route is pruned in its publication and recovery queues, and the publisher
+  // then forgets the route, so a route created again under the same ID
+  // registers afresh and a recovery pass queued behind the prune skips it.
   let pruning: Promise<void> | null = null;
   const pruneCatalog = bindWorkerContext(() => {
     if (stopped || pruning) return;
     const run = pruneDeletedRouteCatalog({
-      inRoute, isStopped: () => stopped,
-      onPruned: routeId => { registeredRoutes.delete(routeId); catalogFingerprints.delete(routeId); writer.forgetRoute(routeId); },
+      inRoute: (routeId, work) => inRoute(routeId, () => inRecovery(routeId, work)), isStopped: () => stopped,
+      onPruned: routeId => { registeredRoutes.delete(routeId); catalogFingerprints.delete(routeId); writer.forgetRoute(routeId); prunedRoutes.set(routeId, true); },
     }).then(summary => {
       if (summary.missingRouteIds.length) console.log("[LiveProjection] Route catalog prune", summary);
     }).catch(error => recordBackgroundFailure("worker.routeCatalogPrune", "Route catalog prune", "[LiveProjection] Route catalog prune failed:", error))

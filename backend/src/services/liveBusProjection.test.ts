@@ -611,6 +611,55 @@ describe("route catalog prune (issue #577, D6)", () => {
     emitBus("child_changed", "bus2_gone", offline); await settle();
     expect(fixture.data.liveRouteCatalog.values["route:gone"]).toEqual(empty);
     expect(fixture.data.publicRouteBuses["route:gone"].buses).toHaveProperty("node:bus2_gone");
+    // Recovery covers the registered route again.
+    fixture.reads = [];
+    await vi.advanceTimersByTimeAsync(61_000); await settle();
+    expect(fixture.reads.map(read => read.path)).toContain("liveRouteCatalog/revisions/route:gone");
+  });
+
+  // Staging, 2026-12-12: the prune logged a deleted QA route as pruned, and a
+  // recovery pass that had listed it restored its node and catalog entry
+  // seconds later. The two interleavings below each brought the route back.
+  const deletedRoute = () => {
+    fixture.data.liveRouteCatalog = { values: { "route:gone": empty }, revisions: { "route:gone": 4 }, generations: { "route:gone": 1 } };
+    fixture.data.publicRouteBuses = { "route:gone": { buses: {}, revision: 4, _workerGeneration: 1 } };
+  };
+  const expectGone = () => {
+    const catalog = fixture.data.liveRouteCatalog;
+    for (const map of [catalog.values, catalog.revisions, catalog.generations]) expect(map ?? {}).not.toHaveProperty("route:gone");
+    expect(fixture.data.publicRouteBuses?.["route:gone"] ?? null).toBeNull();
+  };
+  it("does not restore a deleted route that a recovery pass was reading when the prune ran", async () => {
+    deletedRoute();
+    // The startup pass lists the route, then waits on its lineage read through the prune.
+    let release!: () => void;
+    fixture.gate = new Promise<void>(resolve => { release = resolve; });
+    fixture.heldPath = "liveRouteCatalog/revisions/route:gone";
+    start(1, 3 * 60 * 60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 1_000); await settle();
+    release(); await settle();
+    await vi.advanceTimersByTimeAsync(2_000); await settle();
+    expectGone();
+    // Later passes leave it gone.
+    await vi.advanceTimersByTimeAsync(3 * 60_000); await settle();
+    expectGone();
+  });
+  it("does not restore a deleted route that a recovery pass listed while the prune was removing it", async () => {
+    deletedRoute();
+    start(1, 3 * 60 * 60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1_000); await settle();
+    expect(fixture.data.liveRouteCatalog.values).toHaveProperty("route:gone");
+    // The prune holds the route's node; the pass a second later lists the route.
+    let release!: () => void;
+    fixture.gate = new Promise<void>(resolve => { release = resolve; });
+    fixture.heldPath = "publicRouteBuses/route:gone"; fixture.holdTransaction = true; fixture.reads = [];
+    await vi.advanceTimersByTimeAsync(3_000); await settle();
+    expect(fixture.reads.some(read => read.path === "liveRouteCatalog/values" && read.limit === 1)).toBe(true);
+    release(); await settle();
+    await vi.advanceTimersByTimeAsync(2_000); await settle();
+    expectGone();
+    await vi.advanceTimersByTimeAsync(3 * 60_000); await settle();
+    expectGone();
   });
 });
 

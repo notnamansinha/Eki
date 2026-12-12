@@ -47,10 +47,14 @@ export interface RouteCatalogPruneSummary {
 export interface RouteCatalogPruneOptions {
   firestore?: Firestore;
   realtimeDatabase?: Database;
-  /** Serializes the work for one route with that route's publications (the projection's per-route queue). */
+  /** Serializes the work for one route with that route's publications and recovery (the projection's per-route queues). */
   inRoute?: <T>(routeId: string, work: () => Promise<T>) => Promise<T>;
   isStopped?: () => boolean;
-  /** Called after a route is pruned, so the publisher forgets what it remembered about it. */
+  /**
+   * Called inside that serialized work once a route is pruned, so the publisher
+   * forgets what it remembered about the route before anything queued behind
+   * the prune runs.
+   */
   onPruned?: (routeId: string) => void;
 }
 
@@ -92,11 +96,13 @@ export async function pruneDeletedRouteCatalog(options: RouteCatalogPruneOptions
 
   for (const routeId of summary.missingRouteIds) {
     if (isStopped()) break;
-    const pruned = await inRoute(routeId, () => pruneRoute(realtimeDatabase, routeId, isStopped));
-    if (pruned) {
-      summary.prunedRouteIds.push(routeId);
-      options.onPruned?.(routeId);
-    } else summary.keptRouteIds.push(routeId);
+    const pruned = await inRoute(routeId, async () => {
+      const removed = await pruneRoute(realtimeDatabase, routeId, isStopped);
+      if (removed) options.onPruned?.(routeId);
+      return removed;
+    });
+    if (pruned) summary.prunedRouteIds.push(routeId);
+    else summary.keptRouteIds.push(routeId);
   }
   return summary;
 }
