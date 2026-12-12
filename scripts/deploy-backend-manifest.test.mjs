@@ -72,15 +72,15 @@ describe("backend deploy manifest", () => {
     assert.equal(env.DEVICE_CREDENTIAL_FAILURES_PER_DEVICE, "10");
   });
 
-  // Issue #590 D7-b: the first deploy of the 24 h geometry rule is a dry run. The
-  // follow-up PR that removes RTDB_RETENTION_DRY_RUN after the owner has checked
-  // the sweep log changes this test to expect it gone.
-  it("deploys the 24 h unreferenced geometry rule with the RTDB sweep in dry run first (issue #590 D7-b)", () => {
+  // Issue #590 D7-b: the first deploy of the 24 h geometry rule was a dry run. Its
+  // sweep log was checked on 2026-12-12 (revision 00011: dryRun true, 143
+  // candidates, 0 deleted), so the RTDB sweep now deletes.
+  it("deploys the 24 h unreferenced geometry rule with the RTDB sweep deleting after the checked dry run (issue #590 D7-b)", () => {
     const service = yaml.load(manifest.replace(/^\$\{TRAFFIC\}\r?$/m, "").replace(/\$\{[A-Z_]+\}/g, "0"));
     const env = Object.fromEntries(service.spec.template.spec.containers[0].env.map((entry) => [entry.name, entry.value]));
     assert.equal(env.RETENTION_SWEEPER_ENABLED, "true");
     assert.equal(env.GEOMETRY_UNREFERENCED_RETENTION_HOURS, "24");
-    assert.equal(env.RTDB_RETENTION_DRY_RUN, "true", "remove RTDB_RETENTION_DRY_RUN only in the follow-up PR, after the dry-run sweep log is checked");
+    assert.equal(env.RTDB_RETENTION_DRY_RUN, undefined, "the dry run ended after the 2026-12-12 check; add it back only for a new first deploy");
     assert.equal(env.LEGACY_RTDB_RETIRED, "false");
   });
 
