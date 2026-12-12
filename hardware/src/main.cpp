@@ -1,3 +1,4 @@
+#include "boot_warmup_policy.h"
 #include "clock_policy.h"
 #include "json_payload.h"
 #include "connectivity_policy.h"
@@ -205,6 +206,7 @@ constexpr size_t ENDPOINT_MAX_LENGTH =
 char telemetryEndpoint[ENDPOINT_MAX_LENGTH]{};
 char diagnosticsEndpoint[ENDPOINT_MAX_LENGTH]{};
 char firmwareEndpoint[ENDPOINT_MAX_LENGTH]{};
+char warmupEndpoint[ENDPOINT_MAX_LENGTH]{};
 char authorizationHeader[eki::config::DEVICE_SECRET_MAX_LENGTH + 8]{};
 bool flashEncryptionActive = false;
 bool secureBootActive = false;
@@ -650,6 +652,14 @@ bool initializeRequestStrings() {
     DEVICE_ID,
     static_cast<unsigned>(EKI_FIRMWARE_SEQUENCE)
   );
+  const int warmupLength = std::snprintf(
+    warmupEndpoint,
+    sizeof(warmupEndpoint),
+    "%.*s%s",
+    static_cast<int>(baseLength),
+    base,
+    eki::warmup::PATH
+  );
   const int authorizationLength = std::snprintf(
     authorizationHeader,
     sizeof(authorizationHeader),
@@ -662,6 +672,8 @@ bool initializeRequestStrings() {
          static_cast<size_t>(diagnosticsLength) < sizeof(diagnosticsEndpoint) &&
          firmwareLength > 0 &&
          static_cast<size_t>(firmwareLength) < sizeof(firmwareEndpoint) &&
+         warmupLength > 0 &&
+         static_cast<size_t>(warmupLength) < sizeof(warmupEndpoint) &&
          authorizationLength > 0 &&
          static_cast<size_t>(authorizationLength) < sizeof(authorizationHeader);
 }
@@ -1840,6 +1852,31 @@ void collectDiagnosticResult() {
   }
 }
 
+// Issue #591 D4: one GET /live per boot starts a backend instance that scaled
+// to zero before the first telemetry POST needs it. It runs on this worker's
+// own connection, which it closes, so it never holds the publisher, the
+// telemetry socket or the GNSS loop. No credential, no body, no retry; the
+// result is only logged.
+void sendBootWarmup(TimedSecureClient &secure, WiFiClient &plain) {
+  const uint32_t startedAt = millis();
+  HTTPClient http;
+  http.setConnectTimeout(eki::warmup::CONNECT_TIMEOUT_MS);
+  http.setTimeout(eki::warmup::RESPONSE_TIMEOUT_MS);
+  http.setReuse(false);
+  int status = -1;
+  if (http.begin(
+      eki::config::backendUrlUsesHttps(BACKEND_URL)
+        ? static_cast<WiFiClient &>(secure) : plain, warmupEndpoint)) {
+    http.addHeader("Cache-Control", "no-store");
+    status = http.GET();
+  }
+  http.end();
+  secure.stop();
+  plain.stop();
+  Serial.printf("[Warmup] GET /live -> %d in %lu ms\n", status,
+    static_cast<unsigned long>(elapsed(startedAt)));
+}
+
 // Only immutable request snapshots cross this boundary. Credential faults,
 // retry counters and OTA acceptance remain owned by the publisher task.
 void diagnosticWorker(void *) {
@@ -1847,9 +1884,16 @@ void diagnosticWorker(void *) {
   TimedSecureClient secure("diagnostics");
   secure.setCACert(BACKEND_ROOT_CA);
   secure.setHandshakeTimeout(eki::telemetry::TLS_HANDSHAKE_TIMEOUT_SECONDS);
+  eki::warmup::BootWarmup bootWarmup;
   for (;;) {
+    if (bootWarmup.due(stationLinkPresent())) {
+      bootWarmup.recordAttempt();
+      sendBootWarmup(secure, plain);
+    }
     DiagnosticJob job{};
-    if (xQueueReceive(diagnosticJobs, &job, portMAX_DELAY) != pdTRUE) continue;
+    const TickType_t wait = bootWarmup.pending()
+      ? pdMS_TO_TICKS(eki::warmup::LINK_POLL_INTERVAL_MS) : portMAX_DELAY;
+    if (xQueueReceive(diagnosticJobs, &job, wait) != pdTRUE) continue;
     const uint32_t startedAt = millis();
     HTTPClient http;
     http.setConnectTimeout(eki::telemetry::MAINTENANCE_HTTP_TIMEOUT_MS);

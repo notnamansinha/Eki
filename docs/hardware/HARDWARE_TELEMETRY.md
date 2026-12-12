@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 2.1 | Current | 2026-12-03 |
+| EKI-HW-001 | 3.0 | Current | 2026-12-13 |
 
 ## 1. Introduction
 
@@ -23,6 +23,7 @@ The contract covers the telemetry sample, the GNSS-loss packet and remote diagno
 | Queue ordering, acknowledgement and expiry | [`hardware/include/telemetry_queue.h`](../../hardware/include/telemetry_queue.h) |
 | UTC conversion and clock discipline | [`hardware/include/clock_policy.h`](../../hardware/include/clock_policy.h) |
 | Wi-Fi retry and LED patterns | [`hardware/include/connectivity_policy.h`](../../hardware/include/connectivity_policy.h) |
+| Boot warm-up | [`hardware/include/boot_warmup_policy.h`](../../hardware/include/boot_warmup_policy.h) |
 | TLS cipher suites and prepared keys | [`hardware/src/tls_profile.cpp`](../../hardware/src/tls_profile.cpp) |
 
 ## 2. Conventions
@@ -37,8 +38,9 @@ The firmware builds each endpoint from `BACKEND_URL` (trailing `/` removed) and 
 | Remote diagnostics | `POST /api/devices/<DEVICE_ID>/diagnostics` |
 | Firmware release check (fleet builds) | `GET /api/devices/<DEVICE_ID>/firmware?sequence=<n>` |
 | Firmware installation reservation (fleet builds) | `POST /api/devices/<DEVICE_ID>/firmware/installation` |
+| Boot warm-up (Section 3.4) | `GET /live` |
 
-Every request to the backend carries `Authorization: Device <DEVICE_SECRET>`, and every POST carries `Content-Type: application/json`. Telemetry, diagnostics and the release check also send `Cache-Control: no-store`. The download of a firmware image from the artifact host carries no credential.
+Every request to the backend except the boot warm-up carries `Authorization: Device <DEVICE_SECRET>`, and every POST carries `Content-Type: application/json`. Telemetry, diagnostics, the release check and the boot warm-up also send `Cache-Control: no-store`. The download of a firmware image from the artifact host carries no credential.
 
 Messages are not signed. The firmware adds no per-message signature or MAC. Authenticity rests on two mechanisms:
 
@@ -159,6 +161,10 @@ The backend stores the packet with `signalState` `gnss_lost` so that clients can
 
 Connect and read timeouts are 1.5 s each. A `2xx` response counts as success and confirms a pending OTA image. `401` latches the credential fault. `403` schedules the next report in 60 s. Any other result retries after 5 s, doubled per consecutive failure, plus 0 to 5 s jitter, capped at 60 s. The backend keeps only the latest report; an administrator reads it with `GET /api/devices/<DEVICE_ID>/diagnostics`.
 
+### 3.4 Boot warm-up
+
+`GET <BACKEND_URL>/live`, sent once per boot as soon as the Wi-Fi link is first up (issue #591 D4). It carries no credential and no body. `/live` answers `200` and starts no backend workers, but the request starts a Cloud Run instance that has scaled to zero. When the link comes up about 5 s or more before the first fix, as after a cold GNSS start, the first telemetry POST then finds the instance running instead of waiting through a 4 to 6 s cold start. The `diagnostic-http` task sends it on its own connection with a 1 s connect limit and a 6 s response limit, then closes the connection, so it never holds the publisher, the telemetry connection or the queue. The firmware logs `[Warmup] GET /live -> <status> in <ms> ms` and never retries the request; a failed warm-up changes nothing else.
+
 ## 4. Capture and delivery
 
 ### 4.1 Runtime tasks
@@ -167,7 +173,7 @@ Connect and read timeouts are 1.5 s each. A `2xx` response counts as success and
 |---|---|---|---|---|
 | Arduino loop task | 1 (Arduino default) | Arduino default | Yes | UART, NMEA parser, fix evaluation, capture, flash checkpoint writes, status LED |
 | `telemetry-publisher` | 0 | 20,480 bytes | Yes | Wi-Fi, NTP, telemetry HTTPS, diagnostics scheduling, OTA validation deadline |
-| `diagnostic-http` | 0 | 12,288 bytes | No | Diagnostics HTTPS |
+| `diagnostic-http` | 0 | 12,288 bytes | No | Diagnostics HTTPS, boot warm-up |
 | `firmware-maintenance` (fleet builds only) | 0 | 12,288 bytes | Yes | Release checks, installation reservation, image download |
 
 All four tasks run at priority 1. The loop task and the publisher share only short critical sections around the queue and the health counters. A blocked TLS connection therefore never delays NMEA parsing, and the 8,192-byte UART buffer absorbs scheduling jitter.
@@ -277,6 +283,7 @@ These checks establish consistency between sources, not cryptographic authentici
 | Accepted-body drain | 1 s ([HTTPS response reuse](HTTPS_RESPONSE_REUSE.md)) |
 | TLS handshake | 10 s |
 | Diagnostics connect and read | 1.5 s each |
+| Boot warm-up | Once per boot; connect 1 s, response 6 s (Section 3.4) |
 | Telemetry retry | Section 2.4 |
 | Wi-Fi retry | First attempt at once, then 5, 10, 20, 40 and 60 s, repeating at 60 s |
 | Task watchdog | 25 s, panic and restart |
@@ -303,7 +310,7 @@ Wi-Fi runs in station mode only, with persistence off, automatic reconnection on
 | Root CA rotation | TLS failure | Fails closed | Reflash with the new root CA before the old issuer expires |
 | Hardware security (fleet) | Four LED pulses, diagnostics booleans | Halts after the `secrets.h` checks and before it starts networking | [Hardware security provisioning](../security/HARDWARE_SECURITY_PROVISIONING.md) |
 | Task stall | Watchdog reset, `[Boot] Recovered from ... reset` | Restart; the RTC queue survives | Capture the serial log |
-| Backend cold start (Cloud Run with no running instance) | Read timeouts on the first requests after an idle period | Transport retry after 250 ms to 2 s; samples stay queued under the 55 s expiry | None, or a minimum instance ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#8-verification)) |
+| Backend cold start (Cloud Run with no running instance) | Read timeouts on the first requests after an idle period | At boot, the warm-up (Section 3.4) usually starts the instance before the first sample. Otherwise transport retry after 250 ms to 2 s; samples stay queued under the 55 s expiry | None, or a minimum instance ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#8-verification)) |
 
 ## 7. Diagnosis and evidence
 
