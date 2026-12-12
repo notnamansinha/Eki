@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ADR-002 | 2.1 | Current | 2026-11-07 |
+| EKI-ADR-002 | 2.2 | Current | 2026-12-12 |
 
 ## 1. Context
 
@@ -46,6 +46,8 @@ Rollback before any candidate writes is a configuration revert. After candidate 
 Update 2026-11-02: the project owner directed an early move of the staging project to `bustrack-be165-asia-rtdb` in `asia-southeast1`, and Cloud Run stays in `asia-south2` (Delhi). The instance was created, its rules deployed through the `rtdb` deploy target in `.firebaserc`, and the root copied before the backend, Hosting build and firmware were switched. The Section 2.1 gate was not run first. [Cloud Run latency, 2 November](../testing/CLOUD_RUN_LATENCY_2026_11_02.md) records the first transport measurements after the move (laptop to the Singapore front door 81 ms at the median against 289 ms for Iowa); the gate's authenticated reads, browser timing and moving-device rehearsal are still to be recorded.
 
 The Iowa instance `bustrack-be165-default-rtdb` is the project's default instance, and Firebase does not allow deleting a default instance. Instead of the read-only observation period in Section 2.2 step 6, it was emptied on 2026-11-02 and its rules were replaced with a deny-all ruleset ([issue #427](https://github.com/notnamansinha/Eki/issues/427)). The export taken before it was emptied, `gs://bustrack-be165-eki-backups/rtdb/20261102T153315Z/rtdb-iowa.json`, is in a bucket that deletes objects after 30 days, so it is expected to be gone after about 2026-12-02. The Singapore root was exported at the same time.
+
+Update 2026-12-12 ([issue #578](https://github.com/notnamansinha/Eki/issues/578)): three keys had been written to the Iowa instance after it was emptied (`_userAuthorization`, `clientProjectionStatus` and `driverRouteAssignments`, 321 bytes in all). They were exported to `gs://bustrack-be165-eki-backups/rtdb/20261212T132931Z/rtdb-iowa-leftovers.json`, with the upload's hash checked against the local copy, and the root was then deleted with an ETag condition. `database:get / --shallow` on the instance returns `null`. The instance and its deny-all rules stay. Re-check on day 1 and day 14, then decide whether to disable it (#578 D5).
 
 Rollback to Iowa takes these steps in order: stop the producers; export the Singapore instance if it has taken writes; map the `rtdb` deploy target in `.firebaserc` to `bustrack-be165-default-rtdb` and deploy `database.rules.json` to Iowa, because its deny-all rules would otherwise refuse every browser read; import and validate the export; set `RTDB_EXPECTED_REGION=us-central1` and run the matching-instance check; and only then revert the backend and Hosting URLs together: `FIREBASE_DATABASE_URL` in `deploy/cloud-run/staging.service.yaml` and the staging secrets `FIREBASE_DATABASE_URL` and `NEXT_PUBLIC_FIREBASE_DATABASE_URL`. Keep the deploy target in `firebase.json`: both release jobs run `scripts/verify-rtdb-deploy-target.mjs`, which refuses a `database` entry that is not a list of deploy targets, and release the rules with `--only database:rtdb`.
 

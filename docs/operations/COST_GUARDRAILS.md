@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-031 | 1.1 | Current | 2026-12-08 |
+| EKI-OPS-031 | 1.2 | Current | 2026-12-12 |
 
 ## 1. Purpose
 
@@ -25,7 +25,7 @@ Any maintainer with project access may take the following reversible actions at 
 
 | Action | Command or step | Undo |
 |---|---|---|
-| Pause a worker-window Scheduler job (`eki-workers-up` or `eki-workers-down`; never the daily `eki-worker-tick` that #633 adds) | `gcloud scheduler jobs pause <job> --location asia-south2 --project bustrack-be165` | Resume only with owner approval |
+| Pause a worker-window Scheduler job (`eki-workers-up` or `eki-workers-down`, both deleted on 2026-12-12 under #573 D3, so this applies only if one is created again; never the daily `eki-worker-tick` that #633 adds) | `gcloud scheduler jobs pause <job> --location asia-south2 --project bustrack-be165` | Resume only with owner approval |
 | Delete an uptime check | `gcloud monitoring uptime delete <check-id> --project <project-id>` | Create it again only after an approved decision |
 | Power off and disable a bench device | Switch the device off, then `POST /api/devices/<device-id>/disable` ([CI, deployment and releases](CI_CD_AND_RELEASES.md#10-rollback)) | Provision a new secret ([Section 5](#5-qa-devices-and-test-procedure)) |
 | Set the service minimum to 0 | `gcloud run services update eki-backend-staging --region asia-south2 --project bustrack-be165 --min 0` (`--min` is the service-level minimum that the Scheduler jobs set; `--min-instances` is the revision-level one, already 0 in the manifest, and Cloud Run uses the larger of the two) | None needed |
@@ -46,7 +46,9 @@ Until the schedule is copied into this table, use the fallback. Update the table
 
 | Route | Run | Block start (IST) | Block end (IST) |
 |---|---|---|---|
-| TBD | TBD | TBD | TBD |
+| `route_02` Campus to Vaishnodevi | Evening run; published stop times 18:00 to 19:07 | 17:30 | 19:37 |
+
+This is the only published schedule as of 2026-12-12: `route_01` was unpublished that day ([issue #689](https://github.com/notnamansinha/Eki/issues/689)). The fallback no longer applies while a schedule is published.
 
 ## 4. Never list
 
@@ -87,8 +89,8 @@ Two devices are registered. Record the device id, never its secret.
 
 | Device id | Holder | Purpose | Enabled | Last test |
 |---|---|---|---|---|
-| `TBD` | TBD | `TBD: owner marks which of the 2 registered devices is the fleet tracker` | TBD | TBD |
-| `TBD` | TBD | TBD | TBD | TBD |
+| `device_01` | Bus01 (AU) | Fleet tracker (registry: bus `Bus01`, route `route_02`) | Yes | 2026-12-01 field ride |
+| `bus_01` | Not installed | Registration from 2026-07-13 for `route_01`, with no bus and no `enabled` flag; not a fleet tracker | No assignment | Not recorded |
 
 The fleet tracker is never disabled for a test. Check the id against this table twice before disabling a device: a disabled fleet tracker takes the bus offline until it is provisioned again and restarted.
 
@@ -139,6 +141,7 @@ For the first month after launch, run the weekly subset every week and the month
 |---|---|---|
 | Weekly subset | The post-deploy commands of Section 6, the QA device list against the registry, and telemetry outside service blocks (the query in [Section 5.4](#54-daily-off-hours-telemetry-check)) | about 10 min |
 | Monthly review | Section 7.1 | about 30 min |
+| Quarterly restore drill | Section 11, restore drill row; record in Section 12.3 | about 30 min, most of it waiting for the restore |
 
 ### 7.1 Monthly review
 
@@ -173,7 +176,11 @@ App Check stays off at launch. Every Hosting deploy forces Firestore and RTDB en
 | Staging rate-limit mode | The manifest on `main` sets `HTTPS_DEVICE_RATE_LIMIT_MODE=local` with `RATE_LIMIT_SHARD_FACTOR=1` (#618), which holds only while the revision `maxScale` is 1. Restore `distributed` before the revision `maxScale` goes above 1 or a second backend runs |
 | Devices per IP | The manifest sets `HTTPS_INGRESS_DEVICES_PER_IP=3`, which is `ceil(1.5 x senders sharing one public IP)` (#618). Raise it before adding trackers and for load tests |
 | Credential guard | `GET /api/health` reports refusals under `credentialGuard`. A log-based alert on its per-minute summary line may be added under #572 |
-| Budgets, alert recipients, Maps cap, flood guard | Copy the values from #572, #574 and #576 here when they are set: `TBD` |
+| Budgets (#572 D2) | Main billing account: `500 RS`, Rs500 a month for the whole account with credits, alerts at 50, 100 and 200 % of actual and 100 % of forecast; `eki-cloud-run-gross`, Rs500 a month for Cloud Run only without credits, alerts at 50, 100 and 200 %; the older project budget (Rs500, 50/90/100 %) is still there. The Maps key's account has no budget yet: the maintainer login cannot reach it (#572, #574 D2) |
+| Alert policies and recipients (#572 D3, D4) | In `bustrack-be165`, all on one email channel (the owner): RTDB download over 300 MB a day; Firestore reads over 35,000 a day; Cloud Run billable time over 2 h a day; Cloud Run requests over 25,000 a day; Auth SMS sent (expected 0); live projection leaf-write fallback (#580 D6); log ingestion over 25 GiB in a month (#589 D6); Firestore reads over 25,000 a day (#596 D1 trigger); daily worker tick missing (#591). A second maintainer email (D4) and the Maps loads alert in `bustrack-501917` are still to be added |
+| Maps and Routes caps (#574 D3, D7) | `bustrack-be165`: `routes.googleapis.com` `compute_routes_requests` 500 a day and `places.googleapis.com` `SearchTextRequest` 100 a day (set 2026-12-12; 30-day peaks were 40 and 55). The Maps JavaScript load cap (1,000 a day) in `bustrack-501917` is not set yet: it needs access to that project |
+| Flood guard (#576 D3, D4) | 20 failed credential checks per client IP and 10 per device ID in 15 min, then 429 with `Retry-After: 10`. Staging test on 2026-12-12, outside the service block: 25 wrong-secret posts from one IP to an unknown device ID returned 401 until 20 counted failures, then 429. Repeats of the same wrong secret are answered from the rejected-credential cache without counting, so the 429 came at the 24th post. The test cost about 2 Firestore reads and 5.4 billable seconds |
+| Daily worker tick (#591) | Cloud Scheduler `eki-worker-tick`, 23:30 Asia/Kolkata, POST `/internal/worker-tick` with an OIDC token from `eki-worker-tick@`. The log-based metric `eki_worker_tick_accepted` counts `[Worker] Tick accepted`; the alert fires about 25 h after the last one |
 
 ## 10. Idle APIs and secrets
 
@@ -197,6 +204,9 @@ These APIs have no use today, and the secret is empty. Check in the monthly revi
 | Retention sweep | Open an issue if the sweep runs more than once per UTC day, if `scanned` plus `currentGeometry` exceeds 120, or if a node exceeds 1 MB | #590 D6 |
 | CORS preflight caching | Consider `Access-Control-Max-Age` as a follow-up if preflight requests are a visible share of requests | #592 D5 |
 | Firestore reads | For 2 weeks after launch, read `firestore.googleapis.com/document/read_count` daily. Under 40,000 a day: stop the check. Over 50,000 a day with chat a main cause: consider a Realtime Database counter | #595 D5 |
+| Fenced source leaf writes | Build only when a trigger is hit: a second bus is approved, daily users pass about 700, or the tracker runs on constant power (#582) or a bench tracker posts all day. The cost owner (Section 2) checks the triggers at each monthly review | #600 D2 |
+| ETA-first passenger view | Prepare it (a clickable mock tested with 5 to 8 riders) at 35,000 Maps JavaScript loads in 30 days; build it at 56,000, or when the #574 80 %-of-cap alert fires on 3 days in 30. Read the loads at the monthly review (Monitoring, `bustrack-501917`, `maps-backend` method `google.maps.BaseMap.Javascript`): 200 in the 30 days to 2026-12-12 | #601 D1 |
+| Restore drill | Quarterly, by the owner or backup: restore the latest managed Firestore backup into a database named `restore-drill-<date>`, compare document counts with `(default)`, delete the drill database the same day, and add a row to Section 12.3 | #596 D3 |
 
 ## 12. Records
 
@@ -204,13 +214,19 @@ These APIs have no use today, and the secret is empty. Check in the monthly revi
 
 | Date | Who | Tool | Project | Pings | Listeners | Cleaned up |
 |---|---|---|---|---|---|---|
-| TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| 2026-12-12 22:45 IST | Owner's maintenance session | `curl`, 25 wrong-secret telemetry posts to an unknown device ID from one IP (#576 D9) | `bustrack-be165` | 25, all refused (23 x 401, then 429) | 0 | Nothing stored; no device touched |
 
 ### 12.2 Review results
 
 | Date | Reviewer | Review | Result | Issues opened |
 |---|---|---|---|---|
 | TBD | TBD | TBD | TBD | TBD |
+
+### 12.3 Restore drills
+
+| Date | Backup restored | Drill database | Restore time | Check | Deleted |
+|---|---|---|---|---|---|
+| 2026-12-12 | Daily managed backup of 2026-12-12 08:27 UTC | `restore-drill-20261212` | 11 min 36 s (17:14:57 to 17:26:33 UTC) | Document counts per collection matched `(default)` except the changes made after the backup (6 QA routes and `bus_history` deleted that day; a few operation records removed by the retention sweep); `settings/global` held the pre-change value | Same day |
 
 ## 13. References
 

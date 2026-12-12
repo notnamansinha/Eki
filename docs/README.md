@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 8.0 | Current | 2026-12-08 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 8.1 | Current | 2026-12-12 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -79,7 +79,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-ADR-001 | [Realtime Transport Decision](design/REALTIME_TRANSPORT_DECISION.md) | 1.0 | Current | 2026-10-30 |
-| EKI-ADR-002 | [RTDB Region Latency Decision](design/RTDB_REGION_LATENCY_DECISION.md) | 2.1 | Current | 2026-11-07 |
+| EKI-ADR-002 | [RTDB Region Latency Decision](design/RTDB_REGION_LATENCY_DECISION.md) | 2.2 | Current | 2026-12-12 |
 | EKI-ADR-003 | [Telemetry State Partition Decision](design/TELEMETRY_STATE_PARTITION_DECISION.md) | 1.0 | Current | 2026-10-30 |
 | EKI-ADR-004 | [Google Map Reuse Decision](design/GOOGLE_MAP_REUSE_DECISION.md) | 1.1 | Current | 2026-11-07 |
 | EKI-ADR-005 | [Locale Scope Decision](design/LOCALE_SCOPE_DECISION.md) | 1.0 | Proposed | 2026-11-11 |
@@ -158,7 +158,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-028 | [ngrok Removal and Managed Firebase Backend Migration](operations/NGROK_REMOVAL_AND_FIREBASE_BACKEND_MIGRATION.md) | 1.6 | Proposed | 2026-12-02 |
 | EKI-OPS-029 | [Staging Runtime Configuration](operations/STAGING_RUNTIME_CONFIG.md) | 1.13 | Current | 2026-12-12 |
 | EKI-OPS-030 | [Running the Backend on a VPS (Backup Path)](../deploy/vps/README.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-031 | [Cost Guardrails Runbook](operations/COST_GUARDRAILS.md) | 1.1 | Current | 2026-12-08 |
+| EKI-OPS-031 | [Cost Guardrails Runbook](operations/COST_GUARDRAILS.md) | 1.2 | Current | 2026-12-12 |
 
 ### 4.11 Hardware and firmware (HW)
 

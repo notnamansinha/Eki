@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 8.0 | Current | 2026-12-08 |
+| EKI-REQ-001 | 8.1 | Current | 2026-12-12 |
 
 ## 1. Introduction
 
@@ -587,7 +587,7 @@ Screens and their behaviour are specified in Sections 3.2 and 3.3. Visual tokens
 | NFR-AVL-004 | An operation whose executor stopped shall be recoverable as `OPERATION_ABANDONED_AFTER_EXECUTOR_STOP` without replaying its effects. | `backend/src/services/httpOperations.ts:218-241` | T | Implemented |
 | NFR-AVL-005 | Page navigations shall wait at most 2.5 s for the network and then serve the HTML shell precached by the current service worker, or else the cached copy; a failed fetch shall fall back to the precached shell and an unreadable cache shall count as a miss; authenticated data shall never come from the cache. | `frontend/src/sw.js:77-171,202-208,242-260` | T | Implemented |
 | NFR-AVL-006 | Production shall run at least two backend replicas behind university-managed HTTPS. | [University deployment checklist](../operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) | D | Open |
-| NFR-AVL-007 | Backups, alerts, credential rotation and rollback shall be demonstrated before release, including an owned restore drill. | [University deployment checklist](../operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md), [High-level design](../design/HIGH_LEVEL_DESIGN.md) | D | Open |
+| NFR-AVL-007 | Backups, alerts, credential rotation and rollback shall be demonstrated before release, including an owned restore drill. | [University deployment checklist](../operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md), [High-level design](../design/HIGH_LEVEL_DESIGN.md), [restore drill record](../operations/COST_GUARDRAILS.md#123-restore-drills) (first drill 2026-12-12) | D | Open |
 | NFR-AVL-008 | GNSS loss, network loss, device reboot with queued replay, backend replica restart and mobile suspension shall each be demonstrated on a witnessed ride. | [Field acceptance package](../../qa/FIELD_ACCEPTANCE.md) | D | Open |
 | NFR-AVL-009 | Outside development the browser shall register `/sw.js` after page load and check for a new worker every 15 min and whenever the page becomes visible; in development it shall unregister every worker. | `frontend/src/components/ServiceWorkerRegistrar.tsx:14-63` | I | Implemented |
 
