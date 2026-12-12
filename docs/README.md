@@ -164,7 +164,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 2.1 | Current | 2026-12-03 |
+| EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 3.0 | Current | 2026-12-13 |
 | EKI-HW-002 | [Cold Power Recovery](hardware/COLD_POWER_RECOVERY.md) | 1.0 | Current | 2026-10-30 |
 | EKI-HW-003 | [DNS Cold Connect](hardware/DNS_COLD_CONNECT.md) | 1.1 | Current | 2026-11-07 |
 | EKI-HW-004 | [HTTPS Response Reuse](hardware/HTTPS_RESPONSE_REUSE.md) | 1.7 | Current | 2026-12-02 |
