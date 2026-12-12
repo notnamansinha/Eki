@@ -52,7 +52,7 @@ test('the real firebase.json gives every class the policy it needs', () => {
   const sw = expectedHeaders(realHosting, '/sw.js');
   assert.deepEqual(policyProblems('service-worker', sw.cacheControl, Object.fromEntries(sw.headers)), []);
   assert.deepEqual(policyProblems('next-static', expectedHeaders(realHosting, '/_next/static/chunks/x.js').cacheControl), []);
-  for (const image of ['/icon-192.png', '/images/hero-background.jpg', '/uni-logo.webp', '/google-g.svg']) {
+  for (const image of ['/icon-192.png', '/images/hero-background.webp', '/uni-logo.webp', '/google-g.svg']) {
     assert.deepEqual(policyProblems('image', expectedHeaders(realHosting, image).cacheControl), [], image);
   }
   const notFound = expectedHeaders(realHosting, NOT_FOUND_PATH, { notFound: true });
@@ -126,7 +126,7 @@ test('discovery reads same-origin assets and the Next.js 16 build ID', () => {
 
 test('the live plan stays inside its request budget and sends no cache-busting query', () => {
   const plan = buildPlan({ hosting: realHosting, documents: appRoutes, html: html(), live: true,
-    publicImages: ['/google-g.svg', '/icon-192.png', '/images/hero-background.jpg', '/uni-logo.webp'] });
+    publicImages: ['/google-g.svg', '/icon-192.png', '/images/hero-background.webp', '/uni-logo.webp'] });
   assert.ok(plan.probes.length <= LIVE_BOUNDS.maxRequests, `${plan.probes.length} requests`);
   assert.ok(plan.probes.every(probe => ['primary', 'alias'].includes(probe.origin) && probe.path.startsWith('/') && !/[?#]/.test(probe.path)));
   assert.equal(plan.probes.at(-1).variant, 'repeat', 'repeats run last');
