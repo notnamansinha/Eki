@@ -172,6 +172,8 @@ export const criticalSourceTestMap = [{
     'A completed node whose endpoint version differs from the current stops is retired inside the window, even at the destination.'),
   link('backend/src/services/tripStateEngine.lifecycle.test.ts', 'trip-state engine lifecycle > hands a completed bus back when its turnaround is refused because the operator was reassigned',
     'A turnaround refused for a reassigned operator retires the node at the destination past the window and releases its claim.'),
+  link('backend/src/services/tripStateEngine.lifecycle.test.ts', 'trip-state engine lifecycle > completion cleanup leaves device presence to telemetry',
+    'The cleanup 30 s after completion sets status offline but leaves deviceState as telemetry wrote it, and stamps lifecycleUpdatedAt with the backend clock instead of a server-value placeholder (NEW-8, field test 14 Dec 2026).'),
   link('backend/src/services/automaticServiceAdmission.rearm.test.ts', 'automatic service release of an expired, unconsumed return intent, under races > leaves the intent alone when the turnaround consumes it after the caller read it',
     'The release compare-and-swap loses to a turnaround that consumed the intent and writes nothing.')],
 }, {

@@ -474,6 +474,24 @@ describe("trip-state engine lifecycle", () => {
     expect(mocks.transactionSet.mock.calls.some(([ref, data]) => ref.collectionName === "bus_locations" && data.terminalJourney)).toBe(false);
     await stop();
   });
+  it("completion cleanup leaves device presence to telemetry", async () => {
+    // Field test, 14 Dec 2026 (NEW-8): the cleanup marked a reporting tracker
+    // offline, and the next fix marked it online 81 ms later with an older
+    // lifecycleUpdatedAt copied back from the SDK's estimate of server time.
+    allowCompletion("session-1");
+    vi.setSystemTime(5_000_000);
+    const stop = startTripStateEngine(); armRoute();
+    const store = makeNodeRef({ tripState: "in_service", sessionId: "session-1", deviceState: "online" });
+    mocks.rtdbHandlers.get("child_changed")!(queuedSnapshot(store, "bus_1_route_2"));
+    await flushMicrotasks(100);
+    expect(store.nodeValue()).toMatchObject({ tripState: "completed", deviceState: "online" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flushMicrotasks(100);
+    const node = store.nodeValue() as Record<string, unknown>;
+    expect(node).toMatchObject({ status: "offline", tripState: "completed", sessionId: "session-1", deviceState: "online" });
+    expect(node.lifecycleUpdatedAt).toBe(5_030_000);
+    await stop();
+  });
   it("negative-caches a missing route across telemetry updates", async () => {
     mocks.reduceTripState.mockReturnValue({
       tripState: "in_service",
@@ -905,6 +923,8 @@ describe("trip-state engine lifecycle", () => {
       destinationStopId: destinationId,
       automaticTurnaround: true,
       adminOnlyReturn: previousDirection === "forward",
+      // A literal backend time, never a server-value placeholder (NEW-8).
+      lifecycleUpdatedAt: 200_000,
     });
     expect(store.nodeValue()).not.toHaveProperty("activeRouteId");
     expect(store.nodeValue()).not.toHaveProperty("activeRoutePolyline");
@@ -983,7 +1003,8 @@ describe("trip-state engine lifecycle", () => {
       expect(node).not.toHaveProperty(field);
     }
     expect(node).toMatchObject({ status: "offline", deviceState: "online", lat: 23, lng: 72,
-      lastCompletedSessionId: "session-1", lastCompletedAt: completedAt, lastCompletedRouteId: "route_2" });
+      lastCompletedSessionId: "session-1", lastCompletedAt: completedAt, lastCompletedRouteId: "route_2",
+      lifecycleUpdatedAt: completedAt + 30_000 + 31 * 60_000 });
     await stop();
   });
 

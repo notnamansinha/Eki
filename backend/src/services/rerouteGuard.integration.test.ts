@@ -323,3 +323,20 @@ describe("reroute success rate guard", () => {
     expect(state.compute.mock.calls.length).toBeGreaterThan(10);
   });
 });
+
+describe("reroute completion time", () => {
+  beforeEach(() => { wander = 0; vi.spyOn(console, "info").mockImplementation(() => {}); });
+
+  it("stamps a completed reroute with the backend clock instead of a server-time placeholder", async () => {
+    // Field test, 14 Dec 2026 (NEW-8): a placeholder came back from every
+    // telemetry transaction as the SDK's estimate, 81-602 ms earlier than the server's value.
+    state.compute.mockImplementation(fromBus);
+    for (let n = 0; n < 40; n++) {
+      await stormTick();
+      if (bus().routeState === "ON_NEW_ROUTE") break;
+      now += 5000;
+    }
+    expect(bus()).toMatchObject({ routeState: "ON_NEW_ROUTE", routeSource: "dynamic-reroute" });
+    expect(bus().rerouteCompletedAt).toBe(now);
+  });
+});

@@ -994,7 +994,9 @@ async function activateReroute(
       routeState: "ON_NEW_ROUTE",
       offRouteSampleCount: 0,
       rerouteRequestId: null,
-      rerouteCompletedAt: { ".sv": "timestamp" },
+      // A literal time: telemetry transactions copy the node back, so a
+      // server-value placeholder would return as the SDK's earlier estimate.
+      rerouteCompletedAt: Date.now(),
       rerouteRetry: null,
       rerouteError: null,
       // Only a successful deviation reroute starts the minimum interval; a

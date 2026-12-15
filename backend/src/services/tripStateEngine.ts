@@ -428,7 +428,9 @@ async function maybeArmAutomaticTurnaround(
         turnaroundSampledAt: null,
         turnaroundClaimId: null,
         turnaroundClaimedAt: null,
-        lifecycleUpdatedAt: { ".sv": "timestamp" },
+        // A literal time: telemetry transactions copy the node back, so a
+        // server-value placeholder would return as the SDK's local estimate.
+        lifecycleUpdatedAt: Date.now(),
       };
     });
     if (activated.committed) {
@@ -502,7 +504,7 @@ async function retireExpiredCompletion(
     }
     const next = withoutLiveRouteContext(live);
     for (const field of EXPIRED_COMPLETION_FIELDS) delete next[field];
-    return { ...next, status: "offline", lifecycleUpdatedAt: { ".sv": "timestamp" } };
+    return { ...next, status: "offline", lifecycleUpdatedAt: now };
   });
   if (retired.committed) {
     console.info("[TripState] Return can no longer arm; bus back to automatic service", {
@@ -1430,11 +1432,15 @@ export function startTripStateEngine(): () => Promise<void> {
             ) {
               return;
             }
+            // Device presence (deviceState) belongs to telemetry and the stale
+            // sweep: a tracker still reporting stays online. The time is a
+            // literal, not a server-value placeholder, because every telemetry
+            // transaction copies the node back with the SDK's local estimate
+            // of it, which can be earlier than the server's value.
             return {
               ...live,
               status: "offline",
-              deviceState: "offline",
-              lifecycleUpdatedAt: { ".sv": "timestamp" },
+              lifecycleUpdatedAt: Date.now(),
             };
           });
           // In normal operation the committed RTDB child_changed event writes
