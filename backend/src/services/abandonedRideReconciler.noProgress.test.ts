@@ -243,6 +243,15 @@ describe("no-progress completion against the recorded 14-15 Dec state and concur
     expect(live.Bus01_route_02).not.toHaveProperty("sessionId");
   });
 
+  it("completes the recorded phantom ride when the leader settles its marked waking fix", async () => {
+    const { docs, live } = phantomAtMorningWake();
+    // Ingest marks a ride under way after a silence beyond the no-progress threshold.
+    live.Bus01_route_02.rideSilence = { sessionId: "phantom", since: now - 10.6 * HOUR + 600_000 };
+    await expect(reconcileSilentRide("phantom", { ...store(docs, live), now })).resolves.toBe("completed");
+    expect(docs.ride_sessions.phantom).toMatchObject({ status: "completed", completionReason: "no_progress_timeout" });
+    expect(live.Bus01_route_02).not.toHaveProperty("sessionId");
+  });
+
   it("dates progress from Firestore Timestamps and writes endTime as epoch ms", async () => {
     // The double clones documents, so these reach the reconciler as the Admin SDK's {_seconds, _nanoseconds}.
     const stamp = (millis: number) => Timestamp.fromMillis(millis);
