@@ -30,7 +30,10 @@ export const emulatorTestMap = [...telemetryMappings, {
     semantics: 'At 06:05 India time an armed route_02 ride that has not departed is interrupted as route_schedule_switch, its lock and ride record are deleted, device_01 moves to route_01 at revision 4 with no pending retirement, and the old node (seeded through a second handle, so the SDK starts cold) is offline, tombstoned at revision 4, without a session or pause.' },
   { path: 'backend/src/scheduledRouteSwitch.integration.test.ts',
     name: 'scheduled route switch against actual Firebase emulators > leaves a departed evening ride and its tracker alone', level: 'L2',
-    semantics: 'An active route_02 ride that left its first stop keeps its session, lock and live node, and the device stays on route_02 at revision 3.' }],
+    semantics: 'An active route_02 ride that left its first stop keeps its session, lock and live node, and the device stays on route_02 at revision 3.' },
+  { path: 'backend/src/scheduledRouteSwitch.integration.test.ts',
+    name: 'scheduled route switch against actual Firebase emulators > moves the tracker once when two fixes at the window boundary race, on one or two backend instances', level: 'L2',
+    semantics: 'Two concurrent switches from the same revision-3 credential: the real Firestore transaction lets exactly one switch (one invalidation, revision 4, ride interrupted, old node tombstoned once) and the other re-reads the moved registry and reports stale.' }],
 }, {
   caseId: 'SEC02',
   scope: 'Actual Firestore and RTDB rules reject stale/missing authorization versions, reassigned/unassigned/deleted drivers and demoted admins while preserving current operator/admin and passenger membership/public reads. Tokens are synthetic; live Auth/provider propagation is separate.',
