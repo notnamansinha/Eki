@@ -6,6 +6,7 @@ import {
   isLiveBusTimestamp,
   liveBusFreshnessTimestamp,
 } from "./liveBusFreshness";
+import { liveBusHealth } from "./liveBusHealth";
 
 describe("live bus freshness", () => {
   it("uses the same default five-minute expiry in local and deployed builds", async () => {
@@ -38,6 +39,18 @@ it("uses receipt time for accepted clock skew without refreshing genuinely old s
   expect(liveBusFreshnessTimestamp({ timestamp: 91000, backendReceivedAt: 100000 })).toBe(100000);
   expect(liveBusFreshnessTimestamp({ timestamp: 1000, backendReceivedAt: 100000 })).toBe(1000);
   expect(liveBusFreshnessTimestamp({ timestamp: 100000 })).toBe(100000);
+});
+
+// BX-12, 14 Dec 2026 ride: a fix sent after an 18 s uplink stall reached the
+// backend 19.3 s after its sample and showed as "Live · updated just now".
+it("ages a fix that arrived more than 10 s late from its sample time", () => {
+  expect(liveBusFreshnessTimestamp({ timestamp: 80_000, backendReceivedAt: 100_000 })).toBe(80_000);
+  expect(liveBusHealth({ timestamp: 80_000, backendReceivedAt: 100_000, deviceState: "online", motionState: "moving" }, 100_000).state).toBe("delayed");
+  // Uplink slack up to 10 s still counts from the receipt.
+  expect(liveBusFreshnessTimestamp({ timestamp: 90_000, backendReceivedAt: 100_000 })).toBe(100_000);
+  expect(liveBusFreshnessTimestamp({ timestamp: 89_999, backendReceivedAt: 100_000 })).toBe(89_999);
+  expect(liveBusFreshnessTimestamp({ timestamp: 110_000, backendReceivedAt: 100_000 })).toBe(100_000);
+  expect(liveBusFreshnessTimestamp({ timestamp: 110_001, backendReceivedAt: 100_000 })).toBe(110_001);
 });
 
 describe("viewer clock skew", () => {

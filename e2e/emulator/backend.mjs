@@ -97,8 +97,12 @@ async function reset() {
     status: 'active', tripState: 'in_service', direction: 'forward', directionState: 'resolved', hasDepartedOrigin: true,
     deviceState: 'online', motionState: 'stopped', gpsHdop: 1, signalState: 'connected', speed: 0, lat: 23, lng: 72,
     currentStopIndex: 0, timestamp: epoch, backendReceivedAt: Date.now(), seq: 1 };
+  // Clients age a fix from its sample when the receipt is more than 10 s later
+  // (BX-12), so the public node the browsers read pairs the two. activeBuses
+  // keeps the back-dated sample, so the controls' travelling fixes stay newer.
+  const publicLive = { ...live, timestamp: live.backendReceivedAt };
   await realtime.ref().set({ activeBuses: { [`qa_bus_${route.id}`]: live },
-    publicRouteBuses: { [`route:${route.id}`]: { buses: { [`node:qa_bus_${route.id}`]: live } } },
+    publicRouteBuses: { [`route:${route.id}`]: { buses: { [`node:qa_bus_${route.id}`]: publicLive } } },
     liveRouteCatalog: { values: { [`route:${route.id}`]: routeAvailability({ fixture: live }) } },
     clientProjectionStatus: { public: { schemaVersion: 1, ready: true } } });
   // Initialize current admin authority after replacing the RTDB fixture root.

@@ -24,6 +24,11 @@ export const LIVE_DELAYED_MS = Math.min(12_000, SIGNAL_LOST_MS);
 // a bus reporting every second can show a receipt up to one lease old.
 export const CATALOG_RECEIPT_BUCKET_MS = 30_000;
 
+// A receipt stands for the fix's age only within uplink slack of its sample. A
+// fix held back by an uplink stall is as old as its sample: in the 14 Dec 2026
+// ride one arrived 19.3 s late and read "Live · updated just now" (BX-12).
+export const RECEIPT_LATENESS_MS = 10_000;
+
 /** Transport freshness uses server receipt; sample time still orders GPS fixes. */
 export function liveBusFreshnessTimestamp(bus: {
   timestamp?: unknown;
@@ -31,9 +36,9 @@ export function liveBusFreshnessTimestamp(bus: {
 }): number | undefined {
   const sample = typeof bus.timestamp === "number" ? bus.timestamp : undefined;
   const received = bus.backendReceivedAt;
-  // Only use a receipt paired with a sample inside the backend's accepted skew window.
+  // Only use a receipt paired with a sample inside the accepted skew and uplink slack.
   if (typeof received === "number" && Number.isFinite(received) && sample !== undefined &&
-      received - sample >= -10_000 && received - sample <= 60_000) return received;
+      received - sample >= -10_000 && received - sample <= RECEIPT_LATENESS_MS) return received;
   return sample;
 }
 

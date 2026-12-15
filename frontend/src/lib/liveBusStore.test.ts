@@ -115,9 +115,10 @@ describe("live bus snapshot expiry", () => {
     expect(millisecondsUntilNextPrune({ malformed: {} }, now)).toBe(0);
   });
   it("uses accepted server receipt for pruning and its exact expiry deadline", () => {
-    const bus = { timestamp: now - BUS_EXPIRY_MS - 1, backendReceivedAt: now - BUS_EXPIRY_MS + 59_999 };
+    // A receipt pairs with a sample up to 10 s older (BX-12).
+    const bus = { timestamp: now - BUS_EXPIRY_MS - 1, backendReceivedAt: now - BUS_EXPIRY_MS + 9_999 };
     expect(pruneExpiredLiveBuses({ bus }, now)).toEqual({ bus });
-    expect(millisecondsUntilNextPrune({ bus }, now)).toBe(59_999);
-    expect(pruneExpiredLiveBuses({ bus }, now + 59_999)).toEqual({});
+    expect(millisecondsUntilNextPrune({ bus }, now)).toBe(9_999);
+    expect(pruneExpiredLiveBuses({ bus }, now + 9_999)).toEqual({});
   });
 });
