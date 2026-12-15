@@ -163,8 +163,11 @@ function stopIndexOf(value: unknown): number | undefined {
  * Whether this ride's bus has reached the passenger's boarding stop, judged
  * from the bus alone. The stop has been reached when the worker's progress for
  * this session puts it behind the bus or has the bus at it, or when the bus's
- * own fresh fix is within BOARDING_STOP_RADIUS_M of it (an origin not yet
- * marked before departure, or a stop pinned beside the road).
+ * own fresh fix is within BOARDING_STOP_RADIUS_M of the stop it is heading to
+ * (an origin not yet marked before departure, or a stop pinned beside the
+ * road). A later stop is never reached by the fix: closely spaced stops, a
+ * loop or an out-and-back's opposite kerbs can put its pin beside a bus that
+ * has stops to pass first.
  */
 export function boardingStopArrival(
   live: LiveBoardingProjection | null,
@@ -194,6 +197,7 @@ export function boardingStopArrival(
     // At the destination a passenger may still be boarding; past it, the trip is over.
     if (alightingIndex < current && atIndex !== alightingIndex) return "trip_passed";
     if (boardingIndex < current || atIndex === boardingIndex) return "reached";
+    if (boardingIndex > current) return "not_yet";
   } else if (atIndex === boardingIndex) {
     return "reached";
   }

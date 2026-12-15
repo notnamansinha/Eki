@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-010 | 6.0 | Current | 2026-12-15 |
+| EKI-OPS-010 | 6.1 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -47,8 +47,8 @@ Of the eleven risks, four are closed, one is accepted, two are open, and four ha
 
 ### 3.1 SEC-01: passengers can join a ride without proof of presence
 
-- Evidence: PR #382 (commit `3cf7ade`, 2026-10-25) removed the driver-issued boarding code that PR #23 had introduced as the closing control. `joinSession` in `backend/src/routes/sessions.ts` requires a passenger role (or no role), an existing profile, a session in status `armed` or `active` with a resolved direction, route stops in travel order and, on first join, the ride's bus at or past the boarding stop, judged from the bus alone: the worker's stop progress for this session, or a fresh hardware fix bound to the same session, bus and route within 150 m of the stop (`boardingStopArrival` in `backend/src/services/boardingPolicy.ts`). Since 2026-12-15, at the user's request, the app no longer asks for the passenger's location and the backend no longer checks it; the earlier 150 m check against the browser position was itself client-supplied. A transaction re-checks the session, capacity (1,000 entries) and membership. Firestore rules deny every client write to `ride_sessions`.
-- Impact: nothing ties a passenger to the bus. A signed-in passenger anywhere can join a ride once its bus reaches the chosen boarding stop, read and send that ride's chat, and leave ride feedback after completion.
+- Evidence: PR #382 (commit `3cf7ade`, 2026-10-25) removed the driver-issued boarding code that PR #23 had introduced as the closing control. `joinSession` in `backend/src/routes/sessions.ts` requires a passenger role (or no role), an existing profile, a session in status `armed` or `active` with a resolved direction, route stops in travel order and, on first join, the ride's bus at or past the boarding stop, judged from the bus alone: the worker's stop progress for this session, or a fresh hardware fix bound to the same session, bus and route within 150 m of the stop it is heading to (`boardingStopArrival` in `backend/src/services/boardingPolicy.ts`). Since 2026-12-15, at the user's request, the app no longer asks for the passenger's location and the backend no longer checks it; the earlier 150 m check against the browser position was itself client-supplied. A transaction re-checks the session, capacity (1,000 entries) and membership. Firestore rules deny every client write to `ride_sessions`.
+- Impact: nothing ties a passenger to the bus. A signed-in passenger anywhere can join a ride once its bus reaches the chosen boarding stop, and until it passes the chosen destination, read and send that ride's chat, and leave ride feedback after completion. The stop picker offers stops the bus has already passed, so choosing one marks the passenger on board at once, whether or not they caught the bus.
 - Open gate: the product owner records acceptance of this residual risk, or a presence check that the server can verify replaces it.
 
 ### 3.2 SEC-02: privileged writes are client-authoritative

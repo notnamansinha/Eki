@@ -250,14 +250,32 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     expect(harness.updates).toHaveLength(0);
   });
 
-  // The bus's own fix at the limit: 150 m or less from the stop boards, beyond waits.
+  // The bus's own fix at the limit: 150 m or less from the stop it is heading to boards, beyond waits.
   it("counts the bus at the stop within 150 m of it and not beyond", async () => {
+    harness.live = { currentStopIndex: 1 };
     harness.livePosition = { lat: 23.02 - 150.5 / METRES_PER_DEGREE, lng: 72.5 };
     const beyond = await join({ boardingStopId: "stop_2", alightingStopId: "stop_3" });
     expect(beyond.status).toBe(409);
     expect((await beyond.json() as { code?: string }).code).toBe("BUS_NOT_AT_STOP");
     expect(harness.updates).toHaveLength(0);
     harness.livePosition = { lat: 23.02 - 149.9 / METRES_PER_DEGREE, lng: 72.5 };
+    expect((await join({ boardingStopId: "stop_2", alightingStopId: "stop_3" })).status).toBe(200);
+    expect(harness.updates).toHaveLength(1);
+  });
+
+  it("does not board at the next stop while the bus waits at the origin within 150 m of it", async () => {
+    harness.routeStops = [
+      { id: "stop_1", lat: 23, lng: 72.5 },
+      { id: "stop_2", lat: 23 + 100 / METRES_PER_DEGREE, lng: 72.5 },
+      { id: "stop_3", lat: 23.04, lng: 72.5 },
+    ];
+    harness.live = { currentStopIndex: 0, atStop: { sessionId: "session_1", index: 0 } };
+    const waiting = await join({ boardingStopId: "stop_2", alightingStopId: "stop_3" });
+    expect(waiting.status).toBe(409);
+    expect((await waiting.json() as { code?: string }).code).toBe("BUS_NOT_AT_STOP");
+    expect(harness.updates).toHaveLength(0);
+    // Once it leaves the origin it heads to stop 2, 100 m away.
+    harness.live = { currentStopIndex: 1, atStop: null, motionState: "moving" };
     expect((await join({ boardingStopId: "stop_2", alightingStopId: "stop_3" })).status).toBe(200);
     expect(harness.updates).toHaveLength(1);
   });

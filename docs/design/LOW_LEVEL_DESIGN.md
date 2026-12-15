@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 5.0 | Current | 2026-12-15 |
+| EKI-ARC-003 | 5.1 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -157,7 +157,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 
 | Module | Responsibility | Key exports | Collaborators |
 |---|---|---|---|
-| `boardingPolicy.ts` | Boarding code format, stop order, and whether the ride's bus has reached the boarding stop, from its stop progress or its own fresh fix within 150 m of the stop | `validateStopSelection`, `validateLiveBoardingProjection`, `rideStopsForBoarding`, `boardingStopArrival`, `BOARDING_STOP_RADIUS_M` | `routes/sessions.ts` |
+| `boardingPolicy.ts` | Boarding code format, stop order, and whether the ride's bus has reached the boarding stop, from its stop progress or its own fresh fix within 150 m of the stop it is heading to | `validateStopSelection`, `validateLiveBoardingProjection`, `rideStopsForBoarding`, `boardingStopArrival`, `BOARDING_STOP_RADIUS_M` | `routes/sessions.ts` |
 | `chatRateLimit.ts` | Message limits and moderation | `evaluateChatRate`, `moderateChatText` | `routes/sessions.ts` |
 | `feedbackService.ts` | Legacy feedback validation and cooldown | `evaluateFeedback` | `routes/feedback.ts` |
 | `routeGeometryReads.ts` | Bounded cached route geometry reads | `readRouteGeometryDocument`, `invalidateRouteGeometryRead` | `routes/polyline.ts`, `telemetryRouteService` |

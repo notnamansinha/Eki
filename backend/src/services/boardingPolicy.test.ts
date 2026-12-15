@@ -173,6 +173,35 @@ describe("boarding policy", () => {
         expect(boardingStopArrival({ ...live, currentStopIndex }, expected, stops, trip("s1", "s3"), now)).toBe("not_yet");
       }
     });
+
+    // Closely spaced stops, and pins the route passes twice (a loop, or an
+    // out-and-back's opposite kerbs), put a later stop within the radius of a
+    // bus still short of the stops before it. Only the stop it is heading to
+    // may be reached by its fix.
+    it("uses the bus's fix only for the stop it is heading to", () => {
+      const metres = (value: number) => value / metresPerDegree;
+      const close = rideStopsForBoarding([
+        { id: "o", lat: 23, lng: 72.5 },
+        { id: "near", lat: 23 + metres(100), lng: 72.5 },
+        { id: "far", lat: 23.02, lng: 72.5 },
+        // The way back passes the origin again.
+        { id: "back", lat: 23 + metres(30), lng: 72.5 + metres(20) },
+        { id: "end", lat: 22.98, lng: 72.5 },
+      ], "forward");
+      // Waiting at the origin before departure: the next stop, 100 m away, is not reached.
+      const waiting = { ...live, lat: 23, lng: 72.5, motionState: "stopped", currentStopIndex: 0,
+        atStop: { sessionId: "session_1", index: 0 } };
+      expect(boardingStopArrival(waiting, expected, close, trip("o", "far"), now)).toBe("reached");
+      expect(boardingStopArrival(waiting, expected, close, trip("near", "far"), now)).toBe("not_yet");
+      expect(boardingStopArrival(waiting, expected, close, trip("back", "end"), now)).toBe("not_yet");
+      // Heading to "near" from the origin, inside the radius: reached.
+      const leaving = { ...waiting, lat: 23 + metres(10), motionState: "moving", currentStopIndex: 1, atStop: null };
+      expect(boardingStopArrival(leaving, expected, close, trip("near", "far"), now)).toBe("reached");
+      // Still short of "far": the return stop beside the origin is not reached.
+      expect(boardingStopArrival(leaving, expected, close, trip("back", "end"), now)).toBe("not_yet");
+      // Short of the stop it heads to, a later stop is not reached, even with no fresh fix to measure.
+      expect(boardingStopArrival({ ...leaving, timestamp: now - 600_000 }, expected, close, trip("back", "end"), now)).toBe("not_yet");
+    });
   });
 
   describe("live bus coordinates", () => {

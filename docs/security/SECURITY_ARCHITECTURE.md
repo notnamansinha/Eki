@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 7.0 | Current | 2026-12-15 |
+| EKI-SEC-002 | 7.1 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -152,7 +152,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 |---|---|---|---|
 | S | Forged, expired or revoked ID token | `verifyIdToken(token, true)` checks signature, expiry, disabled account and revocation; tokens with privileged claims are re-verified on every request | Tokens without privileged claims are cached for up to `AUTH_REVOCATION_CACHE_MS` (default 15 000 ms, maximum 60 000 ms). |
 | E | Non-administrator calls an administrator operation | `requireAdmin`, and `hasCurrentAdminAuthority` on routes shared with operators and passengers, require `role: "admin"`, `admin: true` and a current `authorizationVersion` in both databases | None identified. |
-| E | Remote boarding of a ride | Boarding requires a passenger profile and a boarding ride, and a first boarding waits until the bus has reached the boarding stop, judged from the bus alone: its stop progress, or its own fix no older than 60 s within 150 m of the stop | The passenger's location is never collected, so nothing shows that the passenger is at the stop or on the bus; any signed-in passenger can join a ride once its bus reaches the chosen stop. |
+| E | Remote boarding of a ride | Boarding requires a passenger profile and a boarding ride, and a first boarding waits until the bus has reached the boarding stop, judged from the bus alone: its stop progress, or its own fix no older than 60 s within 150 m of the stop it is heading to | The passenger's location is never collected, so nothing shows that the passenger is at the stop or on the bus; any signed-in passenger can join a ride once its bus reaches the chosen stop, and until it passes the destination, including by choosing a stop the bus has already passed. |
 | T | Malformed or oversized bodies | Strict JSON parsers with size caps; per-route validation; `TRACE` and `CONNECT` return 405. The passenger route schedule handler keeps request stop IDs in a `Map` and builds the stored object only from the stop IDs of the stored route, so request keys never become object properties | None identified. |
 | R | Administrator denies a change | Fleet mutations record `adminUid`, method and path in `_fleet_operations`; route geometry previews, fleet reconciliation jobs, operation recovery and privacy recovery record the acting administrator; settings record `updatedBy`, ride interruptions `interruptedBy` and feedback review `reviewedBy` | Device registry changes, route saves and deletions, chat clearing and ride-history deletion store no record of the acting administrator. |
 | I | Leakage through errors or diagnostics | Generic error bodies; public `/health` and `/live` return status only; `/api/health` requires `requireAdmin`; every `/api` response, including authentication failures, rate-limit rejections and CORS preflights, carries `Cache-Control: no-store` | None identified. |

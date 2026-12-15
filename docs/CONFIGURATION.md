@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 5.0 | Current | 2026-12-15 |
+| EKI-GEN-005 | 5.1 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -290,7 +290,7 @@ These values are source constants, not environment variables. Changing one is a 
 | Origin departure radius: at most 50 m, shortened on a short first leg ([rule](design/TRACKING_ALGORITHMS.md#73-origin-departure)) | `ORIGIN_DEPARTURE_M`, `MIN_ORIGIN_DEPARTURE_M` | `backend/src/services/tripStateReducer.ts` |
 | GNSS gap: more than 10 s without a fix | `GNSS_GAP_MS` | `backend/src/services/tripStateReducer.ts` |
 | Endpoint radius for direction inference: 10 m | `ENDPOINT_GEOFENCE_M` | `backend/src/lib/automaticRideDirection.ts` |
-| Boarding stop radius: a bus fix within 150 m of the boarding stop counts as the bus at that stop for a first boarding | `BOARDING_STOP_RADIUS_M` | `backend/src/services/boardingPolicy.ts` |
+| Boarding stop radius: a bus fix within 150 m of the boarding stop counts as the bus at that stop for a first boarding, when it is the stop the bus is heading to | `BOARDING_STOP_RADIUS_M` | `backend/src/services/boardingPolicy.ts` |
 | Maximum HDOP for automatic service: 4 | Inline check | `backend/src/services/automaticServiceAdmission.ts` |
 | Worker lease: 45 s, renewed every 15 s | `LEASE_DURATION_MS`, `RENEW_INTERVAL_MS` | `backend/src/services/workerCoordinator.ts` |
 | Worker clock skew allowance: 2 s | `WORKER_CLOCK_SKEW_MS` | `backend/src/lib/workerFence.ts` |

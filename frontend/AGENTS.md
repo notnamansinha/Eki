@@ -267,7 +267,7 @@ The user asked to stop taking location from passengers completely. Boarding is
 marked when the bus reaches the pickup stop: the From → To bar sends only the
 trip (`boardingStopId`, `alightingStopId`) at each arrival stage, and the
 backend decides from the bus alone (its stop progress, or its own fresh fix
-within 150 m of the stop) whether it has arrived (`boardingStopArrival`,
+within 150 m of the stop it is heading to) whether it has arrived (`boardingStopArrival`,
 backend API §3.6.1). There is no location prompt, on-device distance check,
 "I'm on the bus" button or distance line. The drawer note before the first
 join reads "You are marked on board when the bus reaches your stop. Your

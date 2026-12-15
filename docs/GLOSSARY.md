@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-006 | 5.0 | Current | 2026-12-15 |
+| EKI-GEN-006 | 5.1 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -32,7 +32,7 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | Automatic service | A ride session that the backend starts from a qualified tracker fix, with no action in the browser. It needs an enabled device, a bus assigned to the route, exactly one operator on that bus, a valid route, and a fresh fix with HDOP at most 4. |
 | Backup deployment path | The fallback way to run the backend outside Cloud Run. The **Publish backend image** workflow (`.github/workflows/publish-backend-image.yml`) builds `backend/Dockerfile`, scans it with Trivy and pushes `<user>/eki-backend:<commit-sha>` to Docker Hub after each green push to `main` or a manual dispatch from `main`, and moves `latest` only while that commit is still the head of `main`. It publishes nothing until the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets exist. `deploy/vps/docker-compose.yml` runs the image on a Docker host; the frontend stays on Firebase Hosting. See [running the backend on a VPS](../deploy/vps/README.md). |
 | Blaze plan | The Firebase pay-as-you-go billing plan. It includes the Spark no-cost allowances and bills usage above them; see the [cost model](cost/COST_MODEL.md). |
-| Boarding | A passenger joining a ride session through `POST /api/sessions/<sessionId>/join` with a boarding stop and an alighting stop. The backend requires a passenger profile, stops in travel order and, on first boarding, the ride's bus at or past the boarding stop: its stop progress has reached the stop, or its own fresh fix is within 150 m of it. The passenger's location is never asked for or used. |
+| Boarding | A passenger joining a ride session through `POST /api/sessions/<sessionId>/join` with a boarding stop and an alighting stop. The backend requires a passenger profile, stops in travel order and, on first boarding, the ride's bus at or past the boarding stop: its stop progress has reached the stop, or it is heading to the stop and its own fresh fix is within 150 m of it. The passenger's location is never asked for or used. |
 | Boarding code | An eight-character code that the backend issues for a session to older clients through `POST /api/sessions/<sessionId>/boarding-code`. The web app neither shows nor asks for it, and boarding does not require it. |
 | Brand theme | The Ahmedabad University palette and fonts that the passenger and admin panels share. Its tokens are in `frontend/src/app/brand-theme.css`, scoped to `:root:has(.passenger-layout, .admin-layout)` so that portalled dialogs inherit them, and set Playfair Display for headings and Roboto for interface text. Each panel keeps its surface rules in its own `theme.css`. The landing page, the install page and the standalone `/feedback` console render neither panel layout, so they keep the dark default theme of `frontend/src/app/globals.css`; see the [UI design system](design/UI_DESIGN_SYSTEM.md). |
 | Bus | A record in the Firestore `buses` collection with its assigned routes. The user interface calls it a vehicle. |
