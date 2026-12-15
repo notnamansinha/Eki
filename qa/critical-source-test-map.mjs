@@ -174,6 +174,8 @@ export const criticalSourceTestMap = [{
     'A turnaround refused for a reassigned operator retires the node at the destination past the window and releases its claim.'),
   link('backend/src/services/tripStateEngine.lifecycle.test.ts', 'trip-state engine lifecycle > completion cleanup leaves device presence to telemetry',
     'The cleanup 30 s after completion sets status offline but leaves deviceState as telemetry wrote it, and stamps lifecycleUpdatedAt with the backend clock instead of a server-value placeholder (NEW-8, field test 14 Dec 2026).'),
+  link('backend/src/services/tripStateEngine.lifecycle.test.ts', "trip-state engine lifecycle > mirrors the device presence of a completed ride's node into bus_locations",
+    'A completed ride whose tracker still reports is projected to bus_locations with status offline but deviceState online; a node marked offline, or without presence, is projected offline (ST-05, field test 14 Dec 2026).'),
   link('backend/src/services/automaticServiceAdmission.rearm.test.ts', 'automatic service release of an expired, unconsumed return intent, under races > leaves the intent alone when the turnaround consumes it after the caller read it',
     'The release compare-and-swap loses to a turnaround that consumed the intent and writes nothing.')],
 }, {

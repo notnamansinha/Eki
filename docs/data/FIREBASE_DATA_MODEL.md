@@ -364,7 +364,7 @@ A per-bus lifecycle projection, written when lifecycle state changes rather than
 | Field | Type | Meaning |
 |---|---|---|
 | `sessionId`, `routeId`, `driverId` | string | Current or last ride |
-| `status`, `deviceState`, `tripState`, `direction`, `motionState` | string | Lifecycle snapshot |
+| `status`, `deviceState`, `tripState`, `direction`, `motionState` | string | Lifecycle snapshot. After a ride ends `status` is `offline`; `deviceState` is `offline` too, except that a completed ride keeps the live node's device presence, so a tracker still reporting reads `online` |
 | `lastSeen` | ISO string | Time of the projection write |
 | `lastKnownLocation` | `{lat, lng, sampledAt, seq, receivedAt}` | Last raw fix; keeps an offline bus on the admin map |
 | `automaticServicePaused` | boolean | Set by End ride early; cleared by a manual start |

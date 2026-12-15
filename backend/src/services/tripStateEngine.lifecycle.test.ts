@@ -364,6 +364,7 @@ describe("trip-state engine lifecycle", () => {
         sessionId: "session-1",
         direction: "forward",
         status: "active",
+        deviceState: "online",
         tripState: "in_service",
         currentStopIndex: 0,
         lat: 23.1,
@@ -390,6 +391,8 @@ describe("trip-state engine lifecycle", () => {
         routeId: "route_2",
         status: "offline",
         tripState: "completed",
+        // The tracker still reports; presence is the node's (ST-05).
+        deviceState: "online",
       }),
       { merge: true },
     );
@@ -1021,6 +1024,34 @@ describe("trip-state engine lifecycle", () => {
     mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_2_inside_window", val: store.nodeValue, ref: store.ref });
     await flushMicrotasks(40);
     expect(store.nodeValue()).toMatchObject({ sessionId: "session-1", tripState: "completed" });
+    await stop();
+  });
+
+  it("mirrors the device presence of a completed ride's node into bus_locations", async () => {
+    // Field test, 14 Dec 2026 (ST-05): bus_locations said offline after
+    // completion while the tracker still posted every second.
+    const completedAt = 1_000_000;
+    vi.setSystemTime(completedAt + 30_000 + 29 * 60_000);
+    const stop = startTripStateEngine();
+    armRoute();
+    const store = makeNodeRef({
+      busId: "bus_1", routeId: "route_2", driverId: "driver-1", sessionId: "session-1", status: "offline", deviceState: "online",
+      tripState: "completed", direction: "forward", currentStopIndex: 1, hasDepartedOrigin: true, motionState: "stopped",
+      lat: 23, lng: 72, timestamp: Date.now() - 1_000, completedAt, turnaroundEligibleAt: completedAt + 30_000,
+    });
+    const fleetWrites = () => mocks.transactionSet.mock.calls
+      .filter(([ref, data]) => ref.collectionName === "bus_locations" && "deviceState" in data).map(([, data]) => data);
+    mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_2", val: store.nodeValue, ref: store.ref });
+    await flushMicrotasks(60);
+    expect(fleetWrites().at(-1)).toMatchObject({ sessionId: "session-1", status: "offline", tripState: "completed", deviceState: "online" });
+
+    // A node the stale sweep marked offline, or one without presence, is projected offline.
+    for (const deviceState of ["offline", undefined]) {
+      const node = { ...(store.nodeValue() as Record<string, unknown>), deviceState };
+      mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_2", val: () => node, ref: store.ref });
+      await flushMicrotasks(60);
+      expect(fleetWrites().at(-1)).toMatchObject({ status: "offline", tripState: "completed", deviceState: "offline" });
+    }
     await stop();
   });
 
