@@ -385,11 +385,35 @@ describe("published passenger stop progress", () => {
     const next = (ms: number, speed: number) => { act(() => { vi.advanceTimersByTime(ms); }); act(() => state.listener?.(fix(speed))); };
     for (let i = 0; i < 3; i++) next(15_000, 30); // 30 km/h at 0, 15, 30 and 45 s
     expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
-    for (let i = 0; i < 7; i++) next(15_000, 0); // held at a light until 150 s: live, but no moving sample
-    expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
-    next(1_000, 60); // 151 s: the 0 s sample expires, so the mean is 37.5 km/h, 25% above 30
+    // An uplink stall: no fix for 106 s after a moving one, so the bus counts as moving
+    // throughout. At 151 s the 0 s sample expires: the mean is 37.5 km/h, 25% above 30.
+    next(106_000, 60);
     expect(changed.mock.lastCall?.[0].minutes).toEqual({});
     expect(changed.mock.lastCall?.[0].unavailable).toBeUndefined();
+    state.realSmoother = false;
+  });
+  it("keeps the ETA while the bus waits at a light for longer than the speed window (14 Dec 2026 ride)", async () => {
+    vi.useFakeTimers();
+    state.realSmoother = true;
+    const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
+    state.arrivals.mockImplementation(busStopArrivalTimestamps);
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
+    let seq = 0;
+    const fix = (speed: number) => ({ bus: { ...bus, speed, seq: ++seq, timestamp: Date.now(), backendReceivedAt: Date.now() } });
+    state.snapshot = fix(30);
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    const next = (ms: number, speed: number) => { act(() => { vi.advanceTimersByTime(ms); }); act(() => state.listener?.(fix(speed))); };
+    for (let i = 0; i < 3; i++) next(15_000, 30);
+    expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    next(15_000, 0);
+    const shown = changed.mock.lastCall?.[0].minutes.b;
+    expect(shown).toBeGreaterThan(0);
+    // Four minutes in a queue, reporting all along: the ETA stays, and does not count down.
+    for (let i = 1; i < 16; i++) {
+      next(15_000, 0);
+      expect(changed.mock.lastCall?.[0].minutes.b, `${(i + 1) * 15} s at the light`).toBe(shown);
+    }
     state.realSmoother = false;
   });
   it("keeps the bus's smoothed speed, and so its ETA, when the route is edited mid-ride", async () => {
