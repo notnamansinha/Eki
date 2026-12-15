@@ -1095,6 +1095,7 @@ export async function scheduledAssignment(
   options: ScheduledAssignmentOptions,
 ): Promise<DeviceAssignment> {
   const { assignment } = credential;
+  if (!credential.routeSchedule?.length) return assignment;
   const target = scheduledRouteAt(credential.routeSchedule, now, options.timeZone ?? serviceTimeZone());
   if (!target || target === assignment.routeId) return assignment;
   if ((scheduledSwitchRetryAt.get(deviceId) ?? 0) > now) return assignment;

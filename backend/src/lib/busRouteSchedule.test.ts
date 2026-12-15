@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SERVICE_TIME_ZONE,
   scheduledRouteAt,
@@ -60,5 +60,16 @@ describe("bus route schedule", () => {
     expect(serviceTimeZone(undefined)).toBe("Asia/Kolkata");
     expect(serviceTimeZone(" ")).toBe("Asia/Kolkata");
     expect(serviceTimeZone("Not/AZone")).toBe("Asia/Kolkata");
+  });
+
+  it("checks a time zone once, not on every fix (a formatter costs about 0.5 ms to build)", () => {
+    const built = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      for (let fix = 0; fix < 5; fix++) {
+        expect(serviceTimeZone("Asia/Kathmandu")).toBe("Asia/Kathmandu");
+        expect(scheduledRouteAt(day, ist("18:00"), "Asia/Kathmandu")).toBe("route_02");
+      }
+      expect(built.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally { built.mockRestore(); }
   });
 });

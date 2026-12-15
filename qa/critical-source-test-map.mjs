@@ -662,7 +662,9 @@ export const criticalSourceTestMap = [{
   link('backend/src/lib/busRouteSchedule.test.ts', 'bus route schedule > names the route whose window contains the instant, start inclusive and end exclusive, in India time',
     'Window boundaries are start-inclusive and end-exclusive in Asia/Kolkata.'),
   link('backend/src/lib/busRouteSchedule.test.ts', 'bus route schedule > reads an invalid stored schedule as none, so a tracker never switches on it',
-    'A stored window on an unassigned route makes the schedule read as none.')],
+    'A stored window on an unassigned route makes the schedule read as none.'),
+  link('backend/src/lib/busRouteSchedule.test.ts', 'bus route schedule > checks a time zone once, not on every fix (a formatter costs about 0.5 ms to build)',
+    'Five fixes in Asia/Kathmandu build at most two Intl.DateTimeFormat instances.')],
 }, {
   caseId: 'FLEET03',
   scope: 'Mocked fleet route and mounted Fleet & People panel: a vehicle\'s route schedule is validated, stored sorted by start, removed with an empty list and kept when omitted, the bus\'s trackers have their cached schedule dropped, and the editor saves, refuses overlaps before any request and lists saved route times. Real authorization and listeners are covered by the browser map.',

@@ -71,16 +71,25 @@ export function storedRouteSchedule(value: unknown, assignedRoutes: readonly str
   return result.ok ? result.windows : [];
 }
 
+// Ingest asks on every fix; building a formatter to check a zone costs about 0.5 ms.
+const checkedZones = new Map<string, string>();
+
 /** SERVICE_TIME_ZONE when it is a valid IANA zone, else Asia/Kolkata. */
 export function serviceTimeZone(value = process.env.SERVICE_TIME_ZONE): string {
   const zone = value?.trim();
   if (!zone) return DEFAULT_SERVICE_TIME_ZONE;
-  try {
-    new Intl.DateTimeFormat("en-GB", { timeZone: zone });
-    return zone;
-  } catch {
-    return DEFAULT_SERVICE_TIME_ZONE;
+  let checked = checkedZones.get(zone);
+  if (checked === undefined) {
+    try {
+      new Intl.DateTimeFormat("en-GB", { timeZone: zone });
+      checked = zone;
+    } catch {
+      checked = DEFAULT_SERVICE_TIME_ZONE;
+    }
+    if (checkedZones.size >= 16) checkedZones.clear();
+    checkedZones.set(zone, checked);
   }
+  return checked;
 }
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
