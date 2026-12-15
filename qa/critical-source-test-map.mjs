@@ -641,6 +641,8 @@ export const criticalSourceTestMap = [{
     'A ride in progress keeps fixes on the current route and the switch is retried only after 60 s.'),
   link('backend/src/services/deviceTelemetryRouteSchedule.test.ts', 'a tracker on a bus with a route schedule > stores the fix on the current route when the switch fails, and retries after a minute',
     'A failed switch never rejects the fix; it is retried after 60 s and then lands the fix on the scheduled route.'),
+  link('backend/src/services/deviceTelemetryRouteSchedule.test.ts', 'a tracker on a bus with a route schedule > stores the fix on the current route, without failing it, when the switch is slower than the request can wait',
+    'A switch still running past the 5 s dependency budget does not fail the request: the fix is stored on route_02 after 2 s, the slow switch is recorded, and the fix after it lands on route_01.'),
   link('backend/src/services/scheduledRouteSwitch.test.ts', 'scheduled route switch > moves an idle tracker to its scheduled route and tombstones its old node',
     'The device moves to route_01 at revision 4, the pending retirement is cleared, credentials are invalidated and the old node carries retiredAssignmentRevision 4.'),
   link('backend/src/services/scheduledRouteSwitch.test.ts', 'scheduled route switch > ends an armed ride on the old route that has not left its first stop, then switches',

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // tracker. Ingest moves the tracker to the scheduled route before it stores a
 // fix, so the first fix of a window already lands on the scheduled route.
 const store = vi.hoisted(() => ({ documents: new Map<string, Record<string, unknown>>(), nodes: new Map<string, Record<string, unknown>>() }));
-const switching = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>>, outcome: "switched" as "switched" | "ride_in_progress" | "stale" | "throw" }));
+const switching = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>>, outcome: "switched" as "switched" | "ride_in_progress" | "stale" | "throw" | "slow",
+  release: null as null | (() => void) }));
 vi.mock("../lib/firebaseAdmin", () => ({
   db: { collection: (name: string) => ({ doc: (id: string) => ({ get: async () => {
     const data = store.documents.get(`${name}/${id}`);
@@ -27,13 +28,20 @@ vi.mock("./scheduledRouteSwitch", () => ({
   switchToScheduledRoute: vi.fn(async (request: Record<string, unknown>) => {
     switching.calls.push(request);
     if (switching.outcome === "throw") throw new Error("Firestore unavailable");
-    if (switching.outcome !== "switched") return { result: switching.outcome };
+    // A transaction stuck behind contention or a cold connection: it settles only when the test releases it.
+    const slow = switching.outcome === "slow";
+    if (slow) await new Promise<void>(resolve => { switching.release = resolve; });
+    else if (switching.outcome !== "switched") return { result: switching.outcome };
     const device = store.documents.get("devices/device_01")!;
     store.documents.set("devices/device_01", { ...device, routeId: request.targetRouteId, assignmentRevision: Number(device.assignmentRevision) + 1 });
+    // The real switch publishes a credential invalidation, which every instance applies.
+    if (slow) (await import("./deviceTelemetryService")).invalidateDeviceCredentialCache("device_01");
     return { result: "switched", revision: Number(device.assignmentRevision) + 1, endedSessionId: null };
   }),
 }));
 import { hashDeviceSecret, ingestDeviceTelemetry, invalidateDeviceCredentialCache, resetScheduledSwitchRetriesForTests, SCHEDULED_SWITCH_RETRY_MS } from "./deviceTelemetryService";
+import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
+vi.mock("../lib/backgroundFailureTracker", () => ({ recordBackgroundFailure: vi.fn() }));
 
 const secret = "route-schedule-secret-with-sufficient-entropy";
 /** 2026-12-15 at HH:mm:ss India time, as epoch ms. */
@@ -54,7 +62,7 @@ async function post(at: number) {
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
-  switching.calls = []; switching.outcome = "switched";
+  switching.calls = []; switching.outcome = "switched"; switching.release = null;
   resetScheduledSwitchRetriesForTests(); invalidateDeviceCredentialCache("device_01");
   store.nodes.clear();
   store.documents.set("devices/device_01", { deviceId: "device_01", busId: "Bus01", routeId: "route_02", assignmentRevision: 3,
@@ -109,5 +117,27 @@ describe("a tracker on a bus with a route schedule", () => {
     await post(ist("06:00:05") + SCHEDULED_SWITCH_RETRY_MS + 1_000);
     expect(switching.calls).toHaveLength(2);
     expect(store.nodes.get("activeBuses/Bus01_route_01")).toMatchObject({ routeId: "route_01" });
+  });
+
+  it("stores the fix on the current route, without failing it, when the switch is slower than the request can wait", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(ist("06:00:05"));
+    switching.outcome = "slow";
+    const pending = ingestDeviceTelemetry("device_01", secret, { lat: 23.03, lng: 72.5, speed: 0, heading: 0, motionState: "stopped",
+      gpsHdop: 1, timestamp: ist("06:00:05"), deviceSentAt: ist("06:00:05"), seq: ++seq }, ist("06:00:05"));
+    const settled = pending.then(value => ({ value }), error => ({ error }));
+    // Credential verification runs scrypt on the thread pool; wait for the switch to begin.
+    await vi.waitFor(() => expect(switching.release).not.toBeNull(), { timeout: 10_000, interval: 5 });
+    // Past the 5 s dependency budget a request is answered 503 and the tracker backs off for 30 s.
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(await settled).toEqual({ value: { ok: true, duplicate: false } });
+    expect(store.nodes.get("activeBuses/Bus01_route_02")).toMatchObject({ routeId: "route_02", assignmentRevision: 3 });
+    expect(recordBackgroundFailure).toHaveBeenCalledWith("devices.routeSchedule", "Scheduled route switch", expect.stringContaining("route_01"), expect.anything());
+    // The move finishes in the background; the next fix after it runs on the scheduled route.
+    switching.release!();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await post(ist("06:00:06"));
+    expect(store.nodes.get("activeBuses/Bus01_route_01")).toMatchObject({ routeId: "route_01", assignmentRevision: 4 });
   });
 });

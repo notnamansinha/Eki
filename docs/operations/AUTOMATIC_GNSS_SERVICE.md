@@ -68,6 +68,7 @@ A bus with two or more assigned routes can carry a route schedule (Fleet & Peopl
 | A ride on the old route is `pending` or `armed` and has not left its first stop (a bus idling between services arms one) | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, its lock and ride record are released without a pause, and the device moves. |
 | A ride has left its first stop, or another ride holds the bus or the target route | The device stays on its route. The fix is stored there, and the move is tried again 60 s later, so it happens after the ride completes or is closed. |
 | The registry, bus, schedule or target changed since the credential was read | Nothing is written; the next fix decides again. |
+| The move takes longer than 2 s (a contended transaction or a cold connection) | The fix is stored on the current route and answered as usual, never 503; the move finishes in the background, and the fixes after it run on the scheduled route. |
 
 Outside every window the device stays on the route it last ran. The schedule is read with the device credential and cached with it; saving the bus drops that cache, so the next fix uses the new schedule. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
 

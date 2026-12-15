@@ -1045,6 +1045,32 @@ function deferScheduledSwitch(deviceId: string, now: number): void {
 
 export function resetScheduledSwitchRetriesForTests(): void { scheduledSwitchRetryAt.clear(); }
 
+/**
+ * How long a fix waits for its scheduled switch. A slower move (a contended
+ * transaction, a cold connection) goes on in the background and the fix is
+ * stored on the current route: past the 5 s dependency budget the request
+ * would be answered 503 and the tracker would back off for 30 s, and past
+ * 2 s a second request from the tracker queued behind this one expires.
+ */
+export const SCHEDULED_SWITCH_WAIT_MS = 2_000;
+
+class ScheduledSwitchStillRunning extends Error {
+  constructor() { super(`The scheduled route switch took longer than ${SCHEDULED_SWITCH_WAIT_MS} ms; it continues in the background.`); }
+}
+
+/** Waits at most SCHEDULED_SWITCH_WAIT_MS for a switch; a failure after that is still recorded. */
+function awaitScheduledSwitch(deviceId: string, work: Promise<ScheduledSwitchOutcome>): Promise<ScheduledSwitchOutcome> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stillRunning = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new ScheduledSwitchStillRunning());
+      work.catch(error => recordBackgroundFailure("devices.routeSchedule", "Scheduled route switch",
+        `[RouteSchedule] Background switch failed for ${deviceId}:`, error));
+    }, SCHEDULED_SWITCH_WAIT_MS);
+  });
+  return Promise.race([work, stillRunning]).finally(() => clearTimeout(timer));
+}
+
 export interface ScheduledAssignmentOptions {
   switchRoute: (request: ScheduledSwitchRequest) => Promise<ScheduledSwitchOutcome>;
   /** Verifies the credential again after a switch, so the fix runs on the new assignment and revision. */
@@ -1058,9 +1084,9 @@ export interface ScheduledAssignmentOptions {
  * (`scheduledRouteSwitch.ts`), so the first fix of a window already runs on
  * the scheduled route. Without a schedule, inside the current route's window
  * or outside every window, this is the verified assignment unchanged and
- * costs no reads. A switch that cannot happen yet (a ride holds the bus) or
- * fails is retried after SCHEDULED_SWITCH_RETRY_MS; the fix is never
- * rejected for it.
+ * costs no reads. A switch that cannot happen yet (a ride holds the bus),
+ * fails, or is still running after SCHEDULED_SWITCH_WAIT_MS is retried after
+ * SCHEDULED_SWITCH_RETRY_MS; the fix is never rejected for it.
  */
 export async function scheduledAssignment(
   deviceId: string,
@@ -1089,8 +1115,9 @@ export async function scheduledAssignment(
     throw new Error(`Device ${deviceId} could not be verified after its scheduled route switch.`);
   } catch (error) {
     deferScheduledSwitch(deviceId, now);
-    recordBackgroundFailure("devices.routeSchedule", "Scheduled route switch",
-      `[RouteSchedule] Switch to ${target} failed for ${deviceId}; retrying in ${SCHEDULED_SWITCH_RETRY_MS / 1000} s:`, error);
+    recordBackgroundFailure("devices.routeSchedule", "Scheduled route switch", error instanceof ScheduledSwitchStillRunning
+      ? `[RouteSchedule] Switch to ${target} for ${deviceId} is still running; this fix stays on ${assignment.routeId}:`
+      : `[RouteSchedule] Switch to ${target} failed for ${deviceId}; retrying in ${SCHEDULED_SWITCH_RETRY_MS / 1000} s:`, error);
     return assignment;
   }
 }
@@ -1122,8 +1149,8 @@ export async function ingestDeviceTelemetry(
       return ingestionExecution.run(deviceId, async () => {
         deadline.assert();
         const assignment = await scheduledAssignment(deviceId, credential, now, {
-          switchRoute: request => deadline.dependency("route schedule", () =>
-            switchToScheduledRoute(request, { publishInvalidation: publishDeviceCredentialInvalidation })),
+          switchRoute: request => deadline.dependency("route schedule", () => awaitScheduledSwitch(deviceId,
+            switchToScheduledRoute(request, { publishInvalidation: publishDeviceCredentialInvalidation }))),
           reauthenticate: () => authenticateTelemetryDevice(deviceId, secret, now, deadline, context),
         });
         deadline.assert();
