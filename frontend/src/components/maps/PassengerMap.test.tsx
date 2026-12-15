@@ -748,6 +748,16 @@ describe("passenger map device and ride contexts", () => {
     act(() => state.listener?.(state.snapshot));
     expect(screen.queryByText(/Live bus updates are unavailable/)).toBeNull();
   });
+  // NEW-6, 14 Dec 2026 ride: a returning tab read "reload to retry" while its socket reopened.
+  it("leaves a reconnect inside its grace to the page banner, not 'reload to retry'", () => {
+    const { rerender } = render(<PassengerMap route={directed} targetStop={route.stops[1]} liveUpdatesAvailable={false} liveUpdatesReconnecting />);
+    expect(screen.queryByText(/Live bus updates are unavailable/)).toBeNull();
+    rerender(<PassengerMap route={directed} targetStop={route.stops[1]} liveUpdatesAvailable={false} />);
+    expect(screen.getByRole("alert").textContent).toContain("Check your connection and reload to retry.");
+    rerender(<PassengerMap route={directed} targetStop={route.stops[1]} liveUpdatesAvailable={false} liveUpdatesReconnecting />);
+    act(() => state.onReadError?.(new Error("permission denied")));
+    expect(screen.getByRole("alert").textContent).toContain("Live bus updates are unavailable");
+  });
   it("does not render an unchanged bus marker on another bus's tick", () => {
     const first = fixtureBus("forward");
     const second = { ...fixtureBus("forward", "qa-session-2", "qa-bus-2"), lat: 23.005, lng: 72.005 };

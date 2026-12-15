@@ -14,8 +14,12 @@ const fixture = vi.hoisted(() => ({
   route: { id: "A", name: "A route", waypoints: [], stops: [{ id: "a", name: "Alpha", lat: 23, lng: 72 }, { id: "b", name: "Beta", lat: 23.01, lng: 72.01 }] },
   catalogError: null as string | null, projectionReady: true, catalogReady: true,
   activeB: 1, availableB: 0,
-  carousel: null as null | { getDirectionState: (id: string) => unknown; getAvailableBusesCount: (id: string) => number },
+  carousel: null as null | { getDirectionState: (id: string) => unknown; getActiveBusesCount: (id: string) => number; getAvailableBusesCount: (id: string) => number },
   visibility: "visible" as "visible" | "hidden", online: true,
+  // NEW-6: drive the real useRTDBResume through a mocked .info/connected, with a
+  // catalog that is empty until the test delivers it for the current recovery key.
+  realResume: false, connected: null as null | ((snapshot: { val: () => boolean }) => void),
+  catalogKey: null as string | null, requestedCatalogKey: "", catalogEmpty: false,
   status: vi.fn<(sessionId: string, signal?: AbortSignal) => Promise<{ sessionId: string; busId: string; routeId: string; status: string }>>(),
 }));
 const observe = (next: () => void) => { fixture.observers.add(next); return () => { fixture.observers.delete(next); }; };
@@ -29,14 +33,29 @@ vi.mock("@/hooks/useSettings", () => ({ useSettings: () => ({ settings: {} }) })
 vi.mock("@/hooks/useRideChatUnread", () => ({ useRideChatUnread: () => 0 }));
 vi.mock("@/lib/authState", () => ({ getAuthVerificationGeneration: () => fixture.generation, waitForAuth: () => Promise.resolve() }));
 vi.mock("@/lib/joinedRideStatus", () => ({ getJoinedRideStatus: (sessionId: string, signal?: AbortSignal) => fixture.status(sessionId, signal) }));
-vi.mock("@/hooks/useRTDBResume", () => ({ useRTDBResume: () => {
+vi.mock("@/hooks/useRTDBResume", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useRTDBResume")>();
+  return { ...actual, useRTDBResume: () => {
+    useFixtureRevision();
+    if (fixture.realResume) return actual.useRTDBResume();
+    return { isResuming: false, isConnected: true, connectionGeneration: fixture.connectionGeneration, resumeGeneration: fixture.resumeGeneration, markSnapshotReceived: fixture.mark };
+  } };
+});
+vi.mock("firebase/database", async (importOriginal) => ({
+  ...await importOriginal<typeof import("firebase/database")>(),
+  ref: (_db: unknown, path?: string) => ({ path }), goOffline: vi.fn(), goOnline: vi.fn(),
+  onValue: (target: { path?: string }, callback: NonNullable<typeof fixture.connected>) => {
+    if (target.path === ".info/connected") fixture.connected = callback;
+    return () => {};
+  },
+}));
+vi.mock("@/lib/firebaseDatabase", () => ({ rtdb: {} }));
+vi.mock("@/hooks/useLiveRouteCatalog", () => ({ useLiveRouteCatalog: (recoveryKey = "") => {
   useFixtureRevision();
-  return { isResuming: false, isConnected: true, connectionGeneration: fixture.connectionGeneration, resumeGeneration: fixture.resumeGeneration, markSnapshotReceived: fixture.mark };
-} }));
-vi.mock("@/hooks/useLiveRouteCatalog", () => ({ useLiveRouteCatalog: () => {
-  useFixtureRevision();
-  return { catalog: { A: { active: 1, available: 0, freshestAt: 0 }, B: { active: fixture.activeB, available: fixture.availableB, freshestAt: 0 } },
-    error: fixture.catalogError, projectionReady: fixture.projectionReady, catalogReady: fixture.catalogReady, retry: fixture.retryCatalog,
+  fixture.requestedCatalogKey = recoveryKey;
+  const delivered = fixture.catalogKey === null || fixture.catalogKey === recoveryKey;
+  return { catalog: !delivered || fixture.catalogEmpty ? {} : { A: { active: 1, available: 0, freshestAt: 0 }, B: { active: fixture.activeB, available: fixture.availableB, freshestAt: 0 } },
+    error: delivered ? fixture.catalogError : null, projectionReady: delivered && fixture.projectionReady, catalogReady: delivered && fixture.catalogReady, retry: fixture.retryCatalog,
     source: "listener", revision: fixture.revision };
 } }));
 vi.mock("@/lib/liveBusStore", () => ({
@@ -49,7 +68,10 @@ vi.mock("@/lib/liveBusStore", () => ({
 }));
 vi.mock("next/dynamic", () => ({ default: (loader: () => unknown) => {
   const source = loader.toString();
-  if (source.includes("RouteCarousel")) return function FixtureRouteCarousel(props: { onClick: (id: string) => void; getDirectionState: (id: string) => unknown; getAvailableBusesCount: (id: string) => number }) { fixture.carousel = props; return <><button onClick={() => props.onClick("A")}>Track A</button><button onClick={() => props.onClick("B")}>Track B</button></>; };
+  if (source.includes("RouteCarousel")) return function FixtureRouteCarousel(props: { routes: { id: string }[]; onClick: (id: string) => void; getDirectionState: (id: string) => unknown; getActiveBusesCount: (id: string) => number; getAvailableBusesCount: (id: string) => number }) {
+    fixture.carousel = props;
+    return <div data-testid="fixture-carousel" data-routes={props.routes.map(route => route.id).join(",")}><button onClick={() => props.onClick("A")}>Track A</button><button onClick={() => props.onClick("B")}>Track B</button></div>;
+  };
   // Like the real bar, it cannot join while boarding is held.
   if (source.includes("PassengerBoardingView")) return function FixtureBoarding({ sessionId, boardingBlockedReason, onJoined, onBoardingStopChange, onDestinationStopChange }: {
     sessionId?: string; boardingBlockedReason?: string; onJoined: () => void; onBoardingStopChange: (stopId: string) => void; onDestinationStopChange: (stopId: string) => void;
@@ -65,6 +87,7 @@ vi.mock("next/dynamic", () => ({ default: (loader: () => unknown) => {
   };
   return function FixturePanel() { return <div>Fixture map or panel</div>; };
 } }));
+import { FIRST_LOAD_GRACE_MS } from "@/hooks/useRTDBResume";
 import PassengerWorkspace from "./PassengerWorkspace";
 // Math.random is pinned to 0, so the first status check fires after 0 ms and later gaps are the
 // schedule's 15 s minus 20% jitter. flush also lets that zero-delay timer run.
@@ -96,6 +119,7 @@ beforeEach(() => {
   fixture.catalogError = null; fixture.projectionReady = true; fixture.catalogReady = true; fixture.revision = 0;
   fixture.activeB = 1; fixture.availableB = 0; fixture.carousel = null;
   fixture.visibility = "visible"; fixture.online = true;
+  fixture.realResume = false; fixture.connected = null; fixture.catalogKey = null; fixture.requestedCatalogKey = ""; fixture.catalogEmpty = false;
   vi.spyOn(Math, "random").mockReturnValue(0);
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => fixture.visibility);
   vi.spyOn(navigator, "onLine", "get").mockImplementation(() => fixture.online);
@@ -631,5 +655,115 @@ describe("scoped passenger acceptance", () => {
       await flush();
     });
     expect(screen.queryByText(/^Service ended/)).toBeNull();
+  });
+});
+
+// NEW-6, 14 Dec 2026 ride: a hidden tab closes its socket, and on return the
+// passenger read "0 routes", "No buses running" and "Check your connection"
+// while the browser was online and the socket reopened within seconds.
+describe("passenger home through a reconnect (NEW-6)", () => {
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const connection = (value: boolean) => act(() => fixture.connected!({ val: () => value }));
+  const deliverCatalog = () => act(() => { fixture.catalogKey = fixture.requestedCatalogKey; refresh(); });
+  const shownRoutes = () => screen.queryByTestId("fixture-carousel")?.dataset.routes ?? "";
+  async function liveHome() {
+    fixture.realResume = true; fixture.catalogKey = "nothing delivered yet";
+    vi.useFakeTimers();
+    render(<PassengerWorkspace />);
+    connection(true);
+    deliverCatalog();
+    expect(shownRoutes()).toBe("A,B");
+  }
+  function setVisible(value: boolean) {
+    fixture.visibility = value ? "visible" : "hidden";
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  }
+  // The page drops its socket after 30 s hidden (#584) and reopens it on return.
+  async function returnToHiddenTab() {
+    setVisible(false);
+    await advance(30_000);
+    connection(false);
+    setVisible(true);
+  }
+  function expectNoFalseOutage() {
+    expect(screen.queryByText("0 routes")).toBeNull();
+    expect(screen.queryByText("No buses running")).toBeNull();
+    expect(screen.queryByText(/Check your connection/)).toBeNull();
+  }
+
+  it("keeps the live routes under 'Reconnecting' when a hidden tab's socket reopens", async () => {
+    await liveHome();
+    await returnToHiddenTab();
+    await advance(FIRST_LOAD_GRACE_MS - 1);
+    expect(screen.getByText("Reconnecting to live bus data…")).toBeTruthy();
+    expect(shownRoutes()).toBe("A,B");
+    expect(fixture.carousel!.getActiveBusesCount("B")).toBe(1);
+    expect(screen.getByText("2 routes")).toBeTruthy();
+    expectNoFalseOutage();
+    await advance(1);
+    expect(screen.getByText("Unable to reach live data. Check your connection.")).toBeTruthy();
+    expect(screen.getByText("0 routes")).toBeTruthy();
+  });
+
+  it("holds the routes while the reopened socket waits for the catalog, then shows what it delivers", async () => {
+    await liveHome();
+    await returnToHiddenTab();
+    await advance(2_000);
+    connection(true);
+    expect(shownRoutes()).toBe("A,B");
+    expect(screen.getByText("Reconnecting to live bus data…")).toBeTruthy();
+    expectNoFalseOutage();
+    // The list really became empty while the tab was hidden: say so.
+    fixture.catalogEmpty = true;
+    deliverCatalog();
+    expect(screen.getByText("No buses running")).toBeTruthy();
+    expect(screen.getByText("0 routes")).toBeTruthy();
+    expect(screen.queryByText("Reconnecting to live bus data…")).toBeNull();
+    expect(screen.queryByText(/Check your connection/)).toBeNull();
+  });
+
+  it("drops the held routes at once when the reconnected catalog read fails", async () => {
+    await liveHome();
+    await returnToHiddenTab();
+    await advance(2_000);
+    connection(true);
+    fixture.catalogError = "Live data is not ready.";
+    deliverCatalog();
+    expect(shownRoutes()).toBe("");
+    expect(screen.getByText("Live bus data is not available right now.")).toBeTruthy();
+    expect(screen.queryByText("Reconnecting to live bus data…")).toBeNull();
+  });
+
+  it("says loading, not unavailable, when the reconnect has no routes to hold", async () => {
+    fixture.realResume = true; fixture.catalogKey = "nothing delivered yet";
+    vi.useFakeTimers();
+    render(<PassengerWorkspace />);
+    connection(true);
+    connection(false);
+    expect(screen.getByText("Loading live routes…")).toBeTruthy();
+    expectNoFalseOutage();
+    await advance(FIRST_LOAD_GRACE_MS);
+    expect(screen.getByText("Unable to reach live data. Check your connection.")).toBeTruthy();
+  });
+
+  it("shows the offline copy at once when the browser goes offline", async () => {
+    await liveHome();
+    fixture.online = false;
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    expect(screen.getByText("Unable to reach live data. Check your connection.")).toBeTruthy();
+    expect(screen.getByText("0 routes")).toBeTruthy();
+  });
+
+  it("does not hold the routes again when the socket flaps after its grace", async () => {
+    await liveHome();
+    await returnToHiddenTab();
+    await advance(FIRST_LOAD_GRACE_MS - 3_000);
+    connection(true);
+    connection(false);
+    await advance(3_000);
+    expect(screen.getByText("Unable to reach live data. Check your connection.")).toBeTruthy();
+    connection(true);
+    connection(false);
+    expect(screen.getByText("Unable to reach live data. Check your connection.")).toBeTruthy();
   });
 });

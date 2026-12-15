@@ -18,13 +18,29 @@ const tour = title => ({ path: 'frontend/src/components/passenger/PassengerWorks
 const feedbackSources = ['frontend/src/components/shared/FeedbackModal.tsx', 'frontend/src/lib/feedbackStore.ts'];
 const fleetHook = title => ({ path: 'frontend/src/hooks/useActiveBuses.test.tsx', name: `useActiveBuses > ${title}`, level: 'L1' });
 const liveOpsReconnect = title => ({ path: 'frontend/src/components/admin/DashboardPanel.test.tsx', name: `Live Ops through an RTDB reconnect > ${title}`, level: 'L1' });
+const liveOpsGrace = title => ({ path: 'frontend/src/components/admin/DashboardPanel.liveAccess.test.tsx', name: `admin live data initial load > ${title}`, level: 'L1' });
+const reconnectHome = title => ({ path: 'frontend/src/components/passenger/PassengerWorkspace.acceptance.test.tsx', name: `passenger home through a reconnect (NEW-6) > ${title}`, level: 'L1' });
+const reconnectGrace = title => ({ path: 'frontend/src/hooks/useRTDBResume.test.tsx', name: `RTDB reconnect grace > ${title}`, level: 'L1' });
 const rows = [
-  ['OPS16', 'The real fleet hook on a synthetic store keeps the last live fleet through a store invalidation and the re-subscriptions of a reconnect until the next listener snapshot, and drops it on a listener failure; mounted Live Ops keeps the bus at its last live position, not an older bus_locations fix, labelled "Reconnecting" with its last update age and with unknown counts, then falls back to the last known fix once a snapshot lacks the bus (BX-02). Real RTDB reconnect timing remains separate.', ['frontend/src/hooks/useActiveBuses.ts', 'frontend/src/components/admin/DashboardPanel.tsx'], [
+  ['OPS16', 'The real fleet hook on a synthetic store keeps the last live fleet through a store invalidation and the re-subscriptions of a reconnect until the next listener snapshot, and drops it on a listener failure; mounted Live Ops keeps the bus at its last live position, not an older bus_locations fix, labelled "Reconnecting" with its last update age and with unknown counts, then falls back to the last known fix once a snapshot lacks the bus (BX-02). Inside the reconnect grace the mocked resume state reads "Reconnecting to live data", not "Live data unavailable", and a permission denial still reads as access denied (NEW-6). Real RTDB reconnect timing remains separate.', ['frontend/src/hooks/useActiveBuses.ts', 'frontend/src/components/admin/DashboardPanel.tsx', 'frontend/src/lib/liveDataErrors.ts'], [
     fleetHook('keeps the last live fleet through a store invalidation until the next listener snapshot'),
     fleetHook('keeps the held fleet when a reconnect re-subscribes, until the new listener delivers'),
     fleetHook('drops the held fleet when the listener fails, since no reconnect will refill it'),
     liveOpsReconnect('does not redraw a live bus at its older bus_locations fix while resuming'),
-    liveOpsReconnect('falls back to the last known fix once a snapshot says the bus has left live data')]],
+    liveOpsReconnect('falls back to the last known fix once a snapshot says the bus has left live data'),
+    liveOpsGrace('says reconnecting, not unavailable, while a reconnect is inside its grace'),
+    liveOpsGrace('still reports a permission denial inside the reconnect grace')]],
+  ['PAX06', 'The real resume hook on a mocked .info/connected gives a drop after live data one reconnect grace of FIRST_LOAD_GRACE_MS, counted from the return of a hidden tab and not restarted by a flapping socket; the mounted passenger home keeps the routes and bus counts of the last delivery under "Reconnecting to live bus data…" through that grace, says "Loading live routes…" when none were held, shows what the reconnected catalog delivers (including no routes or a read failure) at once, and shows the offline copy at once when the browser goes offline; the mounted map leaves the grace to the page banner (NEW-6, 14 Dec 2026 ride). The catalog is a key-aware mock; real socket timing remains separate.', ['frontend/src/hooks/rtdbResumeState.ts', 'frontend/src/hooks/useRTDBResume.ts', 'frontend/src/components/passenger/PassengerWorkspace.tsx', 'frontend/src/components/maps/PassengerMap.tsx'], [
+    reconnectGrace('calls a drop after live data a reconnect for the grace period, then an outage'),
+    reconnectGrace('counts the grace from the return of a hidden tab whose socket was closed'),
+    reconnectGrace('does not restart the grace while the socket flaps'),
+    reconnectGrace('shows the outage at once when the browser goes offline'),
+    reconnectHome("keeps the live routes under 'Reconnecting' when a hidden tab's socket reopens"),
+    reconnectHome('holds the routes while the reopened socket waits for the catalog, then shows what it delivers'),
+    reconnectHome('drops the held routes at once when the reconnected catalog read fails'),
+    reconnectHome('says loading, not unavailable, when the reconnect has no routes to hold'),
+    reconnectHome('shows the offline copy at once when the browser goes offline'),
+    { path: 'frontend/src/components/maps/PassengerMap.test.tsx', name: "passenger map device and ride contexts > leaves a reconnect inside its grace to the page banner, not 'reload to retry'", level: 'L1' }]],
   ['AUTH07', 'Mounted auth provider keeps readiness closed after the eight-second restoration guard and before mocked role verification resolves; actual ten-second role-fetch/browser recovery remains separate.', authSources, [
     auth('does not mark a slow auth restoration ready or report it as an access error'), auth('does not publish cached/admin identity or open readiness before trusted role verification')]],
   ['AUTH08', 'Mounted auth provider rejects an admin role string without the trusted admin bit and exposes mocked role verification failure/recovery; real Firestore permission/malformed/profile partitions remain separate.', authSources, [

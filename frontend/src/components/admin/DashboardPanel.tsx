@@ -695,6 +695,7 @@ export default function DashboardPanel() {
     isConnected,
     isResuming,
     isLoading = false,
+    isReconnecting = false,
     connectionGeneration,
     resumeGeneration,
     markSnapshotReceived,
@@ -875,12 +876,16 @@ export default function DashboardPanel() {
   const liveDataUnavailable = isResuming || liveReadFailed;
   // A denied read never delivers a snapshot, so isResuming alone would claim a
   // reconnect forever; say which problem it is.
-  const liveStatus = liveDataStatus({ isConnected, isResuming, isLoading, readFailure: liveReadFailure });
+  const liveStatus = liveDataStatus({ isConnected, isResuming, isLoading, isReconnecting, readFailure: liveReadFailure });
   const liveReconnecting = liveStatus === "connecting";
   const liveAccessDenied = liveStatus === "access_denied";
-  const liveLoading = liveStatus === "loading";
+  // A first load, or a reconnect still inside its grace, is not an outage yet (#680, NEW-6).
+  const liveLoading = liveStatus === "loading" || liveStatus === "reconnect_grace";
   // One label for the status pill and the empty fleet list while live data is out.
-  const liveUnavailableLabel = liveAccessDenied ? "Live data access denied" : liveLoading ? "Loading live data..." : isResuming ? "Live data unavailable" : null;
+  const liveUnavailableLabel = liveAccessDenied ? "Live data access denied"
+    : liveStatus === "loading" ? "Loading live data..."
+    : liveStatus === "reconnect_grace" ? "Reconnecting to live data..."
+    : isResuming ? "Live data unavailable" : null;
   const chatReceiver = liveChatEntry ?? (liveDataUnavailable ? chatEntry ?? undefined : undefined);
   // A chat whose receiver went offline, or whose ride was replaced, ends instead
   // of reopening later over whatever the admin is doing.

@@ -129,6 +129,7 @@ export default function PassengerWorkspace() {
   const {
     isConnected,
     isResuming,
+    isReconnecting = false,
     resumeGeneration,
     connectionGeneration,
     markSnapshotReceived,
@@ -378,15 +379,27 @@ export default function PassengerWorkspace() {
   const subscribedRouteKey = [...new Set([streamRouteId, joinedRouteId].filter(Boolean))].sort().join(",");
   const detailDataError = [...detailErrors].find(([routeId]) => routeId === streamRouteId || routeId === joinedRouteId)?.[1] ?? null;
   const liveDataError = catalogError || detailDataError || rideRecoveryError;
-  const displayRoutes = isConnected && !liveDataError ? catalogRoutes : [];
   const liveDataLoaded = isConnected && !liveDataError && projectionReady && catalogReady;
+  // A returning tab reopens its socket and restarts the catalog (NEW-6, 14 Dec
+  // 2026 ride). Inside the reconnect grace, keep the routes and bus counts of
+  // the last live delivery, not "0 routes" and "Check your connection".
+  const liveRouteCounts = liveDataLoaded ? JSON.stringify(catalogRoutes.map(route =>
+    [route.id, routeCatalog[route.id].active, routeCatalog[route.id].available])) : null;
+  const [heldRouteCounts, setHeldRouteCounts] = useState("[]");
+  if (liveRouteCounts !== null && liveRouteCounts !== heldRouteCounts) setHeldRouteCounts(liveRouteCounts);
+  const reconnecting = isReconnecting && !liveDataError;
+  const heldCatalog = reconnecting && !liveDataLoaded
+    ? new Map((JSON.parse(heldRouteCounts) as [string, number, number][]).map(([id, active, available]) => [id, { active, available }]))
+    : null;
+  const displayRoutes = heldCatalog ? routes.filter(route => heldCatalog.has(route.id))
+    : isConnected && !liveDataError ? catalogRoutes : [];
   // While the tour runs, its ride is listed first as a live route, standing in
   // for the configured route's own card, and the demo ride is not listed.
   const homeRoutes = tourRide && liveDataLoaded
     ? [tourRide.route, ...displayRoutes.filter(route => route.id !== tourRide.baseRouteId)]
     : displayRoutes;
   // Shown with the live routes, once live data has loaded.
-  const showDemoRide = demoRideEnabled && liveDataLoaded && !tourRide;
+  const showDemoRide = demoRideEnabled && (liveDataLoaded || Boolean(heldCatalog)) && !tourRide;
   const detailAccessDenied = [...detailDeniedRoutes].some(routeId => routeId === streamRouteId || routeId === joinedRouteId);
   const liveAccessDenied = Boolean((catalogError && catalogAccessDenied) || (detailDataError && detailAccessDenied));
   // Until the first connection, catalog snapshot, routes and settings arrive,
@@ -396,7 +409,7 @@ export default function PassengerWorkspace() {
   const homeLoading = homeRoutes.length === 0 && !routesError && !liveDataError && !liveAccessDenied &&
     (isConnected || browserOnline) &&
     (Boolean(settingsLoading) || Boolean(routesLoading) ||
-      (isConnected ? !(projectionReady && catalogReady) : connectionGeneration === 0));
+      (isConnected ? !(projectionReady && catalogReady) : connectionGeneration === 0 || reconnecting));
 
   // Listen to Firebase Realtime Database for active buses using the existing
   // Firebase session established by the root auth provider.
@@ -668,7 +681,7 @@ export default function PassengerWorkspace() {
     !liveReadyRoutes.has(streamRouteId) && isConnected && !isResuming && !liveDataError;
   const pausedNotice = connectingToBus
     ? { title: "Connecting to live bus", detail: "Getting the latest bus location. This usually takes a moment." }
-    : !isConnected
+    : !isConnected || reconnecting
     ? { title: "Live tracking paused", detail: "This device is reconnecting to live bus data. The last known location is shown; live ETAs and boarding resume when the connection returns." }
     : liveAccessDenied
       ? { title: "Live tracking paused", detail: `${PASSENGER_LIVE_ACCESS_DENIED_MESSAGE} The last known location is shown.` }
@@ -1157,8 +1170,8 @@ export default function PassengerWorkspace() {
     passengerRouteConfig,
     selectedRouteId,
     onClick: handleRouteSelect,
-    getActiveBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 1 : routeCatalog[routeId]?.active ?? 0,
-    getAvailableBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 0 : routeCatalog[routeId]?.available ?? 0,
+    getActiveBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 1 : (heldCatalog?.get(routeId) ?? routeCatalog[routeId])?.active ?? 0,
+    getAvailableBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 0 : (heldCatalog?.get(routeId) ?? routeCatalog[routeId])?.available ?? 0,
     getDirectionState: (routeId: string) => {
       if (isSimulatedRouteId(routeId)) return "forward" as const;
       // Home never streams a route it is not tracking, so there is no direction to show.
@@ -1179,8 +1192,8 @@ export default function PassengerWorkspace() {
     <>
     {/* While the tour runs, only the part it spotlights can be used (see AppTour). */}
     <div data-passenger-workspace data-passenger-section={visibleView} data-tour-open={tour !== null || undefined} className="pp-workspace relative flex flex-col overflow-hidden" style={{ height: "100dvh" }}>
-      {(!isConnected || rideRecoveryNotice || rideStatusNotice || routesError || liveDataError) && <div className="pp-alerts relative z-50 shrink-0 space-y-2 px-4 pb-2 pt-safe">
-      {!isConnected && (
+      {(!isConnected || reconnecting || rideRecoveryNotice || rideStatusNotice || routesError || liveDataError) && <div className="pp-alerts relative z-50 shrink-0 space-y-2 px-4 pb-2 pt-safe">
+      {(!isConnected || reconnecting) && (
         <div className="pp-banner" data-tone="warning" role="status" aria-live="polite">
           <WifiOff className="size-4" aria-hidden="true" />
           <span className="text-pretty">{connectionGeneration === 0 ? "Connecting to live bus data…" : "Reconnecting to live bus data…"}</span>
@@ -1476,6 +1489,7 @@ export default function PassengerWorkspace() {
                     route={mapRoute}
                     resumeGeneration={resumeGeneration}
                     liveUpdatesAvailable={isConnected && !isResuming && !liveDataError}
+                    liveUpdatesReconnecting={reconnecting}
                     // The trip dock's live line already announces bus health (#523 F4).
                     announceHealth={!tripChoiceShown}
                     preview={preview}
