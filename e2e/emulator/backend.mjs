@@ -47,6 +47,15 @@ const { STOP_ARRIVAL_GEOFENCE_M, TERMINAL_ARRIVAL_CONFIRMATION_MS } = require(re
 const deviceSecret = 'synthetic-browser-device-only';
 const secretHash = await hashDeviceSecret(deviceSecret);
 let epoch;
+// Every synthetic fix reaches the backend within CAPTURE_LAG_MS of its sample.
+// Clients age a fix from its sample once it arrives more than 10 s late (BX-12),
+// so a longer lag would show the seeded bus as "Live tracking lost" and hold
+// boarding. Sample times only move forward, across resets of the reused session.
+const CAPTURE_LAG_MS = 8_000;
+// 200 m between stops at the fixture's 45 km/h, inside the plausibility guard.
+const STOP_HOP_MS = 16_000;
+let lastSampleAt = 0;
+const sampleAt = desired => (lastSampleAt = Math.max(desired, lastSampleAt + 1));
 let operatorMessages = 0;
 const route = { id: 'qa_route', name: 'Synthetic route', color: '#3B82F6', duration: '600s', waypoints: [],
   stops: [{ id: 'origin', name: 'Synthetic origin', shortName: 'Origin', lat: 23, lng: 72 },
@@ -96,13 +105,13 @@ async function reset() {
   const live = { busId: 'qa_bus', routeId: route.id, driverId: 'qa_driver', sessionId: 'qa_session',
     status: 'active', tripState: 'in_service', direction: 'forward', directionState: 'resolved', hasDepartedOrigin: true,
     deviceState: 'online', motionState: 'stopped', gpsHdop: 1, signalState: 'connected', speed: 0, lat: 23, lng: 72,
-    currentStopIndex: 0, timestamp: epoch, backendReceivedAt: Date.now(), seq: 1 };
-  // Clients age a fix from its sample when the receipt is more than 10 s later
-  // (BX-12), so the public node the browsers read pairs the two. activeBuses
-  // keeps the back-dated sample, so the controls' travelling fixes stay newer.
-  const publicLive = { ...live, timestamp: live.backendReceivedAt };
-  await realtime.ref().set({ activeBuses: { [`qa_bus_${route.id}`]: live },
-    publicRouteBuses: { [`route:${route.id}`]: { buses: { [`node:qa_bus_${route.id}`]: publicLive } } },
+    currentStopIndex: 0, timestamp: sampleAt(Date.now() - CAPTURE_LAG_MS), backendReceivedAt: Date.now(), seq: 1 };
+  // The bus has stood at the origin since the ride was armed. Its plausibility
+  // anchor carries that time, so the first 200 m hop is a credible journey
+  // without back-dating the fix the clients read (the projection republishes it).
+  const plausibilityAnchor = { lat: 23, lng: 72, speed: 0, gpsHdop: 1, timestamp: epoch };
+  await realtime.ref().set({ activeBuses: { [`qa_bus_${route.id}`]: { ...live, plausibilityAnchor } },
+    publicRouteBuses: { [`route:${route.id}`]: { buses: { [`node:qa_bus_${route.id}`]: live } } },
     liveRouteCatalog: { values: { [`route:${route.id}`]: routeAvailability({ fixture: live }) } },
     clientProjectionStatus: { public: { schemaVersion: 1, ready: true } } });
   // Initialize current admin authority after replacing the RTDB fixture root.
@@ -163,9 +172,9 @@ const control = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && req.url === '/telemetry/detour') {
       // All progress, matches and reroutes must come from authenticated HTTP
-      // fixes. End with the same 20s capture lag as other moving controls so
-      // resetting a reused fixture session cannot move its sample clock back.
-      const startedAt = Date.now();
+      // fixes: three samples 4 s apart, the last CAPTURE_LAG_MS before its
+      // receipt like other moving controls, all after the stored sample.
+      const firstAt = Math.max(Date.now() - CAPTURE_LAG_MS - 8000, lastSampleAt + 1);
       const observations = [];
       for (let index = 0; index < 3; index++) {
         const seq = index + 2;
@@ -173,7 +182,7 @@ const control = createServer(async (req, res) => {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Device ${deviceSecret}` },
           body: JSON.stringify({ lat: 23.0002 + index * 0.00015, lng: 72.0009,
             speed: 20, heading: 0, gpsHdop: 1, motionState: 'moving', seq,
-            timestamp: startedAt - 28000 + index * 4000, deviceSentAt: Date.now() }),
+            timestamp: sampleAt(firstAt + index * 4000), deviceSentAt: Date.now() }),
           signal: AbortSignal.timeout(10000), redirect: 'error',
         });
         if (response.status !== 202) throw new Error(`Detour telemetry rejected: ${response.status}`);
@@ -211,13 +220,17 @@ const control = createServer(async (req, res) => {
             (await db.collection('ride_sessions').doc('qa_session').get()).data()?.status === 'completed');
           await new Promise(resolve => setTimeout(resolve, 10));
         }
-        // One capture-relative replay lag keeps travelling fixes ordered even
-        // when the same synthetic session is reset in <5s. A reset-relative
-        // 20s/25s pair could move the next journey's clock backwards. Retain
-        // 20s of simulated travel before the live terminal fix so the real
-        // plausibility guard can accept the 200m journey without teleporting.
+        if (req.url === '/telemetry/end' && sample.seq === 4) {
+          // The 200 m from the middle stop take real time: wait until the last
+          // credible fix is STOP_HOP_MS old, so the real plausibility guard
+          // accepts the terminal fix without any fix arriving late.
+          const live = (await realtime.ref('activeBuses/qa_bus_qa_route').get()).val();
+          const wait = Number(live?.plausibilityAnchor?.timestamp ?? live?.timestamp) + STOP_HOP_MS - Date.now();
+          if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+        }
+        // Travelling fixes carry CAPTURE_LAG_MS of simulated travel each.
         const travelling = req.url.startsWith('/telemetry/middle');
-        const timestamp = Date.now() - (travelling ? 20_000 : 0);
+        const timestamp = sampleAt(Date.now() - (travelling ? CAPTURE_LAG_MS : 0));
         const response = await fetch('http://127.0.0.1:3116/api/devices/qa_device/telemetry', {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Device ${deviceSecret}` },
           body: JSON.stringify({ ...sample, lng: 72, heading: 0, gpsHdop: 1, timestamp, deviceSentAt: Date.now() }),
