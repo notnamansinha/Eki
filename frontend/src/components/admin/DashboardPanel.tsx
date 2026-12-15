@@ -76,6 +76,16 @@ function isServicePaused(entry: ActiveBusEntry): boolean {
   return Boolean(entry.sessionId) && entry.tripState !== "completed" &&
     (entry.deviceState !== "online" || isLiveBusSignalLost(liveBusFreshnessTimestamp(entry)));
 }
+/**
+ * While live data reconnects, a bus is shown from the fleet held before the
+ * connection dropped (useActiveBuses). Its last state is not live: say so, with
+ * its age, instead of calling it offline (BX-02, 14 Dec 2026 ride).
+ */
+const RECONNECTING = { label: "Reconnecting", color: "text-ui-warning", bg: "bg-ui-warning/10", dot: "bg-ui-warning" };
+/** One key per bus and route; IDs may contain any separator character. */
+function fleetEntryKey(entry: Pick<ActiveBusEntry, "busId" | "routeId">): string {
+  return JSON.stringify([entry.busId, entry.routeId ?? null]);
+}
 /** Delay changes act on a live ride only. */
 function isLiveService(entry: ActiveBusEntry): boolean {
   return isActiveService(entry) && !isServicePaused(entry);
@@ -177,6 +187,7 @@ function LiveDetailsDrawer({
   routeName,
   routeStops,
   nextStopIndex,
+  reconnecting,
   onClose,
   onEndRide,
 }: {
@@ -185,6 +196,7 @@ function LiveDetailsDrawer({
   routeName: string;
   routeStops: readonly { id: string; name: string }[];
   nextStopIndex: number | undefined;
+  reconnecting: boolean;
   onClose: () => void;
   /** Present when this ride can be ended: the drawer is a recovery entry point too. */
   onEndRide?: () => void;
@@ -260,7 +272,9 @@ function LiveDetailsDrawer({
             <div className="rounded-xl border border-ui-line bg-ui-paper p-3">
               <p className="text-xs text-ui-quiet uppercase tracking-widest font-bold">Signal</p>
               <p className="mt-1 text-sm font-semibold text-ui-ink">
-                {presence === "online"
+                {reconnecting
+                  ? "Reconnecting"
+                  : presence === "online"
                   ? locationDelayed ? "Live location updates delayed" : "Connected"
                   : presence === "offline"
                     ? "Offline"
@@ -376,16 +390,18 @@ function LiveDetailsDrawer({
 function BusMarker({
   entry,
   label,
+  reconnecting,
   onClick,
 }: {
   entry: ActiveBusEntry;
   label: BusLabel;
+  reconnecting: boolean;
   onClick: (position: { lat: number; lng: number }) => void;
 }) {
-  const ts = servicePresentation(entry);
+  const ts = reconnecting ? RECONNECTING : servicePresentation(entry);
   const paused = isServicePaused(entry);
-  const markerColor =
-    rideServiceState(entry) === "in_service" && !paused
+  const markerColor = reconnecting ? "#FB923C"
+    : rideServiceState(entry) === "in_service" && !paused
       ? entry.motionState === "moving" ? "#34D399" : "#FBBF24"
       : paused || devicePresence(entry) !== "online" || entry.motionState === "uncertain" ? "#FB923C" : "#94949C";
 
@@ -447,7 +463,7 @@ function FleetCard({
   entry, buses, routes, drivers,
   onSelect, selected, onChangeDelay, delayPending,
   onOpenChat, canChat,
-  onEndRide,
+  onEndRide, reconnecting,
 }: {
   entry: ActiveBusEntry;
   buses: ReturnType<typeof useBuses>["buses"];
@@ -460,6 +476,7 @@ function FleetCard({
   onOpenChat: (entry: ActiveBusEntry) => void;
   canChat: boolean;
   onEndRide: (entry: ActiveBusEntry) => void;
+  reconnecting: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -468,7 +485,7 @@ function FleetCard({
   const directionState = normalizeRideDirection(entry.direction);
   const directedRoute = routeInRideDirectionState(route, directionState);
   const driver = drivers.find(d => d.id === entry.driverId);
-  const ts = servicePresentation(entry);
+  const ts = reconnecting ? RECONNECTING : servicePresentation(entry);
   const ms = MOTION_STATE[entry.motionState ?? "uncertain"] ?? MOTION_STATE.uncertain;
   const stopCount = directedRoute?.stops?.length ?? 0;
   const nextStopIndex = isActiveService(entry)
@@ -476,9 +493,10 @@ function FleetCard({
   const nextStop = nextStopIndex !== undefined ? directedRoute?.stops[nextStopIndex] : undefined;
   const followingStop = nextStopIndex !== undefined ? directedRoute?.stops[nextStopIndex + 1] : undefined;
   const serviceState = rideServiceState(entry);
-  const locationDelayed = entry.deviceState === "offline" || isLiveBusSignalLost(liveBusFreshnessTimestamp(entry));
-  // An offline bus keeps its last reported location; its last motion is not live.
-  const offline = devicePresence(entry) !== "online";
+  const locationDelayed = reconnecting || entry.deviceState === "offline" || isLiveBusSignalLost(liveBusFreshnessTimestamp(entry));
+  // An offline bus keeps its last reported location; its last motion is not live,
+  // and neither is a held bus's while live data reconnects.
+  const offline = reconnecting || devicePresence(entry) !== "online";
   // The ride's own session identity is authoritative for an admin stop; a
   // projection missing its driver must not hide the recovery action.
   const canEndRide = Boolean(
@@ -497,6 +515,7 @@ function FleetCard({
           routeName={route?.name ?? entry.routeId ?? "—"}
           routeStops={route?.stops ?? []}
           nextStopIndex={nextStopIndex}
+          reconnecting={reconnecting}
           onClose={() => setDetailsOpen(false)}
           onEndRide={canEndRide ? () => onEndRide(entry) : undefined}
         />
@@ -526,7 +545,7 @@ function FleetCard({
               </div>
               <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                 <span className={`text-xs font-bold uppercase tracking-wider ${ts.color}`}>{ts.label}</span>
-                {locationDelayed && <span className="text-xs font-semibold text-ui-warning">{offline ? `Last seen ${timeSince(liveBusFreshnessTimestamp(entry))}` : "Live location updates delayed"}</span>}
+                {locationDelayed && <span className="text-xs font-semibold text-ui-warning">{reconnecting ? `Last update ${timeSince(liveBusFreshnessTimestamp(entry))}` : offline ? `Last seen ${timeSince(liveBusFreshnessTimestamp(entry))}` : "Live location updates delayed"}</span>}
                 {!offline && <span className={`text-xs font-semibold ${ms.color}`}>{ms.label}</span>}
                 {entry.speed != null && !offline && <span className="text-xs text-ui-quiet tabular-nums">{Math.round(entry.speed)} km/h</span>}
                 {(entry.delayMinutes ?? 0) > 0 && (
@@ -691,6 +710,12 @@ export default function DashboardPanel() {
   const activeEntries = useMemo(
     () => withLastKnownLocations(liveFleet, busLocations),
     [liveFleet, busLocations],
+  );
+  // Until a snapshot arrives after a reconnect, the live entries are the fleet
+  // held from before the drop; nothing about them is current.
+  const heldKeys = useMemo(
+    () => new Set(isResuming ? liveFleet.map(fleetEntryKey) : []),
+    [isResuming, liveFleet],
   );
   const { buses, error: busesError, retry: retryBuses } = useBuses();
   const { drivers, error: driversError, retry: retryDrivers, loading: driversLoading } = useDrivers();
@@ -883,6 +908,7 @@ export default function DashboardPanel() {
               key={`${entry.busId}_${entry.routeId}`}
               entry={entry}
               label={busLabel(entry.busId, buses)}
+              reconnecting={heldKeys.has(fleetEntryKey(entry))}
               onClick={(position) => handleSelectBus(entry, position)}
             />
           ))}
@@ -960,7 +986,8 @@ export default function DashboardPanel() {
           ].map(({ label, value, color, Icon }) => (
             <div key={label} className="flex min-w-0 flex-col items-center justify-center gap-0.5 px-1.5 py-3 border-r border-ui-line last:border-0">
               <Icon className={`w-3 h-3 shrink-0 ${color}`} />
-              <span className={`text-lg font-bold tabular-nums ${color}`}>{value}</span>
+              {/* Unknown, not zero, until live data is back. */}
+              <span className={`text-lg font-bold tabular-nums ${color}`}>{isResuming ? "—" : value}</span>
               {/* Five cells share the 360 px sidebar (72 px each): uppercase "DIRECTION" alone is
                   wider than a padded cell, so these labels keep their written case. */}
               <span className="max-w-full break-words text-center text-xs font-bold leading-tight text-ui-quiet">{label}</span>
@@ -993,6 +1020,7 @@ export default function DashboardPanel() {
                 onOpenChat={setChatEntry}
                 canChat={Boolean(user?.uid)}
                 onEndRide={setEndRideEntry}
+                reconnecting={heldKeys.has(fleetEntryKey(entry))}
               />
             ))
           )}

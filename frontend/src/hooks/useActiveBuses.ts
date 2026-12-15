@@ -42,6 +42,10 @@ export function useActiveBuses(options: UseActiveBusesOptions = {}): ActiveBusEn
           markSnapshotReceived?.();
           onReadRecovered?.();
         }
+        // An invalidation (a dropped socket, a forced reconnect or an auth
+        // re-check) says nothing about the buses: keep showing the last live
+        // fleet until the next snapshot replaces it (BX-02, 14 Dec 2026 ride).
+        if (change.type === "reset" && change.source === "invalidation") return;
         if (change.type === "reset") {
           activeByKeyRef.current = new Map(
             Object.entries(change.snapshot ?? {}).flatMap(([key, value]) =>
@@ -59,6 +63,9 @@ export function useActiveBuses(options: UseActiveBusesOptions = {}): ActiveBusEn
       },
       (error) => {
         console.warn("[RTDB] activeBuses read failed:", error.message);
+        // A failed read is not a reconnect, so no snapshot will replace a held fleet.
+        activeByKeyRef.current = new Map();
+        setActive((current) => (current.length === 0 ? current : []));
         onReadError?.(error);
       },
     );

@@ -16,7 +16,15 @@ const tripCarry = title => ({ path: 'frontend/src/components/passenger/Passenger
 const onBoardWorkspace = title => ({ path: 'frontend/src/components/passenger/PassengerWorkspace.onBoard.test.tsx', name: `a passenger's trip across routes > ${title}`, level: 'L1' });
 const tour = title => ({ path: 'frontend/src/components/passenger/PassengerWorkspace.tour.test.tsx', name: `app tour > ${title}`, level: 'L1' });
 const feedbackSources = ['frontend/src/components/shared/FeedbackModal.tsx', 'frontend/src/lib/feedbackStore.ts'];
+const fleetHook = title => ({ path: 'frontend/src/hooks/useActiveBuses.test.tsx', name: `useActiveBuses > ${title}`, level: 'L1' });
+const liveOpsReconnect = title => ({ path: 'frontend/src/components/admin/DashboardPanel.test.tsx', name: `Live Ops through an RTDB reconnect > ${title}`, level: 'L1' });
 const rows = [
+  ['OPS16', 'The real fleet hook on a synthetic store keeps the last live fleet through a store invalidation and the re-subscriptions of a reconnect until the next listener snapshot, and drops it on a listener failure; mounted Live Ops keeps the bus at its last live position, not an older bus_locations fix, labelled "Reconnecting" with its last update age and with unknown counts, then falls back to the last known fix once a snapshot lacks the bus (BX-02). Real RTDB reconnect timing remains separate.', ['frontend/src/hooks/useActiveBuses.ts', 'frontend/src/components/admin/DashboardPanel.tsx'], [
+    fleetHook('keeps the last live fleet through a store invalidation until the next listener snapshot'),
+    fleetHook('keeps the held fleet when a reconnect re-subscribes, until the new listener delivers'),
+    fleetHook('drops the held fleet when the listener fails, since no reconnect will refill it'),
+    liveOpsReconnect('does not redraw a live bus at its older bus_locations fix while resuming'),
+    liveOpsReconnect('falls back to the last known fix once a snapshot says the bus has left live data')]],
   ['AUTH07', 'Mounted auth provider keeps readiness closed after the eight-second restoration guard and before mocked role verification resolves; actual ten-second role-fetch/browser recovery remains separate.', authSources, [
     auth('does not mark a slow auth restoration ready or report it as an access error'), auth('does not publish cached/admin identity or open readiness before trusted role verification')]],
   ['AUTH08', 'Mounted auth provider rejects an admin role string without the trusted admin bit and exposes mocked role verification failure/recovery; real Firestore permission/malformed/profile partitions remain separate.', authSources, [
