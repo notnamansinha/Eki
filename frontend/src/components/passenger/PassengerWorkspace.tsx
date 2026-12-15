@@ -339,7 +339,8 @@ export default function PassengerWorkspace() {
       if (!current()) return;
       if (!status.boarding || status.status === "completed" || status.status === "interrupted" || status.status === "failed") {
         clearJoinedRidePointer(user.uid);
-        if (status.status === "interrupted" || status.status === "failed") setRideRecoveryNotice("Your joined ride has ended.");
+        // A ride completed for lack of progress did not reach its terminus either.
+        if (status.status === "interrupted" || status.status === "failed" || completedWithoutTerminus(status)) setRideRecoveryNotice("Your joined ride has ended.");
         return;
       }
       trackedRideRef.current = recordSuccessfulJoin(null, {
