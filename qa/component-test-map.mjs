@@ -21,6 +21,7 @@ const liveOpsReconnect = title => ({ path: 'frontend/src/components/admin/Dashbo
 const liveOpsGrace = title => ({ path: 'frontend/src/components/admin/DashboardPanel.liveAccess.test.tsx', name: `admin live data initial load > ${title}`, level: 'L1' });
 const reconnectHome = title => ({ path: 'frontend/src/components/passenger/PassengerWorkspace.acceptance.test.tsx', name: `passenger home through a reconnect (NEW-6) > ${title}`, level: 'L1' });
 const reconnectGrace = title => ({ path: 'frontend/src/hooks/useRTDBResume.test.tsx', name: `RTDB reconnect grace > ${title}`, level: 'L1' });
+const chatPanel = title => ({ path: 'frontend/src/components/shared/MessagingPanel.test.tsx', name: `ride chat user workflows > ${title}`, level: 'L1' });
 const rows = [
   ['OPS16', 'The real fleet hook on a synthetic store keeps the last live fleet through a store invalidation and the re-subscriptions of a reconnect until the next listener snapshot, and drops it on a listener failure; mounted Live Ops keeps the bus at its last live position, not an older bus_locations fix, labelled "Reconnecting" with its last update age and with unknown counts, then falls back to the last known fix once a snapshot lacks the bus (BX-02). Inside the reconnect grace the mocked resume state reads "Reconnecting to live data", not "Live data unavailable", and a permission denial still reads as access denied (NEW-6). Real RTDB reconnect timing remains separate.', ['frontend/src/hooks/useActiveBuses.ts', 'frontend/src/components/admin/DashboardPanel.tsx', 'frontend/src/lib/liveDataErrors.ts'], [
     fleetHook('keeps the last live fleet through a store invalidation until the next listener snapshot'),
@@ -41,6 +42,12 @@ const rows = [
     reconnectHome('says loading, not unavailable, when the reconnect has no routes to hold'),
     reconnectHome('shows the offline copy at once when the browser goes offline'),
     { path: 'frontend/src/components/maps/PassengerMap.test.tsx', name: "passenger map device and ride contexts > leaves a reconnect inside its grace to the page banner, not 'reload to retry'", level: 'L1' }]],
+  ['CHAT07', 'Mounted passenger workspace with mocked live data offers chat only on the ride the passenger joined; the real chat panel with a mocked Firestore listener and HTTP shows a permission-denied read as an access message ("Board this bus to chat", or "No access to this chat" for an administrator) without Retry and with sending disabled, a 403 send as that access message and a 401 send as an expired sign-in, keeping the draft (NEW-5, 14 Dec 2026 ride). Real Firestore rules and the server 403 remain separate.', ['frontend/src/components/shared/MessagingPanel.tsx', 'frontend/src/components/passenger/PassengerWorkspace.tsx'], [
+    { path: 'frontend/src/components/passenger/PassengerWorkspace.test.tsx', name: 'passenger workspace navigation > does not offer chat on a bus the passenger has not boarded', level: 'L1' },
+    chatPanel('shows an access message without Retry when the messages read is permission-denied'),
+    chatPanel('tells an administrator a denied read is an access problem, not a connection one'),
+    chatPanel('shows the access message when a send is refused with 403, keeping the draft'),
+    chatPanel('asks the passenger to sign in again when a send returns 401')]],
   ['AUTH07', 'Mounted auth provider keeps readiness closed after the eight-second restoration guard and before mocked role verification resolves; actual ten-second role-fetch/browser recovery remains separate.', authSources, [
     auth('does not mark a slow auth restoration ready or report it as an access error'), auth('does not publish cached/admin identity or open readiness before trusted role verification')]],
   ['AUTH08', 'Mounted auth provider rejects an admin role string without the trusted admin bit and exposes mocked role verification failure/recovery; real Firestore permission/malformed/profile partitions remain separate.', authSources, [

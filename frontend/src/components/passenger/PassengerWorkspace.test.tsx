@@ -75,7 +75,7 @@ beforeEach(() => {
     return () => { chat.listeners.delete(next); };
   });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); localStorage.clear(); });
 describe("passenger workspace navigation", () => {
   it("retains an open stale ride as paused while removing it from new route choices, then recovers", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
@@ -95,6 +95,7 @@ describe("passenger workspace navigation", () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
     await screen.findByText("Boarding qa-session");
+    await user.click(screen.getByRole("button", { name: "QA join qa-session" }));
     act(() => setScenario("gnss-lost"));
     expect(await screen.findByText("GPS signal lost")).toBeTruthy();
     expect(screen.queryByText("Live tracking paused")).toBeNull();
@@ -255,6 +256,7 @@ describe("passenger workspace navigation", () => {
   it("dismisses chat before leaving tracking with Back", async () => {
     setScenario("forward"); render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await user.click(await screen.findByRole("button", { name: "QA join qa-session" }));
     await user.click(await screen.findByRole("button", { name: "Open live chat" }));
     await screen.findByText("QA chat");
     await user.click(screen.getByRole("button", { name: "Close live chat" }));
@@ -290,6 +292,7 @@ describe("passenger workspace navigation", () => {
   it("unmounts the chat dialog when leaving tracking so hidden dialog focus handlers cannot remain active", async () => {
     setScenario("forward"); render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await user.click(await screen.findByRole("button", { name: "QA join qa-session" }));
     await user.click(await screen.findByRole("button", { name: "Open live chat" }));
     expect(await screen.findByText("QA chat")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Profile" }));
@@ -327,14 +330,25 @@ describe("passenger workspace navigation", () => {
     expect(screen.queryByRole("button", { name: "QA account control" })).toBeNull();
   });
   it("does not watch the chat of a ride the passenger has not joined", async () => {
-    // Only a session's manifest may read its messages, so there is nothing to count.
+    // Only a session's manifest may read its messages, so there is nothing to count
+    // and no chat to open (NEW-5).
     setScenario("forward"); render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
-    await user.click(await screen.findByRole("button", { name: "Open live chat" }));
-    await screen.findByText("QA chat");
-    await user.click(screen.getByRole("button", { name: "Close live chat" }));
+    await screen.findByText("Boarding qa-session");
     expect(chat.listen).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Open live chat" }).querySelector(".pp-unread")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
+    expect(document.querySelector(".pp-unread")).toBeNull();
+  });
+  // NEW-5, 14 Dec 2026 ride: chat was offered on a bus the passenger had not
+  // boarded, and the denied read then said "Check your connection".
+  it("does not offer chat on a bus the passenger has not boarded", async () => {
+    setScenario("forward"); render(<PassengerWorkspace />); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await screen.findByText("Boarding qa-session");
+    expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "QA join qa-session" }));
+    await user.click(await screen.findByRole("button", { name: "Open live chat" }));
+    expect(await screen.findByText("QA chat")).toBeTruthy();
   });
   it("does not ask an unjoined passenger for post-ride feedback", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
@@ -500,6 +514,7 @@ describe("passenger tab switching and footer", () => {
   it("closes live chat when switching to the Routes tab", async () => {
     setScenario("forward"); render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
+    await user.click(await screen.findByRole("button", { name: "QA join qa-session" }));
     await user.click(await screen.findByRole("button", { name: "Open live chat" }));
     await screen.findByText("QA chat");
     await user.click(screen.getByRole("button", { name: "Routes" }));

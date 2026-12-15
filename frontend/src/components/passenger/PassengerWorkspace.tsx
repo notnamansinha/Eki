@@ -699,7 +699,11 @@ export default function PassengerWorkspace() {
   const chatAvailable = isConnected && !isResuming && !liveDataError &&
     !trackingSimulated &&
     (activeBusHealth?.state === "live" || activeBusHealth?.state === "delayed" || activeBusHealth?.state === "gnss_lost");
-  const chatShown = (view: ViewState) => view === "tracking" && isMessagingOpen && chatAvailable && Boolean(activeSessionId) &&
+  // Only a passenger on board this bus's ride may read or send its chat (NEW-5,
+  // 14 Dec 2026 ride). Unread chat follows the joined ride too: messages shown
+  // in the open chat are read.
+  const joinedChat = Boolean(trackedSessionId) && activeSessionId === trackedSessionId;
+  const chatShown = (view: ViewState) => view === "tracking" && isMessagingOpen && chatAvailable && joinedChat &&
     isLiveChatDeviceOnline(activeBusOnRoute);
   const directionPending = activeBusOnRoute?.directionState === "pending";
   const normalizedDirection = normalizeRideDirection(activeBusOnRoute?.direction);
@@ -751,10 +755,7 @@ export default function PassengerWorkspace() {
     : { context: "", minutes: {}, unavailable: hasSessionId(activeBusOnRoute) ? "Direction pending" : "Service not started" });
 
   const visibleView: ViewState = currentView;
-  // Unread chat follows the joined ride only: a passenger can read the chat of
-  // a session whose manifest lists them. Messages shown in the open chat are read.
-  const joinedChat = Boolean(trackedSessionId) && activeSessionId === trackedSessionId;
-  const chatUnread = useRideChatUnread(trackedSessionId, user?.uid ?? "", joinedChat && chatShown(visibleView));
+  const chatUnread = useRideChatUnread(trackedSessionId, user?.uid ?? "", chatShown(visibleView));
   const keyboardRouteId = useRef<string | null>(null);
   const trackingBackButton = useRef<HTMLButtonElement>(null);
   const liveRoutesHeading = useRef<HTMLHeadingElement>(null);
@@ -1147,7 +1148,7 @@ export default function PassengerWorkspace() {
   // live ride has it; the tour only points at it, so the button says it is
   // not available rather than offering a chat that does not open.
   const tourChatPreview = trackingTour;
-  const chatButton = tourChatPreview || (chatAvailable && activeSessionId && isLiveChatDeviceOnline(activeBusOnRoute) && !chatShown(visibleView)) ? (
+  const chatButton = tourChatPreview || (chatAvailable && joinedChat && isLiveChatDeviceOnline(activeBusOnRoute) && !chatShown(visibleView)) ? (
     <button
       type="button"
       data-tour="chat"
