@@ -40,9 +40,21 @@ describe("joined-session recovery transport", () => {
     expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer synthetic-test-token");
   });
 
+  it("accepts the reason a ride was completed before its terminus", async () => {
+    const { getJoinedRideStatus } = await import("./joinedRideStatus");
+    const { completedWithoutTerminus } = await import("./rideCompletionReason");
+    const body = { ...status, completionReason: "no_progress_timeout" };
+    fixture.fetch.mockResolvedValue(new Response(JSON.stringify(body)));
+    const result = await getJoinedRideStatus("old", new AbortController().signal);
+    expect(result).toEqual(body);
+    expect(completedWithoutTerminus(result)).toBe(true);
+    expect(completedWithoutTerminus(status)).toBe(false);
+    expect(completedWithoutTerminus({ status: "interrupted", completionReason: "no_progress_timeout" })).toBe(false);
+  });
+
   it.each([
     { ...status, sessionId: "other" }, { ...status, busId: "../invalid" }, { ...status, routeId: null },
-    { ...status, status: "unknown" }, null,
+    { ...status, status: "unknown" }, { ...status, completionReason: "made_up" }, { ...status, completionReason: null }, null,
   ])("rejects malformed recovery acknowledgement %j", async body => {
     const { getJoinedRideStatus } = await import("./joinedRideStatus");
     fixture.fetch.mockResolvedValue(new Response(JSON.stringify(body)));

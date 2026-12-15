@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-004 | 1.4 | Current | 2026-12-08 |
+| EKI-TST-004 | 2.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -40,11 +40,11 @@ For a narrow reproduction, `npm run qa:browser:providers` runs only the tests wh
 
 ## 4. What the suite exercises
 
-Every test runs once in each project: mobile (390 x 844) and desktop (1280 x 800), with one worker and no retries. Both projects use the Playwright `Desktop Chrome` device profile with only the viewport changed, so the mobile project does not emulate touch input or a mobile user agent. The browser grants geolocation at a fixed synthetic position.
+Every test runs once in each project: mobile (390 x 844) and desktop (1280 x 800), with one worker and no retries. Both projects use the Playwright `Desktop Chrome` device profile with only the viewport changed, so the mobile project does not emulate touch input or a mobile user agent. The browser is granted no geolocation permission or position: the passenger app never asks for location.
 
 | Area | Checks |
 |---|---|
-| Passenger boarding | Boarding through the real API with one durable membership restored on reload; boarding without a code; a distant position rejected without a manifest change or optimistic success |
+| Passenger boarding | Boarding through the real API with one durable membership restored on reload; boarding without a code or a location; a passenger whose stop the bus has not reached waits with no location prompt and no manifest entry, and any join the bar sends is refused with `BUS_NOT_AT_STOP` |
 | Chat and feedback | A lost chat acknowledgement reconciles into one durable message; feedback persists and the cooldown holds after the modal reopens |
 | Account | Profile photo and its accessible fallback when the image is denied; profile sign-out cancellation and confirmation; accepted account deletion preserves ride feedback and messages; a failed deletion shows its error and allows a retry |
 | Admin | Settings persist and a passenger cannot open the panel; all six panels mount by pointer and roving keyboard; vehicle create, edit, cancel and delete; operator create, edit and delete with real Auth claim changes |

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-018 | 1.3 | Current | 2026-12-02 |
+| EKI-TST-018 | 2.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -56,7 +56,7 @@ Stores outside the code:
 - Backend logs in Cloud Logging. Section 4.1 scans the local equivalent; the deployed sink and its retention are not observable from the repository.
 - Cloud Run and Hosting request logs, which record client IP addresses and request paths. An administrator recovery request, `POST /api/v2/privacy-deletion-requests/{uid}/recovery`, puts a UID in the path.
 - Backups and exports: the [deployment checklist](../docs/operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) item for scheduled backups or exports is open, so there is no backup erasure to observe yet.
-- The browser: Firebase Auth state in IndexedDB, `sessionStorage` key `eki:location-notice`, and the service worker cache. Sign-out after the deletion request clears the Auth state.
+- The browser: Firebase Auth state in IndexedDB and the service worker cache. Since 2026-12-15 the app stores no location choice: the `eki:location-notice` `sessionStorage` key of the removed walking-time notice is no longer written. Sign-out after the deletion request clears the Auth state.
 
 ### 3.1 Findings
 
@@ -85,7 +85,7 @@ Inside the emulators the runner:
 
 1. Starts the browser acceptance fixture [`e2e/emulator/backend.mjs`](../e2e/emulator/backend.mjs): the compiled backend with its worker, on `127.0.0.1:3116`, with the loopback network guard. Its output goes to `artifacts/qa/privacy-deletion-local/backend.log`.
 2. Creates three synthetic Auth accounts with distinctive values: a passenger; a former operator that the real fleet endpoints assign to and then remove from an operator record; and a synced passenger, whose authorization record the compiled role-sync code (`syncRoleClaimsChunk`, which `npm run sync-role-claims` runs for every profile) publishes for that UID only. The sync revokes the synced passenger's sessions, so it signs in again.
-3. Drives the passenger through the real endpoints: profile bootstrap, boarding with a synthetic location, a chat message, an administrator message clear (which archives it), and a second message. It writes one general feedback and its cooldown in the shape the browser writes ([`feedbackStore.ts`](../frontend/src/lib/feedbackStore.ts)), and a legacy `passenger_requests` record. `npm run qa:browser` covers the browser's own feedback write under the rules.
+3. Drives the passenger through the real endpoints: profile bootstrap, boarding (the trip alone, with the fixture bus at the origin; no location is sent), a chat message, an administrator message clear (which archives it), and a second message. It writes one general feedback and its cooldown in the shape the browser writes ([`feedbackStore.ts`](../frontend/src/lib/feedbackStore.ts)), and a legacy `passenger_requests` record. `npm run qa:browser` covers the browser's own feedback write under the rules.
 4. Reads every inventory entry for every account, then requests deletion with `POST /api/v2/privacy-deletion-requests` and polls once a second, for up to 180 s, until the request record and the Auth user are gone.
 5. Sends `POST /api/users/bootstrap` with each pre-deletion ID token. Expected: 401, and no profile is recreated.
 6. Reads every inventory entry again, then reads every Firestore document, every RTDB node two levels deep and every Auth user, and records each one that still holds a synthetic UID, e-mail, name, photo URL, coordinate, message or feedback text.
@@ -151,16 +151,16 @@ This checklist compares what a privacy notice would have to state with what the 
 | Item | Notice | Code and configuration |
 |---|---|---|
 | Notice published and reachable | Not published: the Privacy notice and Terms of use links are hidden while their URLs are empty | `UNIVERSITY_LINKS` in `frontend/src/config/university.ts`; `/privacy` and `/terms` are not routes |
-| Data collected | Not published | Section 3: Google account identity (e-mail, name, photo URL), ride manifest entries, chat messages, feedback, one location fix per first boarding |
-| Purposes | Not published | Sign-in and profile; boarding a ride; ride chat; feedback; walking-time estimate on the map |
-| Location | The map prompt says the location "stays on this device" and that tracking works without it; the boarding screen says boarding "shares your location once to check that you are at the stop" | The map computes the walking time in the browser (`PassengerMap.tsx`). First boarding sends `lat`, `lng` and `accuracy` to `PUT /api/v2/ride-sessions/{sessionId}/passengers/me`, which checks the distance to the bus and stores only the chosen stops (`sessions.ts`). Both statements match the code |
+| Data collected | Not published | Section 3: Google account identity (e-mail, name, photo URL), ride manifest entries, chat messages, feedback. No passenger location is collected (since 2026-12-15) |
+| Purposes | Not published | Sign-in and profile; boarding a ride; ride chat; feedback |
+| Location | The boarding drawer says "You are marked on board when the bus reaches your stop. Your location is not used." | The app never calls the browser's geolocation API, and Hosting's `Permissions-Policy` sets `geolocation=()`. First boarding sends only the chosen stops to `PUT /api/v2/ride-sessions/{sessionId}/passengers/me`; the backend boards the passenger once the bus has reached the boarding stop, judged from the bus's own progress and fix, and ignores any `lat`, `lng` or `accuracy` an older client sends (`sessions.ts`, `boardingPolicy.ts`). The statement matches the code |
 | Retention | Not published | Feedback, ride sessions with their manifests and messages, and completed trips: 180 days; operation logs: 90 days ([storage architecture](../docs/data/STORAGE_ARCHITECTURE.md#6-retention-and-deletion)); the periods await the data owner's approval |
 | Account deletion | The confirmation says the profile and login account are deleted, and feedback, ride entries and messages are retained | Matches the worker, with PRIV-01 to PRIV-04 |
 | Deletion timing | Not published | No commitment (PRIV-05) |
 | Access and export | Not published | No path (PRIV-06) |
 | Correction | Not published | Profile fields come from the Google account at first sign-in; there is no edit screen |
 | Grievance and contact | Not published: the Help & contact link is hidden while its URL is empty | No contact in the app |
-| Lawful basis or consent | Not published | The only consent prompt is the browser location prompt behind the map notice. Sign-in, boarding, chat and feedback have no notice or consent step |
+| Lawful basis or consent | Not published | The app shows no consent prompt: it no longer asks for location. Sign-in, boarding, chat and feedback have no notice or consent step |
 | Sub-processors | Not published | Section 5 and the evidence record list the hosts; the CSP permits only Google services: Firebase Hosting, Authentication, Firestore and Realtime Database, Sign in with Google, Google Maps Platform, Google Fonts, Google static content and account photos, and the Cloud Run backend |
 | Cookies and trackers | Not published | No analytics or advertising SDK in the source; the host checks record the cookies set |
 

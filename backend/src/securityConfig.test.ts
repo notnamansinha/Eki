@@ -805,19 +805,22 @@ describe("production security configuration", () => {
     // Administrator branches use the requireAdmin policy, never a bare claim.
     expect(sessionsRoute).toContain("hasCurrentAdminAuthority(req)");
     expect(sessionsRoute).not.toMatch(/role === "admin"|admin === true|admin !== true/);
-    expect(sessionsRoute).toContain("validateLiveBoardingProjection");
+    // First boarding waits for the bus to reach the stop; the passenger's location is never read.
+    expect(sessionsRoute).toContain("boardingStopArrival(");
+    expect(boardingPolicy).toContain("validateLiveBoardingProjection(live, expected, now)");
+    expect(sessionsRoute).not.toMatch(/req\.body\?\.(lat|lng|accuracy)\b/);
     expect(sessionsRoute).toContain("db.runTransaction");
     expect(sessionsRoute).toContain('new FieldPath("passengers", user.uid)');
-    expect(sessionsRoute).toContain("!requiresProximity && !passengerStillExists");
+    expect(sessionsRoute).toContain("!requiresArrival && !passengerStillExists");
     expect(boardingPolicy).toContain("timingSafeEqual");
     expect(boardingPolicy).toContain("timestamp > now + MAX_JOIN_FIX_FUTURE_MS");
-    expect(sessionsRoute).toContain("JOIN_RADIUS_M");
-    expect(sessionsRoute).toContain("You must be near the bus to board");
+    expect(boardingPolicy).toContain("BOARDING_STOP_RADIUS_M");
+    expect(sessionsRoute).toContain("BUS_NOT_AT_STOP");
     // The client asks the backend to board; it never writes the manifest.
     expect(boarding).toContain('/api/sessions/');
     expect(boarding).toContain('Authorization: `Bearer ${token}`');
-    expect(boarding).toContain("position.coords.accuracy");
-    expect(boarding).toContain("updatingExistingPassenger ? Promise.resolve(null)");
+    expect(boarding).not.toContain("geolocation");
+    expect(boarding).not.toContain("coords");
     // Live Ops no longer issues boarding codes (passengers board without one);
     // the endpoint above stays authenticated for older clients.
     expect(operations).not.toContain("/boarding-code");
@@ -1039,6 +1042,16 @@ describe("production security configuration", () => {
     // scripts/hosting-not-found.test.mjs).
     expect(cacheControl).toBe("no-cache");
     expect([...covered].sort()).toEqual([...pages].sort());
+  });
+
+  it("blocks location access in every served page, since the app never asks for it", () => {
+    const firebase = JSON.parse(workspaceFile("firebase.json"));
+    const policies = (firebase.hosting.headers as Array<{
+      source: string;
+      headers: Array<{ key: string; value: string }>;
+    }>).flatMap((entry) => entry.headers.filter((header) => header.key === "Permissions-Policy"));
+    expect(policies.length).toBeGreaterThan(0);
+    for (const policy of policies) expect(policy.value).toContain("geolocation=()");
   });
 
   it("serves sw.js with no-cache and the Service-Worker-Allowed header", () => {

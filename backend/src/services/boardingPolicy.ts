@@ -1,10 +1,16 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { haversineMeters } from "../lib/geo";
+import { stopsInRideDirection, type RideDirection } from "../lib/rideDirection";
 
 export const BOARDING_CODE_LENGTH = 8;
 export const MAX_JOIN_FIX_AGE_MS = 60_000;
 export const MAX_JOIN_FIX_FUTURE_MS = 10_000;
-export const MAX_PASSENGER_ACCURACY_M = 100;
-export const JOIN_RADIUS_M = 150;
+/**
+ * The bus's own fix within this distance of the boarding stop counts as the
+ * bus at that stop, while stop progress has not marked it yet. Only the bus's
+ * position is measured; the passenger's location is never asked for or used.
+ */
+export const BOARDING_STOP_RADIUS_M = 150;
 
 const BOARDING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -24,7 +30,27 @@ export interface LiveBoardingProjection {
   lat?: unknown;
   lng?: unknown;
   timestamp?: unknown;
+  /** First stop of this ride the bus has not passed, in travel order (the worker's progress). */
+  currentStopIndex?: unknown;
+  /** The stop the bus is at, recorded for one session. */
+  atStop?: unknown;
 }
+
+/** A boarding stop as the worker tracks it: an ID and valid coordinates. */
+export interface RideStop {
+  id: string;
+  lat: number;
+  lng: number;
+}
+
+/**
+ * Where a ride's bus is, relative to a passenger's trip:
+ * - `reached`: the bus is at the boarding stop or has passed it;
+ * - `not_yet`: the bus has not reached the boarding stop;
+ * - `trip_passed`: the bus has passed the destination too, so the trip is over;
+ * - `unavailable`: there is no live record or fresh fix to judge by.
+ */
+export type BoardingStopArrival = "reached" | "not_yet" | "trip_passed" | "unavailable";
 
 export function normalizeBoardingCode(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -115,18 +141,69 @@ export function validateLiveBoardingProjection(
   return { lat, lng };
 }
 
-export function validatePassengerPosition(
-  lat: unknown,
-  lng: unknown,
-  accuracy: unknown,
-): { lat: number; lng: number; accuracy: number } | null {
+/**
+ * A route's stops as the trip-state worker indexes them: only stops with
+ * valid coordinates, in this ride's travel order. `currentStopIndex` and
+ * `atStop.index` count along this list.
+ */
+export function rideStopsForBoarding(stops: unknown, direction: RideDirection): RideStop[] {
+  if (!Array.isArray(stops)) return [];
+  const tracked = stops.filter((stop): stop is { id?: unknown; lat: number; lng: number } =>
+    Number.isFinite(stop?.lat) && stop.lat >= -90 && stop.lat <= 90 &&
+    Number.isFinite(stop?.lng) && stop.lng >= -180 && stop.lng <= 180,
+  ).map(stop => ({ id: typeof stop.id === "string" ? stop.id : "", lat: stop.lat, lng: stop.lng }));
+  return stopsInRideDirection(tracked, direction);
+}
+
+function stopIndexOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * Whether this ride's bus has reached the passenger's boarding stop, judged
+ * from the bus alone. The stop has been reached when the worker's progress for
+ * this session puts it behind the bus or has the bus at it, or when the bus's
+ * own fresh fix is within BOARDING_STOP_RADIUS_M of the stop it is heading to
+ * (an origin not yet marked before departure, or a stop pinned beside the
+ * road). A later stop is never reached by the fix: closely spaced stops, a
+ * loop or an out-and-back's opposite kerbs can put its pin beside a bus that
+ * has stops to pass first.
+ */
+export function boardingStopArrival(
+  live: LiveBoardingProjection | null,
+  expected: { sessionId: string; busId: string; routeId: string },
+  rideStops: readonly RideStop[],
+  trip: { boardingStopId: string; alightingStopId: string },
+  now = Date.now(),
+): BoardingStopArrival {
   if (
-    typeof lat !== "number" || !Number.isFinite(lat) || lat < -90 || lat > 90 ||
-    typeof lng !== "number" || !Number.isFinite(lng) || lng < -180 || lng > 180 ||
-    typeof accuracy !== "number" || !Number.isFinite(accuracy) ||
-    accuracy < 0 || accuracy > MAX_PASSENGER_ACCURACY_M
+    !live ||
+    live.sessionId !== expected.sessionId ||
+    live.busId !== expected.busId ||
+    live.routeId !== expected.routeId ||
+    live.status !== "active"
   ) {
-    return null;
+    return "unavailable";
   }
-  return { lat, lng, accuracy };
+  const boardingIndex = rideStops.findIndex(stop => stop.id === trip.boardingStopId);
+  const alightingIndex = rideStops.findIndex(stop => stop.id === trip.alightingStopId);
+  if (boardingIndex < 0 || alightingIndex <= boardingIndex) return "unavailable";
+
+  const current = stopIndexOf(live.currentStopIndex);
+  const atStop = live.atStop as { sessionId?: unknown; index?: unknown } | null | undefined;
+  const atIndex = atStop && typeof atStop === "object" && atStop.sessionId === expected.sessionId
+    ? stopIndexOf(atStop.index) : undefined;
+  if (current !== undefined) {
+    // At the destination a passenger may still be boarding; past it, the trip is over.
+    if (alightingIndex < current && atIndex !== alightingIndex) return "trip_passed";
+    if (boardingIndex < current || atIndex === boardingIndex) return "reached";
+    if (boardingIndex > current) return "not_yet";
+  } else if (atIndex === boardingIndex) {
+    return "reached";
+  }
+
+  const bus = validateLiveBoardingProjection(live, expected, now);
+  if (!bus) return "unavailable";
+  const distanceM = haversineMeters(bus, rideStops[boardingIndex]);
+  return Number.isFinite(distanceM) && distanceM <= BOARDING_STOP_RADIUS_M ? "reached" : "not_yet";
 }

@@ -514,15 +514,17 @@ async function retireExpiredCompletion(
  * wake-on-traffic the waking fix reaches the ride before any reconciler pass,
  * and would otherwise refresh its activity so it is never closed. The
  * reconciler decides from the time the silence began: an abandoned ride is
- * interrupted and its live node removed, so the next fix goes to automatic
- * admission; any other ride drops the marker and carries on.
+ * interrupted, and a ride that reached no stop for the no-progress threshold
+ * is completed; either way its live node is removed, so the next fix goes to
+ * automatic admission. Any other ride drops the marker and carries on.
  */
 async function settleSilentRide(data: Record<string, unknown>, nodeRef: Reference): Promise<void> {
   const sessionId = String(data.sessionId);
   const since = rideSilenceSince(data);
-  if (await reconcileSilentRide(sessionId) === "interrupted") {
+  const outcome = await reconcileSilentRide(sessionId);
+  if (outcome === "interrupted" || outcome === "completed") {
     console.info("[TripState] Ride silent beyond the abandoned-ride threshold closed on its tracker's return", {
-      busId: data.busId, routeId: data.routeId, sessionId,
+      busId: data.busId, routeId: data.routeId, sessionId, outcome,
     });
     return;
   }

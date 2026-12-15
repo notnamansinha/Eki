@@ -23,7 +23,7 @@ import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONA
 import { restoreDurableRide } from "./durableRideRecovery";
 import { scheduledRouteAt, serviceTimeZone, storedRouteSchedule, type RouteWindow } from "../lib/busRouteSchedule";
 import { switchToScheduledRoute, type ScheduledSwitchOutcome, type ScheduledSwitchRequest } from "./scheduledRouteSwitch";
-import { abandonedRideThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
+import { abandonedRideThresholdMs, rideNoProgressThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -744,14 +744,20 @@ export function previousTelemetryGpsHdop(
  * abandoned-ride threshold with the last fix before that silence. The marker
  * is sticky for the session, so the leader decides whether the ride was
  * abandoned from the time the silence began rather than from the waking fix.
+ * A ride under way is marked after the no-progress threshold already: it can
+ * reach no stop while silent, so the leader completes it before the waking fix
+ * can credit a stop and keep it running.
  */
 function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: number): Record<string, unknown> | null {
   const sessionId = current?.sessionId;
   if (typeof sessionId !== "string" || !sessionId) return null;
   if (rideSilenceSince(current) !== null) return current!.rideSilence as Record<string, unknown>;
   const last = Number(current!.timestamp);
+  const threshold = current!.tripState === "in_service"
+    ? Math.min(abandonedRideThresholdMs(), rideNoProgressThresholdMs())
+    : abandonedRideThresholdMs();
   return (current!.tripState === "pre_departure" || current!.tripState === "in_service") &&
-    Number.isFinite(last) && receivedAt - last > abandonedRideThresholdMs()
+    Number.isFinite(last) && receivedAt - last > threshold
     ? { sessionId, since: last }
     : null;
 }

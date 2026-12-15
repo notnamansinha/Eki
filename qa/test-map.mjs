@@ -69,7 +69,7 @@ export const testMap = mergeTestMaps([{
     semantics: 'Checks the published contract with the real static Express router extractor and rejects missing/stale registrations.' }],
 }, {
   caseId: 'BOARD07',
-  scope: 'Valid trusted fix sub-oracle: reject malformed bus coordinates before first-join proximity/manifest writes and preserve numeric zero. Does not close freshness boundaries, receipt/sample mismatch or full-stack acceptance.',
+  scope: 'Valid trusted fix sub-oracle: reject malformed bus coordinates before first-join arrival/manifest writes and preserve numeric zero. Does not close freshness boundaries, receipt/sample mismatch or full-stack acceptance.',
   sourcePaths: ['backend/src/services/boardingPolicy.ts'],
   tests: [{
     path: 'backend/src/services/boardingPolicy.test.ts',
@@ -85,11 +85,11 @@ export const testMap = mergeTestMaps([{
     path: 'backend/src/routes/sessions.test.ts',
     name: 'session passenger join route v2=%s > live bus %s > rejects malformed coordinate %p before recording membership',
     level: 'L1',
-    semantics: 'Real Express handlers and contract-checked HTTP responses with mocked auth/storage: both APIs reject malformed bus coordinates with 409 and no manifest update even when the passenger matches the formerly coerced location. Not emulator-backed.',
+    semantics: 'Real Express handlers and contract-checked HTTP responses with mocked auth/storage: both APIs reject malformed bus coordinates with 409 and no manifest update, with no passenger location in the request. Not emulator-backed.',
   }, {
     path: 'backend/src/routes/sessions.test.ts',
     name: 'session passenger join route v2=%s > allows first boarding at valid numeric zero coordinates',
     level: 'L1',
-    semantics: 'Both HTTP handlers acknowledge boarding and record membership for numeric zero bus/passenger coordinates using mocked storage.',
+    semantics: 'Both HTTP handlers acknowledge boarding and record membership for a bus fix and boarding stop at numeric zero coordinates using mocked storage.',
   }],
 }], gnssTestMap, emulatorTestMap, browserTestMap, mutationTestMap, apiTestMap, nativeTestMap, reviewedUnitTestMap, routingTestMap, productionAuditTestMap, automaticServiceTestMap);

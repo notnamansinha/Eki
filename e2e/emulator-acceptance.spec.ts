@@ -30,7 +30,7 @@ const prepareBoarding = async (page: Page) => {
 };
 const onBoard = (page: Page) => page.getByRole('group', { name: 'Your trip', exact: true }).getByText('On board', { exact: true });
 // There is no Board button. The synthetic bus has already reached the origin,
-// so choosing it sends the join with one location fix, as on arrival.
+// so choosing it sends the join (the trip alone, no location), as on arrival.
 const board = async (page: Page) => {
   await prepareBoarding(page);
   await expect(page.getByRole('button', { name: 'Board', exact: true })).toHaveCount(0);
@@ -228,19 +228,59 @@ test('boards without requesting a code and records one authenticated passenger',
   await prepareBoarding(page);
   await expect(page.getByRole('textbox', { name: 'Boarding code' })).toHaveCount(0);
   await expect(page.getByText(/8-character|8-CHAR CODE/)).toHaveCount(0);
-  expect((await submitted).postDataJSON()).not.toHaveProperty('boardingCode');
+  // Only the trip: no boarding code and no passenger location.
+  expect((await submitted).postDataJSON()).toEqual({ boardingStopId: 'origin', alightingStopId: 'end' });
   await expect(onBoard(page)).toBeVisible();
   expect((await evidence(request)).passengerIds).toEqual(['qa_passenger']);
   await page.screenshot({ path: info.outputPath('passenger-board-without-code.png'), fullPage: true });
 });
 
-test('rejects distant geolocation without a manifest or optimistic success', async ({ page, context, request }) => {
-  await context.setGeolocation({ latitude: 23.02, longitude: 72, accuracy: 5 });
-  await page.goto('/'); await login(page); await prepareBoarding(page);
-  await expect(page.getByRole('alert')).toContainText('near the bus');
-  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
-  expect((await evidence(request)).passengerIds).toEqual([]);
+// The user's request (15 Dec 2026): Eki never takes the passenger's location. A
+// passenger whose stop the bus has not reached yet waits, with no location
+// prompt, no join and no manifest entry; the backend judges arrival from the bus.
+test('waits for the bus at a later stop without location or a manifest entry', async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const used: string[] = [];
+    (window as typeof window & { qaLocationUse?: string[] }).qaLocationUse = used;
+    const geolocation = navigator.geolocation;
+    if (geolocation) {
+      for (const name of ['getCurrentPosition', 'watchPosition'] as const) {
+        Object.defineProperty(geolocation, name, { configurable: true, value: () => { used.push(name); return 0; } });
+      }
+    }
+    const query = navigator.permissions?.query?.bind(navigator.permissions);
+    if (query) {
+      Object.defineProperty(navigator.permissions, 'query', { configurable: true, value: (descriptor: PermissionDescriptor) => {
+        if (descriptor.name === 'geolocation') used.push('permissions.query');
+        return query(descriptor);
+      } });
+    }
+  });
+  // The bar may try once while the bus is a minute out; the backend, judging from
+  // the bus alone, refuses it as not yet at the stop, and the bar waits quietly.
+  const joins: Promise<unknown>[] = [];
+  page.on('response', response => {
+    const sent = response.request();
+    if (!sent.url().endsWith('/api/sessions/qa_session/join') || sent.method() !== 'POST') return;
+    joins.push(response.json().catch(() => null).then(body => ({ trip: sent.postDataJSON(), status: response.status(), code: (body as { code?: string } | null)?.code })));
+  });
+  await page.goto('/'); await login(page);
+  await page.getByRole('button', { name: 'Track Synthetic route', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Boarding stop', exact: true }).click();
+  // The bus waits at the origin, 200 m short of the middle stop.
+  await choose(page, 'Synthetic middle');
+  await choose(page, 'Synthetic end');
+  const trip = page.getByRole('group', { name: 'Your trip', exact: true });
+  await expect(trip).toBeVisible();
+  await expect(trip.getByText('You are marked on board when the bus reaches your stop. Your location is not used.')).toBeVisible();
+  await page.waitForTimeout(1_500);
+  for (const join of await Promise.all(joins)) {
+    expect(join).toEqual({ trip: { boardingStopId: 'middle', alightingStopId: 'end' }, status: 409, code: 'BUS_NOT_AT_STOP' });
+  }
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(onBoard(page)).toHaveCount(0);
+  expect((await evidence(request)).passengerIds).toEqual([]);
+  expect(await page.evaluate(() => (window as typeof window & { qaLocationUse?: string[] }).qaLocationUse)).toEqual([]);
 });
 
 test('chat reconciles a lost acknowledgement into one durable message and listener delivery', async ({ page, request }) => {

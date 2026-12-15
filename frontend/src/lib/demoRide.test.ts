@@ -147,7 +147,7 @@ describe("shared demo ride", () => {
     expect(session()).not.toBe(second);
   });
 
-  it("boards after a short pause without a location check, and can be cancelled", async () => {
+  it("boards after a short pause without a join request, and can be cancelled", async () => {
     vi.useFakeTimers({ now: NOW });
     const boarded = vi.fn();
     void boardDemoRide().then(boarded);
