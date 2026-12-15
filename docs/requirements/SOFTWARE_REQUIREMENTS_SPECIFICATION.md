@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-REQ-001 | 8.1 | Current | 2026-12-12 |
+| EKI-REQ-001 | 8.2 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -450,7 +450,7 @@ These operations have no screen in the admin workspace.
 |---|---|---|---|---|
 | FR-SYS-001 | `POST /api/devices/{deviceId}/telemetry` shall accept exactly one of three closed schemas (nine fields, eight without `gpsHdop`, legacy six without `seq` and `deviceSentAt`) and reject anything else with 400. | `backend/src/services/telemetryPayload.ts:1-34,73-83` | T | Implemented |
 | FR-SYS-002 | The backend shall require latitude within 90 degrees, longitude within 180 degrees, speed 0 to 200 km/h, heading from 0 to below 360, `gpsHdop` 0 to 99, motion `moving`, `stopped` or `uncertain`, `seq` 1 to 4,294,967,295, a sample time from 60 s before to 10 s after server time, and a send time not before the sample time. | `backend/src/services/telemetryPayload.ts:86-138` | T | Implemented |
-| FR-SYS-003 | The backend shall verify the `Device` secret (20 to 512 characters) against a salted scrypt verifier with a timing-safe comparison, cache valid credentials for 60 s and invalid ones for 5 s (at most 1,000 each), and invalidate caches on every replica when a credential changes. | `backend/src/services/deviceTelemetryService.ts:49-54,186-187,307-388,831-837` | T | Implemented |
+| FR-SYS-003 | The backend shall verify the `Device` secret (20 to 512 characters) against a salted scrypt verifier with a timing-safe comparison, cache valid credentials for 60 s and invalid ones for 5 s (at most 1,000 each), and invalidate caches on every replica when a credential changes; the first check of a process shall wait at most 2 s for the invalidation listener's initial snapshot, so that snapshot does not fail a valid credential. | `backend/src/services/deviceTelemetryService.ts:49-54,186-187,307-388,831-837` | T | Implemented |
 | FR-SYS-004 | The backend shall take the bus and route from the device registry and return 403 unless the device is enabled and its bus and route exist and the route is assigned to the bus. | `backend/src/services/deviceTelemetryService.ts:330-350,480-503` | T | Implemented |
 | FR-SYS-005 | The backend shall treat a sample as new only when its timestamp is later, or equal with a higher `seq`; it shall answer 202 for a new sample and 200 for a duplicate or older one, which is not processed further. | `backend/src/services/deviceTelemetryService.ts:246-273,658-665`, `backend/src/routes/devices.ts:110-164` | T | Implemented |
 | FR-SYS-006 | The backend shall write `activeBuses/{busId}_{routeId}` in one RTDB transaction with the raw location, `deviceState` `online`, `signalState` (`gnss_lost` for an uncertain sample) and server receipt time, and shall never create ride lifecycle fields from telemetry. | `backend/src/services/deviceTelemetryService.ts:119-126,737-792` | T | Implemented |

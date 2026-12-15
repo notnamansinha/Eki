@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const harness = vi.hoisted(() => ({
   collections: new Map<string, Map<string, Record<string, unknown>>>(),
@@ -9,6 +9,11 @@ const harness = vi.hoisted(() => ({
   connectedListener: undefined as ((snapshot: { val(): unknown }) => void) | undefined,
   liveNode: null as Record<string, unknown> | null,
   releaseChecks: [] as unknown[][],
+  // The credential version listener's callbacks by event, and how its
+  // `once("value")` read settles (immediately with no override).
+  versionListeners: new Map<string, (snapshot: { key: string | null }) => void>(),
+  versionsOnce: undefined as (() => Promise<unknown>) | undefined,
+  versionOnceCalls: 0,
 }));
 
 vi.mock("./automaticServiceAdmission", () => ({
@@ -37,10 +42,18 @@ vi.mock("../lib/firebaseAdmin", () => ({
   },
   rtdb: {
     ref: (path: string) => ({
-      on: (_event: string, callback: (snapshot: { val(): unknown }) => void, error: (error: Error) => void) => {
-        if (path !== ".info/connected") { harness.invalidationError = error; return; }
+      on: (event: string, callback: (snapshot: { val(): unknown; key: string | null }) => void, error: (error: Error) => void) => {
+        if (path !== ".info/connected") {
+          harness.invalidationError = error;
+          harness.versionListeners.set(event, callback);
+          return;
+        }
         harness.connectedListener = callback;
-        callback({ val: () => harness.connected });
+        callback({ val: () => harness.connected, key: null });
+      },
+      once: () => {
+        harness.versionOnceCalls += 1;
+        return harness.versionsOnce ? harness.versionsOnce() : Promise.resolve({ val: () => null });
       },
       off: () => undefined,
       set: async () => undefined,
@@ -366,6 +379,145 @@ describe("HTTPS device credentials", () => {
     await expect(
       verifyDeviceSecretHash(plainSecret, "malformed"),
     ).resolves.toBe(false);
+  });
+});
+
+/**
+ * The credential version listener attaches on the first credential check. RTDB
+ * then raises one child_added per device already listed, and the location's
+ * value event after them; a fill must not overlap those initial events.
+ */
+describe("credential version listener on a fresh process", () => {
+  type Service = typeof import("./deviceTelemetryService");
+  const secret = "valid-device-secret-with-enough-entropy";
+  const assigned = { status: "assigned", assignment: { busId: "bus_1", routeId: "route_1" } };
+  let fresh: Service;
+
+  /** The listener's initial server snapshot, listing `keys`, delivered when the test says. */
+  function versionSnapshot(keys: string[]) {
+    let loaded!: (snapshot: unknown) => void;
+    const value = new Promise<unknown>(resolve => { loaded = resolve; });
+    return {
+      value,
+      deliver() {
+        for (const key of keys) harness.versionListeners.get("child_added")?.({ key });
+        loaded({ val: () => Object.fromEntries(keys.map(key => [key, { nonce: "n" }])) });
+      },
+    };
+  }
+
+  beforeEach(async () => {
+    vi.resetModules();
+    harness.versionListeners.clear();
+    harness.versionsOnce = undefined;
+    harness.versionOnceCalls = 0;
+    fresh = await import("./deviceTelemetryService");
+    harness.collections.set("devices", new Map([["device_1", {
+      busId: "bus_1", routeId: "route_1", enabled: true, secretHash: await hashDeviceSecret(secret),
+    }]]));
+    harness.collections.set("buses", new Map([["bus_1", { assignedRoutes: ["route_1"] }]]));
+    harness.collections.set("routes", new Map([["route_1", {}]]));
+  });
+  afterEach(() => {
+    harness.versionsOnce = undefined;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("answers the first credential check on a fresh process without a retryable invalidation when the versions snapshot lists the device", async () => {
+    const snapshot = versionSnapshot(["device_1"]);
+    harness.versionsOnce = () => snapshot.value;
+    // The registry read is slower than the RTDB snapshot, as on a cold start.
+    harness.beforeReturn = async collection => {
+      if (collection === "devices") await new Promise(done => setTimeout(done, 20));
+    };
+    const pending = fresh.checkDeviceCredentials("device_1", secret, 1_000);
+    setTimeout(() => snapshot.deliver(), 0);
+    await expect(pending).resolves.toEqual(assigned);
+  });
+
+  it("still fails a fill with a retryable invalidation when a version changes after the initial snapshot", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(done => { release = done; });
+    let entered!: () => void;
+    const reading = new Promise<void>(done => { entered = done; });
+    harness.beforeReturn = async collection => { if (collection === "devices") { entered(); await gate; } };
+    const pending = fresh.checkDeviceCredentials("device_1", secret, 1_000);
+    await reading;
+    harness.versionListeners.get("child_changed")?.({ key: "device_1" });
+    release();
+    await expect(pending).rejects.toBeInstanceOf(fresh.DeviceCredentialVerificationInvalidatedError);
+    harness.beforeReturn = undefined;
+    await expect(fresh.checkDeviceCredentials("device_1", secret, 1_001)).resolves.toEqual(assigned);
+  });
+
+  it("shares one snapshot wait between concurrent first checks and never waits again", async () => {
+    const snapshot = versionSnapshot(["device_1", "device_2"]);
+    harness.versionsOnce = () => snapshot.value;
+    let settled = 0;
+    const pending = Array.from({ length: 3 }, () =>
+      fresh.checkDeviceCredentials("device_1", secret, 1_000).finally(() => { settled += 1; }));
+    pending.push(fresh.checkDeviceCredentials("device_2", secret, 1_000).finally(() => { settled += 1; }));
+    await new Promise(done => setTimeout(done, 10));
+    expect(settled).toBe(0);
+    expect(harness.reads).toEqual([]);
+    snapshot.deliver();
+    await expect(Promise.all(pending)).resolves.toEqual([assigned, assigned, assigned, { status: "invalid" }]);
+    expect(harness.versionOnceCalls).toBe(1);
+    // Once loaded, a later miss reads the registry without another snapshot wait.
+    harness.versionsOnce = () => new Promise(() => undefined);
+    fresh.invalidateDeviceCredentialCache("device_1");
+    await expect(fresh.checkDeviceCredentials("device_1", secret, 1_002)).resolves.toEqual(assigned);
+    expect(harness.versionOnceCalls).toBe(1);
+  });
+
+  it("verifies without the snapshot once 2 s have passed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    harness.versionsOnce = () => new Promise(() => undefined);
+    let settled = false;
+    const pending = fresh.checkDeviceCredentials("device_1", secret, 1_000).finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(settled).toBe(false);
+    expect(harness.reads).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    await expect(pending).resolves.toEqual(assigned);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("2000 ms"));
+  });
+
+  it("verifies at once when the snapshot read fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    harness.versionsOnce = () => Promise.reject(new Error("permission_denied"));
+    await expect(fresh.checkDeviceCredentials("device_1", secret, 1_000)).resolves.toEqual(assigned);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Credential version snapshot"), expect.any(Error));
+  });
+
+  it("releases waiting checks when the listener fails before its snapshot loads", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    harness.versionsOnce = () => new Promise(() => undefined);
+    const pending = fresh.checkDeviceCredentials("device_1", secret, 1_000);
+    await vi.advanceTimersByTimeAsync(10);
+    harness.invalidationError!(new Error("Listener unavailable"));
+    // No timer is advanced past the cap: the failure itself lets the check go on.
+    vi.useRealTimers();
+    await expect(pending).resolves.toEqual(assigned);
+  });
+
+  it("waits for the new initial snapshot after the listener fails and attaches again", async () => {
+    await expect(fresh.checkDeviceCredentials("device_1", secret, 1_000)).resolves.toEqual(assigned);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    harness.invalidationError!(new Error("Listener unavailable"));
+    const snapshot = versionSnapshot(["device_1"]);
+    harness.versionsOnce = () => snapshot.value;
+    harness.beforeReturn = async collection => {
+      if (collection === "devices") await new Promise(done => setTimeout(done, 20));
+    };
+    const pending = fresh.checkDeviceCredentials("device_1", secret, 1_001);
+    setTimeout(() => snapshot.deliver(), 0);
+    await expect(pending).resolves.toEqual(assigned);
+    expect(harness.versionOnceCalls).toBe(2);
   });
 });
 

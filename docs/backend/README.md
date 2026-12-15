@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-001 | 1.6 | Current | 2026-12-02 |
+| EKI-PKG-001 | 1.7 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -86,7 +86,7 @@ Use `/live` to decide whether to restart the process and `/health` to decide whe
 
 ## 7. Logging and tracing
 
-The backend writes structured JSON logs to standard output through `pino`, at the level set by `LOG_LEVEL` (default `info`). `console` calls are routed through the same logger, which also emits each record as an OpenTelemetry log record. Keys that name credentials, tokens, e-mail addresses, phone numbers or coordinates are replaced with `[REDACTED]`, and bearer values and Grafana Cloud tokens in messages are masked. Strings are cut at 2,000 characters, arrays at 25 items and objects at 4 levels of nesting. A record that cannot be serialized is written with `[UNSERIALIZABLE]` details or dropped; logging never throws into the caller (`src/lib/logger.ts`).
+The backend writes structured JSON logs to standard output through `pino`, at the level set by `LOG_LEVEL` (default `info`). `console` calls are routed through the same logger, which also emits each record as an OpenTelemetry log record. Keys that name credentials, tokens, e-mail addresses, phone numbers or coordinates are replaced with `[REDACTED]`, and bearer values and Grafana Cloud tokens in messages are masked. Strings are cut at 2,000 characters, arrays at 25 items and objects at 4 levels of nesting. An error is logged with its type, message, stack and `cause`, following the cause chain to the same 4 levels. A record that cannot be serialized is written with `[UNSERIALIZABLE]` details or dropped; logging never throws into the caller (`src/lib/logger.ts`).
 
 OpenTelemetry traces, metrics and logs are exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set and `OTEL_SDK_DISABLED` is not `true`. The default service name is `eki-backend` and 10% of new root traces are sampled unless `OTEL_TRACES_SAMPLER` is set. Span URLs are redacted, and `/health` and `/live` requests are not traced.
 
