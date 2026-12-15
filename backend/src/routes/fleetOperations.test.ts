@@ -338,6 +338,61 @@ describe("fleet operation resources", () => {
     expect(response.status).toBe(200);
     expect(state.docs.get("buses/bus_1")).toEqual({ id: "bus_1", name: "New bus", assignedRoutes: [] });
   });
+  it("stores a vehicle's route schedule sorted by start and refreshes its trackers' cached schedule", async () => {
+    state.docs.delete("drivers/driver_1"); state.docs.delete("buses/bus_1");
+    state.docs.set("routes/route_1", { name: "Morning" }); state.docs.set("routes/route_2", { name: "Evening" });
+    state.docs.set("devices/device_1", { busId: "bus_1", routeId: "route_1" });
+    const put = (body: unknown) => contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const response = await put({ name: "Bus", assignedRoutes: ["route_1", "route_2"], routeSchedule: [
+      { routeId: "route_2", start: "17:00", end: "21:00" }, { routeId: "route_1", start: "06:00", end: "12:00" }] });
+    expect(response.status).toBe(200);
+    expect(state.docs.get("buses/bus_1")).toEqual({ id: "bus_1", name: "Bus", assignedRoutes: ["route_1", "route_2"], routeSchedule: [
+      { routeId: "route_1", start: "06:00", end: "12:00" }, { routeId: "route_2", start: "17:00", end: "21:00" }] });
+    expect(state.mirrors.device_1).toMatchObject({ nonce: expect.any(String) });
+    // An empty schedule removes the saved one.
+    expect((await put({ name: "Bus", assignedRoutes: ["route_1", "route_2"], routeSchedule: [] })).status).toBe(200);
+    expect(state.docs.get("buses/bus_1")).not.toHaveProperty("routeSchedule");
+    state.docs.delete("devices/device_1");
+  });
+  it("keeps a saved route schedule when a request leaves it out, as an admin tab opened before the schedule existed does", async () => {
+    state.docs.delete("drivers/driver_1");
+    state.docs.set("routes/route_1", { name: "Morning" }); state.docs.set("routes/route_2", { name: "Evening" });
+    const routeSchedule = [{ routeId: "route_1", start: "06:00", end: "12:00" }, { routeId: "route_2", start: "17:00", end: "21:00" }];
+    state.docs.set("buses/bus_1", { id: "bus_1", name: "Before", assignedRoutes: ["route_1", "route_2"], routeSchedule });
+    const put = (body: unknown) => contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+    expect((await put({ name: "Renamed", assignedRoutes: ["route_1", "route_2"] })).status).toBe(200);
+    expect(state.docs.get("buses/bus_1")).toEqual({ id: "bus_1", name: "Renamed", assignedRoutes: ["route_1", "route_2"], routeSchedule });
+
+    // Removing a route the kept schedule names would silently disable it: refused, nothing saved.
+    const before = structuredClone(state.docs.get("buses/bus_1"));
+    const refused = await put({ name: "Renamed again", assignedRoutes: ["route_1"] });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toMatch(/route times/);
+    expect(state.docs.get("buses/bus_1")).toEqual(before);
+  });
+  it("refuses an invalid route schedule with a reason and saves nothing", async () => {
+    state.docs.delete("drivers/driver_1");
+    state.docs.set("routes/route_1", { name: "Morning" }); state.docs.set("routes/route_2", { name: "Evening" });
+    const saved = { id: "bus_1", name: "Before", assignedRoutes: ["route_1", "route_2"] };
+    state.docs.set("buses/bus_1", saved);
+    const cases: [unknown, RegExp][] = [
+      [[{ routeId: "route_3", start: "06:00", end: "12:00" }], /assigned routes/],
+      [[{ routeId: "route_1", start: "12:00", end: "06:00" }], /end after it starts/],
+      [[{ routeId: "route_1", start: "6:00", end: "12:00" }], /HH:mm/],
+      [[{ routeId: "route_1", start: "06:00", end: "12:00" }, { routeId: "route_2", start: "11:00", end: "21:00" }], /overlap/],
+      [[{ routeId: "route_1", start: "06:00", end: "12:00", extra: true }], /exactly a route, a start and an end/],
+      [{ routeId: "route_1" }, /list of time windows/],
+      [Array.from({ length: 13 }, (_, hour) => ({ routeId: "route_1", start: `${String(hour).padStart(2, "0")}:00`, end: `${String(hour).padStart(2, "0")}:30` })), /at most 12/],
+    ];
+    for (const [routeSchedule, reason] of cases) {
+      const response = await contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "After", assignedRoutes: ["route_1", "route_2"], routeSchedule }) });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toMatch(reason);
+    }
+    expect(state.docs.get("buses/bus_1")).toEqual(saved);
+  });
   it("asks the worker for one fleet reconciliation, after a quiet period, following a successful admin change only", async () => {
     const { FLEET_RECONCILE_KICK_DEBOUNCE_MS, setFleetReconcileKick } = await import("../services/fleetMutationLock");
     const kick = vi.fn(); setFleetReconcileKick(kick);

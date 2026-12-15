@@ -16,7 +16,7 @@ const fixture = vi.hoisted(() => ({
   activeB: 1, availableB: 0,
   carousel: null as null | { getDirectionState: (id: string) => unknown; getAvailableBusesCount: (id: string) => number },
   visibility: "visible" as "visible" | "hidden", online: true,
-  status: vi.fn<(sessionId: string, signal?: AbortSignal) => Promise<{ sessionId: string; busId: string; routeId: string; status: string }>>(),
+  status: vi.fn<(sessionId: string, signal?: AbortSignal) => Promise<{ sessionId: string; busId: string; routeId: string; status: string; completionReason?: string }>>(),
 }));
 const observe = (next: () => void) => { fixture.observers.add(next); return () => { fixture.observers.delete(next); }; };
 const revision = () => fixture.revision;
@@ -490,6 +490,18 @@ describe("scoped passenger acceptance", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(screen.getByText("Your joined ride was interrupted.")).toBeTruthy();
     expect(screen.queryByText(/Having trouble|Status checks paused/)).toBeNull();
+    expect(localStorage.getItem("eki:joinedRide:passenger")).toBeNull();
+  });
+
+  // A ride the backend completed after it reached no stop for hours never got to its terminus.
+  it("ends a joined ride completed for no progress as one that ended before the terminus", async () => {
+    await mountJoined(); vi.useFakeTimers();
+    fixture.status.mockResolvedValue({ sessionId: "old", busId: "bus", routeId: "A", status: "completed", completionReason: "no_progress_timeout" });
+    await act(async () => { emit("A", null); await flush(); }); await act(flush);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByText("Your joined ride was closed before the terminus.")).toBeTruthy();
+    expect(screen.getByText("The ride ended before the terminus.")).toBeTruthy();
+    expect(screen.queryByText("The bus has reached the terminus.")).toBeNull();
     expect(localStorage.getItem("eki:joinedRide:passenger")).toBeNull();
   });
 

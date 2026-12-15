@@ -4,20 +4,18 @@ import { FieldPath, FieldValue } from "firebase-admin/firestore";
 import { requireAuth } from "../middleware/requireAuth";
 import { hasCurrentAdminAuthority } from "../middleware/adminAuthority";
 import { db, rtdb } from "../lib/firebaseAdmin";
-import { haversineMeters } from "../lib/geo";
 import { singleRouteParam } from "../lib/requestParams";
 import { normalizeRideDirection } from "../lib/rideDirection";
+import { NO_PROGRESS_COMPLETION_REASON } from "../services/abandonedRideReconciliationLogic";
 import {
   evaluateChatRate,
   moderateChatText,
 } from "../services/chatRateLimit";
 import {
-  JOIN_RADIUS_M,
-  MAX_PASSENGER_ACCURACY_M,
+  boardingStopArrival,
   generateBoardingCode,
   normalizeBoardingCode,
-  validateLiveBoardingProjection,
-  validatePassengerPosition,
+  rideStopsForBoarding,
   validateStopSelection,
 } from "../services/boardingPolicy";
 
@@ -33,8 +31,10 @@ const CHAT_STATUSES = new Set(["armed", "active"]);
 // document cap — so a join-request spammer cannot brick the session doc for
 // every other passenger (issue #75).
 const MAX_PASSENGER_MANIFEST_ENTRIES = 1000;
-/** `code` on the join route's 403 when the passenger is outside JOIN_RADIUS_M of the bus. */
-export const TOO_FAR_FROM_BUS = "TOO_FAR_FROM_BUS";
+/** `code` on the join route's 409 while the bus has not reached the passenger's boarding stop. */
+export const BUS_NOT_AT_STOP = "BUS_NOT_AT_STOP";
+/** `code` on the join route's 409 once the bus has passed the passenger's destination too. */
+export const TRIP_PASSED = "TRIP_PASSED";
 
 type AuthenticatedRequest = Request & {
   user?: {
@@ -180,9 +180,10 @@ async function issueBoardingCode(req: AuthenticatedRequest, res: Response) {
 /**
  * POST /api/sessions/:sessionId/join
  *
- * Passenger boarding requires a verified account, ordered stops and proximity
- * to a fresh trusted bus fix. Browser location is client supplied; it is not
- * independent proof of physical presence. No driver code is required.
+ * Passenger boarding requires a verified account and ordered stops. A first
+ * boarding goes ahead once this ride's bus has reached the boarding stop,
+ * judged from the bus alone (trip-state progress or its own fresh fix). The
+ * passenger's location is never asked for or used. No driver code is required.
  */
 async function joinSession(req: AuthenticatedRequest, res: Response) {
   const sessionId = singleRouteParam(req.params.sessionId);
@@ -196,11 +197,6 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
     return;
   }
 
-  const passengerPosition = validatePassengerPosition(
-    req.body?.lat,
-    req.body?.lng,
-    req.body?.accuracy,
-  );
   try {
     const sessionRef = db.collection("ride_sessions").doc(sessionId);
     const session = await sessionRef.get();
@@ -232,28 +228,14 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
       );
     }
 
-    // An already-authorized passenger may correct their selected stops after
-    // location permission disappears. First-time boarding still requires a
-    // fresh proximity check, and the transaction below rechecks membership.
-    const requiresProximity = !hasPassenger(passengerManifest(data.passengers), user.uid);
-    if (requiresProximity && !passengerPosition) {
-      const reported = req.body?.accuracy;
-      if (
-        typeof reported === "number" && Number.isFinite(reported) &&
-        reported > MAX_PASSENGER_ACCURACY_M &&
-        validatePassengerPosition(req.body?.lat, req.body?.lng, 0)
-      ) {
-        throw new BoardingPolicyError(
-          400,
-          `Your location is too imprecise (about ${Math.round(reported)} m). Move to open sky or turn on precise location, then try again.`,
-        );
-      }
-      throw new BoardingPolicyError(400, "Location access is required to board this bus.");
-    }
+    // A passenger already on board may change stops at any time. A first
+    // boarding waits for the bus to reach the boarding stop, and the
+    // transaction below rechecks membership.
+    const requiresArrival = !hasPassenger(passengerManifest(data.passengers), user.uid);
 
     const [route, liveSnapshot] = await Promise.all([
       db.collection("routes").doc(routeId).get(),
-      requiresProximity
+      requiresArrival
         ? rtdb.ref(`activeBuses/${busId}_${routeId}`).once("value")
         : Promise.resolve(null),
     ]);
@@ -267,25 +249,33 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
       throw new BoardingPolicyError(400, "Select valid stops in route order.");
     }
 
-    if (requiresProximity) {
-      const busPosition = validateLiveBoardingProjection(
+    if (requiresArrival) {
+      const arrival = boardingStopArrival(
         liveSnapshot?.val() as Record<string, unknown> | null,
         { sessionId, busId, routeId },
+        rideStopsForBoarding(route.data()?.stops, direction),
+        stopSelection,
       );
-      if (!busPosition) {
+      if (arrival === "unavailable") {
         throw new BoardingPolicyError(
           409,
           "The live bus position is unavailable; wait for a fresh hardware fix.",
         );
       }
-      const distanceM = haversineMeters(passengerPosition!, busPosition);
-      if (!Number.isFinite(distanceM) || distanceM > JOIN_RADIUS_M) {
-        // Say how far, so the passenger can tell a distant bus from a poor fix.
-        // The code tells the proximity refusal apart from other 403s (a
-        // missing profile), so the client explains only this one as "too far".
-        throw new BoardingPolicyError(403, Number.isFinite(distanceM)
-          ? `You must be near the bus to board: you are about ${Math.round(distanceM / 10) * 10} m away, and boarding needs ${JOIN_RADIUS_M} m or less.`
-          : "You must be near the bus to board.", TOO_FAR_FROM_BUS);
+      // The codes let the client wait quietly for the bus rather than show an error.
+      if (arrival === "not_yet") {
+        throw new BoardingPolicyError(
+          409,
+          "The bus has not reached your stop yet. You are marked on board when it does.",
+          BUS_NOT_AT_STOP,
+        );
+      }
+      if (arrival === "trip_passed") {
+        throw new BoardingPolicyError(
+          409,
+          "This bus has passed your stops. Choose stops ahead of it.",
+          TRIP_PASSED,
+        );
       }
     }
 
@@ -326,10 +316,10 @@ async function joinSession(req: AuthenticatedRequest, res: Response) {
         );
       }
       const existingPassenger = passengerStillExists ? passengers[user.uid] : undefined;
-      if (!requiresProximity && !passengerStillExists) {
+      if (!requiresArrival && !passengerStillExists) {
         throw new BoardingPolicyError(
           409,
-          "Passenger membership changed; verify proximity and board again.",
+          "Passenger membership changed; board again.",
         );
       }
       transaction.update(
@@ -567,7 +557,11 @@ router.get("/:sessionId/status", requireAuth, async (req: AuthenticatedRequest, 
       (entry.alightingStopId === null || (typeof entry.alightingStopId === "string" && SAFE_ID.test(entry.alightingStopId)))
       ? { boardingStopId: entry.boardingStopId, alightingStopId: entry.alightingStopId }
       : undefined;
+    // A ride the worker completed after it stopped reaching stops says so, so
+    // the passenger is not told the bus reached its terminus.
+    const completedWithoutProgress = data.status === "completed" && data.completionReason === NO_PROGRESS_COMPLETION_REASON;
     res.json({ sessionId, busId: data.busId, routeId: data.routeId, status: data.status,
+      ...(completedWithoutProgress ? { completionReason: NO_PROGRESS_COMPLETION_REASON } : {}),
       ...(ownBoarding ? { boarding: ownBoarding } : {}) });
   } catch { res.status(503).json({ error: "Ride status is temporarily unavailable." }); }
 });

@@ -48,8 +48,9 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.example.test");
   // Off unless turned on (recordings and fixtures); these tests turn it on.
   vi.stubEnv("NEXT_PUBLIC_DEMO_RIDE", "true");
+  // Spies only: the passenger's location is never asked for.
   Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
-    getCurrentPosition: vi.fn(), watchPosition: () => 1, clearWatch: () => {},
+    getCurrentPosition: vi.fn(), watchPosition: vi.fn(() => 1), clearWatch: () => {},
   } });
 });
 afterEach(() => { cleanup(); resetDemoRideForTests(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); localStorage.clear(); });
@@ -88,17 +89,18 @@ describe("demo ride in Live routes", () => {
 });
 
 describe("riding the demo", () => {
-  it("opens with the From → To bar, no chat and no location prompt for walking time", async () => {
+  it("opens with the From → To bar, no chat and no location prompt", async () => {
     render(<PassengerWorkspace />);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Try the demo ride" }));
     expect(await screen.findByRole("combobox", { name: "Boarding stop" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Demo ride" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
-    expect(mocks.mapProps.at(-1)?.offerLocation).toBe(false);
+    expect(screen.queryByRole("button", { name: "Allow location" })).toBeNull();
+    expect(navigator.geolocation.watchPosition).not.toHaveBeenCalled();
   });
 
-  it("boards without location or the backend, keeps no joined-ride pointer, and ends without feedback", async () => {
+  it("boards without the backend, keeps no joined-ride pointer, and ends without feedback", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
     render(<PassengerWorkspace />);

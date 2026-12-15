@@ -1,10 +1,78 @@
 import { describe, expect, it } from "vitest";
 import {
   abandonedRideThresholdMs,
+  DEFAULT_RIDE_NO_PROGRESS_MS,
+  latestRideProgress,
   latestSessionActivity,
+  noProgressDecision,
   reconciliationDecision,
+  rideNoProgressThresholdMs,
   timestampMillis,
 } from "./abandonedRideReconciliationLogic";
+
+describe("no-progress ride completion logic", () => {
+  const HOUR = 60 * 60_000;
+  const now = 1_800_000_000_000;
+  const cutoff = now - 3 * HOUR;
+  const activeRide = (stopTimes: number[], extra: Record<string, unknown> = {}) => ({
+    status: "active", startTime: now - 10 * HOUR,
+    stopsReached: Object.fromEntries(stopTimes.map((timestamp, index) => [`stop_${index}`, { stopId: `stop_${index}`, timestamp }])),
+    ...extra,
+  });
+
+  it.each([
+    [undefined, DEFAULT_RIDE_NO_PROGRESS_MS],
+    ["", DEFAULT_RIDE_NO_PROGRESS_MS],
+    ["0.5", DEFAULT_RIDE_NO_PROGRESS_MS],
+    ["abc", DEFAULT_RIDE_NO_PROGRESS_MS],
+    ["1", HOUR],
+    ["4", 4 * HOUR],
+  ])("reads RIDE_NO_PROGRESS_HOURS %j as %d ms", (value, expected) => {
+    expect(rideNoProgressThresholdMs(value)).toBe(expected);
+  });
+
+  it("dates progress from the newest stop record, else from activation", () => {
+    expect(latestRideProgress(activeRide([now - 9 * HOUR, now - 5 * HOUR]))).toBe(now - 5 * HOUR);
+    expect(latestRideProgress({ status: "active", startTime: now - 7 * HOUR })).toBe(now - 7 * HOUR);
+    // Firestore timestamps from the trip engine count too.
+    expect(latestRideProgress(activeRide([]))).toBe(now - 10 * HOUR);
+    expect(latestRideProgress({ stopsReached: { a: { timestamp: { toMillis: () => now - HOUR } } } })).toBe(now - HOUR);
+  });
+
+  it("completes an active ride whose last stop is older than the threshold, however fresh its telemetry", () => {
+    const live = { sessionId: "s1", tripState: "in_service", timestamp: now - 1000 };
+    expect(noProgressDecision("s1", activeRide([now - 8 * HOUR, now - 4 * HOUR]), null, live, cutoff))
+      .toEqual({ stalled: true, lastProgress: now - 4 * HOUR, reason: "stalled" });
+  });
+
+  it("keeps a ride that reached a stop inside the threshold", () => {
+    expect(noProgressDecision("s1", activeRide([now - 2 * HOUR]), null, null, cutoff))
+      .toMatchObject({ stalled: false, reason: "progressing" });
+  });
+
+  it.each(["pending", "armed", "completed", "interrupted"])("never completes a %s session", status => {
+    expect(noProgressDecision("s1", activeRide([now - 8 * HOUR], { status }), null, null, cutoff))
+      .toMatchObject({ stalled: false, reason: "not_active" });
+  });
+
+  it("leaves an active ride with no stop record to the abandoned-ride rule", () => {
+    expect(noProgressDecision("s1", activeRide([]), null, null, cutoff))
+      .toMatchObject({ stalled: false, reason: "no_stop_reached" });
+  });
+
+  it("leaves a ride that is confirming its terminal to the trip state engine", () => {
+    const ride = activeRide([now - 8 * HOUR]);
+    expect(noProgressDecision("s1", ride, null, { sessionId: "s1", tripState: "completed" }, cutoff).reason).toBe("completing");
+    expect(noProgressDecision("s1", ride, { sessionId: "s1", tripState: "completed" }, null, cutoff).reason).toBe("completing");
+    // Another session's terminal state on the same key says nothing about this ride.
+    expect(noProgressDecision("s1", ride, null, { sessionId: "s2", tripState: "completed" }, cutoff).stalled).toBe(true);
+  });
+
+  it("does not complete a ride whose progress time cannot be read", () => {
+    expect(noProgressDecision("s1", { status: "active", stopsReached: { a: { stopId: "a" } } }, null, null, cutoff))
+      .toMatchObject({ stalled: false, reason: "unknown_progress" });
+  });
+});
 
 describe("abandoned ride reconciliation logic", () => {
   const cutoff = 1_800_000_000_000;

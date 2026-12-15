@@ -1,16 +1,20 @@
 import { assertWorkerLeadership, workerTransaction, workerRtdbTransaction } from "../lib/workerFence";
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
-import type { Database } from "firebase-admin/database";
+import { FieldValue, type DocumentReference, type Firestore } from "firebase-admin/firestore";
+import type { Database, Reference } from "firebase-admin/database";
 import { db, rtdb } from "../lib/firebaseAdmin";
 import {
   abandonedRideThresholdMs,
   latestActiveRideActivity,
   latestLiveBusActivity,
   matchingSession,
+  NO_PROGRESS_COMPLETION_REASON,
+  noProgressDecision,
   reconciliationDecision,
+  rideNoProgressThresholdMs,
   timestampMillis,
 } from "./abandonedRideReconciliationLogic";
 import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
+import { newerJourneyLocation } from "./journeyLocation";
 
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { reconciliationPage, forEachBounded, settleTogether } from "../lib/reconciliationPages";
@@ -35,10 +39,15 @@ export interface AbandonedRideReconciliationSummary {
   dryRun: boolean;
   now: number;
   thresholdMs: number;
+  noProgressThresholdMs: number;
   scanned: number;
   nextCursor: string | null;
   staleIds: string[];
   interruptedIds: string[];
+  /** Active rides with no new stop for noProgressThresholdMs (dry runs list them too). */
+  stalledIds: string[];
+  /** Stalled rides this run completed with completionReason "no_progress_timeout". */
+  completedIds: string[];
   protectedIds: string[];
   skippedIds: string[];
   activeRideIdsDeleted: string[];
@@ -49,9 +58,31 @@ export interface AbandonedRideReconciliationOptions {
   cursor?: string;
   now?: number;
   thresholdMs?: number;
+  noProgressThresholdMs?: number;
   dryRun?: boolean;
   firestore?: Firestore;
   realtimeDatabase?: Database;
+}
+
+function emptySummary(dryRun: boolean, now: number, thresholdMs: number, noProgressThresholdMs: number): AbandonedRideReconciliationSummary {
+  return {
+    dryRun, now, thresholdMs, noProgressThresholdMs,
+    scanned: 0, nextCursor: null,
+    staleIds: [], interruptedIds: [], stalledIds: [], completedIds: [],
+    protectedIds: [], skippedIds: [], activeRideIdsDeleted: [], liveNodeKeysRetired: [],
+  };
+}
+
+function checkedThresholds(options: AbandonedRideReconciliationOptions): { thresholdMs: number; noProgressThresholdMs: number } {
+  const thresholdMs = options.thresholdMs ?? abandonedRideThresholdMs();
+  if (!Number.isFinite(thresholdMs) || thresholdMs < 60 * 60 * 1000) {
+    throw new Error("Abandoned ride threshold must be at least one hour.");
+  }
+  const noProgressThresholdMs = options.noProgressThresholdMs ?? rideNoProgressThresholdMs();
+  if (!Number.isFinite(noProgressThresholdMs) || noProgressThresholdMs < 60 * 60 * 1000) {
+    throw new Error("No-progress ride threshold must be at least one hour.");
+  }
+  return { thresholdMs, noProgressThresholdMs };
 }
 
 /**
@@ -68,36 +99,25 @@ export async function runAbandonedRideReconciliation(
 async function runReconciliationPage(options: AbandonedRideReconciliationOptions): Promise<AbandonedRideReconciliationSummary> {
   assertWorkerLeadership();
   const now = options.now ?? Date.now();
-  const thresholdMs = options.thresholdMs ?? abandonedRideThresholdMs();
-  if (!Number.isFinite(thresholdMs) || thresholdMs < 60 * 60 * 1000) {
-    throw new Error("Abandoned ride threshold must be at least one hour.");
-  }
+  const { thresholdMs, noProgressThresholdMs } = checkedThresholds(options);
   const dryRun = options.dryRun ?? false;
   const firestore = options.firestore ?? db;
   const realtimeDatabase = options.realtimeDatabase ?? rtdb;
   const cutoff = now - thresholdMs;
-  const summary: AbandonedRideReconciliationSummary = {
-    dryRun,
-    now,
-    thresholdMs,
-    scanned: 0, nextCursor: null,
-    staleIds: [],
-    interruptedIds: [],
-    protectedIds: [],
-    skippedIds: [],
-    activeRideIdsDeleted: [],
-    liveNodeKeysRetired: [],
-  };
+  const summary = emptySummary(dryRun, now, thresholdMs, noProgressThresholdMs);
 
   const page = await reconciliationPage(firestore.collection("ride_sessions")
     .where("status", "in", ["pending", "armed", "active"]), options.cursor);
   summary.scanned = page.docs.length; summary.nextCursor = page.nextCursor;
 
   await forEachBounded(page.docs, 4, sessionDocument =>
-    reconcileSession({ firestore, realtimeDatabase, cutoff, now, dryRun }, sessionDocument.id, sessionDocument.data(), summary));
+    reconcileSession({ firestore, realtimeDatabase, cutoff, noProgressThresholdMs, now, dryRun },
+      sessionDocument.id, sessionDocument.data(), summary));
 
   summary.staleIds.sort();
   summary.interruptedIds.sort();
+  summary.stalledIds.sort();
+  summary.completedIds.sort();
   summary.protectedIds = [...new Set(summary.protectedIds)].sort();
   summary.skippedIds.sort();
   summary.activeRideIdsDeleted.sort();
@@ -109,11 +129,16 @@ interface ReconciliationContext {
   firestore: Firestore;
   realtimeDatabase: Database;
   cutoff: number;
+  noProgressThresholdMs: number;
   now: number;
   dryRun: boolean;
 }
 
-/** Re-checks one session and, when it is still abandoned, retires its live node and then interrupts it. */
+/**
+ * Re-checks one session. An active ride that reached no stop for the
+ * no-progress threshold is completed; otherwise, when it is still abandoned,
+ * its live node is retired and then it is interrupted.
+ */
 async function reconcileSession(
   context: ReconciliationContext,
   sessionId: string,
@@ -137,6 +162,13 @@ async function reconcileSession(
       : null;
     const rawLive = initialLiveSnapshot.val();
     const initialLiveBus = rawLive && typeof rawLive === "object" && !Array.isArray(rawLive) ? rawLive as Record<string, unknown> : null;
+    const noProgressCutoff = now - context.noProgressThresholdMs;
+    if (noProgressDecision(sessionId, initialSession, initialActiveRide, initialLiveBus, noProgressCutoff).stalled) {
+      summary.stalledIds.push(sessionId);
+      if (dryRun) return;
+      await completeStalledRide(context, { sessionId, key, busId, activeRideRef, busLockRef, liveRef, initialLiveBus, noProgressCutoff }, summary);
+      return;
+    }
     const initialDecision = reconciliationDecision(
       sessionId,
       initialSession,
@@ -228,6 +260,102 @@ async function reconcileSession(
     if (retiredLiveRecord) summary.liveNodeKeysRetired.push(key);
 }
 
+interface StalledRide {
+  sessionId: string;
+  key: string;
+  busId: string;
+  activeRideRef: DocumentReference;
+  busLockRef: DocumentReference;
+  liveRef: Reference;
+  initialLiveBus: Record<string, unknown> | null;
+  noProgressCutoff: number;
+}
+
+/**
+ * Completes an active ride that reached no stop for the no-progress threshold
+ * (`completionReason: "no_progress_timeout"`), even while its tracker keeps
+ * reporting. Firestore first, guarded by session ID: the session becomes
+ * `completed` with `endTime` at its last stop, and the ride record and bus lock
+ * are released. The bus's automatic-service epoch moves on, so the next fix
+ * admits a fresh ride instead of finding this completed one pinned to its
+ * start key; a return intent this ride consumed is released with it. No
+ * `completed_trips` record or return intent is written: the bus did not reach
+ * its terminus, so no automatic return arms. Then the live node is retired
+ * without a pause. If that RTDB write fails, the stale-node pass retires the
+ * node once the ride has been over for its grace period.
+ */
+async function completeStalledRide(
+  context: ReconciliationContext,
+  ride: StalledRide,
+  summary: AbandonedRideReconciliationSummary,
+): Promise<void> {
+  const { firestore } = context;
+  const { sessionId, key, busId, activeRideRef, busLockRef, liveRef, initialLiveBus, noProgressCutoff } = ride;
+  const sessionRef = firestore.collection("ride_sessions").doc(sessionId);
+  const busLocationRef = firestore.collection("bus_locations").doc(busId);
+  const noProgressHours = Math.round(context.noProgressThresholdMs / (60 * 60 * 1000) * 100) / 100;
+  const result = await workerTransaction(firestore, async (transaction) => {
+    const [sessionDocument, activeRideDocument, busLock, busLocation] = await settleTogether([
+      transaction.get(sessionRef),
+      transaction.get(activeRideRef),
+      transaction.get(busLockRef),
+      transaction.get(busLocationRef),
+    ]);
+    if (!sessionDocument.exists) return null;
+    const session = sessionDocument.data()!;
+    const activeRide = activeRideDocument.exists ? activeRideDocument.data() ?? null : null;
+    const decision = noProgressDecision(sessionId, session, activeRide, initialLiveBus, noProgressCutoff);
+    if (!decision.stalled || decision.lastProgress === null) return null;
+    const lastKnownLocation = initialLiveBus && matchingSession(initialLiveBus, sessionId)
+      ? newerJourneyLocation(initialLiveBus, session.lastKnownLocation)
+      : null;
+    transaction.set(sessionRef, {
+      status: "completed",
+      completionReason: NO_PROGRESS_COMPLETION_REASON,
+      noProgressHours,
+      lastProgressAt: decision.lastProgress,
+      endTime: decision.lastProgress,
+      ...(lastKnownLocation ? { lastKnownLocation } : {}),
+      reconciledAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    const deleteActiveRide = matchingSession(activeRide, sessionId);
+    if (deleteActiveRide) transaction.delete(activeRideRef);
+    const ownsLock = busLock.data()?.sessionId === sessionId;
+    if (ownsLock) transaction.delete(busLockRef);
+    if (ownsLock || (!busLock.exists && deleteActiveRide)) {
+      const journey = busLocation.data()?.terminalJourney as { consumedBy?: unknown } | undefined;
+      transaction.set(busLocationRef, {
+        automaticServiceEpoch: FieldValue.increment(1),
+        ...(journey?.consumedBy === sessionId ? { terminalJourney: FieldValue.delete() } : {}),
+      }, { merge: true });
+    }
+    return { deleted: deleteActiveRide };
+  });
+  if (!result) {
+    summary.protectedIds.push(sessionId);
+    return;
+  }
+  summary.completedIds.push(sessionId);
+  if (result.deleted) summary.activeRideIdsDeleted.push(key);
+  let retired = false;
+  try {
+    await workerRtdbTransaction(liveRef, (current) => {
+      retired = false;
+      // A cold SDK cache supplies null first; null sends the compare-and-set.
+      if (current === null) return null;
+      if (typeof current !== "object" || (current as Record<string, unknown>).sessionId !== sessionId) return;
+      retired = true;
+      return retireRideLifecycle(current as Record<string, unknown>, { pause: false });
+    });
+  } catch (error) {
+    retired = false;
+    console.error("[RideReconciliation] Stalled ride completed; its live node waits for the stale-node pass:",
+      { sessionId, key }, error);
+  }
+  if (retired) summary.liveNodeKeysRetired.push(key);
+}
+
 /**
  * Runs the abandoned-ride decision for one session now. The leader calls it
  * when a ride's tracker comes back after a silence beyond the threshold
@@ -238,19 +366,20 @@ async function reconcileSession(
 export async function reconcileSilentRide(
   sessionId: string,
   options: Omit<AbandonedRideReconciliationOptions, "cursor" | "dryRun"> = {},
-): Promise<"interrupted" | "protected" | "skipped"> {
+): Promise<"interrupted" | "completed" | "protected" | "skipped"> {
   assertWorkerLeadership();
   const now = options.now ?? Date.now();
-  const thresholdMs = options.thresholdMs ?? abandonedRideThresholdMs();
+  const { thresholdMs, noProgressThresholdMs } = checkedThresholds(options);
   const firestore = options.firestore ?? db;
   const realtimeDatabase = options.realtimeDatabase ?? rtdb;
   const session = await firestore.collection("ride_sessions").doc(sessionId).get();
   if (!session.exists) return "skipped";
-  const summary: AbandonedRideReconciliationSummary = { dryRun: false, now, thresholdMs, scanned: 1, nextCursor: null,
-    staleIds: [], interruptedIds: [], protectedIds: [], skippedIds: [], activeRideIdsDeleted: [], liveNodeKeysRetired: [] };
-  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - thresholdMs, now, dryRun: false },
+  const summary = emptySummary(false, now, thresholdMs, noProgressThresholdMs);
+  summary.scanned = 1;
+  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - thresholdMs, noProgressThresholdMs, now, dryRun: false },
     sessionId, session.data() ?? {}, summary);
   if (summary.interruptedIds.includes(sessionId)) return "interrupted";
+  if (summary.completedIds.includes(sessionId)) return "completed";
   return summary.protectedIds.includes(sessionId) ? "protected" : "skipped";
 }
 

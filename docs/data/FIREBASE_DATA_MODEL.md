@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 6.2 | Current | 2026-12-12 |
+| EKI-DAT-001 | 7.1 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -286,7 +286,7 @@ Writer: the admin route save, in one transaction with `_route_save_operations` a
 
 ### 4.3 `buses/{busId}`
 
-Fields: `id`, `name` (at most 100) and `assignedRoutes` (string array, at most 50). A legacy `assignedRouteId` is read and removed on save. Optional `active` and `automaticServiceEnabled` flags are read by automatic start (`backend/src/services/automaticServiceAdmission.ts:103`) but no endpoint writes them. Writer: admin fleet endpoints (`fleet.ts:307`). Client rule: read, signed in (`firestore.rules:104`). Retention: admin deletion.
+Fields: `id`, `name` (at most 100), `assignedRoutes` (string array, at most 50) and optional `routeSchedule` (at most 12 `{routeId, start, end}` windows in `SERVICE_TIME_ZONE`, `HH:mm`, sorted by start, non-overlapping, each on an assigned route; an empty list on save removes it, and a save without the field keeps it). A tracker reporting inside a window for another of the bus's routes is moved to that route before its fix is stored (`backend/src/services/scheduledRouteSwitch.ts`). A legacy `assignedRouteId` is read and removed on save. Optional `active` and `automaticServiceEnabled` flags are read by automatic start (`backend/src/services/automaticServiceAdmission.ts:103`) but no endpoint writes them. Writer: admin fleet endpoints (`fleet.ts:307`). Client rule: read, signed in (`firestore.rules:104`). Retention: admin deletion.
 
 ### 4.4 `drivers/{driverId}`
 
@@ -333,7 +333,8 @@ The durable record of one ride.
 | `firstTelemetryAt`, `lastSignalLostAt` | epoch ms | First fix time and last signal loss |
 | `connectionEvents.lost_{sampledAt}_{seq}` | `{type: signal_lost, observedAt, location}` | Signal loss events, one per fix. A replay of a recorded fix (engine restart, node removal) keeps its `observedAt` and `lastSignalLostAt` |
 | `terminalArrivalConfirmedAt` | epoch ms | Completion confirmation |
-| `interruptionReason`, `interruptedBy`, `reconciledAt` | string, UID, Timestamp | `manual_end_early` or `abandoned_session_timeout` |
+| `interruptionReason`, `interruptedBy`, `reconciledAt` | string, UID, Timestamp | `manual_end_early`, `abandoned_session_timeout` or `route_schedule_switch` (a `pending` or `armed` ride that had not left its first stop, ended when its bus's next route window began) |
+| `completionReason`, `lastProgressAt`, `noProgressHours` | string, epoch ms, number | Set only when the worker completed an `active` ride that reached no stop for `RIDE_NO_PROGRESS_HOURS`: `no_progress_timeout`, the time of its last stop record (also its `endTime`) and the threshold in hours. The bus did not reach its terminus; History says so (`backend/src/services/abandonedRideReconciler.ts`) |
 | `failureReason` | string | `shift_conflict` |
 | `automaticTurnaround`, `previousSessionId`, `directionFirestoreSynced` | boolean, string, boolean | Automatic return ride |
 | `adminOnlyReturn` | boolean | The automatic return after a ride (#662, Section 3.1): never boardable; History labels it `Return trip (admin only)` |
@@ -394,7 +395,7 @@ Clients cannot read or write any of these collections, by explicit rule or throu
 
 | Collection | Fields | Writer and purpose | Retention |
 |---|---|---|---|
-| `devices/{deviceId}` | `deviceId`, `busId`, `routeId`, `enabled`, `assignmentRevision`, `secretHash` (salt and scrypt key in hex), `credentialRotatedAt`, `updatedAt`, optional `disabledAt` and `pendingAssignmentRetirement` | Provisioning script and admin device endpoints (`backend/src/provisionDevice.ts:80`, `backend/src/routes/devices.ts:427`); one device per bus and route | Admin |
+| `devices/{deviceId}` | `deviceId`, `busId`, `routeId`, `enabled`, `assignmentRevision`, `secretHash` (salt and scrypt key in hex), `credentialRotatedAt`, `updatedAt`, optional `disabledAt`, `pendingAssignmentRetirement` and `scheduledRouteSwitchAt` (epoch ms of the last move to a scheduled route) | Provisioning script, admin device endpoints and the scheduled route switch on telemetry ingest (`backend/src/provisionDevice.ts:80`, `backend/src/routes/devices.ts:427`, `backend/src/services/scheduledRouteSwitch.ts`); one device per bus and route | Admin |
 | `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields (including `adminOnlyReturn`) on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:760`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:997`) | Deleted at completion, early end or reconciliation |
 | `_active_bus_locks/{busId}` | `busId`, `routeId`, `driverId`, `sessionId`, `direction`, optional `automaticTurnaround`, `adminOnlyReturn` and direction fields, `createdAt`, `updatedAt` | One non-terminal ride per bus; created in the ride-start transaction (`rideSessionStart.ts:420`) | Deleted with the ride's terminal state |
 | `_ride_session_creation_keys/{hash}` | `driverId`, `busId`, `routeId`, `sessionId`, `createdAt` | Idempotency binding of a ride start; the ID is the SHA-256 of the principal scope and the `Idempotency-Key` (`rideSessionStart.ts:138`) | Kept; survives session deletion |

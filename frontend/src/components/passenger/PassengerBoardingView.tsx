@@ -13,7 +13,6 @@ import { describeLiveBusHealth, formatUpdateAge, type LiveBusHealth } from "@/li
 import { isBehindBus, stopProgress } from "@/lib/stopProgress";
 import { stopLabel } from "@/lib/stopLabel";
 import { boardDemoRide } from "@/lib/demoRide";
-import { useBoardingProximity } from "@/lib/boardingProximity";
 import StopPickerSheet, { type PickerField, type PickerStop } from "./StopPickerSheet";
 
 /** A trip: where the passenger boards and where they get off. */
@@ -25,14 +24,12 @@ export interface TripStops {
 /**
  * What a bar for one ride has already done, kept by its parent so a bar
  * mounted again for that ride (after another route, say) does not repeat it:
- * the last boarding attempt that finished, the trip whose bus reached
- * the boarding stop's point on the road, and how many proximity attempts
- * (#668) a boarding stop has had.
+ * the last boarding attempt that finished, and the trip whose bus reached
+ * the boarding stop's point on the road.
  */
 export interface BoardingAttempts {
   settled?: string;
   reached?: string;
-  near?: { key: string; attempt: number };
 }
 
 interface Props {
@@ -57,11 +54,9 @@ interface Props {
   restoredBoarding?: { boardingStopId: string; alightingStopId: string | null };
   /** Location freshness of this bus; lifecycle alone never means "live". */
   liveHealth?: LiveBusHealth;
-  /** Last known bus position; with the passenger's own, it lets boarding start when stop progress lags. */
-  busPosition?: { lat: number; lng: number };
   /** Boarding needs live tracking; the card stays mounted while it returns. */
   boardingBlockedReason?: string;
-  /** The demo ride boards without a location check or a join request. */
+  /** The demo ride boards without a join request. */
   demo?: boolean;
   /** With `demo`, word notices as a real ride (the app tour). The demo ride says it is a demo. */
   realWording?: boolean;
@@ -83,26 +78,19 @@ type JoinState = "idle" | "joining" | "joined" | "error";
 type ArrivalStage = "arriving" | "at" | "left";
 
 const PREPARATION_TIMEOUT_MS = 10_000;
-/** While the browser's location prompt is open, the passenger may still be answering it. */
-const PERMISSION_PROMPT_TIMEOUT_MS = 60_000;
 const BOARDING_API_TIMEOUT_MS = 10_000;
 /** The full From → To bar stays up this long after both stops are set, then slides into the drawer. */
 export const TRIP_DOCK_DELAY_MS = 900;
-/** Shown in the drawer until the first join, so it comes before the browser's location prompt. */
-export const LOCATION_NOTICE = "While you wait at your stop, Eki compares your location with the bus on your device. Your location is sent only when Eki tries to mark you on board.";
+/** Shown in the drawer until the first join: how boarding works, and that location is not used. */
+export const BOARDING_NOTICE = "You are marked on board when the bus reaches your stop. Your location is not used.";
 export const DEMO_NOTICE = "Demo ride: you are marked on board when the bus reaches your stop. Your location is not used.";
-const JOINING_NOTICE = "The bus has reached your stop. Checking your location to mark you on board…";
-const ARRIVING_NOTICE = "The bus is almost at your stop. Checking your location to mark you on board…";
-const TOO_FAR_NOTICE = "You are not close enough to the bus yet. Eki will check again when it reaches your stop.";
-/** `code` on the join route's 403 when the passenger is beyond the boarding radius (backend API §3.6.1). */
-const TOO_FAR_FROM_BUS = "TOO_FAR_FROM_BUS";
-const LOCATION_OFF_NOTICE = "Turn on location to board.";
-/** "850 m", or from 1 km "1.2 km": "12340 m" is hard to read at a glance. */
-export function formatBusDistance(metres: number): string {
-  return metres < 1_000 ? `${metres} m` : `${Number((metres / 1_000).toFixed(1))} km`;
-}
-const WAITING_STATUS = "Waiting for the bus";
-const waitingNotice = (metres: number) => `${WAITING_STATUS} \u2014 you\u2019re ${formatBusDistance(metres)} away.`;
+const JOINING_NOTICE = "The bus has reached your stop. Marking you on board…";
+const ARRIVING_NOTICE = "The bus is almost at your stop. Marking you on board…";
+/**
+ * `code` on the join route's 409 while the bus has not reached the boarding
+ * stop (backend API §3.6.1). The bar waits quietly and tries at the next stage.
+ */
+const BUS_NOT_AT_STOP = "BUS_NOT_AT_STOP";
 const UPDATING_NOTICE = "Updating your stops…";
 const DEMO_JOINING_NOTICE = "The demo bus has reached your stop. Marking you on board…";
 const TRIP_PASSED_NOTICE = "This bus has passed your stops. Choose stops ahead of it.";
@@ -121,53 +109,6 @@ function untilCancelled<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>
       signal.removeEventListener("abort", abort); reject(error);
     });
   });
-}
-
-function getCurrentPosition(): Promise<{ lat: number; lng: number; accuracy: number }> {
-  return new Promise((resolve, reject) => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      reject(new Error("Location services are unavailable."));
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (position) => resolve({
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-        accuracy: position.coords.accuracy,
-      }),
-      error => reject(new Error(error.code === 1
-        ? "Location access is required to board this bus."
-        : error.code === 3
-          ? "Location acquisition timed out. Please try again."
-          : "Location is unavailable. Check your device location settings and try again.")),
-      { enableHighAccuracy: true, maximumAge: 10_000, timeout: PREPARATION_TIMEOUT_MS },
-    );
-  });
-}
-
-/** True while the browser's location prompt waits for an answer; false when that cannot be told. */
-async function locationPromptOpen(): Promise<boolean> {
-  try {
-    const status = await withTimeout(Promise.resolve(navigator.permissions?.query({ name: "geolocation" })), 1_000, "");
-    return status?.state === "prompt";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The passenger's location for a first boarding. The API's own 10 s timeout
- * starts only once location is allowed, so the prompt, which first appears
- * as the bus reaches the stop, gets a minute to be answered; a callback that
- * never comes is still bounded, so Try again always returns.
- */
-async function locatePassenger(signal: AbortSignal) {
-  const position = untilCancelled(getCurrentPosition(), signal);
-  // The bound below observes the outcome; this only stops an early failure being reported unhandled.
-  position.catch(() => {});
-  const prompting = await locationPromptOpen();
-  return withTimeout(position, prompting ? PERMISSION_PROMPT_TIMEOUT_MS : PREPARATION_TIMEOUT_MS,
-    "Location acquisition timed out. Please try again.");
 }
 
 /** "4 min" → "bus in 4 min"; other labels describe the bus at the stop. */
@@ -201,7 +142,6 @@ export default function PassengerBoardingView({
   stopEstimates,
   restoredBoarding,
   liveHealth,
-  busPosition,
   boardingBlockedReason,
   demo = false,
   realWording = false,
@@ -216,7 +156,6 @@ export default function PassengerBoardingView({
   const [alightingStopId, setAlightingStopId] = useState(destinationStopId ?? "");
   const [joinState, setJoinState] = useState<JoinState>("idle");
   const [joinError, setJoinError] = useState("");
-  const [tooFarFromBus, setTooFarFromBus] = useState(false);
   const [hasJoined, setHasJoined] = useState(false);
   const [renderedSessionId, setRenderedSessionId] = useState(sessionId);
   const [renderedDestination, setRenderedDestination] = useState(destinationStopId);
@@ -232,8 +171,6 @@ export default function PassengerBoardingView({
   // With both stops set the bar slides into a drawer on the right edge; ‹
   // pulls it back out, and a tap on the map or Escape tucks it away again.
   const [expanded, setExpanded] = useState(false);
-  // The trip has docked, where the location notice shows; the device is watched only after that.
-  const [noticeShown, setNoticeShown] = useState(false);
   const joinAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const sessionRef = useRef(sessionId);
@@ -248,10 +185,8 @@ export default function PassengerBoardingView({
   const focusAfterJoin = useRef(false);
   // The trip (session and stops) last sent to boarding, so each is sent once.
   // A bar mounted again for this ride starts from the last attempt that
-  // finished; one cut short (the bar left mid-check) runs again.
+  // finished; one cut short (the bar left mid-attempt) runs again.
   const submittedTrip = useRef<string | null>(attempts?.settled ?? null);
-  // The proximity attempt (#668) last made, as `${session}|${boarding stop}|${attempt}`.
-  const nearSent = useRef<string | null>(attempts?.near ? `${attempts.near.key}|${attempts.near.attempt}` : null);
   const attemptsChange = useRef(onAttemptsChange);
   useEffect(() => { attemptsChange.current = onAttemptsChange; });
   // The session whose confirmed trip this view already shows, joined here or
@@ -274,7 +209,6 @@ export default function PassengerBoardingView({
     setHasJoined(false);
     setJoinState("idle");
     setJoinError("");
-    setTooFarFromBus(false);
     setExpanded(false);
   }
   if (renderedDestination !== destinationStopId) {
@@ -337,7 +271,6 @@ export default function PassengerBoardingView({
   // Chosen before the direction was known, and the bus turned out to run the other way.
   const wrongWay = rideOrderKnown && boardingIndex >= 0 && alightingIndex >= 0 && alightingIndex < boardingIndex;
   const docked = stopsChosen && !expanded && picker === null;
-  if (docked && !noticeShown) setNoticeShown(true);
   // Still on board while changed stops are being sent.
   const onBoard = hasJoined && joinState !== "error";
   const detailFor = (index: number) => stopEstimateLabel(stopEstimates, stops[index].id, index);
@@ -385,18 +318,19 @@ export default function PassengerBoardingView({
   const boardingWithinMinute = boardingReached || (typeof boardingMinutes === "number" && boardingMinutes <= 1)
     || signalled(stopEstimates?.withinMinuteStopIds);
   // The bus has reached the boarding stop: it is there, or it has been and
-  // gone (a passenger already on it is still within the 150 m check). A real
+  // gone (a passenger who opens the app late is still marked on board). A real
   // bus under a minute away counts too, since the origin may not be marked
   // "at" before it departs; the demo bus always stops, so it waits for "at".
+  // The passenger's own location plays no part: the backend checks the bus.
   const arrivalStage: ArrivalStage | undefined = boardingVisit === "at" ? "at"
     : isBehindBus(boardingVisit) && !tripPassed ? "left"
     : !demo && boardingVisit === "next" && boardingWithinMinute ? "arriving"
     : undefined;
   const trip = `${sessionId}|${boardingStopId}|${alightingStopId}`;
-  // A minute out the bus is often still too far for the 150 m check, so
-  // reaching the stop's point on the road (0 min) is a second try: progress
-  // may never mark a stop pinned off the road "at". It stays reached for this
-  // trip, so GPS jitter around that point is not a new try.
+  // A minute out the bus is often still short of the stop for the backend's
+  // check, so reaching the stop's point on the road (0 min) is a second try:
+  // progress may never mark a stop pinned off the road "at". It stays reached
+  // for this trip, so GPS jitter around that point is not a new try.
   if (arrivalStage === "arriving" && boardingReached && reachedTrip !== trip) setReachedTrip(trip);
   const stageKey = arrivalStage === "arriving" && reachedTrip === trip ? "arriving-here" : arrivalStage;
   // The demo ride names itself in its notices; the app tour reads like a real ride.
@@ -404,25 +338,12 @@ export default function PassengerBoardingView({
   // A passenger not yet on board gets one attempt per stage; one on board
   // has each change of stops sent once.
   const sendKey = hasJoined ? trip : `${trip}|${stageKey}`;
-  // Beside the bus at their stop, a passenger also boards when stop progress
-  // lags (#668). Those attempts are counted per ride and boarding stop, apart
-  // from the stage key, and only while boarding could go ahead: not while it
-  // waits (no ride, direction pending, tracking lost) or once the bus has
-  // passed both stops. The watch waits for the docked drawer's location notice,
-  // so the notice comes before the browser's location prompt (FR-PAS-053).
-  const nearFor = `${sessionId}|${boardingStopId}`;
-  const proximity = useBoardingProximity(
-    !demo && noticeShown && Boolean(sessionId) && stopsChosen && !hasJoined && !boardingBlockedReason && !tripPassed,
-    busPosition, boarding, nearFor, attempts?.near?.key === nearFor ? attempts.near.attempt : 0);
-  // A check made beside the bus, for whatever reason, is that moment's proximity attempt.
-  const nearAttempt = proximity.inRange ? Math.max(proximity.attempt, 1) : 0;
-  const nearKey = nearAttempt > 0 ? `${nearFor}|${nearAttempt}` : undefined;
 
   // Above the drawer: what is happening now, else why boarding waits, else
-  // the location notice until the first join (FR-PAS-053), inline in the drawer. An error, the
-  // wrong-way note and an `inBar` note (too far) also show above the open bar
-  // or picker, since a check can finish while it is open.
-  const note: { text: string; tone?: "danger"; role?: "alert" | "status"; inBar?: true; inline?: true } | undefined =
+  // how boarding works until the first join (FR-PAS-053), inline in the
+  // drawer. An error and the wrong-way note also show above the open bar or
+  // picker, since an attempt can finish while it is open.
+  const note: { text: string; tone?: "danger"; role?: "alert" | "status"; inline?: true } | undefined =
     tripPassed && joinState !== "joining" ? { text: TRIP_PASSED_NOTICE, role: "status" }
     // While boarding is held (GPS lost, live tracking lost) Try again is hidden,
     // so an earlier failed try gives way to why boarding waits.
@@ -432,24 +353,13 @@ export default function PassengerBoardingView({
     : onBoard ? undefined
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
-    : tooFarFromBus && !hasJoined ? { text: TOO_FAR_NOTICE, role: "status", inBar: true }
-    : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : LOCATION_NOTICE, ...(!demoWording && { inline: true as const }) }
+    : stopsChosen && !hasJoined ? { text: demoWording ? DEMO_NOTICE : BOARDING_NOTICE, ...(!demoWording && { inline: true as const }) }
     : undefined;
-  // Under that notice, which stays (FR-PAS-053), a line once the watch knows
-  // where the passenger is, or that location is off (#669). The distance
-  // changes as they move, so it is not in a live region; the visually hidden
-  // status announces only that they are waiting.
-  const locationLine: { text: string; tone?: "danger"; role?: "alert" } | undefined = !note?.inline || proximity.inRange ? undefined
-    : proximity.denied ? { text: LOCATION_OFF_NOTICE, tone: "danger", role: "alert" }
-    : proximity.distanceM !== undefined ? { text: waitingNotice(proximity.distanceM) }
-    : undefined;
-  const waitingForBus = locationLine !== undefined && !proximity.denied;
 
-  /** `near`: a proximity attempt, sent because the bus is beside the passenger (#668). */
-  const joinRide = async (automatic = false, near = false) => {
+  const joinRide = async () => {
     // State updates are batched; a ref closes the same-render double-click gap.
     if (joinAbortRef.current || !sessionId) return;
-    // Not even Try again checks location for a trip the bus has finished.
+    // Not even Try again boards a trip the bus has finished.
     if (tripPassed) return;
     const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL?.replace(/\/$/, "");
     const currentUser = auth.currentUser;
@@ -471,15 +381,11 @@ export default function PassengerBoardingView({
 
     submittedTrip.current = sendKey;
     const attempt = sendKey;
-    const nearMade = !hasJoined && nearKey ? { key: nearFor, attempt: nearAttempt } : undefined;
-    if (nearMade) nearSent.current = nearKey!;
-    const settleAttempt = () => attemptsChange.current?.(nearMade ? { settled: attempt, near: nearMade } : { settled: attempt });
-    const stage = arrivalStage;
-    // Try again leaves while the check runs; once on board, focus returns to the trip.
+    const settleAttempt = () => attemptsChange.current?.({ settled: attempt });
+    // Try again leaves while the attempt runs; once on board, focus returns to the trip.
     const retrying = document.activeElement === retryRef.current && retryRef.current !== null;
     setJoinState("joining");
     setJoinError("");
-    setTooFarFromBus(false);
     const updatingExistingPassenger = hasJoined;
     const controller = new AbortController();
     joinAbortRef.current = controller;
@@ -490,18 +396,16 @@ export default function PassengerBoardingView({
       getAuthVerificationGeneration() === authGeneration;
     try {
       if (demo) {
-        // There is no passenger to locate, so a first boarding needs the demo
-        // bus at the stop; one that has left it went without them.
+        // A first boarding needs the demo bus at the stop; one that has left
+        // it went without them.
         if (!updatingExistingPassenger && boardingVisit !== "at") {
           throw new Error(`The ${demoWording ? "demo " : ""}bus has already left ${stops[boardingIndex].name}. Choose a stop ahead of it.`);
         }
         await boardDemoRide(controller.signal);
       } else {
-        const [token, position] = await Promise.all([
-          withTimeout(untilCancelled(currentUser!.getIdToken(), controller.signal), PREPARATION_TIMEOUT_MS, "Sign-in verification timed out. Please try again."),
-          updatingExistingPassenger ? Promise.resolve(null) : locatePassenger(controller.signal),
-        ]);
+        const token = await withTimeout(untilCancelled(currentUser!.getIdToken(), controller.signal), PREPARATION_TIMEOUT_MS, "Sign-in verification timed out. Please try again.");
         if (!isCurrent()) return;
+        // Only the trip is sent: the backend boards the passenger once the bus has reached the stop.
         const result = await apiRequest<{ joined?: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}/join`, {
           method: "POST",
           headers: {
@@ -509,7 +413,6 @@ export default function PassengerBoardingView({
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            ...(position ?? {}),
             boardingStopId,
             alightingStopId: alightingStopId || null,
           }),
@@ -533,16 +436,14 @@ export default function PassengerBoardingView({
     } catch (error) {
       if (!isCurrent()) return;
       settleAttempt();
-      // If the server no longer sees the prior manifest entry, the next attempt
-      // must perform the first-boarding proximity check again.
+      // If the server no longer sees the prior manifest entry, the next
+      // attempt is a first boarding again.
       if (updatingExistingPassenger) setHasJoined(false);
-      // Still too far while the bus was arriving, or for a proximity attempt:
-      // explain with a calm notice (not an error), and board when it is at
-      // the stop or on the next proximity attempt. Only the proximity refusal
-      // says so; another 403 (no passenger profile) is an error.
-      if (automatic && !updatingExistingPassenger && (stage === "arriving" || near) && error instanceof ApiError && error.status === 403 && error.code === TOO_FAR_FROM_BUS) {
+      // The bus is not at the stop yet (the backend judged it short of the
+      // stop): not an error. The notice already says boarding happens when it
+      // gets there, and the next stage tries again.
+      if (!updatingExistingPassenger && error instanceof ApiError && error.status === 409 && error.code === BUS_NOT_AT_STOP) {
         setJoinState("idle");
-        setTooFarFromBus(true);
         return;
       }
       setJoinState("error");
@@ -561,8 +462,6 @@ export default function PassengerBoardingView({
   const selectionChanged = () => {
     if (joinState === "joined" || joinState === "error") setJoinState("idle");
     setJoinError("");
-    // The "not close enough" note was about the old trip.
-    setTooFarFromBus(false);
   };
 
   // There is no Board button: the passenger is marked on board when the bus
@@ -578,20 +477,9 @@ export default function PassengerBoardingView({
     submittedTrip.current = sendKey;
     let current = true;
     // A confirmed trip restored meanwhile (a ride already joined) replaces this send.
-    queueMicrotask(() => { if (current && submittedTrip.current === sendKey) void joinLatest.current(true); });
+    queueMicrotask(() => { if (current && submittedTrip.current === sendKey) void joinLatest.current(); });
     return () => { current = false; };
   }, [readyToSend, sendKey]);
-  // Beside the bus now (not merely once before), each proximity attempt is
-  // sent once. Only a calm "not close enough" lets the next one follow; any
-  // other failure shows its reason with Try again and is not retried by itself.
-  const nearReady = nearKey !== undefined && proximity.attempt > 0 && joinState === "idle";
-  useEffect(() => {
-    if (!nearReady || nearKey === undefined || nearSent.current === nearKey) return;
-    nearSent.current = nearKey;
-    let current = true;
-    queueMicrotask(() => { if (current && nearSent.current === nearKey) void joinLatest.current(true, true); });
-    return () => { current = false; };
-  }, [nearReady, nearKey]);
 
   const cancelDock = () => {
     if (dockTimer.current) clearTimeout(dockTimer.current);
@@ -833,7 +721,7 @@ export default function PassengerBoardingView({
   // Tapping the field that is already open keeps its list open.
   const openOnClick = (field: PickerField) => { if (picker !== field) openPicker(field); };
 
-  // A failed check can be tried again; the demo has no location to retry with.
+  // A failed attempt can be tried again; the demo ride boards in the browser and has nothing to retry.
   const canRetry = joinState === "error" && !demo && Boolean(sessionId) && stopsChosen && !boardingBlockedReason && !tripPassed;
 
   const fromKicker = !boarding ? "From" : onBoard ? "From · on board" : `From · ${busEta(boardingDetail)}`;
@@ -857,9 +745,8 @@ export default function PassengerBoardingView({
         </p>
         {progressSummary && <p>{progressSummary}</p>}
         {onBoard && <p>On board</p>}
-        {waitingForBus && <p>{WAITING_STATUS}</p>}
       </div>
-      {note && !docked && (joinState === "error" || wrongWay || note.inBar) && (canRetry && picker === null ? (
+      {note && !docked && (joinState === "error" || wrongWay) && (canRetry && picker === null ? (
         // The reopened bar offers Try again too (FR-PAS-052); only one copy is ever mounted.
         <div className="pp-trip-retry">
           <p id={noteId} className="pp-trip-note" data-tone={note.tone} role={note.role}>{note.text}</p>
@@ -884,20 +771,17 @@ export default function PassengerBoardingView({
             {note?.inline && (
               <div id={noteId} className="pp-trip-drawer-note">
                 <p>{note.text}</p>
-                {locationLine && <p data-tone={locationLine.tone} role={locationLine.role}>{locationLine.text}</p>}
               </div>
             )}
           </div>
           {joinState === "joining" && (
             <Loader2 className="pp-trip-checking size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           )}
-          {/* Beside the bus the passenger may ask for the check at once; the hook is off once
-              the bus has passed both stops, so the button is never there to do nothing. */}
-          {canRetry || (proximity.inRange && joinState !== "joining") ? (
+          {canRetry && (
             <button ref={retryRef} type="button" className="pp-trip-board" onClick={() => void joinRide()} aria-describedby={noteId}>
-              {canRetry ? "Try again" : "I\u2019m on the bus"}
+              Try again
             </button>
-          ) : null}
+          )}
         </div>
         </div>
       ) : (
