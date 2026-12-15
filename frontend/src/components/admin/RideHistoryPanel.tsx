@@ -52,6 +52,9 @@ interface RideSession {
   endTime?: TimestampValue;
   status: "pending" | "armed" | "active" | "completed" | "failed" | "interrupted";
   interruptionReason?: string;
+  /** "no_progress_timeout": the worker completed a ride that reached no stop for `noProgressHours`. */
+  completionReason?: string;
+  noProgressHours?: number;
   passengers?: PassengerRecord[] | Record<string, PassengerRecord>;
   path?: { lat: number; lng: number; timestamp: TimestampValue }[];
   stopsReached?: RideStopRecord[] | Record<string, RideStopRecord>;
@@ -95,9 +98,20 @@ const STATUS_CONFIG: Record<
 function interruptionMessage(reason: RideSession["interruptionReason"]): string {
   if (reason === "manual_end_early") return "Manually ended before the final stop.";
   if (reason === "abandoned_session_timeout") return "Closed after the ride's inactivity limit was reached.";
+  if (reason === "route_schedule_switch") return "Closed before departure when the vehicle's next route time window began.";
   return reason
     ? "The interruption reason is unavailable."
     : "The interruption reason was not recorded.";
+}
+
+/** Set only when the worker completed a ride that stopped reaching stops; such a ride did not reach its terminus. */
+function noProgressCompletionMessage(session: Pick<RideSession, "status" | "completionReason" | "noProgressHours">): string | null {
+  if (session.status !== "completed" || session.completionReason !== "no_progress_timeout") return null;
+  const hours = session.noProgressHours;
+  const span = typeof hours === "number" && Number.isFinite(hours) && hours > 0
+    ? `${hours} hour${hours === 1 ? "" : "s"}`
+    : "the no-progress limit";
+  return `Completed automatically: the bus reached no further stop for ${span}. It did not reach the final stop.`;
 }
 
 // Firestore history is read without schema validation, so legacy or
@@ -469,6 +483,7 @@ const RideHistoryRow = memo(function RideHistoryRow({
   // best arrival evidence, which may be a duplicate without a name.
   const recordedStopNames = recordValues(session.stopsReached);
   const status = STATUS_CONFIG[session.status] ?? STATUS_CONFIG.failed;
+  const completionNote = noProgressCompletionMessage(session);
   const startValue = session.startTime ?? session.armedAt;
   const startDateLabel = formatServiceDate(startValue);
 
@@ -534,6 +549,9 @@ const RideHistoryRow = memo(function RideHistoryRow({
               <p>The ride ended before the final stop was recorded.</p>
               <p>{interruptionMessage(session.interruptionReason)}</p>
             </div>
+          )}
+          {completionNote && (
+            <p className="text-pretty text-xs text-ui-muted">{completionNote}</p>
           )}
         </div>
 

@@ -12,21 +12,27 @@ const route: RouteData = { id: "qa-route", name: "QA route", color: "#3B82F6", w
   { id: "beta", name: "Beta", shortName: "B", lat: 23.01, lng: 72.01 },
   { id: "gamma", name: "Gamma", shortName: "C", lat: 23.02, lng: 72.02 },
 ] };
-type GPS = { success: PositionCallback; failure: PositionErrorCallback };
-let callbacks: GPS[];
+// Preparation is the sign-in token alone: the passenger's location is never asked for.
 let gps: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  vi.useFakeTimers(); callbacks = []; sdk.token.mockReset().mockResolvedValue("test-token");
+  vi.useFakeTimers(); sdk.token.mockReset().mockResolvedValue("test-token");
   sdk.auth.currentUser = { uid: "qa-passenger", getIdToken: sdk.token };
   vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.ngrok-free.dev");
-  gps = vi.fn((success: PositionCallback, failure: PositionErrorCallback) => callbacks.push({ success, failure }));
-  Object.defineProperty(navigator, "geolocation", { configurable: true, value: { getCurrentPosition: gps } });
+  gps = vi.fn();
+  Object.defineProperty(navigator, "geolocation", { configurable: true, value: { getCurrentPosition: gps, watchPosition: gps, clearWatch: vi.fn() } });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); Reflect.deleteProperty(navigator, "permissions"); });
+afterEach(() => {
+  const located = gps.mock.calls.length;
+  cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
+  expect(located).toBe(0);
+});
 async function flush() { await act(async () => { await Promise.resolve(); }); }
 async function advance(ms: number) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
-function fix(index = 0) {
-  callbacks[index].success({ coords: { latitude: 23, longitude: 72, accuracy: 10 } } as GeolocationPosition);
+/** A token request the test settles itself. */
+function heldToken() {
+  const held: { resolve: (token: string) => void; reject: (error: Error) => void } = { resolve: () => {}, reject: () => {} };
+  sdk.token.mockImplementationOnce(() => new Promise<string>((resolve, reject) => { held.resolve = resolve; held.reject = reject; }));
+  return held;
 }
 const value = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement).value;
 /** From → To through the picker; the bar then docks into the drawer. */
@@ -79,128 +85,94 @@ describe("boarding preparation and API budgets", () => {
     expect(value("destination-station")).toBe("");
   });
 
-  it("leaves a full network budget after nine seconds of GPS acquisition", async () => {
-    const fetchMock = delayedFetch(9_000); const view = prepare(); await view.board();
-    expect(screen.getByText("The bus has reached your stop. Checking your location to mark you on board…")).toBeTruthy();
-    await advance(9_000); expect(fetchMock).not.toHaveBeenCalled();
-    act(() => fix()); await flush(); expect(fetchMock).toHaveBeenCalledOnce();
-    await advance(9_000);
+  it("sends the join at once when the bus reaches the stop, with only the trip in it", async () => {
+    const fetchMock = delayedFetch(1); const view = prepare(); await view.board();
+    expect(screen.getByText("The bus has reached your stop. Marking you on board…")).toBeTruthy();
+    await flush(); expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ boardingStopId: "alpha", alightingStopId: "beta" });
+    await advance(1);
     expect(view.joined).toHaveBeenCalledOnce(); expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("starts the ten-second API timeout only after token and location preparation", async () => {
+  it("starts the ten-second API timeout only after token preparation", async () => {
+    sdk.token.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve("test-token"), 9_000)));
     const fetchMock = delayedFetch(20_000); const view = prepare(); await view.board();
-    await advance(9_000); act(() => fix()); await flush();
+    await advance(9_000); expect(fetchMock).toHaveBeenCalledOnce();
     await advance(9_999); expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(false);
     await advance(1); expect(screen.getByRole("alert").textContent).toContain("boarding request timed out");
     expect(view.joined).not.toHaveBeenCalled();
   });
 
-  it.each([[1, "Location access is required"], [2, "Location is unavailable"], [3, "Location acquisition timed out"]])("distinguishes geolocation failure %s before any API call", async (code, expected) => {
-    const fetchMock = delayedFetch(1); const view = prepare(); await view.board();
-    act(() => callbacks[0].failure({ code } as GeolocationPositionError)); await flush();
-    expect(screen.getByRole("alert").textContent).toContain(expected);
-    expect(fetchMock).not.toHaveBeenCalled(); expect(view.joined).not.toHaveBeenCalled();
-  });
-
-  it("does not start a request when GPS completes after unmount", async () => {
+  it("does not start a request when the token arrives after unmount", async () => {
+    const token = heldToken();
     const fetchMock = delayedFetch(1); const view = prepare(); await view.board(); view.unmount();
-    act(() => fix()); await flush();
+    act(() => token.resolve("test-token")); await flush();
     expect(fetchMock).not.toHaveBeenCalled(); expect(view.joined).not.toHaveBeenCalled();
   });
 
   it("fences a former session's preparation and lets the new session board", async () => {
+    const token = heldToken();
     const fetchMock = delayedFetch(1); const view = prepare(); await view.board();
     view.rerender(<PassengerBoardingView sessionId="qa-next-session" route={route} tripState="in_service" onJoined={view.joined} />);
-    act(() => fix()); await flush(); expect(fetchMock).not.toHaveBeenCalled();
-    await view.board("qa-next-session"); act(() => fix(1)); await flush(); await advance(1);
+    act(() => token.resolve("test-token")); await flush(); expect(fetchMock).not.toHaveBeenCalled();
+    await view.board("qa-next-session"); await flush(); await advance(1);
     expect(fetchMock.mock.calls[0][0]).toContain("/qa-next-session/join"); expect(view.joined).toHaveBeenCalledOnce();
   });
 
   it("ignores an old HTTP acknowledgement after the session changes", async () => {
     let acknowledge: (response: Response) => void = () => {};
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { acknowledge = resolve; })));
-    const view = prepare(); await view.board(); act(() => fix()); await flush();
+    const view = prepare(); await view.board(); await flush();
     view.rerender(<PassengerBoardingView sessionId="qa-next-session" route={route} tripState="in_service" onJoined={view.joined} />);
     await act(async () => acknowledge(new Response('{"joined":true}')));
     expect(view.joined).not.toHaveBeenCalled(); expect(screen.queryByText("On board")).toBeNull();
   });
 
-  it("sends the trip once while the bus waits at the stop, acquiring location once", async () => {
-    delayedFetch(1); const view = prepare(); await await view.board(); await await view.board(); await await view.board();
-    expect(gps).toHaveBeenCalledOnce(); expect(sdk.token).toHaveBeenCalledOnce();
+  it("sends the trip once while the bus waits at the stop", async () => {
+    const fetchMock = delayedFetch(1); const view = prepare(); await view.board(); await view.board(); await view.board();
+    await flush(); await advance(1);
+    expect(sdk.token).toHaveBeenCalledOnce(); expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("bounds token preparation separately and never spends the network budget", async () => {
     sdk.token.mockImplementation(() => new Promise(() => {}));
-    const fetchMock = delayedFetch(1); const view = prepare(); await view.board(); act(() => fix());
+    const fetchMock = delayedFetch(1); const view = prepare(); await view.board();
     await advance(10_000); expect(screen.getByRole("alert").textContent).toContain("Sign-in verification timed out");
     expect(fetchMock).not.toHaveBeenCalled(); expect(view.joined).not.toHaveBeenCalled();
   });
 
   it("leaves the network budget intact when token acquisition takes nine seconds", async () => {
     sdk.token.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve("test-token"), 9_000)));
-    const fetchMock = delayedFetch(9_000); const view = prepare(); await view.board(); act(() => fix());
+    const fetchMock = delayedFetch(9_000); const view = prepare(); await view.board();
     await advance(9_000); expect(fetchMock).toHaveBeenCalledOnce(); await advance(9_000);
     expect(view.joined).toHaveBeenCalledOnce();
   });
 
-  it("bounds a GPS callback that never settles, with no HTTP request", async () => {
-    const fetchMock = delayedFetch(1); await prepare().board(); await advance(10_000);
-    expect(screen.getByRole("alert").textContent).toContain("Location acquisition timed out");
-    act(() => fix()); await flush(); expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  // The browser's location prompt first appears as the bus reaches the stop; the
-  // API's own timeout starts only once location is allowed (field replay, 1 Dec 2026).
-  it("gives an open location prompt a minute, so a passenger who answers it after 11 s still boards", async () => {
-    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: vi.fn(async () => ({ state: "prompt" })) } });
-    const fetchMock = delayedFetch(1); const view = prepare(); await view.board();
-    await advance(11_000); expect(screen.queryByRole("alert")).toBeNull();
-    act(() => fix()); await flush(); await advance(1);
-    expect(fetchMock).toHaveBeenCalledOnce(); expect(view.joined).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("bounds an unanswered location prompt at a minute, with Try again and no HTTP request", async () => {
-    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: vi.fn(async () => ({ state: "prompt" })) } });
-    const fetchMock = delayedFetch(1); await prepare().board();
-    await advance(59_999); expect(screen.queryByRole("alert")).toBeNull();
-    await advance(1);
-    expect(screen.getByRole("alert").textContent).toContain("Location acquisition timed out");
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("discards token completion after unmount", async () => {
-    let tokenReady: (token: string) => void = () => {};
-    sdk.token.mockImplementation(() => new Promise(resolve => { tokenReady = resolve; }));
-    const fetchMock = delayedFetch(1); const view = prepare(); await view.board(); act(() => fix()); view.unmount();
-    act(() => tokenReady("test-token")); await flush(); expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("allows an existing passenger's stop correction without GPS and requires GPS in a different session", async () => {
-    const fetchMock = delayedFetch(1); const view = prepare(); await view.board(); act(() => fix()); await flush(); await advance(1);
-    // On board, a changed destination is sent by itself, without asking for location.
+  it("sends an on-board passenger's stop change, and boards again in a different session", async () => {
+    const fetchMock = delayedFetch(1); const view = prepare(); await view.board(); await flush(); await advance(1);
+    // On board, a changed destination is sent by itself.
     changeDestination("Gamma");
-    await flush(); await advance(1); expect(gps).toHaveBeenCalledOnce();
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).not.toHaveProperty("lat");
+    await flush(); await advance(1);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({ boardingStopId: "alpha", alightingStopId: "gamma" });
     view.rerender(<PassengerBoardingView sessionId="qa-next-session" route={route} tripState="in_service" onJoined={view.joined} />);
-    await view.board("qa-next-session"); expect(gps).toHaveBeenCalledTimes(2);
+    await view.board("qa-next-session"); await flush(); await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2][0]).toContain("/qa-next-session/join");
   });
 
   it.each(["principal", "verification"])("fences preparation when the same UID changes %s", async change => {
+    const token = heldToken();
     const fetchMock = delayedFetch(1); const view = prepare(); await view.board();
     if (change === "principal") sdk.auth.currentUser = { uid: "qa-passenger", getIdToken: sdk.token };
     else beginAuthVerification();
-    act(() => fix()); await flush();
+    act(() => token.resolve("test-token")); await flush();
     expect(fetchMock).not.toHaveBeenCalled(); expect(view.joined).not.toHaveBeenCalled();
   });
 
   it.each(["principal", "verification"])("fences an HTTP acknowledgement when the same UID changes %s", async change => {
     let acknowledge: (response: Response) => void = () => {};
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { acknowledge = resolve; })));
-    const view = prepare(); await view.board(); act(() => fix()); await flush();
+    const view = prepare(); await view.board(); await flush();
     if (change === "principal") sdk.auth.currentUser = { uid: "qa-passenger", getIdToken: sdk.token };
     else beginAuthVerification();
     await act(async () => acknowledge(new Response('{"joined":true}')));
@@ -208,12 +180,11 @@ describe("boarding preparation and API budgets", () => {
   });
 
   it("ignores late preparation failures after a session change", async () => {
-    let tokenFailure: (error: Error) => void = () => {};
-    sdk.token.mockImplementationOnce(() => new Promise((_resolve, reject) => { tokenFailure = reject; }));
+    const token = heldToken();
     const fetchMock = delayedFetch(1); const view = prepare(); await view.board();
     view.rerender(<PassengerBoardingView sessionId="qa-next-session" route={route} tripState="in_service" onJoined={view.joined} />);
-    act(() => { tokenFailure(new Error("old token failed")); callbacks[0].failure({ code: 3 } as GeolocationPositionError); });
+    act(() => token.reject(new Error("old token failed")));
     await flush(); expect(screen.queryByRole("alert")).toBeNull(); expect(fetchMock).not.toHaveBeenCalled();
-    await view.board("qa-next-session"); act(() => fix(1)); await flush(); await advance(1); expect(view.joined).toHaveBeenCalledOnce();
+    await view.board("qa-next-session"); await flush(); await advance(1); expect(view.joined).toHaveBeenCalledOnce();
   });
 });

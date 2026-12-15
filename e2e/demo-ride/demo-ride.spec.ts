@@ -45,7 +45,10 @@ test("the demo ride is listed under Practice and rides end to end with the Thumb
   // Choosing opens the route timeline: the same stops and live ETAs.
   await from.click();
   await expect(page.getByText("Where are you boarding?")).toBeVisible();
-  await expect(page.getByRole("button", { name: "3 passed stops" })).toBeVisible();
+  // Every stop is listed: the three behind the demo bus are greyed in place, not folded.
+  await expect(page.getByRole("button", { name: /passed stops?$/ })).toHaveCount(0);
+  await expect(page.locator('.pp-picker-list [role="option"][data-state="passed"]')).toHaveCount(3);
+  await expect(page.locator('.pp-picker-list [role="option"][data-state="passed"]').first()).toContainText("Passed");
   await expect(page.getByRole("option", { name: "Doordarshan Kendra" })).toContainText("Next stop");
   await expect(page.getByRole("option", { name: "Gurukul Road" })).toContainText(/\d+ min/);
   await page.screenshot({ path: info.outputPath("03-picker-boarding.png") });

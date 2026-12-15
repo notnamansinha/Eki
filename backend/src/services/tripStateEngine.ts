@@ -428,7 +428,9 @@ async function maybeArmAutomaticTurnaround(
         turnaroundSampledAt: null,
         turnaroundClaimId: null,
         turnaroundClaimedAt: null,
-        lifecycleUpdatedAt: { ".sv": "timestamp" },
+        // A literal time: telemetry transactions copy the node back, so a
+        // server-value placeholder would return as the SDK's local estimate.
+        lifecycleUpdatedAt: Date.now(),
       };
     });
     if (activated.committed) {
@@ -450,9 +452,13 @@ async function maybeArmAutomaticTurnaround(
   }
 }
 
-/** Ride fields a completed node drops when its return window passes; lastCompleted* stay for passenger feedback. */
+/**
+ * Ride fields a completed node drops when its return window passes; lastCompleted* stay for passenger feedback.
+ * The direction's resolution source and time go too: the next session resolves its own.
+ */
 const EXPIRED_COMPLETION_FIELDS = [
   "sessionId", "driverId", "direction", "directionState", "directionEndpointVersion", "directionFirestoreSynced",
+  "directionResolutionSource", "directionResolvedAt",
   "originStopId", "destinationStopId", "tripState", "currentStopIndex", "hasDepartedOrigin", "terminalArrival",
   "terminalArrivalConfirmedAt", "gnssGap", "atStop", "unobservedStops", "delayMinutes", "delayUpdatedAt",
   "automaticTurnaround", "previousSessionId", "completedAt", "turnaroundEligibleAt", "turnaroundSampledAt",
@@ -498,7 +504,7 @@ async function retireExpiredCompletion(
     }
     const next = withoutLiveRouteContext(live);
     for (const field of EXPIRED_COMPLETION_FIELDS) delete next[field];
-    return { ...next, status: "offline", lifecycleUpdatedAt: { ".sv": "timestamp" } };
+    return { ...next, status: "offline", lifecycleUpdatedAt: now };
   });
   if (retired.committed) {
     console.info("[TripState] Return can no longer arm; bus back to automatic service", {
@@ -514,15 +520,17 @@ async function retireExpiredCompletion(
  * wake-on-traffic the waking fix reaches the ride before any reconciler pass,
  * and would otherwise refresh its activity so it is never closed. The
  * reconciler decides from the time the silence began: an abandoned ride is
- * interrupted and its live node removed, so the next fix goes to automatic
- * admission; any other ride drops the marker and carries on.
+ * interrupted, and a ride that reached no stop for the no-progress threshold
+ * is completed; either way its live node is removed, so the next fix goes to
+ * automatic admission. Any other ride drops the marker and carries on.
  */
 async function settleSilentRide(data: Record<string, unknown>, nodeRef: Reference): Promise<void> {
   const sessionId = String(data.sessionId);
   const since = rideSilenceSince(data);
-  if (await reconcileSilentRide(sessionId) === "interrupted") {
+  const outcome = await reconcileSilentRide(sessionId);
+  if (outcome === "interrupted" || outcome === "completed") {
     console.info("[TripState] Ride silent beyond the abandoned-ride threshold closed on its tracker's return", {
-      busId: data.busId, routeId: data.routeId, sessionId,
+      busId: data.busId, routeId: data.routeId, sessionId, outcome,
     });
     return;
   }
@@ -632,12 +640,16 @@ function persistFleetState(
  * Persists an offline fleet projection only when no newer session owns the
  * bus. Reading the active lock in the same Firestore transaction prevents a
  * completed node on one route from racing a fresh shift on another route.
+ * The projection says the device is offline, except for a completed ride's
+ * node (`mirrorDevicePresence`): its tracker may still be reporting, and
+ * device presence there is the node's, which telemetry keeps.
  */
 async function persistOfflineFleetState(
   data: Record<string, unknown>,
   lastSeen: string,
   confirmMissing?: () => Promise<boolean>,
   signalLost = false,
+  { mirrorDevicePresence = false }: { mirrorDevicePresence?: boolean } = {},
 ): Promise<boolean> {
   const busId = normalizeIdentifier(data.busId);
   if (!busId) return false;
@@ -645,9 +657,9 @@ async function persistOfflineFleetState(
   const state = fleetLifecycleState({
     ...data,
     status: "offline",
-    deviceState: "offline",
+    deviceState: mirrorDevicePresence && data.deviceState === "online" ? "online" : "offline",
   });
-  // Completion retirement also marks deviceState offline without losing signal.
+  // A completed ride's projection does not record a signal loss.
   const recordSignalLoss = signalLost || data.signalState === "lost" || Boolean(confirmMissing);
   const fingerprint = JSON.stringify([lifecycleFingerprint(state), recordSignalLoss ? journeyLocation(data) : null]);
   const lockRef = db.collection("_active_bus_locks").doc(busId);
@@ -1064,7 +1076,7 @@ export function startTripStateEngine(): () => Promise<void> {
               )
             : false;
         if (armed !== true && !(await retireExpiredCompletion(data, naturalStops, snapshot.ref, armed === "void"))) {
-          await persistOfflineFleetState(data, new Date().toISOString());
+          await persistOfflineFleetState(data, new Date().toISOString(), undefined, false, { mirrorDevicePresence: true });
         }
       } catch (error) {
         requestReplay();
@@ -1426,20 +1438,33 @@ export function startTripStateEngine(): () => Promise<void> {
             ) {
               return;
             }
+            // Device presence (deviceState) belongs to telemetry and the stale
+            // sweep: a tracker still reporting stays online. The time is a
+            // literal, not a server-value placeholder, because every telemetry
+            // transaction copies the node back with the SDK's local estimate
+            // of it, which can be earlier than the server's value.
             return {
               ...live,
               status: "offline",
-              deviceState: "offline",
-              lifecycleUpdatedAt: { ".sv": "timestamp" },
+              lifecycleUpdatedAt: Date.now(),
             };
           });
           // In normal operation the committed RTDB child_changed event writes
           // the fleet projection in order. During shutdown listeners are
           // detached, so persist the guarded terminal projection explicitly.
           if (stopping && retirement.committed) {
+            const committed = retirement.snapshot.val() as Record<string, unknown> | null;
             await persistOfflineFleetState(
-              { ...data, status: "offline", tripState: "completed" },
+              {
+                ...data,
+                deviceState: typeof committed?.deviceState === "string" ? committed.deviceState : data.deviceState,
+                status: "offline",
+                tripState: "completed",
+              },
               completionTimestamp,
+              undefined,
+              false,
+              { mirrorDevicePresence: true },
             );
           }
         })(), `[TripState] Failed to retire completed session ${data.sessionId}:`);

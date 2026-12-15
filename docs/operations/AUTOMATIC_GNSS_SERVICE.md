@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 4.0 | Current | 2026-12-09 |
+| EKI-OPS-009 | 5.1 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -58,6 +58,21 @@ The backend starts a service when an accepted fix meets every condition below. I
 
 Admission runs in a bounded per-bus queue outside the telemetry acknowledgement, so the device's request is answered without waiting for the session. A blocked bus is retried after 30 s; a failed attempt after 2 s. The backend uses the same session operation as the authenticated API, with a fixed idempotency key and the durable per-bus lock, so retries and several backend instances create one session. If a start is interrupted, the live record carries `serviceSetupPending` and the next accepted fix completes it. A device registry change clears the 30 s back-off at once.
 
+### 3.1 Route schedule: one bus on different routes by time
+
+A bus with two or more assigned routes can carry a route schedule (Fleet & People, "Route times"): windows in `SERVICE_TIME_ZONE` (default `Asia/Kolkata`) during which its tracker runs one of those routes. For example, Bus01 runs route_01 from 06:00 to 12:00 and route_02 from 17:00 to 21:00. Before a fix is stored, ingest compares the bus's schedule with the server time. When the window names another route than the device's, the device is moved to that route first, so the first fix of a window already runs on the scheduled route and admission starts the service there ([`scheduledRouteSwitch.ts`](../../backend/src/services/scheduledRouteSwitch.ts)).
+
+| Situation at the start of a window | Result |
+|---|---|
+| No ride holds the bus | The device moves at once, with the checks of an administrator's device reassignment: new assignment revision, old live record tombstoned, cached credentials dropped. |
+| A ride on the old route is `pending` or `armed` and has not left its first stop (a bus idling between services arms one) | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, its lock and ride record are released without a pause, and the device moves. |
+| A ride has left its first stop, or another ride holds the bus or the target route | The device stays on its route. The fix is stored there, and the move is tried again 60 s later, so it happens after the ride completes or is closed. |
+| The registry, bus, schedule or target changed since the credential was read (for example another backend instance moved the device first) | Nothing is written. The credential is read again, so this fix is stored on the current registry, and the move is tried again 60 s later. |
+| The move takes longer than 2 s (a contended transaction or a cold connection) | The fix is stored on the current route and answered as usual, never 503; the move finishes in the background, and the fixes after it run on the scheduled route. |
+| Firestore has moved the device, but dropping the cached credentials or tombstoning the old live record fails | The move stands and the fix is stored on the scheduled route; each step is tried on its own and the failure is recorded. A pending retirement is completed by the next switch or device save. |
+
+Outside every window the device stays on the route it last ran. The schedule is read with the device credential and cached with it; saving the bus with its route times drops that cache, so the next fix uses the new schedule. A save without route times (an admin tab loaded before they existed) keeps the saved ones. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
+
 ## 4. Direction and stop progress
 
 The table lists the rules an operator needs when placing stops and reading Live Ops. The full rules are in [tracking algorithms](../design/TRACKING_ALGORITHMS.md#64-direction-selection) (direction) and [stop progression](../design/TRACKING_ALGORITHMS.md#7-stop-progression).
@@ -104,6 +119,7 @@ The session survives GNSS, network and backend outages. The passenger and admin 
 | No location update for 30 s | `Live tracking lost`; ETAs, boarding and `Bus is here` are held back | `Service paused` and `Live location updates delayed`; the marker turns orange, the delay buttons are disabled with `Delay returns when the receiver reports again.`, and `End ride early` stays available |
 | No location update for 5 min | The ride leaves the map and the route list; it returns if the device reconnects while the session exists | `Last seen <time>`; the bus stays on the map at its last accepted position |
 | Device reconnects | Same session and stop progress | Same session |
+| No new stop for 3 h after at least one | Session completed by the reconciler with `completionReason: "no_progress_timeout"` (`RIDE_NO_PROGRESS_HOURS`), even while the device keeps reporting; the next qualified fix starts a new service. A device that reports again after more than 3 h of silence does not revive the ride: the worker leader completes it before that fix can credit a stop. A joined passenger is told the ride ended before the terminus | History shows `Completed` with `Completed automatically: the bus reached no further stop for 3 hours. It did not reach the final stop.` |
 | No ride activity for 12 h | Session closed by the abandoned-ride reconciler; the next qualified fix starts a new service. A backend restart that replays the silent device's last fix does not count as activity. A device that reports again after such a silence does not revive the ride either: even when its fix wakes a backend that scales to zero before any reconciler pass, the worker leader closes the old session from the time the silence began, before that fix can move it | Same |
 
 The 5-minute browser limit is `NEXT_PUBLIC_BUS_EXPIRY_MS` (default `300000`); the backend's stale limit is `BUS_STALE_MS` (default `300000`, minimum `90000`), and the backend marks a silent bus offline within `BUS_STALE_MS` plus 60 s; the 12-hour limit is `ABANDONED_RIDE_THRESHOLD_HOURS`. Keep the browser and backend values equal when overriding them ([configuration](../CONFIGURATION.md)).

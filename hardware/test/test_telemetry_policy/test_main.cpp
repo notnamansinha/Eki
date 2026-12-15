@@ -214,6 +214,88 @@ void test_retry_after_is_strict_bounded_and_status_aware() {
   TEST_ASSERT_EQUAL_UINT32(0, minimumHttpRetryDelayMs(503));
 }
 
+void test_503_after_six_transport_failures_retries_within_retry_after() {
+  // Field ride: the network attached after a run of failed sends, the first
+  // answer was the backend's 503 with Retry-After: 1, and the tracker then
+  // waited the full 30 s because the outage's count set the 503's backoff.
+  DeliveryRetrySchedule schedule;
+  for (int failure = 0; failure < 6; ++failure) {
+    TEST_ASSERT_TRUE(schedule.schedule(0, true, 999) <= 2000);
+  }
+  TEST_ASSERT_EQUAL_UINT8(6, schedule.failures());
+  const uint32_t retryAfter = retryAfterDelayMs("1");
+  const uint32_t first = schedule.schedule(minimumHttpRetryDelayMs(503, retryAfter), false, 999);
+  TEST_ASSERT_TRUE(first >= 1000);
+  TEST_ASSERT_TRUE(first <= 2000);
+  TEST_ASSERT_TRUE(retryKeepsSampleFresh(1000000 - 20000, 1000000, first, TELEMETRY_FRESHNESS_MARGIN_MS));
+
+  // Repeated 503s still double to the 30 s cap and stay there.
+  const uint32_t expected[] = {2999, 4999, 8999, 16999, 30000, 30000};
+  for (const uint32_t delay : expected) {
+    TEST_ASSERT_EQUAL_UINT32(
+      delay,
+      schedule.schedule(minimumHttpRetryDelayMs(503, retryAfter), false, 999)
+    );
+  }
+  // A transport failure in between neither restarts nor feeds that backoff.
+  TEST_ASSERT_TRUE(schedule.schedule(0, true, 999) <= 2000);
+  TEST_ASSERT_EQUAL_UINT32(30000, schedule.schedule(0, false, 999));
+
+  // An acceptance restarts both counts.
+  schedule.reset();
+  TEST_ASSERT_EQUAL_UINT8(0, schedule.failures());
+  TEST_ASSERT_EQUAL_UINT32(250, schedule.schedule(0, true, 0));
+  TEST_ASSERT_EQUAL_UINT32(1000, schedule.schedule(0, false, 0));
+  TEST_ASSERT_EQUAL_UINT32(2000, schedule.schedule(0, false, 0));
+  TEST_ASSERT_EQUAL_UINT32(1000, schedule.schedule(0, true, 0));
+
+  // Retry-After on 503 sets a floor of at most 5 s; other 5xx ignore it.
+  TEST_ASSERT_EQUAL_UINT32(3000, minimumHttpRetryDelayMs(503, 3000));
+  TEST_ASSERT_EQUAL_UINT32(HTTPS_UNAVAILABLE_RETRY_AFTER_MAX_MS, minimumHttpRetryDelayMs(503, 120000));
+  TEST_ASSERT_EQUAL_UINT32(5000, HTTPS_UNAVAILABLE_RETRY_AFTER_MAX_MS);
+  TEST_ASSERT_EQUAL_UINT32(0, minimumHttpRetryDelayMs(500, 3000));
+  TEST_ASSERT_EQUAL_UINT32(0, minimumHttpRetryDelayMs(502, 3000));
+  DeliveryRetrySchedule fresh;
+  TEST_ASSERT_EQUAL_UINT32(4000, fresh.schedule(minimumHttpRetryDelayMs(503, 4000), false, 999));
+  TEST_ASSERT_EQUAL_UINT8(1, fresh.failures());
+  // Retry-After: 0, or a date the firmware does not parse, leaves the backoff.
+  DeliveryRetrySchedule zero;
+  TEST_ASSERT_EQUAL_UINT32(1000, zero.schedule(minimumHttpRetryDelayMs(503, retryAfterDelayMs("0")), false, 0));
+  TEST_ASSERT_EQUAL_UINT32(
+    2000,
+    zero.schedule(minimumHttpRetryDelayMs(503, retryAfterDelayMs("Wed, 21 Oct 2026 07:28:00 GMT")), false, 0)
+  );
+
+  // Other statuses after an outage keep their own floors, not the 30 s backoff.
+  DeliveryRetrySchedule outage;
+  for (int failure = 0; failure < 6; ++failure) outage.schedule(0, true, 0);
+  TEST_ASSERT_EQUAL_UINT32(10000, outage.schedule(minimumHttpRetryDelayMs(429, retryAfterDelayMs("10")), false, 0));
+  outage.reset();
+  for (int failure = 0; failure < 6; ++failure) outage.schedule(0, true, 0);
+  TEST_ASSERT_EQUAL_UINT32(HTTPS_CONFIGURATION_RETRY_MS, outage.schedule(minimumHttpRetryDelayMs(403), false, 0));
+  TEST_ASSERT_EQUAL_UINT32(HTTPS_REJECTED_SAMPLE_RETRY_MS, outage.schedule(minimumHttpRetryDelayMs(400), false, 0));
+}
+
+void test_first_request_after_boot_or_a_failure_waits_for_a_cold_backend() {
+  // Cold Cloud Run instances answered the first request in 4.0 to 4.5 s, so a
+  // 1.5 s read gave up on requests the backend went on to accept.
+  TEST_ASSERT_EQUAL_UINT32(6000, HTTP_COLD_REQUEST_TIMEOUT_MS);
+  TEST_ASSERT_EQUAL_UINT32(HTTP_COLD_REQUEST_TIMEOUT_MS, httpRequestTimeoutMs(0, 0));
+  TEST_ASSERT_EQUAL_UINT32(HTTP_REQUEST_TIMEOUT_MS, httpRequestTimeoutMs(202, 0));
+  TEST_ASSERT_EQUAL_UINT32(HTTP_REQUEST_TIMEOUT_MS, httpRequestTimeoutMs(200, 0));
+  for (const int code : {-11, -1, 400, 403, 408, 429, 500, 503}) {
+    TEST_ASSERT_EQUAL_UINT32(HTTP_COLD_REQUEST_TIMEOUT_MS, httpRequestTimeoutMs(code, 1));
+    TEST_ASSERT_EQUAL_UINT32(HTTP_COLD_REQUEST_TIMEOUT_MS, httpRequestTimeoutMs(code, 0));
+  }
+  // An acceptance followed by a failure before any request (a payload or
+  // client set-up fault) still counts as after a failure.
+  TEST_ASSERT_EQUAL_UINT32(HTTP_COLD_REQUEST_TIMEOUT_MS, httpRequestTimeoutMs(202, 1));
+  TEST_ASSERT_TRUE(
+    eki::dns::RESPONSE_BUDGET_MS + HTTP_CONNECT_TIMEOUT_MS +
+      TLS_HANDSHAKE_TIMEOUT_SECONDS * 1000 + HTTP_COLD_REQUEST_TIMEOUT_MS + 1000 < 25000
+  );
+}
+
 void test_retry_retains_only_samples_that_can_stay_fresh() {
   constexpr int64_t now = 1000000;
   constexpr int64_t margin = TELEMETRY_FRESHNESS_MARGIN_MS;
@@ -1437,6 +1519,8 @@ int main(int, char **) {
   RUN_TEST(test_diagnostic_retry_backoff_is_bounded);
   RUN_TEST(test_http_response_actions_cover_transport_and_status_families);
   RUN_TEST(test_retry_after_is_strict_bounded_and_status_aware);
+  RUN_TEST(test_503_after_six_transport_failures_retries_within_retry_after);
+  RUN_TEST(test_first_request_after_boot_or_a_failure_waits_for_a_cold_backend);
   RUN_TEST(test_retry_retains_only_samples_that_can_stay_fresh);
   RUN_TEST(test_send_boundary_rechecks_original_sample_after_clock_rewind);
   RUN_TEST(test_stale_sample_rejection_does_not_pause_delivery);

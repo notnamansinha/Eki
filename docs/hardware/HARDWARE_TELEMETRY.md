@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 3.0 | Current | 2026-12-13 |
+| EKI-HW-001 | 3.1 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -72,10 +72,10 @@ The firmware classifies each telemetry response as follows. A delay is the minim
 
 | Response | Action on the sample | Delay before the next attempt |
 |---|---|---|
-| `200` or `202` | Accept: remove the sample and every older queued sample; reset the retry count; confirm a pending OTA image | None |
+| `200` or `202` | Accept: remove the sample and every older queued sample; reset the retry counts; confirm a pending OTA image | None |
 | Transport error (negative HTTPClient code), or `408` | Retry | First failure: 250 to 750 ms. Later failures: 1 to 2 s. |
 | `404` with `Ngrok-Error-Code: ERR_NGROK_3200`, or `502` with `ERR_NGROK_8012` | Treated as `408` (offline tunnel) | As for `408` |
-| `425` or `5xx` | Retry | 1 s doubled per consecutive failure, plus 0 to 1 s jitter, capped at 30 s |
+| `425` or `5xx` | Retry | 1 s doubled per consecutive failure that was not a transport error, plus 0 to 1 s jitter, capped at 30 s. On `503`, at least the `Retry-After` value, at most 5 s. |
 | `429` | Retry | The `Retry-After` value in seconds (at most 300 s), or 60 s without the header |
 | `403` | Retry; Wi-Fi stays on | 60 s |
 | `401` | Latch a credential fault: stop publishing, disconnect, switch the Wi-Fi radio off, show three LED pulses. The sample stays queued. | No further attempts until the board restarts |
@@ -84,7 +84,7 @@ The firmware classifies each telemetry response as follows. A delay is the minim
 | Any other status, for example `400`, `413` or `422` | Drop | 30 s |
 | The firmware cannot serialize a complete payload | Drop | 30 s |
 
-A retried sample stays queued only if it will still be fresh after the delay (Section 4.4); otherwise the firmware drops it and the next attempt sends the newest fresh sample. Each attempt always sends the newest fresh sample in the queue, which may be a capture made during the delay. The consecutive-failure count is capped at 6. The firmware reads `Retry-After` only on `429`; the backend's `503` also carries `Retry-After: 1`, and the firmware applies the `5xx` backoff to it instead.
+A retried sample stays queued only if it will still be fresh after the delay (Section 4.4); otherwise the firmware drops it and the next attempt sends the newest fresh sample. Each attempt always sends the newest fresh sample in the queue, which may be a capture made during the delay. The firmware keeps two consecutive-failure counts, each capped at 6 and both reset by an accepted response: all failures, which set the transport-error delay, and the failures that were not transport errors, which set the doubling backoff. Transport errors do not raise the backoff, because a status proves that the link works again: the first `503` after an outage waits 1 to 2 s, not 30 s, while repeated statuses still reach 30 s. The firmware reads `Retry-After` on `429` and `503`. On `503` it is a floor under the backoff, at most 5 s; the backend sends `Retry-After: 1`.
 
 ## 3. Operations
 
@@ -279,7 +279,7 @@ These checks establish consistency between sources, not cryptographic authentici
 | Delivery freshness margin | 55 s |
 | DNS caller wait (telemetry and diagnostics) | 1 s ([DNS cold connect](DNS_COLD_CONNECT.md)) |
 | Telemetry TCP connect | 1 s |
-| Telemetry request and read | 1.5 s |
+| Telemetry request and read | 1.5 s after an accepted request; 6 s for the first request after boot or after any failure |
 | Accepted-body drain | 1 s ([HTTPS response reuse](HTTPS_RESPONSE_REUSE.md)) |
 | TLS handshake | 10 s |
 | Diagnostics connect and read | 1.5 s each |
@@ -310,7 +310,7 @@ Wi-Fi runs in station mode only, with persistence off, automatic reconnection on
 | Root CA rotation | TLS failure | Fails closed | Reflash with the new root CA before the old issuer expires |
 | Hardware security (fleet) | Four LED pulses, diagnostics booleans | Halts after the `secrets.h` checks and before it starts networking | [Hardware security provisioning](../security/HARDWARE_SECURITY_PROVISIONING.md) |
 | Task stall | Watchdog reset, `[Boot] Recovered from ... reset` | Restart; the RTC queue survives | Capture the serial log |
-| Backend cold start (Cloud Run with no running instance) | Read timeouts on the first requests after an idle period | At boot, the warm-up (Section 3.4) usually starts the instance before the first sample. Otherwise transport retry after 250 ms to 2 s; samples stay queued under the 55 s expiry | None, or a minimum instance ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#8-verification)) |
+| Backend cold start (Cloud Run with no running instance) | Read timeouts on the first requests after an idle period | At boot, the warm-up (Section 3.4) usually starts the instance before the first sample. The first request after boot or after a failure waits 6 s for a response; after a read timeout the firmware retries after 250 ms to 2 s, and samples stay queued under the 55 s expiry | None, or a minimum instance ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#8-verification)) |
 
 ## 7. Diagnosis and evidence
 

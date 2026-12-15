@@ -14,8 +14,8 @@ export default defineConfig({
   grep: process.env.EKI_QA_BROWSER_SCOPE === 'providers' ? /provider quota/ : process.env.EKI_QA_BROWSER_SCOPE === 'service' ? /admin live service controls/ : undefined,
   outputDir: 'artifacts/qa/browser-results',
   reporter: [['list'], ['./e2e/emulator/progress-reporter.mts'], ['json', { outputFile: 'artifacts/qa/browser-playwright.json' }], ['junit', { outputFile: 'artifacts/qa/browser-junit.xml' }]],
-  use: { baseURL: 'http://127.0.0.1:3115', trace: 'off', screenshot: 'only-on-failure',
-    permissions: ['geolocation'], geolocation: { latitude: 23, longitude: 72, accuracy: 5 } },
+  // No geolocation permission or position: the passenger app never asks for location.
+  use: { baseURL: 'http://127.0.0.1:3115', trace: 'off', screenshot: 'only-on-failure' },
   webServer: [
     { command: 'node --import ./scripts/qa/network-guard.mjs e2e/emulator/backend.mjs', url: 'http://127.0.0.1:3117/evidence', reuseExistingServer: false, timeout: serverStartMs,
       // Exercise the maximum supported passenger revocation-cache window so

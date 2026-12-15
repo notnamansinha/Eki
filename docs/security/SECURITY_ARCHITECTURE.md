@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 6.1 | Current | 2026-12-09 |
+| EKI-SEC-002 | 7.1 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -125,7 +125,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 | T | Injected script in the app origin | CSP `script-src` allows `'self'`, SHA-256 hashes of the exported inline scripts and named Google origins; no `'unsafe-eval'`; React renders user text as text and `frontend/src` contains no `dangerouslySetInnerHTML` | `style-src` allows `'unsafe-inline'`; `connect-src` and `img-src` allow wildcard Google subdomains. |
 | T | Clickjacking | `X-Frame-Options: DENY` and `frame-ancestors 'none'` | None identified. |
 | I | Cached account data shown to the next user of a shared browser | The service worker never caches API, Auth or RTDB responses (Section 6.3); HTML shells contain no user data | The Firebase session persists in browser storage until sign-out. |
-| E | Misuse of powerful browser features | `Permissions-Policy` disables camera, microphone, payment and USB, and limits geolocation to the app origin | None identified. |
+| E | Misuse of powerful browser features | `Permissions-Policy` disables camera, microphone, geolocation, payment and USB; the app never asks for the passenger's location | None identified. |
 
 ### 3.3 B2: Browser and Firebase Authentication
 
@@ -141,7 +141,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 |---|---|---|---|
 | E | Client writes roles, rides, manifests or messages | Every client write is denied except feedback creation, the paired feedback cooldown and administrator feedback status updates (Section 5.2) | None identified. |
 | T | Client publishes or alters a passenger route schedule | `settings/{document}` denies every client write, including from administrators; only `PUT /api/v2/settings/passenger-routes` behind `requireAdmin` writes `settings/passengerRoutes`, after checking each route and stop against `routes/{routeId}`; browsers drop malformed entries on read | Any signed-in account can read the published schedules. |
-| I | Reading other passengers' manifests or chat | `ride_sessions` documents are readable by operators only; messages by operators and by manifest passengers whose profile still exists | A manifest passenger who boarded with a spoofed location can read that ride's chat (see B4). |
+| I | Reading other passengers' manifests or chat | `ride_sessions` documents are readable by operators only; messages by operators and by manifest passengers whose profile still exists | A passenger who boarded from anywhere once the bus reached the chosen stop can read that ride's chat (see B4). |
 | E | A demoted administrator or driver keeps reading with a saved token | Rules compare the token's `authorizationVersion` with `_userAuthorization/{uid}` and check the driver registry | None identified. |
 | T | Forged or flooded feedback | Rules enforce a field allowlist, sizes, author UID, server time, completed-ride membership and a 24 h cooldown | Feedback text is not moderated. |
 | D | Excessive reads by a signed-in user | Rules evaluate authentication before billable `get()` calls | No per-user read quota exists at the database; reads are billed. |
@@ -152,7 +152,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 |---|---|---|---|
 | S | Forged, expired or revoked ID token | `verifyIdToken(token, true)` checks signature, expiry, disabled account and revocation; tokens with privileged claims are re-verified on every request | Tokens without privileged claims are cached for up to `AUTH_REVOCATION_CACHE_MS` (default 15 000 ms, maximum 60 000 ms). |
 | E | Non-administrator calls an administrator operation | `requireAdmin`, and `hasCurrentAdminAuthority` on routes shared with operators and passengers, require `role: "admin"`, `admin: true` and a current `authorizationVersion` in both databases | None identified. |
-| E | Remote boarding of a ride | Boarding requires a passenger profile, a boarding ride, a browser fix with accuracy of 100 m or better, and a distance of at most 150 m to a bus fix no older than 60 s | The browser fix is client-supplied; a spoofed position passes. |
+| E | Remote boarding of a ride | Boarding requires a passenger profile and a boarding ride, and a first boarding waits until the bus has reached the boarding stop, judged from the bus alone: its stop progress, or its own fix no older than 60 s within 150 m of the stop it is heading to | The passenger's location is never collected, so nothing shows that the passenger is at the stop or on the bus; any signed-in passenger can join a ride once its bus reaches the chosen stop, and until it passes the destination, including by choosing a stop the bus has already passed. |
 | T | Malformed or oversized bodies | Strict JSON parsers with size caps; per-route validation; `TRACE` and `CONNECT` return 405. The passenger route schedule handler keeps request stop IDs in a `Map` and builds the stored object only from the stop IDs of the stored route, so request keys never become object properties | None identified. |
 | R | Administrator denies a change | Fleet mutations record `adminUid`, method and path in `_fleet_operations`; route geometry previews, fleet reconciliation jobs, operation recovery and privacy recovery record the acting administrator; settings record `updatedBy`, ride interruptions `interruptedBy` and feedback review `reviewedBy` | Device registry changes, route saves and deletions, chat clearing and ride-history deletion store no record of the acting administrator. |
 | I | Leakage through errors or diagnostics | Generic error bodies; public `/health` and `/live` return status only; `/api/health` requires `requireAdmin`; every `/api` response, including authentication failures, rate-limit rejections and CORS preflights, carries `Cache-Control: no-store` | None identified. |
@@ -257,7 +257,7 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 | Principal check | Implementation | Additional conditions |
 |---|---|---|
 | Authenticated user | `requireAuth` (`backend/src/middleware/requireAuth.ts`) | None |
-| Passenger | Handler checks that `role` is absent or `passenger` | Existing `users/{uid}` profile; manifest membership for ride-scoped actions; proximity for first boarding |
+| Passenger | Handler checks that `role` is absent or `passenger` | Existing `users/{uid}` profile; manifest membership for ride-scoped actions; the bus at or past the boarding stop for first boarding |
 | Driver | `authorizeOperator` in `backend/src/routes/shifts.ts` (ride start, delay, stop, v2 ride read); token comparison in `backend/src/routes/sessions.ts` (chat, boarding code, legacy ride status) | Shift routes: token `driverId` and `assignedBusId`, `drivers/{driverId}.authUid` equals the UID, the driver's bus matches, the bus lists the route. Session routes: token `driverId` and `assignedBusId` equal the session's driver and bus |
 | Administrator | `requireAdmin` (`backend/src/middleware/requireAdmin.ts`); `hasCurrentAdminAuthority` (`backend/src/middleware/adminAuthority.ts`) on routes shared with operators and passengers | Fresh reads of both `_userAuthorization/{uid}` records on every request (once per request on shared routes); unavailable records return 503 from `requireAdmin` and the handler's own error status elsewhere |
 
@@ -310,7 +310,7 @@ Firebase App Check is not used. The browser initializes no App Check provider an
 | `X-Content-Type-Options` | `nosniff` |
 | `Cross-Origin-Opener-Policy` | `same-origin-allow-popups` (keeps the Google sign-in popup working) |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
-| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(self), payment=(), usb=()` |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=()` |
 
 The exported pages `/`, `/admin`, `/feedback`, `/install` and `/passenger` and the service worker `/sw.js` are served with `Cache-Control: no-cache`: a browser keeps a copy but asks Hosting before every use, and gets a 304 of about 0.5 KB when nothing changed. The `404.html` page Hosting returns for a missing path (its own `/404.html` header rule, checked by `scripts/hosting-not-found.test.mjs`) keeps `no-cache, no-store, must-revalidate`. `/404` and `/_not-found`, at which the export serves the same page with status 200, get the same `no-cache, no-store, must-revalidate` from the `/@(404|_not-found)` rule; `/sw.js` also carries `Service-Worker-Allowed: /`. A 304 from Hosting is about 459 B of headers and cannot carry the Content-Security-Policy that `firebase.json` sets on every file (1,328 characters), so a returning phone keeps the policy of its stored copy. A change made only in `firebase.json` (for example a new `connect-src` host) with unchanged HTML therefore reaches such a phone only when the page's HTML changes: ship a page change in the same release, or check a returning client after the release (accepted as D2 = B in issue #597, section 8). `backend/src/securityConfig.test.ts` fails if the page rule misses an exported page or lists a path that has none. Hashed `/_next/static/` assets are cached as `public, max-age=31536000, immutable`, and images as `public, max-age=2592000, stale-while-revalidate=86400`.
 
@@ -395,7 +395,8 @@ The CI verification build uses placeholder values, and the firmware job builds w
 | Last accepted bus fix at signal loss or ride end | `ride_sessions/{id}.lastKnownLocation`, `bus_locations/{busId}.lastKnownLocation` | Administrator; assigned driver for the session copy | With the ride session; the `bus_locations` copy is overwritten by later fixes |
 | Completed trip records | `completed_trips` | Administrator | `COMPLETED_TRIP_RETENTION_DAYS` (default 180) |
 | Operation records; all except route saves carry the administrator UID | `_fleet_operations`, `_route_save_operations`, `_route_geometry_previews`, `_fleet_reconciliation_jobs`, `_fleet_lock_recoveries` | None | `OPERATION_LOG_RETENTION_DAYS` (default 90) |
-| Passenger browser position | Boarding request body only | None | Used for the distance check; not written to the manifest |
+
+Eki does not collect the passenger's location. The web app never asks the browser for it, and the backend ignores and never stores location fields in a boarding request.
 
 ### 9.2 Retention
 
@@ -443,7 +444,7 @@ The backend returns a firmware release descriptor only when all six `FIRMWARE_RE
 
 1. The backend Admin SDK credential bypasses all security rules. Compromise of the backend runtime or of `FIREBASE_SERVICE_ACCOUNT` exposes all data and Auth accounts.
 2. HTTP rate limits are per replica and in memory. A global limit needs the edge WAF listed in the [university deployment checklist](../operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md), which this repository does not configure.
-3. Boarding proximity relies on the browser's reported position. A signed-in user who spoofs a position near a live bus can join that ride and read its chat.
+3. Boarding has no proof of presence. The backend checks only that the bus has reached the boarding stop, so a signed-in passenger anywhere can join a ride once its bus reaches the chosen stop and read that ride's chat.
 4. Any signed-in Google account can read live bus positions, including the driver ID and session ID in the public projection.
 5. Driver authorization on HTTP routes never compares the `authorizationVersion`, and chat, the boarding code and legacy ride status do not read the driver registry. A driver token whose claims are no longer current keeps that authority on chat, the boarding code and legacy ride status until it expires or is revoked.
 6. OTA distribution serves one global release, and the signed image embeds the compiled device secret and Wi-Fi password (Section 11). Configure a release only on a backend that serves a single device, and protect the image URL like the device secret.

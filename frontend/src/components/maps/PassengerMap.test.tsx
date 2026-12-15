@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import PassengerMap from "./PassengerMap";
 import { StopProjectionCache } from "@/lib/busEta";
+import { VehicleSpeedHistory, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { stopEstimateLabel } from "@/lib/passengerStopEstimates";
 import { routeInRideDirection } from "@/lib/rideDirection";
 import { LIVE_DELAYED_MS, SIGNAL_LOST_MS } from "@/lib/liveBusFreshness";
@@ -385,11 +386,63 @@ describe("published passenger stop progress", () => {
     const next = (ms: number, speed: number) => { act(() => { vi.advanceTimersByTime(ms); }); act(() => state.listener?.(fix(speed))); };
     for (let i = 0; i < 3; i++) next(15_000, 30); // 30 km/h at 0, 15, 30 and 45 s
     expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
-    for (let i = 0; i < 7; i++) next(15_000, 0); // held at a light until 150 s: live, but no moving sample
-    expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
-    next(1_000, 60); // 151 s: the 0 s sample expires, so the mean is 37.5 km/h, 25% above 30
+    // An uplink stall: no fix for 106 s after a moving one, so the bus counts as moving
+    // throughout. At 151 s the 0 s sample expires: the mean is 37.5 km/h, 25% above 30.
+    next(106_000, 60);
     expect(changed.mock.lastCall?.[0].minutes).toEqual({});
     expect(changed.mock.lastCall?.[0].unavailable).toBeUndefined();
+    state.realSmoother = false;
+  });
+  it("keeps the ETA while the bus waits at a light for longer than the speed window (14 Dec 2026 ride)", async () => {
+    vi.useFakeTimers();
+    state.realSmoother = true;
+    const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
+    state.arrivals.mockImplementation(busStopArrivalTimestamps);
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
+    let seq = 0;
+    const fix = (speed: number) => ({ bus: { ...bus, speed, seq: ++seq, timestamp: Date.now(), backendReceivedAt: Date.now() } });
+    state.snapshot = fix(30);
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    const next = (ms: number, speed: number) => { act(() => { vi.advanceTimersByTime(ms); }); act(() => state.listener?.(fix(speed))); };
+    for (let i = 0; i < 3; i++) next(15_000, 30);
+    expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    next(15_000, 0);
+    const shown = changed.mock.lastCall?.[0].minutes.b;
+    expect(shown).toBeGreaterThan(0);
+    // Four minutes in a queue, reporting all along: the ETA stays, and does not count down.
+    for (let i = 1; i < 16; i++) {
+      next(15_000, 0);
+      expect(changed.mock.lastCall?.[0].minutes.b, `${(i + 1) * 15} s at the light`).toBe(shown);
+    }
+    state.realSmoother = false;
+  });
+  it("keeps a ride's speed history when the passenger opens the map again", async () => {
+    vi.useFakeTimers();
+    state.realSmoother = true;
+    const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
+    state.arrivals.mockImplementation(busStopArrivalTimestamps);
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
+    let seq = 0;
+    const fix = () => (state.snapshot = { bus: { ...bus, speed: 30, seq: ++seq, timestamp: Date.now(), backendReceivedAt: Date.now() } });
+    const speedHistory = new VehicleSpeedHistory(() => new VehicleSpeedSmoother());
+    fix();
+    const first = vi.fn();
+    const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} speedHistory={speedHistory} onStopEstimatesChange={first} />);
+    for (let i = 0; i < 3; i++) { act(() => { vi.advanceTimersByTime(15_000); }); act(() => state.listener?.(fix())); }
+    expect(first.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    view.unmount();
+    // The passenger looks at another tab for 20 s, then opens the map again.
+    act(() => { vi.advanceTimersByTime(20_000); });
+    fix();
+    const reopened = vi.fn();
+    const again = render(<PassengerMap route={directed} targetStop={route.stops[1]} speedHistory={speedHistory} onStopEstimatesChange={reopened} />);
+    expect(reopened.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    again.unmount();
+    // A map without the shared history starts again, and waits for a stable speed.
+    const fresh = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={fresh} />);
+    expect(fresh.mock.lastCall?.[0].minutes).toEqual({});
     state.realSmoother = false;
   });
   it("keeps the bus's smoothed speed, and so its ETA, when the route is edited mid-ride", async () => {
@@ -496,60 +549,30 @@ describe("published passenger stop progress", () => {
     expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ minutes: { b: 1 }, unavailable: undefined }));
   });
   it("renders one accessible bus glyph with no duplicate status or passenger-location marker", () => {
-    const watchPosition = vi.fn(success => { success({ coords: { latitude: 24, longitude: 73 } }); return 1; });
-    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { watchPosition, clearWatch: vi.fn() } });
     const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
     const marker = screen.getByTitle(/^qa-bus(?: —.*)?$/);
     expect(marker.getAttribute("role")).toBe("img");
     expect(marker.querySelectorAll(".lucide-bus-front")).toHaveLength(1);
-    expect(view.container.querySelector('[data-marker=\'{"lat":24,"lng":73}\']')).toBeNull();
     expect(view.container.querySelectorAll("[data-marker]")).toHaveLength(route.stops.length + 1);
     view.unmount();
-    delete (navigator as unknown as { geolocation?: unknown }).geolocation;
   });
-  it.each([
-    ["granted", false, true],
-    ["prompt", true, false],
-    // A blocked permission cannot reopen the browser prompt, so "Allow location" would do nothing.
-    ["denied", false, false],
-  ] as const)("location permission %s: notice shown %s, location watched %s", async (permission, notice, watched) => {
+  // The user's request (15 Dec 2026): Eki no longer takes the passenger's location, so the
+  // map neither offers a walking time nor asks about or watches the device location.
+  it.each(["granted", "prompt", "denied"] as const)("never asks for location or shows a walking time (permission %s)", async (permission) => {
     const watchPosition = vi.fn(() => 1);
-    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { watchPosition, clearWatch: vi.fn() } });
-    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: vi.fn(async () => ({ state: permission })) } });
+    const getCurrentPosition = vi.fn();
+    const query = vi.fn(async () => ({ state: permission }));
+    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { watchPosition, getCurrentPosition, clearWatch: vi.fn() } });
+    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query } });
     try {
-      const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+      const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} selectedDestinationStopId={route.stops[1].id} />);
       await act(async () => {});
-      expect(screen.queryByRole("button", { name: "Allow location" }) !== null).toBe(notice);
-      expect(watchPosition.mock.calls.length > 0).toBe(watched);
-      if (notice) {
-        await userEvent.setup().click(screen.getByRole("button", { name: "Allow location" }));
-        expect(watchPosition).toHaveBeenCalledTimes(1);
-      }
-      view.unmount();
-    } finally {
-      delete (navigator as unknown as { geolocation?: unknown }).geolocation;
-      delete (navigator as unknown as { permissions?: unknown }).permissions;
-    }
-  });
-  it("starts location when the passenger allows it in browser settings while the map is open", async () => {
-    const watchPosition = vi.fn(() => 1);
-    let onChange: (() => void) | undefined;
-    const status = {
-      state: "denied" as PermissionState,
-      addEventListener: vi.fn((_type: string, listener: () => void) => { onChange = listener; }),
-      removeEventListener: vi.fn(),
-    };
-    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { watchPosition, clearWatch: vi.fn() } });
-    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: vi.fn(async () => status) } });
-    try {
-      const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
-      await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Allow location" })).toBeNull();
+      expect(screen.queryByText(/walking time|min walk|Your location/i)).toBeNull();
       expect(watchPosition).not.toHaveBeenCalled();
-      status.state = "granted";
-      act(() => onChange?.());
-      expect(watchPosition).toHaveBeenCalledTimes(1);
+      expect(getCurrentPosition).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
       view.unmount();
-      expect(status.removeEventListener).toHaveBeenCalledWith("change", onChange);
     } finally {
       delete (navigator as unknown as { geolocation?: unknown }).geolocation;
       delete (navigator as unknown as { permissions?: unknown }).permissions;

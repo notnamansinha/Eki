@@ -12,6 +12,8 @@ import { OPERATION_ID, OperationConflict, OperationRecoveryConflict, readFleetLo
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { reconciliationPage, reconciliationPages, forEachBounded, settleTogether } from "../lib/reconciliationPages";
 import { FleetReconciliationCache } from "../services/fleetReconciliationCache";
+import { validateRouteSchedule } from "../lib/busRouteSchedule";
+import { publishDeviceCredentialInvalidation } from "../services/deviceTelemetryService";
 
 import { operationRecovery, operationRecoveryList } from "./operationRecovery";
 export { withFleetLock, FleetReconciliationBusy } from "../services/fleetMutationLock";
@@ -311,6 +313,15 @@ router.put("/buses/:id", fleetMutation(async (req: Request, res: Response) => {
     res.status(400).json({ error: "Invalid vehicle data." });
     return;
   }
+  // Unlike assignedRoutes, an omitted schedule keeps the saved one: an admin tab
+  // loaded before route schedules existed (the service worker keeps its bundle
+  // until every tab closes) sends none and must not erase it. An empty list removes it.
+  const scheduleSupplied = req.body?.routeSchedule !== undefined;
+  const schedule = validateRouteSchedule(req.body?.routeSchedule, assignedRoutes);
+  if (!schedule.ok) {
+    res.status(400).json({ error: schedule.error });
+    return;
+  }
   try {
     const routeDocs = await settleTogether(assignedRoutes.map(routeId => db.collection("routes").doc(routeId).get()));
     if (routeDocs.some(route => !route.exists)) { res.status(400).json({ error: "One or more assigned routes do not exist." }); return; }
@@ -324,16 +335,32 @@ router.put("/buses/:id", fleetMutation(async (req: Request, res: Response) => {
         res.status(409).json({ error: "An active ride route cannot be removed before its final stop." }); return;
       }
     }
+    const boundDeviceIds: string[] = [];
     for await (const devices of reconciliationPages(db.collection("devices").where("busId", "==", id))) {
       if (devices.some(device => !assignedRoutes.includes(device.data().routeId))) {
         res.status(409).json({ error: "Reassign every bound device before removing its route." }); return;
+      }
+      boundDeviceIds.push(...devices.map(device => device.id));
+    }
+    if (!scheduleSupplied) {
+      // A kept schedule naming a route being removed would read as none and stop switching unnoticed.
+      const saved = (await db.collection("buses").doc(id).get()).data()?.routeSchedule;
+      if (saved !== undefined && !validateRouteSchedule(saved, assignedRoutes).ok) {
+        res.status(409).json({ error: "This vehicle's route times name a route that is being removed. Reload Fleet & People and update its route times first." });
+        return;
       }
     }
     // Own only editable catalog fields. Merge preserves server timestamps and
     // unrelated metadata without replaying a stale document snapshot.
     await db.collection("buses").doc(id).set({
       id, name, assignedRoutes, assignedRouteId: FieldValue.delete(),
+      ...(scheduleSupplied ? { routeSchedule: schedule.windows.length > 0 ? schedule.windows : FieldValue.delete() } : {}),
     }, { merge: true });
+    // Trackers cache the schedule with their credential; drop it so the next fix reads this one.
+    if (scheduleSupplied) await forEachBounded(boundDeviceIds, 4, async deviceId => {
+      try { await publishDeviceCredentialInvalidation(deviceId); }
+      catch (error) { console.warn("[Fleet] Tracker keeps its cached route schedule until its credential expires:", { deviceId }, error); }
+    });
 
     let checked = 0;
     for await (const drivers of reconciliationPages(db.collection("drivers").where("assignedBusId", "==", id))) {

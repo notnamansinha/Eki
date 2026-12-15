@@ -37,7 +37,9 @@ centred 1.3× scale to the landing portrait artwork. Keep the portrait
 composition use the base cover fit.
 Lead the landing copy with bus tracking. Qualify bus locations and estimated
 arrivals by live data availability and keep the description free of full stops.
-The secondary Campus Operations link sits below the Google button.
+The secondary Campus Operations link sits below the Google button. The
+developer credit (#752) sits centred under **Install the app** on every
+screen, phones included; both stay on the page's centre line.
 
 ## Desktop Live Routes (2026-11-03)
 
@@ -82,8 +84,9 @@ bar tinted AU Red. Pointer devices keep the centred Live Routes panel with paper
 cards, adding the line code and gold rule only when the window is at least
 44rem tall. The Routes tab is a line diagram: AU Red line badges, a Dark Grey
 rail and AU Red terminals. Keep text at 12px or more, touch targets at 44px,
-and pair every colour signal with text or an icon. Show location use in a
-notice before the browser prompt; tracking must work without location.
+and pair every colour signal with text or an icon. Never ask for the
+passenger's location; tracking and boarding work without it (2026-12-15, see
+No passenger location below).
 Routes and Profile follow ahduni.edu.in, where AU Red carries white type: the
 route list and timetable headers are solid AU Red bands (white search field,
 white line badge on the timetable), Profile has an AU Red title over a short AU
@@ -141,23 +144,26 @@ buttons under chat; a status card joins it only for the bus picker, a paused
 notice, a pending direction or missing data. A From → To bar
 (`PassengerBoardingView`) sits in the thumb zone above the timeline peek.
 Choosing opens the route timeline as the comboboxes' listbox
-(`StopPickerSheet`): the same rail and live ETAs, passed stops folded behind
-"N passed stops" (a toggle that folds them away again, 2026-12-02), stops
-that cannot be chosen kept as disabled options. With
+(`StopPickerSheet`): the same rail and live ETAs, every stop listed in route
+order with passed stops greyed in place (no "N passed stops" fold since
+2026-12-15) and the list opened on the first upcoming stop, stops that
+cannot be chosen kept as disabled options. With
 both stops set the bar shows the trip for 0.9 s, then slides into a drawer on
 the right edge with the stop and the bus ETA; ‹ pulls it back out, and
 a tap on the map or Escape tucks it away. The timeline peek names the next
 stop or the stop the bus is at, with a Live chip; the ride status stays in a
 visually hidden polite live region. Keep the combobox names ("Boarding stop",
-"Destination station"), the location notice inside the drawer before the first
-join (with the distance to the bus, or "Turn on location to board.", under it,
-2026-12-07), 44 px targets and the focus moves in FR-PAS-058.
+"Destination station"), the boarding notice inside the drawer before the first
+join (a location notice until 2026-12-15, now "You are marked on board when the
+bus reaches your stop. Your location is not used."), 44 px targets and the
+focus moves in FR-PAS-058.
 
 The drawer has no Board button. The passenger is boarded once the bus has reached the boarding stop: under a minute away (the
 origin may not be marked "at" before departure), at the stop, or already past
-it, since a passenger on board is still within the 150 m check. Each stage is
-one attempt; a failed check offers Try again rather than retrying by itself
-(FR-PAS-052).
+it, so a passenger who opens the app late is still boarded (the backend judges
+arrival from the bus, 2026-12-15). Each stage is one attempt; a
+`BUS_NOT_AT_STOP` reply waits quietly for the next stage, and any other failed
+check offers Try again rather than retrying by itself (FR-PAS-052).
 
 Field replay fixes (2026-12-02): published ETAs round up, so "under a minute"
 is an ETA of 1 min, and the bus reaching the stop's point on the road (under
@@ -165,7 +171,7 @@ is an ETA of 1 min, and the bus reaching the stop's point on the road (under
 nothing is checked or sent ("This bus has passed your stops. Choose stops
 ahead of it."). The reopened bar shows a failed check's reason with Try again
 too. While boarding is held (GPS signal or live tracking lost) Try again is
-hidden, so the note says why boarding waits instead of the failed check. An open location prompt gets a minute, not the 10 s location bound. The
+hidden, so the note says why boarding waits instead of the failed check. The
 From → To of each real route comes back when that route is opened again
 (Back, another route, Profile, the app tour), and "On board" survives a look
 at another route. The workspace keeps what the bar already tried on each ride
@@ -175,7 +181,7 @@ Before the ride (2026-12-01): a reporting bus with no ride session, or a ride
 whose direction is pending, gets the same From → To bar, never a dropdown in
 the status card (the user saw Bus01's old destination dropdown on a live bus).
 Boarding waits with a note ("Boarding opens when this bus starts its ride." /
-"…once this bus's direction is known."); no location check or join is sent.
+"…once this bus's direction is known."); no join is sent.
 Until the direction is known the stops are in configured order, so either
 order is a trip. The chosen stops carry into the ride, and a trip the resolved
 direction runs backwards gets "This bus reaches X before Y" (FR-PAS-018).
@@ -214,7 +220,7 @@ below "No buses running", so the stop picker and boarding can be tried
 without a bus. `src/lib/demoRide.ts` simulates it in the browser on fixed
 road geometry (OpenStreetMap, ODbL, credited under the Practice card) and publishes the same live-bus shape as
 RTDB through `src/lib/passengerLiveSource.ts`. It never contacts Firebase or
-the backend, offers no chat or walking-time notice, boards the passenger when
+the backend, offers no chat, boards the passenger when
 the demo bus is at their stop and ends without feedback.
 Keep it marked "Not a real bus" and out of the route count.
 It is off unless `NEXT_PUBLIC_DEMO_RIDE=true` (2026-11-26): it was for the
@@ -257,3 +263,18 @@ without live data, or for a passenger already on a real ride, the tour is
 three steps. Keep it smooth: the tour fades
 in once its first spotlight is in place, and each spotlight waits for its part
 of the screen to stop moving, then glides there.
+
+## No passenger location (2026-12-15)
+
+The user asked to stop taking location from passengers completely. Boarding is
+marked when the bus reaches the pickup stop: the From → To bar sends only the
+trip (`boardingStopId`, `alightingStopId`) at each arrival stage, and the
+backend decides from the bus alone (its stop progress, or its own fresh fix
+within 150 m of the stop it is heading to) whether it has arrived (`boardingStopArrival`,
+backend API §3.6.1). There is no location prompt, on-device distance check,
+"I'm on the bus" button or distance line. The drawer note before the first
+join reads "You are marked on board when the bus reaches your stop. Your
+location is not used." The map's "Show your walking time?" notice, its
+position watch and the "N min walk" chip are gone. Never request geolocation
+from the passenger app: Hosting's `Permissions-Policy` sets `geolocation=()`,
+so the browser blocks it.

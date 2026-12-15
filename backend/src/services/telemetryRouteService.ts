@@ -465,7 +465,13 @@ async function persistResolvedSessionDirection(
       direction,
       directionState: "resolved",
       directionEndpointVersion: route.endpointVersion,
-      ...(typeof live.directionResolutionSource === "string" ? { directionResolutionSource: live.directionResolutionSource } : {}),
+      // The node's resolution source describes this session's direction only
+      // when this write gives the session its direction; a session started
+      // with a direction did not get it from telemetry, and the node may still
+      // carry an earlier ride's source.
+      ...(!sessionDirection && typeof live.directionResolutionSource === "string"
+        ? { directionResolutionSource: live.directionResolutionSource }
+        : {}),
       originStopId: origin.id,
       destinationStopId: destination.id,
       ...(sessionData?.directionResolvedAt == null
@@ -988,7 +994,9 @@ async function activateReroute(
       routeState: "ON_NEW_ROUTE",
       offRouteSampleCount: 0,
       rerouteRequestId: null,
-      rerouteCompletedAt: { ".sv": "timestamp" },
+      // A literal time: telemetry transactions copy the node back, so a
+      // server-value placeholder would return as the SDK's earlier estimate.
+      rerouteCompletedAt: Date.now(),
       rerouteRetry: null,
       rerouteError: null,
       // Only a successful deviation reroute starts the minimum interval; a
@@ -1429,6 +1437,7 @@ async function processTelemetryRoute(
       : Number(live?.offRouteSampleCount),
     match,
     isReliableMovingSample(acceptedSample),
+    geometry.source === "dynamic-reroute",
   );
   const departurePlan = matchingContextChanged ? null : departureRoutePlan(live, route, Date.now());
   const guardConfig = readRerouteGuardConfig();

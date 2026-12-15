@@ -37,14 +37,7 @@ function sanitize(value: unknown, depth = 0, seen = new WeakSet<object>()): unkn
   if (typeof value === "symbol") return value.toString();
   if (typeof value === "function") return "[Function]";
   if (value === null || typeof value !== "object") return value;
-  if (value instanceof Error) {
-    const stack = readProperty(value, "stack");
-    return {
-      type: sanitizeString(String(readProperty(value, "name"))),
-      message: sanitizeString(String(readProperty(value, "message"))),
-      stack: typeof stack === "string" ? sanitizeString(stack) : undefined,
-    };
-  }
+  if (value instanceof Error) return sanitizeError(value, depth, seen);
   if (depth >= MAX_DEPTH || seen.has(value)) return "[TRUNCATED]";
   seen.add(value);
   if (Array.isArray(value)) {
@@ -56,6 +49,27 @@ function sanitize(value: unknown, depth = 0, seen = new WeakSet<object>()): unkn
       ? REDACTED
       : sanitize(readProperty(value, key), depth + 1, seen);
   }
+  return output;
+}
+
+/**
+ * An error with its cause chain: a wrapper such as "Telemetry service
+ * dependency failed." says nothing without the error it wraps. Cycles and
+ * chains deeper than MAX_DEPTH end in "[TRUNCATED]".
+ */
+function sanitizeError(error: Error, depth: number, seen: WeakSet<object>): Record<string, unknown> {
+  const stack = readProperty(error, "stack");
+  const output: Record<string, unknown> = {
+    type: sanitizeString(String(readProperty(error, "name"))),
+    message: sanitizeString(String(readProperty(error, "message"))),
+    stack: typeof stack === "string" ? sanitizeString(stack) : undefined,
+  };
+  const cause = readProperty(error, "cause");
+  if (cause === undefined) return output;
+  seen.add(error);
+  output.cause = depth + 1 >= MAX_DEPTH || (typeof cause === "object" && cause !== null && seen.has(cause))
+    ? "[TRUNCATED]"
+    : sanitize(cause, depth + 1, seen);
   return output;
 }
 
