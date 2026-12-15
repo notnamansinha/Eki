@@ -12,6 +12,8 @@ import { OPERATION_ID, OperationConflict, OperationRecoveryConflict, readFleetLo
 import { BoundedKeyedExecutor } from "../lib/boundedKeyedExecutor";
 import { reconciliationPage, reconciliationPages, forEachBounded, settleTogether } from "../lib/reconciliationPages";
 import { FleetReconciliationCache } from "../services/fleetReconciliationCache";
+import { validateRouteSchedule } from "../lib/busRouteSchedule";
+import { publishDeviceCredentialInvalidation } from "../services/deviceTelemetryService";
 
 import { operationRecovery, operationRecoveryList } from "./operationRecovery";
 export { withFleetLock, FleetReconciliationBusy } from "../services/fleetMutationLock";
@@ -311,6 +313,12 @@ router.put("/buses/:id", fleetMutation(async (req: Request, res: Response) => {
     res.status(400).json({ error: "Invalid vehicle data." });
     return;
   }
+  // Like assignedRoutes, an omitted schedule replaces the saved one with none.
+  const schedule = validateRouteSchedule(req.body?.routeSchedule, assignedRoutes);
+  if (!schedule.ok) {
+    res.status(400).json({ error: schedule.error });
+    return;
+  }
   try {
     const routeDocs = await settleTogether(assignedRoutes.map(routeId => db.collection("routes").doc(routeId).get()));
     if (routeDocs.some(route => !route.exists)) { res.status(400).json({ error: "One or more assigned routes do not exist." }); return; }
@@ -324,16 +332,24 @@ router.put("/buses/:id", fleetMutation(async (req: Request, res: Response) => {
         res.status(409).json({ error: "An active ride route cannot be removed before its final stop." }); return;
       }
     }
+    const boundDeviceIds: string[] = [];
     for await (const devices of reconciliationPages(db.collection("devices").where("busId", "==", id))) {
       if (devices.some(device => !assignedRoutes.includes(device.data().routeId))) {
         res.status(409).json({ error: "Reassign every bound device before removing its route." }); return;
       }
+      boundDeviceIds.push(...devices.map(device => device.id));
     }
     // Own only editable catalog fields. Merge preserves server timestamps and
     // unrelated metadata without replaying a stale document snapshot.
     await db.collection("buses").doc(id).set({
       id, name, assignedRoutes, assignedRouteId: FieldValue.delete(),
+      routeSchedule: schedule.windows.length > 0 ? schedule.windows : FieldValue.delete(),
     }, { merge: true });
+    // Trackers cache the schedule with their credential; drop it so the next fix reads this one.
+    await forEachBounded(boundDeviceIds, 4, async deviceId => {
+      try { await publishDeviceCredentialInvalidation(deviceId); }
+      catch (error) { console.warn("[Fleet] Tracker keeps its cached route schedule until its credential expires:", { deviceId }, error); }
+    });
 
     let checked = 0;
     for await (const drivers of reconciliationPages(db.collection("drivers").where("assignedBusId", "==", id))) {

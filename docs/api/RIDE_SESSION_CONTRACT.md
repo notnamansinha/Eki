@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 3.4 | Current | 2026-12-08 |
+| EKI-API-003 | 4.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -64,6 +64,7 @@ The events in Figure 1:
 | Completion | Telemetry confirms the stopped arrival at the final stop | `completed` |
 | Turnaround | A fresh stopped fix at the destination at least `AUTOMATIC_TURNAROUND_DWELL_MS` (default 30 s) after completion; up to 30 min later, or later still while the bus is back within 120 m of the destination (`TURNAROUND_ARRIVAL_RADIUS_M`) | New `armed` session in the opposite direction (the same direction on a loop route, whose first and last stops are within 30 m) with `automaticTurnaround: true` and `previousSessionId` |
 | Return window passed | No turnaround 30 min after the dwell and the bus is away from the destination; at once when the route's stop pins changed since completion; or another operator or route assignment, found by automatic admission or by the next turnaround attempt | The completed session is unchanged; its unconsumed return intent is dropped and the next qualified fix starts a new automatic service |
+| Route window | The bus's route schedule names another of its routes when a fix arrives, and this `pending` or `armed` ride on the old route has not left its first stop ([automatic GNSS service](../operations/AUTOMATIC_GNSS_SERVICE.md#31-route-schedule-one-bus-on-different-routes-by-time)) | `interrupted`, `interruptionReason: "route_schedule_switch"`; the active bus lock and progress record are released and the device moves to the scheduled route. A ride that has departed is never ended this way. |
 | End ride early | `POST /api/shifts/stop` (Section 5) | `interrupted`, `interruptionReason: "manual_end_early"` |
 | Inactivity | Hourly abandoned-ride reconciler: no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h); 24 h for a turnaround session that never departed. The same decision runs at once in the worker leader when the receiver reports again after such a silence | `interrupted`, `interruptionReason: "abandoned_session_timeout"`; the matching active bus lock and progress records are released |
 | Lost race | Two starts for the same bus; the loser created its session but could not claim the live record | `failed`, `failureReason: "shift_conflict"`; its active bus lock is released |

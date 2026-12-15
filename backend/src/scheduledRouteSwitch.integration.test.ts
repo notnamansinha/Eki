@@ -1,0 +1,80 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { initializeApp, deleteApp, type App } from "firebase-admin/app";
+import { Firestore } from "firebase-admin/firestore";
+import { getDatabase, type Database } from "firebase-admin/database";
+// The switch takes its stores as arguments; the module-level handles are never used here.
+vi.mock("./lib/firebaseAdmin", () => ({ db: {}, rtdb: {} }));
+import { switchToScheduledRoute } from "./services/scheduledRouteSwitch";
+
+const integration = process.env.FIREBASE_RULES_TEST === "1" ? describe : describe.skip;
+const PROJECT = "demo-eki-route-schedule-test";
+const schedule = [{ routeId: "route_01", start: "06:00", end: "12:00" }, { routeId: "route_02", start: "17:00", end: "21:00" }];
+/** 2026-12-15 at HH:mm India time, as epoch ms. */
+const ist = (hhmm: string) => Date.UTC(2026, 11, 15, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3))) - 330 * 60_000;
+
+integration("scheduled route switch against actual Firebase emulators", () => {
+  let app: App; let seederApp: App; let firestore: Firestore; let realtime: Database; let seeder: Database;
+  beforeAll(() => {
+    for (const host of [process.env.FIRESTORE_EMULATOR_HOST, process.env.FIREBASE_DATABASE_EMULATOR_HOST]) {
+      if (!host || !/^(127\.0\.0\.1|\[::1\]):\d+$/.test(host)) throw Error("Both loopback emulators required");
+    }
+    const options = { projectId: PROJECT, databaseURL: `http://127.0.0.1:9005/?ns=${PROJECT}-default-rtdb`,
+      credential: { getAccessToken: async () => ({ access_token: "owner", expires_in: 3600 }) } };
+    app = initializeApp(options, "route-schedule-integration");
+    // Seeds through a second handle, so the switch's RTDB transactions start on a cold cache.
+    seederApp = initializeApp(options, "route-schedule-integration-seeder");
+    firestore = new Firestore({ projectId: PROJECT, host: process.env.FIRESTORE_EMULATOR_HOST, ssl: false });
+    realtime = getDatabase(app); seeder = getDatabase(seederApp);
+  });
+  beforeEach(async () => {
+    for (const name of ["devices", "buses", "routes", "ride_sessions", "active_rides", "_active_bus_locks"]) {
+      const docs = await firestore.collection(name).get();
+      const batch = firestore.batch(); docs.docs.forEach(doc => batch.delete(doc.ref)); await batch.commit();
+    }
+    await seeder.ref().set(null);
+    await firestore.collection("devices").doc("device_01").set({ deviceId: "device_01", busId: "Bus01", routeId: "route_02", enabled: true, assignmentRevision: 3 });
+    await firestore.collection("buses").doc("Bus01").set({ name: "AU", assignedRoutes: ["route_01", "route_02"], routeSchedule: schedule });
+    await firestore.collection("routes").doc("route_01").set({ name: "Vaishnodevi Circle" });
+    await firestore.collection("routes").doc("route_02").set({ name: "Campus to Vaishnodevi" });
+  });
+  afterAll(async () => { await firestore?.terminate(); if (seederApp) await deleteApp(seederApp); if (app) await deleteApp(app); });
+
+  const run = () => switchToScheduledRoute(
+    { deviceId: "device_01", busId: "Bus01", routeId: "route_02", assignmentRevision: 3, targetRouteId: "route_01", now: ist("06:05") },
+    { firestore, realtimeDatabase: realtime, timeZone: "Asia/Kolkata", publishInvalidation: async () => {} });
+
+  it("ends the bus's undeparted evening ride and moves its tracker to the morning route", async () => {
+    await firestore.collection("ride_sessions").doc("s_idle").set({ busId: "Bus01", routeId: "route_02", driverId: "driver", status: "armed", startTime: null });
+    await firestore.collection("active_rides").doc("Bus01_route_02").set({ sessionId: "s_idle", tripState: "pre_departure", hasDepartedOrigin: false });
+    await firestore.collection("_active_bus_locks").doc("Bus01").set({ sessionId: "s_idle" });
+    await seeder.ref("activeBuses/Bus01_route_02").set({ busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3,
+      status: "active", sessionId: "s_idle", tripState: "pre_departure", hasDepartedOrigin: false, deviceState: "online", timestamp: ist("06:04") });
+
+    expect(await run()).toEqual({ result: "switched", revision: 4, endedSessionId: "s_idle" });
+    expect((await firestore.collection("ride_sessions").doc("s_idle").get()).data())
+      .toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch", endTime: ist("06:05") });
+    expect((await firestore.collection("_active_bus_locks").doc("Bus01").get()).exists).toBe(false);
+    expect((await firestore.collection("active_rides").doc("Bus01_route_02").get()).exists).toBe(false);
+    const device = (await firestore.collection("devices").doc("device_01").get()).data();
+    expect(device).toMatchObject({ routeId: "route_01", assignmentRevision: 4 });
+    expect(device).not.toHaveProperty("pendingAssignmentRetirement");
+    const old = (await seeder.ref("activeBuses/Bus01_route_02").get()).val();
+    expect(old).toMatchObject({ status: "offline", deviceState: "offline", retiredAssignmentRevision: 4 });
+    expect(old).not.toHaveProperty("sessionId");
+    expect(old).not.toHaveProperty("automaticServicePaused");
+  });
+
+  it("leaves a departed evening ride and its tracker alone", async () => {
+    await firestore.collection("ride_sessions").doc("s_late").set({ busId: "Bus01", routeId: "route_02", driverId: "driver", status: "active", startTime: ist("05:30") });
+    await firestore.collection("active_rides").doc("Bus01_route_02").set({ sessionId: "s_late", tripState: "in_service", hasDepartedOrigin: true });
+    await firestore.collection("_active_bus_locks").doc("Bus01").set({ sessionId: "s_late" });
+    await seeder.ref("activeBuses/Bus01_route_02").set({ busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3,
+      status: "active", sessionId: "s_late", tripState: "in_service", hasDepartedOrigin: true, timestamp: ist("06:04") });
+
+    expect(await run()).toEqual({ result: "ride_in_progress" });
+    expect((await firestore.collection("ride_sessions").doc("s_late").get()).data()?.status).toBe("active");
+    expect((await firestore.collection("_active_bus_locks").doc("Bus01").get()).data()?.sessionId).toBe("s_late");
+    expect((await firestore.collection("devices").doc("device_01").get()).data()).toMatchObject({ routeId: "route_02", assignmentRevision: 3 });
+    expect((await seeder.ref("activeBuses/Bus01_route_02/sessionId").get()).val()).toBe("s_late");
+  });
+});

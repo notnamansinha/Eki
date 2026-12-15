@@ -21,6 +21,17 @@ import { serverNow } from "@/lib/serverClock";
 import { apiRequest, acknowledgedField } from "@/lib/apiClient";
 import { validateOperatorInput, validateVehicleInput } from "@/lib/adminValidation";
 import {
+  MAX_ROUTE_WINDOWS,
+  routeScheduleError,
+  routeScheduleSummary,
+  sameRouteSchedule,
+  savedRouteSchedule,
+  sortedRouteSchedule,
+  type RouteWindow,
+} from "@/lib/busRouteSchedule";
+
+const SERVICE_TIME_ZONE = process.env.NEXT_PUBLIC_SERVICE_TIME_ZONE || "Asia/Kolkata";
+import {
   devicePresence,
   isActiveService,
   rideServiceState,
@@ -154,10 +165,19 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
   // The vehicle being edited, with its saved values captured when editing
   // started: drafts are compared against these, so a failed or emptied
   // collection read cannot hide an unsaved edit.
-  const [busEdit, setBusEdit] = useState<{ id: string; saved: { name: string; routes: string[] } } | null>(null);
+  const [busEdit, setBusEdit] = useState<{ id: string; saved: { name: string; routes: string[]; schedule: RouteWindow[] } } | null>(null);
   const editingBusId = busEdit?.id ?? null;
   const [editBusName, setEditBusName] = useState("");
   const [editBusRoutes, setEditBusRoutes] = useState<string[]>([]);
+  const [editBusSchedule, setEditBusSchedule] = useState<RouteWindow[]>([]);
+  const routeName = (routeId: string) => routes.find((route) => route.id === routeId)?.name || routeId;
+
+  const updateScheduleWindow = (index: number, change: Partial<RouteWindow>) =>
+    setEditBusSchedule((prev) => prev.map((window, at) => (at === index ? { ...window, ...change } : window)));
+  const removeScheduleWindow = (index: number) =>
+    setEditBusSchedule((prev) => prev.filter((_, at) => at !== index));
+  const addScheduleWindow = () =>
+    setEditBusSchedule((prev) => [...prev, { routeId: editBusRoutes.find((id) => !prev.some((window) => window.routeId === id)) ?? editBusRoutes[0] ?? "", start: "", end: "" }]);
 
   // ── Driver add form ──────────────────────────────────────────────────────
   const [newDriverId, setNewDriverId] = useState("");
@@ -237,23 +257,28 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
   };
 
   const startEditBus = (bus: BusData) => {
-    setBusEdit({ id: bus.id, saved: { name: bus.name, routes: savedBusRoutes(bus) } });
+    const schedule = savedRouteSchedule(bus.routeSchedule);
+    setBusEdit({ id: bus.id, saved: { name: bus.name, routes: savedBusRoutes(bus), schedule } });
     setEditBusName(bus.name);
     // Saving always replaces the legacy single-route field, so carry it into the draft.
     setEditBusRoutes(savedBusRoutes(bus));
+    setEditBusSchedule(schedule);
     setDriverEdit(null);
   };
 
   const handleSaveBus = async (id: string) => {
-    const validationError = validateVehicleInput(id, editBusName, editBusRoutes);
+    const validationError = validateVehicleInput(id, editBusName, editBusRoutes)
+      ?? routeScheduleError(editBusSchedule, editBusRoutes, routeName);
     if (validationError) {
       setErrorMsg(validationError);
       return;
     }
     try {
       await runSave(async () => {
+        // Saving replaces the whole schedule: leaving it out removes a saved one.
         await fleetRequest(`/buses/${encodeURIComponent(id)}`, "PUT", {
           name: editBusName.trim(), assignedRoutes: editBusRoutes,
+          ...(editBusSchedule.length > 0 ? { routeSchedule: sortedRouteSchedule(editBusSchedule) } : {}),
         });
         setBusEdit(null);
       });
@@ -341,7 +366,8 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
   const fleetDraftDirty =
     [newBusId, newBusName, newDriverId, newDriverName, newDriverAuthUid, newDriverBusId].some((value) => value.trim() !== "")
     || newBusRoutes.length > 0
-    || Boolean(busEdit && (editBusName !== busEdit.saved.name || !sameRouteSet(editBusRoutes, busEdit.saved.routes)))
+    || Boolean(busEdit && (editBusName !== busEdit.saved.name || !sameRouteSet(editBusRoutes, busEdit.saved.routes)
+      || !sameRouteSchedule(editBusSchedule, busEdit.saved.schedule)))
     || Boolean(driverEdit && (editDriverName !== driverEdit.saved.name
       || editDriverAuthUid !== driverEdit.saved.authUid
       || editDriverBusId !== driverEdit.saved.busId));
@@ -546,6 +572,13 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
                                     {routes.find(r => r.id === bus.assignedRouteId)?.name || bus.assignedRouteId}
                                   </span>
                                 ) : null}
+                                {savedRouteSchedule(bus.routeSchedule).length > 0 && (
+                                  <span className="text-xs text-ui-muted flex items-center gap-1 tabular-nums">
+                                    <Clock className="w-3 h-3" aria-hidden="true" />
+                                    <span className="sr-only">Route times:</span>
+                                    {routeScheduleSummary(savedRouteSchedule(bus.routeSchedule), routeName)}
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -598,6 +631,59 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
                                 }
                               </div>
                             </div>
+                            <fieldset className="flex flex-col gap-2">
+                              <legend className="text-xs text-ui-quiet uppercase tracking-[0.2em] font-bold">Route times</legend>
+                              <p className="text-xs text-ui-quiet">
+                                A tracker reporting inside a window switches to that route once no ride is in progress. Outside every window it keeps its last route. Times are in {SERVICE_TIME_ZONE}.
+                              </p>
+                              {editBusSchedule.map((window, index) => (
+                                <div key={index} className="flex flex-wrap items-center gap-2" role="group" aria-label={`Time window ${index + 1}`}>
+                                  <CustomSelect
+                                    name={`route-window-${index}`}
+                                    value={window.routeId}
+                                    onChange={(routeId) => updateScheduleWindow(index, { routeId })}
+                                    ariaLabel={`Route for time window ${index + 1}`}
+                                    placeholder="— Route —"
+                                    className="min-w-[10rem] flex-1"
+                                    options={editBusRoutes.map((routeId) => ({ value: routeId, label: routeName(routeId) }))}
+                                  />
+                                  <input
+                                    type="time"
+                                    value={window.start}
+                                    onChange={(event) => updateScheduleWindow(index, { start: event.target.value })}
+                                    aria-label={`Start of time window ${index + 1}`}
+                                    className="h-11 bg-brand-dark/60 border border-ui-line rounded-xl px-3 text-sm text-ui-ink focus:border-brand-accent/60 outline-none tabular-nums"
+                                  />
+                                  <span className="text-xs text-ui-quiet">to</span>
+                                  <input
+                                    type="time"
+                                    value={window.end}
+                                    onChange={(event) => updateScheduleWindow(index, { end: event.target.value })}
+                                    aria-label={`End of time window ${index + 1}`}
+                                    className="h-11 bg-brand-dark/60 border border-ui-line rounded-xl px-3 text-sm text-ui-ink focus:border-brand-accent/60 outline-none tabular-nums"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => removeScheduleWindow(index)}
+                                    aria-label={`Remove time window ${index + 1}`}
+                                    className="p-3 rounded-lg text-ui-quiet hover:text-ui-danger hover:bg-ui-danger/10 transition-all"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              ))}
+                              {editBusRoutes.length < 2 ? (
+                                <p className="text-xs text-ui-quiet">Assign two or more routes to switch between them by time.</p>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={addScheduleWindow}
+                                disabled={editBusRoutes.length < 2 || editBusSchedule.length >= MAX_ROUTE_WINDOWS}
+                                className="h-11 self-start flex items-center gap-2 rounded-xl border border-ui-line px-4 text-xs font-semibold uppercase tracking-widest text-ui-ink hover:bg-ui-soft disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                <Plus className="w-4 h-4" /> Add time window
+                              </button>
+                            </fieldset>
                             <button
                               onClick={() => handleSaveBus(bus.id)}
                               aria-label="Save vehicle changes"

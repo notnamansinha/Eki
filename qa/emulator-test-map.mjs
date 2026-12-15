@@ -22,6 +22,16 @@ export const emulatorTestMap = [...telemetryMappings, {
     name: 'bounded reconciliation against actual Firebase emulators > retires the 2026-10-28 stuck ride node after the 10 min grace and never touches running sessions', level: 'L2',
     semantics: 'Issue #577 step 6: the 2026-10-28 state (activeBuses/Bus01_route_01 active and in_service, its session interrupted by End ride early, no lock or active_rides) seeded through a second handle so the SDK transaction starts on a cold cache. The fenced stale pass leaves it alone 1 ms inside the 10 min grace, retires it at the grace (offline, paused, stamped with the pass generation, session fields gone) and repeats as a no-op; nodes of pending, armed and active sessions, a replacement ride and a node a successor generation stamped are untouched, and Firestore is not written. The scheduled reconciler then retires the same state and logs the key under [RideReconciliation] Stale live nodes.' }],
 }, {
+  caseId: 'TRIP12',
+  scope: 'Actual loopback Firestore/RTDB transactions move a bus\'s tracker to its scheduled route, ending an undeparted ride on the old route, and leave a departed ride alone. Deployed timing and physical GNSS remain separate.',
+  sourcePaths: ['backend/src/services/scheduledRouteSwitch.ts', 'backend/src/lib/busRouteSchedule.ts'],
+  tests: [{ path: 'backend/src/scheduledRouteSwitch.integration.test.ts',
+    name: 'scheduled route switch against actual Firebase emulators > ends the bus\'s undeparted evening ride and moves its tracker to the morning route', level: 'L2',
+    semantics: 'At 06:05 India time an armed route_02 ride that has not departed is interrupted as route_schedule_switch, its lock and ride record are deleted, device_01 moves to route_01 at revision 4 with no pending retirement, and the old node (seeded through a second handle, so the SDK starts cold) is offline, tombstoned at revision 4, without a session or pause.' },
+  { path: 'backend/src/scheduledRouteSwitch.integration.test.ts',
+    name: 'scheduled route switch against actual Firebase emulators > leaves a departed evening ride and its tracker alone', level: 'L2',
+    semantics: 'An active route_02 ride that left its first stop keeps its session, lock and live node, and the device stays on route_02 at revision 3.' }],
+}, {
   caseId: 'SEC02',
   scope: 'Actual Firestore and RTDB rules reject stale/missing authorization versions, reassigned/unassigned/deleted drivers and demoted admins while preserving current operator/admin and passenger membership/public reads. Tokens are synthetic; live Auth/provider propagation is separate.',
   sourcePaths: ['firestore.rules', 'database.rules.json'],

@@ -1,19 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import FleetManagementPanel from "./FleetManagementPanel";
 import type { ActiveBusEntry } from "@/lib/activeBusEntries";
 import type { UseActiveBusesOptions } from "@/hooks/useActiveBuses";
 import { hasUnsavedChanges } from "@/lib/unsavedChanges";
 const DEFAULT_BUSES = [{ id: "qa-bus", name: "QA Bus", assignedRoutes: ["qa-route"] as string[] | undefined, assignedRouteId: undefined as string | undefined }];
-const live = vi.hoisted(() => ({ entries: [] as ActiveBusEntry[], options: null as UseActiveBusesOptions | null, driversUnavailable: false, buses: [] as Array<{ id: string; name: string; assignedRoutes?: string[]; assignedRouteId?: string }> }));
+const live = vi.hoisted(() => ({ entries: [] as ActiveBusEntry[], options: null as UseActiveBusesOptions | null, driversUnavailable: false, buses: [] as Array<{ id: string; name: string; assignedRoutes?: string[]; assignedRouteId?: string; routeSchedule?: { routeId: string; start: string; end: string }[] }> }));
 vi.mock("@/hooks/useBuses", () => ({ useBuses: () => ({ buses: live.buses, loading: false }) }));
 vi.mock("@/hooks/useDrivers", () => { const drivers = [{ id: "qa-driver", name: "QA Driver", authUid: "qa-driver-uid", busId: "qa-bus" }]; return { useDrivers: () => ({ drivers: live.driversUnavailable ? [] : drivers, loading: false }) }; });
-vi.mock("@/hooks/useRoutes", () => ({ useRoutes: () => ({ routes: [{ id: "qa-route", name: "QA route" }], loading: false }) }));
+const routeList = vi.hoisted(() => ({ routes: [{ id: "qa-route", name: "QA route" }] }));
+vi.mock("@/hooks/useRoutes", () => ({ useRoutes: () => ({ routes: routeList.routes, loading: false }) }));
 vi.mock("@/hooks/useActiveBuses", () => ({ useActiveBuses: (options?: UseActiveBusesOptions) => { live.options = options ?? null; return live.entries; } }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: { currentUser: { getIdToken: async () => "test-token" } } }));
-beforeEach(() => { live.entries = []; live.driversUnavailable = false; live.buses = DEFAULT_BUSES.map(bus => ({ ...bus })); vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.ngrok-free.dev"); });
+beforeEach(() => { live.entries = []; live.driversUnavailable = false; live.buses = DEFAULT_BUSES.map(bus => ({ ...bus })); routeList.routes = [{ id: "qa-route", name: "QA route" }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.ngrok-free.dev"); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 describe("fleet live read failures and drafts", () => {
   it("names a permission denial instead of blaming the connection", () => {
@@ -191,6 +192,61 @@ describe("fleet and personnel controls", () => {
       expect(document.activeElement, `attempt ${attempt}`).toBe(alert);
     }
   }, 15_000);
+  describe("route time windows", () => {
+    const twoRoutes = () => {
+      routeList.routes = [{ id: "qa-route", name: "Morning route" }, { id: "qa-route-2", name: "Evening route" }];
+      live.buses = [{ id: "qa-bus", name: "QA Bus", assignedRoutes: ["qa-route", "qa-route-2"] }];
+    };
+    const setTime = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    it("saves the vehicle's route time windows sorted by start", async () => {
+      twoRoutes();
+      const fetchMock = vi.fn().mockResolvedValue(new Response('{"saved":true}'));
+      vi.stubGlobal("fetch", fetchMock);
+      render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Edit vehicle QA Bus" }));
+      await user.click(screen.getByRole("button", { name: "Add time window" }));
+      await user.click(screen.getByRole("button", { name: "Add time window" }));
+      await user.selectOptions(screen.getByLabelText("Route for time window 1"), "qa-route-2");
+      setTime("Start of time window 1", "17:00"); setTime("End of time window 1", "21:00");
+      await user.selectOptions(screen.getByLabelText("Route for time window 2"), "qa-route");
+      setTime("Start of time window 2", "06:00"); setTime("End of time window 2", "12:00");
+      expect(hasUnsavedChanges()).toBe(true);
+      await user.click(screen.getByRole("button", { name: "Save vehicle changes" }));
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: "QA Bus", assignedRoutes: ["qa-route", "qa-route-2"], routeSchedule: [
+        { routeId: "qa-route", start: "06:00", end: "12:00" }, { routeId: "qa-route-2", start: "17:00", end: "21:00" }] });
+    });
+
+    it("refuses overlapping windows before any request and names them", async () => {
+      twoRoutes();
+      const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+      render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Edit vehicle QA Bus" }));
+      await user.click(screen.getByRole("button", { name: "Add time window" }));
+      await user.click(screen.getByRole("button", { name: "Add time window" }));
+      setTime("Start of time window 1", "06:00"); setTime("End of time window 1", "12:00");
+      setTime("Start of time window 2", "11:00"); setTime("End of time window 2", "21:00");
+      await user.click(screen.getByRole("button", { name: "Save vehicle changes" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("The 06:00–12:00 and 11:00–21:00 windows overlap.");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("lists a vehicle's saved route times, and offers windows only with two or more routes", async () => {
+      twoRoutes();
+      live.buses[0].routeSchedule = [{ routeId: "qa-route-2", start: "17:00", end: "21:00" }, { routeId: "qa-route", start: "06:00", end: "12:00" }];
+      render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+      expect(screen.getByText("06:00–12:00 Morning route · 17:00–21:00 Evening route")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Edit vehicle QA Bus" }));
+      expect((screen.getByLabelText("Start of time window 1") as HTMLInputElement).value).toBe("06:00");
+      expect(hasUnsavedChanges()).toBe(false);
+      await user.click(screen.getByRole("button", { name: "Remove time window 2" }));
+      expect(hasUnsavedChanges()).toBe(true);
+      await user.click(within(screen.getByText("Editing Vehicle").parentElement!).getByRole("checkbox", { name: "Evening route" }));
+      expect(screen.getByText("Assign two or more routes to switch between them by time.")).toBeTruthy();
+      expect((screen.getByRole("button", { name: "Add time window" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+  });
   it("names the vehicle and operator by display name and ID in the delete dialogs", async () => {
     render(<FleetManagementPanel />); const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Delete vehicle QA Bus" }));
