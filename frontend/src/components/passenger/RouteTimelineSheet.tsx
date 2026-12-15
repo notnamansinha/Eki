@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Route as RouteIcon, Footprints } from "lucide-react";
 import { RouteData } from "@/hooks/useRoutes";
 import BottomSheet from "./ui/BottomSheet";
@@ -8,7 +8,7 @@ import { isBehindBus, stopProgress, stopVisitLabel } from "@/lib/stopProgress";
 interface RouteTimelineSheetProps {
   route: RouteData | null;
   targetStopId: string;
-  /** With a boarding and a destination stop chosen, the timeline focuses on the section between them. */
+  /** The passenger's boarding stop (From); with a destination it gets its own chip. */
   boardingStopId?: string;
   activeBusId?: string | null;
   stopETAs?: Record<string, number>;
@@ -46,15 +46,12 @@ export default function RouteTimelineSheet({
   live = false,
 }: RouteTimelineSheetProps) {
   const [isOpen, setIsOpen] = useState(false);
-  // The folds belong to one From → To: a new choice opens focused again (#675 D1).
-  const foldSection = `${boardingStopId ?? ""}>${targetStopId}`;
-  const [folds, setFolds] = useState({ section: "", before: false, after: false });
-  const showBefore = folds.section === foldSection && folds.before;
-  const showAfter = folds.section === foldSection && folds.after;
-  const toggleFold = (side: "before" | "after") => setFolds(current => {
-    const open = current.section === foldSection ? current : { section: foldSection, before: false, after: false };
-    return { ...open, [side]: !open[side] };
-  });
+  const busRowRef = useRef<HTMLDivElement | null>(null);
+  // Every stop stays listed, so on opening bring the bus's stop into view past
+  // the greyed stops behind it (owner, 15 Dec 2026: no "N stops before" fold).
+  useEffect(() => {
+    if (isOpen) busRowRef.current?.scrollIntoView?.({ block: "center" });
+  }, [isOpen]);
   if (!route || !route.stops || route.stops.length === 0) return null;
 
   const nextStopIndex = !preview && !aggregateArrivals
@@ -65,21 +62,10 @@ export default function RouteTimelineSheet({
   const stops = route.stops;
   const fromIndex = boardingStopId ? stops.findIndex(stop => stop.id === boardingStopId) : -1;
   const toIndex = targetStopId ? stops.findIndex(stop => stop.id === targetStopId) : -1;
-  const focused = !preview && fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex;
-  // The stop the bus is at, or else heading to, stays in the section: a
-  // passenger waiting at From still sees the bus coming (#675).
+  // With From and To chosen on a ride, both carry a chip; every stop stays listed (#675).
+  const trip = !preview && fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex;
+  // The stop the bus is at, or else heading to.
   const busIndex = progress?.atStopIndex ?? progress?.nextStopIndex;
-  const sectionStart = focused ? Math.min(fromIndex, toIndex, busIndex ?? fromIndex) : 0;
-  const sectionEnd = focused ? Math.max(fromIndex, toIndex, busIndex ?? toIndex) : stops.length - 1;
-  const before = sectionStart;
-  const after = stops.length - 1 - sectionEnd;
-  const foldButton = (count: number, word: "before" | "after", open: boolean, toggle: () => void) => count > 0 && (
-    <button type="button" className="pp-picker-row pp-picker-passed mb-4" aria-expanded={open} onClick={toggle}>
-      <span className="pp-picker-name">
-        {open ? "Hide " : ""}{count} {count === 1 ? "stop" : "stops"} {word}
-      </span>
-    </button>
-  );
 
   // The peek says where the bus is without opening the sheet (FR-PAS-040).
   const peekStop = progress?.atStopIndex !== undefined ? { prefix: "At", stop: route.stops[progress.atStopIndex] }
@@ -121,10 +107,9 @@ export default function RouteTimelineSheet({
 
       {/* Timeline */}
       <div className="relative pl-7 pb-4">
-        {focused && foldButton(before, "before", showBefore, () => toggleFold("before"))}
         {route.stops.map((stop, index) => {
-          if (focused && ((index < sectionStart && !showBefore) || (index > sectionEnd && !showAfter))) return null;
           const isTarget = stop.id === targetStopId;
+          const isFrom = trip && index === fromIndex;
           const isLast = index === route.stops.length - 1;
           const isFirst = index === 0;
 
@@ -140,6 +125,7 @@ export default function RouteTimelineSheet({
           return (
             <div
               key={stop.id}
+              ref={index === busIndex ? busRowRef : undefined}
               data-passed={isPast}
               data-current={isNextStop}
               className="pp-stop-row relative flex items-start gap-4 pb-7"
@@ -196,8 +182,11 @@ export default function RouteTimelineSheet({
                   </span>
                   {isTarget && (
                     <span className="pp-chip" data-tone="accent">
-                      {preview ? "Selected stop" : isFirst ? "Boarding stop" : isLast ? "Destination" : "Selected stop"}
+                      {preview ? "Selected stop" : trip || isLast ? "Destination" : isFirst ? "Boarding stop" : "Selected stop"}
                     </span>
+                  )}
+                  {isFrom && (
+                    <span className="pp-chip" data-tone="accent">Boarding stop</span>
                   )}
                   {isFirst && !isTarget && (
                     <span className="pp-chip">
@@ -236,7 +225,6 @@ export default function RouteTimelineSheet({
             </div>
           );
         })}
-        {focused && foldButton(after, "after", showAfter, () => toggleFold("after"))}
       </div>
     </BottomSheet>
   );

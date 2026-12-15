@@ -37,7 +37,9 @@ centred 1.3× scale to the landing portrait artwork. Keep the portrait
 composition use the base cover fit.
 Lead the landing copy with bus tracking. Qualify bus locations and estimated
 arrivals by live data availability and keep the description free of full stops.
-The secondary Campus Operations link sits below the Google button.
+The secondary Campus Operations link sits below the Google button. The
+developer credit (#752) sits centred under **Install the app** on every
+screen, phones included; both stay on the page's centre line.
 
 ## Desktop Live Routes (2026-11-03)
 
@@ -141,9 +143,10 @@ buttons under chat; a status card joins it only for the bus picker, a paused
 notice, a pending direction or missing data. A From → To bar
 (`PassengerBoardingView`) sits in the thumb zone above the timeline peek.
 Choosing opens the route timeline as the comboboxes' listbox
-(`StopPickerSheet`): the same rail and live ETAs, passed stops folded behind
-"N passed stops" (a toggle that folds them away again, 2026-12-02), stops
-that cannot be chosen kept as disabled options. With
+(`StopPickerSheet`): the same rail and live ETAs, every stop listed in route
+order with passed stops greyed in place (no "N passed stops" fold since
+2026-12-15) and the list opened on the first upcoming stop, stops that
+cannot be chosen kept as disabled options. With
 both stops set the bar shows the trip for 0.9 s, then slides into a drawer on
 the right edge with the stop and the bus ETA; ‹ pulls it back out, and
 a tap on the map or Escape tucks it away. The timeline peek names the next

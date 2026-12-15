@@ -14,11 +14,9 @@ const select = async (page: Page, name: string, option: string) => {
   await picker.click();
   await page.getByRole('option', { name: option, exact: true }).click();
 };
-// The From → To bar opens the route timeline as the picker; passed stops fold behind "N passed stops".
+// The From → To bar opens the route timeline as the picker; every stop is listed, passed ones greyed.
 const choose = async (page: Page, option: string) => {
-  const target = page.getByRole('option', { name: option, exact: true });
-  if (!(await target.isVisible())) await page.getByRole('button', { name: /^\d+ passed stops?$/ }).click();
-  await target.click();
+  await page.getByRole('option', { name: option, exact: true }).click();
 };
 const prepareBoarding = async (page: Page) => {
   await page.getByRole('button', { name: 'Track Synthetic route', exact: true }).click();

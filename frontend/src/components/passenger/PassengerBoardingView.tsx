@@ -226,7 +226,6 @@ export default function PassengerBoardingView({
   // The route timeline, opened from the bar as a stop picker.
   const [picker, setPicker] = useState<PickerField | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | undefined>(undefined);
-  const [showPassed, setShowPassed] = useState(false);
   // The active option is outlined only while the keyboard moves it.
   const [keyboardNavigation, setKeyboardNavigation] = useState(false);
   // With both stops set the bar slides into a drawer on the right edge; ‹
@@ -616,22 +615,12 @@ export default function PassengerBoardingView({
     const value = field === "boarding" ? boardingIndex : alightingIndex;
     const upcoming = choices.find(choice => !isBehindBus(progress?.states[choice]));
     const start = index ?? (choices.includes(value) ? value : upcoming ?? choices[0]);
-    if (start !== undefined && isBehindBus(progress?.states[start])) setShowPassed(true);
     setActiveIndex(start);
     setPicker(field);
     setExpanded(true);
   };
-  // Folding the passed stops away keeps the active option on a listed stop.
-  const togglePassed = () => {
-    if (!showPassed) { setShowPassed(true); return; }
-    setShowPassed(false);
-    if (picker !== null && activeIndex !== undefined && isBehindBus(progress?.states[activeIndex])) {
-      setActiveIndex(selectableIndices(picker).find(index => !isBehindBus(progress?.states[index])));
-    }
-  };
   const closePicker = () => {
     setPicker(null);
-    setShowPassed(false);
     setActiveIndex(undefined);
     if (stopsChosen) settle();
   };
@@ -649,7 +638,6 @@ export default function PassengerBoardingView({
     selectionChanged();
     if (keepDestination) {
       setPicker(null);
-      setShowPassed(false);
       settle();
       return;
     }
@@ -668,7 +656,6 @@ export default function PassengerBoardingView({
     onDestinationStopChange?.(value);
     selectionChanged();
     setPicker(null);
-    setShowPassed(false);
     if (fitsRide(boardingIndex, index)) {
       settle();
     } else {
@@ -695,7 +682,6 @@ export default function PassengerBoardingView({
       onDestinationStopChange?.(trip.alightingStopId);
       selectionChanged();
       setPicker(null);
-      setShowPassed(false);
       setActiveIndex(undefined);
       settle();
     };
@@ -770,9 +756,28 @@ export default function PassengerBoardingView({
     return () => window.removeEventListener("keydown", escape);
   });
 
+  // A list that has just opened shows its active stop at the top, with the
+  // stops ahead below it and half a row of the greyed passed stops above as a
+  // hint that they are there. After that it scrolls only when the active stop
+  // moves, never on a live ETA update, so a passenger reading the passed stops
+  // is not pulled back down.
+  const scrolledPicker = useRef<{ field: PickerField; index: number } | null>(null);
   useEffect(() => {
-    if (picker === null || activeIndex === undefined) return;
-    document.getElementById(optionId(activeIndex))?.scrollIntoView?.({ block: "nearest" });
+    if (picker === null) { scrolledPicker.current = null; return; }
+    if (activeIndex === undefined) return;
+    const option = document.getElementById(optionId(activeIndex));
+    if (!option) return;
+    const last = scrolledPicker.current;
+    if (last?.field === picker && last.index === activeIndex) return;
+    const opened = last?.field !== picker;
+    scrolledPicker.current = { field: picker, index: activeIndex };
+    const scroller = option.closest<HTMLElement>(".pp-picker-scroll");
+    if (opened && scroller) {
+      const hint = option.previousElementSibling ? option.getBoundingClientRect().height / 2 : 0;
+      scroller.scrollTop += option.getBoundingClientRect().top - scroller.getBoundingClientRect().top - hint;
+      return;
+    }
+    option.scrollIntoView?.({ block: "nearest" });
   });
 
   const handleKeyDown = (field: PickerField) => (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -790,7 +795,7 @@ export default function PassengerBoardingView({
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (!open) openPicker(field, undefined, true);
-      // With the passed stops folded away there may be no active option yet.
+      // There may be no active option yet (a picker opened by pointer).
       else if (activeIndex !== undefined && choices.includes(activeIndex)) choose(field, stops[activeIndex].id);
       return;
     }
@@ -804,7 +809,6 @@ export default function PassengerBoardingView({
       const target = event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1
         : Math.max(0, Math.min(choices.length - 1, position + offsets[event.key]));
       const next = choices[target];
-      if (isBehindBus(progress?.states[next])) setShowPassed(true);
       setActiveIndex(next);
       return;
     }
@@ -815,7 +819,6 @@ export default function PassengerBoardingView({
         .find(choice => stops[choice].name.toLocaleLowerCase().startsWith(key));
       if (match === undefined) return;
       event.preventDefault();
-      if (isBehindBus(progress?.states[match])) setShowPassed(true);
       setKeyboardNavigation(true);
       if (open) setActiveIndex(match); else openPicker(field, match, true);
     }
@@ -931,8 +934,6 @@ export default function PassengerBoardingView({
           boardingStop={boarding}
           boardingIndex={boardingIndex}
           rideOrderKnown={rideOrderKnown}
-          showPassed={showPassed}
-          onTogglePassed={togglePassed}
           onChoose={value => choose(picker, value)}
           onClose={closePicker}
         />
