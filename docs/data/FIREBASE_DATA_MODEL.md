@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 6.2 | Current | 2026-12-12 |
+| EKI-DAT-001 | 7.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -334,6 +334,7 @@ The durable record of one ride.
 | `connectionEvents.lost_{sampledAt}_{seq}` | `{type: signal_lost, observedAt, location}` | Signal loss events, one per fix. A replay of a recorded fix (engine restart, node removal) keeps its `observedAt` and `lastSignalLostAt` |
 | `terminalArrivalConfirmedAt` | epoch ms | Completion confirmation |
 | `interruptionReason`, `interruptedBy`, `reconciledAt` | string, UID, Timestamp | `manual_end_early` or `abandoned_session_timeout` |
+| `completionReason`, `lastProgressAt`, `noProgressHours` | string, epoch ms, number | Set only when the worker completed an `active` ride that reached no stop for `RIDE_NO_PROGRESS_HOURS`: `no_progress_timeout`, the time of its last stop record (also its `endTime`) and the threshold in hours. The bus did not reach its terminus; History says so (`backend/src/services/abandonedRideReconciler.ts`) |
 | `failureReason` | string | `shift_conflict` |
 | `automaticTurnaround`, `previousSessionId`, `directionFirestoreSynced` | boolean, string, boolean | Automatic return ride |
 | `adminOnlyReturn` | boolean | The automatic return after a ride (#662, Section 3.1): never boardable; History labels it `Return trip (admin only)` |

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 4.0 | Current | 2026-12-09 |
+| EKI-OPS-009 | 5.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -104,6 +104,7 @@ The session survives GNSS, network and backend outages. The passenger and admin 
 | No location update for 30 s | `Live tracking lost`; ETAs, boarding and `Bus is here` are held back | `Service paused` and `Live location updates delayed`; the marker turns orange, the delay buttons are disabled with `Delay returns when the receiver reports again.`, and `End ride early` stays available |
 | No location update for 5 min | The ride leaves the map and the route list; it returns if the device reconnects while the session exists | `Last seen <time>`; the bus stays on the map at its last accepted position |
 | Device reconnects | Same session and stop progress | Same session |
+| No new stop for 3 h after at least one | Session completed by the reconciler with `completionReason: "no_progress_timeout"` (`RIDE_NO_PROGRESS_HOURS`), even while the device keeps reporting; the next qualified fix starts a new service. A joined passenger is told the ride ended before the terminus | History shows `Completed` with `Completed automatically: the bus reached no further stop for 3 hours. It did not reach the final stop.` |
 | No ride activity for 12 h | Session closed by the abandoned-ride reconciler; the next qualified fix starts a new service. A backend restart that replays the silent device's last fix does not count as activity. A device that reports again after such a silence does not revive the ride either: even when its fix wakes a backend that scales to zero before any reconciler pass, the worker leader closes the old session from the time the silence began, before that fix can move it | Same |
 
 The 5-minute browser limit is `NEXT_PUBLIC_BUS_EXPIRY_MS` (default `300000`); the backend's stale limit is `BUS_STALE_MS` (default `300000`, minimum `90000`), and the backend marks a silent bus offline within `BUS_STALE_MS` plus 60 s; the 12-hour limit is `ABANDONED_RIDE_THRESHOLD_HOURS`. Keep the browser and backend values equal when overriding them ([configuration](../CONFIGURATION.md)).

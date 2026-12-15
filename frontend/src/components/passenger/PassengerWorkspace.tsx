@@ -14,6 +14,7 @@ import type { TourStepId } from "@/components/passenger/AppTour";
 import type { BoardingAttempts, TripStops } from "@/components/passenger/PassengerBoardingView";
 import { useLiveRouteCatalog } from "@/hooks/useLiveRouteCatalog";
 import { getJoinedRideStatus } from "@/lib/joinedRideStatus";
+import { completedWithoutTerminus } from "@/lib/rideCompletionReason";
 import { clearJoinedRidePointer, readJoinedRidePointer, saveJoinedRidePointer } from "@/lib/joinedRidePointer";
 import { getAuthVerificationGeneration } from "@/lib/authState";
 import { browserStatusPollerEnv, FatalStatusError, JoinedRideStatusPoller } from "@/lib/joinedRideStatusPoller";
@@ -573,11 +574,15 @@ export default function PassengerWorkspace() {
         if (signal.aborted || !sameRide()) return "done";
         if (status.sessionId !== trackedSessionId || status.busId !== ride.busId || status.routeId !== ride.routeId) throw new FatalStatusError("Recovered ride identity did not match the joined session.");
         setRideRecoveryError(null);
-        if (status.status === "completed") { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); setRideStatusNotice(null); return "done"; }
-        if (status.status === "interrupted" || status.status === "failed") {
-          setRideRecoveryNotice(status.status === "interrupted" ? "Your joined ride was interrupted." : "Your joined ride ended without completion.");
+        // A ride the backend completed after it stopped reaching stops never got
+        // to its terminus, so it ends like an interrupted ride for the passenger.
+        const closedBeforeTerminus = completedWithoutTerminus(status);
+        if (status.status === "completed" && !closedBeforeTerminus) { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); setRideStatusNotice(null); return "done"; }
+        if (closedBeforeTerminus || status.status === "interrupted" || status.status === "failed") {
+          setRideRecoveryNotice(closedBeforeTerminus ? "Your joined ride was closed before the terminus."
+            : status.status === "interrupted" ? "Your joined ride was interrupted." : "Your joined ride ended without completion.");
           // A boarded passenger is asked for feedback when the ride ended early too (#665).
-          if (status.status === "interrupted" && trackedRideRef.current?.sessionId === status.sessionId) {
+          if ((closedBeforeTerminus || status.status === "interrupted") && trackedRideRef.current?.sessionId === status.sessionId) {
             const interruptedRide: EndedRide = { ...trackedRideRef.current, outcome: "interrupted" };
             queueMicrotask(() => setCompletedRide(interruptedRide));
           }
