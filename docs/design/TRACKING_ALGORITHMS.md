@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 4.0 | Current | 2026-12-09 |
+| EKI-ARC-004 | 4.1 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -610,7 +610,7 @@ Figure 4. Live health of one bus as seen by a browser.
 | `BUS_EXPIRY_MS` | `NEXT_PUBLIC_BUS_EXPIRY_MS`, default 300 s: retention of a last known point | `frontend/src/lib/liveBusFreshness.ts:11` |
 | `SIGNAL_LOST_MS` | min(30 s, half of `BUS_EXPIRY_MS`) | `liveBusFreshness.ts:21` |
 | `LIVE_DELAYED_MS` | min(12 s, `SIGNAL_LOST_MS`) | `liveBusFreshness.ts:22` |
-| Accepted receipt skew | `backendReceivedAt` is used when it lies from 10 s before to 60 s after the fix time, else the fix time | `liveBusFreshness.ts:28` |
+| Accepted receipt skew | `backendReceivedAt` is used when it lies from 10 s before to 10 s after the fix time, else the fix time, so a fix that arrived late is aged from its sample (BX-12) | `liveBusFreshness.ts:27-43` |
 | Future tolerance | A receipt more than 10 s ahead of the server clock is invalid | `liveBusFreshness.ts:44` |
 
 Age is measured on the server timeline: `serverNow()` is the device clock corrected by the RTDB `.info/serverTimeOffset` estimate (`frontend/src/lib/serverClock.ts:16`).
