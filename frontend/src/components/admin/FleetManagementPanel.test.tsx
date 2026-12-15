@@ -246,6 +246,18 @@ describe("fleet and personnel controls", () => {
       expect(screen.getByText("Assign two or more routes to switch between them by time.")).toBeTruthy();
       expect((screen.getByRole("button", { name: "Add time window" }) as HTMLButtonElement).disabled).toBe(true);
     });
+
+    it("removes the saved route times with an explicit empty schedule, since an omitted one keeps them", async () => {
+      twoRoutes();
+      live.buses[0].routeSchedule = [{ routeId: "qa-route", start: "06:00", end: "12:00" }];
+      const fetchMock = vi.fn().mockResolvedValue(new Response('{"saved":true}'));
+      vi.stubGlobal("fetch", fetchMock);
+      render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Edit vehicle QA Bus" }));
+      await user.click(screen.getByRole("button", { name: "Remove time window 1" }));
+      await user.click(screen.getByRole("button", { name: "Save vehicle changes" }));
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: "QA Bus", assignedRoutes: ["qa-route", "qa-route-2"], routeSchedule: [] });
+    });
   });
   it("names the vehicle and operator by display name and ID in the delete dialogs", async () => {
     render(<FleetManagementPanel />); const user = userEvent.setup();
@@ -342,7 +354,7 @@ describe("fleet and personnel controls", () => {
     await user.type(screen.getByLabelText("Edit vehicle display name"), " renamed");
     await user.click(screen.getByRole("button", { name: "Save vehicle changes" }));
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: "QA Bus renamed", assignedRoutes: ["qa-route"] });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: "QA Bus renamed", assignedRoutes: ["qa-route"], routeSchedule: [] });
   }, 15_000);
   it.each([["vehicle QA Bus", "Vehicle"], ["operator QA Driver", "Operator"]])("shows why deleting %s failed instead of leaving the error behind the dialog", async (target, kind) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"error":"Still bound to an active ride."}', { status: 409 })));

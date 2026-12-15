@@ -313,7 +313,10 @@ router.put("/buses/:id", fleetMutation(async (req: Request, res: Response) => {
     res.status(400).json({ error: "Invalid vehicle data." });
     return;
   }
-  // Like assignedRoutes, an omitted schedule replaces the saved one with none.
+  // Unlike assignedRoutes, an omitted schedule keeps the saved one: an admin tab
+  // loaded before route schedules existed (the service worker keeps its bundle
+  // until every tab closes) sends none and must not erase it. An empty list removes it.
+  const scheduleSupplied = req.body?.routeSchedule !== undefined;
   const schedule = validateRouteSchedule(req.body?.routeSchedule, assignedRoutes);
   if (!schedule.ok) {
     res.status(400).json({ error: schedule.error });
@@ -339,14 +342,22 @@ router.put("/buses/:id", fleetMutation(async (req: Request, res: Response) => {
       }
       boundDeviceIds.push(...devices.map(device => device.id));
     }
+    if (!scheduleSupplied) {
+      // A kept schedule naming a route being removed would read as none and stop switching unnoticed.
+      const saved = (await db.collection("buses").doc(id).get()).data()?.routeSchedule;
+      if (saved !== undefined && !validateRouteSchedule(saved, assignedRoutes).ok) {
+        res.status(409).json({ error: "This vehicle's route times name a route that is being removed. Reload Fleet & People and update its route times first." });
+        return;
+      }
+    }
     // Own only editable catalog fields. Merge preserves server timestamps and
     // unrelated metadata without replaying a stale document snapshot.
     await db.collection("buses").doc(id).set({
       id, name, assignedRoutes, assignedRouteId: FieldValue.delete(),
-      routeSchedule: schedule.windows.length > 0 ? schedule.windows : FieldValue.delete(),
+      ...(scheduleSupplied ? { routeSchedule: schedule.windows.length > 0 ? schedule.windows : FieldValue.delete() } : {}),
     }, { merge: true });
     // Trackers cache the schedule with their credential; drop it so the next fix reads this one.
-    await forEachBounded(boundDeviceIds, 4, async deviceId => {
+    if (scheduleSupplied) await forEachBounded(boundDeviceIds, 4, async deviceId => {
       try { await publishDeviceCredentialInvalidation(deviceId); }
       catch (error) { console.warn("[Fleet] Tracker keeps its cached route schedule until its credential expires:", { deviceId }, error); }
     });

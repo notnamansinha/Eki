@@ -349,10 +349,27 @@ describe("fleet operation resources", () => {
     expect(state.docs.get("buses/bus_1")).toEqual({ id: "bus_1", name: "Bus", assignedRoutes: ["route_1", "route_2"], routeSchedule: [
       { routeId: "route_1", start: "06:00", end: "12:00" }, { routeId: "route_2", start: "17:00", end: "21:00" }] });
     expect(state.mirrors.device_1).toMatchObject({ nonce: expect.any(String) });
-    // Like assignedRoutes, an omitted schedule replaces the saved one with none.
-    expect((await put({ name: "Bus", assignedRoutes: ["route_1", "route_2"] })).status).toBe(200);
+    // An empty schedule removes the saved one.
+    expect((await put({ name: "Bus", assignedRoutes: ["route_1", "route_2"], routeSchedule: [] })).status).toBe(200);
     expect(state.docs.get("buses/bus_1")).not.toHaveProperty("routeSchedule");
     state.docs.delete("devices/device_1");
+  });
+  it("keeps a saved route schedule when a request leaves it out, as an admin tab opened before the schedule existed does", async () => {
+    state.docs.delete("drivers/driver_1");
+    state.docs.set("routes/route_1", { name: "Morning" }); state.docs.set("routes/route_2", { name: "Evening" });
+    const routeSchedule = [{ routeId: "route_1", start: "06:00", end: "12:00" }, { routeId: "route_2", start: "17:00", end: "21:00" }];
+    state.docs.set("buses/bus_1", { id: "bus_1", name: "Before", assignedRoutes: ["route_1", "route_2"], routeSchedule });
+    const put = (body: unknown) => contractFetch(`${base}/api/fleet/buses/bus_1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+    expect((await put({ name: "Renamed", assignedRoutes: ["route_1", "route_2"] })).status).toBe(200);
+    expect(state.docs.get("buses/bus_1")).toEqual({ id: "bus_1", name: "Renamed", assignedRoutes: ["route_1", "route_2"], routeSchedule });
+
+    // Removing a route the kept schedule names would silently disable it: refused, nothing saved.
+    const before = structuredClone(state.docs.get("buses/bus_1"));
+    const refused = await put({ name: "Renamed again", assignedRoutes: ["route_1"] });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toMatch(/route times/);
+    expect(state.docs.get("buses/bus_1")).toEqual(before);
   });
   it("refuses an invalid route schedule with a reason and saves nothing", async () => {
     state.docs.delete("drivers/driver_1");

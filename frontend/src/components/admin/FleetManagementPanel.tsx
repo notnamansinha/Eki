@@ -29,13 +29,13 @@ import {
   sortedRouteSchedule,
   type RouteWindow,
 } from "@/lib/busRouteSchedule";
-
-const SERVICE_TIME_ZONE = process.env.NEXT_PUBLIC_SERVICE_TIME_ZONE || "Asia/Kolkata";
 import {
   devicePresence,
   isActiveService,
   rideServiceState,
 } from "@/lib/activeBusEntries";
+
+const SERVICE_TIME_ZONE = process.env.NEXT_PUBLIC_SERVICE_TIME_ZONE || "Asia/Kolkata";
 
 async function fleetRequest(path: string, method: "PUT" | "DELETE", body?: object) {
   if (!auth.currentUser) throw new Error("Fleet service is not configured.");
@@ -275,10 +275,10 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
     }
     try {
       await runSave(async () => {
-        // Saving replaces the whole schedule: leaving it out removes a saved one.
+        // Saving replaces the whole schedule. The backend keeps a saved one when the
+        // field is left out (an older admin tab), so an empty list is sent to remove it.
         await fleetRequest(`/buses/${encodeURIComponent(id)}`, "PUT", {
-          name: editBusName.trim(), assignedRoutes: editBusRoutes,
-          ...(editBusSchedule.length > 0 ? { routeSchedule: sortedRouteSchedule(editBusSchedule) } : {}),
+          name: editBusName.trim(), assignedRoutes: editBusRoutes, routeSchedule: sortedRouteSchedule(editBusSchedule),
         });
         setBusEdit(null);
       });
