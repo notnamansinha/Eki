@@ -119,9 +119,6 @@ beforeEach(() => {
   mocks.auth.currentUser.metadata = signedUpNow();
   window.history.replaceState(null, "", "/passenger");
   vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.example.test");
-  Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
-    getCurrentPosition: vi.fn(), watchPosition: () => 1, clearWatch: () => {},
-  } });
 });
 afterEach(() => { cleanup(); resetDemoRideForTests(); resetTourRideForTests(); vi.unstubAllEnvs(); localStorage.clear(); });
 
@@ -169,7 +166,7 @@ describe("app tour", () => {
     expect(await screen.findByRole("heading", { name: "Your trip" })).toBeTruthy();
     expect((await screen.findByRole("group", { name: "Your trip", hidden: true })).textContent).toContain("Thaltej Char Rasta");
     // The boarding note reads as it does on a live ride.
-    expect(await screen.findByText("While you wait at your stop, Eki compares your location with the bus on your device. Your location is sent only when Eki tries to mark you on board.")).toBeTruthy();
+    expect(await screen.findByText("You are marked on board when the bus reaches your stop. Your location is not used.")).toBeTruthy();
     expectNoDemoWording();
 
     // Steps with nothing to try move on with Next. Chat sits where it does on a live ride.

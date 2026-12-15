@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-004 | 3.0 | Current | 2026-12-07 |
+| EKI-GEN-004 | 4.1 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -219,7 +219,7 @@ This loop never moves the bus, so stops do not advance. Stop progress needs a re
 
 1. Sign in with the passenger account. The **Live** tab lists, under **Live routes**, the routes that currently have a live or available bus. The **Routes** tab lists the route schedules that an administrator has published (Section 10.2), whether or not a bus is running. Select a route to see its stops and times; with more than one route published, a search field filters by route or stop name.
 2. Select the route, then the bus, then a destination stop. The map shows the bus, the route in travel order and stop estimates when the bus is live.
-3. To board, choose a boarding stop and press **Board**. The backend accepts the request only while the ride is `armed` or `active`, the direction is known, a fresh bus position exists, and the browser's location is within 150 m of the bus. No boarding code is needed. At a desk, set a location near the bus with Chrome DevTools, **Sensors**, **Location**.
+3. To board, choose a boarding stop in the From → To bar. There is no Board button: the app sends the join when the bus reaches the boarding stop. The backend accepts it only while the ride is `armed` or `active`, the direction is known, and the bus is at or past the boarding stop by its stop progress or its own fresh fix within 150 m of the stop it is heading to. No boarding code is needed, and the app never asks for the passenger's location. At a desk, keep the Section 9.2 loop running and choose the route's first stop, where the loop places the bus, as the boarding stop.
 
    Expected result: the ride card shows the passenger as on board, and the ride chat opens for members of the session.
 
@@ -263,7 +263,7 @@ The operator account can sign in to the passenger workspace. It cannot board a r
 | Telemetry request returns 400 | A field is missing or out of range, or `timestamp` is more than 60 s old or more than 10 s ahead of the server. |
 | Telemetry request returns 403 | The device's bus or route assignment is not usable. Check that the route is assigned to the bus. |
 | The bus is live but no ride session starts | Automatic service needs an enabled device, a bus assigned to the route, exactly one operator on that bus, a valid route and a fix with HDOP at most 4. |
-| **Board** stays disabled or returns "You must be near the bus to board" | The browser's location is more than 150 m from the bus, or tracking is not live. |
+| The trip drawer keeps saying "You are marked on board when the bus reaches your stop." | The bus has not reached the boarding stop: its stop progress has not passed the stop, and it has stops to pass first or its latest fix is more than 150 m from it, or tracking is not live. |
 | A changed `NEXT_PUBLIC_*` value has no effect | Restart `npm run dev`; the values are compiled into the bundle. |
 
 More checks for phones, tunnels and hardware are in [local testing](operations/LOCAL_TESTING.md).

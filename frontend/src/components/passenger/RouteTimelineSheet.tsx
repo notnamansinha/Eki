@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Route as RouteIcon, Footprints } from "lucide-react";
+import { Route as RouteIcon } from "lucide-react";
 import { RouteData } from "@/hooks/useRoutes";
 import BottomSheet from "./ui/BottomSheet";
 import { publishedStopIndex } from "@/lib/publishedStopIndex";
@@ -14,7 +14,6 @@ interface RouteTimelineSheetProps {
   stopETAs?: Record<string, number>;
   headerContent?: React.ReactNode;
   bottomControls?: React.ReactNode;
-  walkMinutesToTarget?: number;
   preview?: boolean;
   currentStopIndex?: number; // Authoritative index from driver/ESP32 via RTDB
   /** Stop the bus is at now, acknowledged on arrival. */
@@ -36,7 +35,6 @@ export default function RouteTimelineSheet({
   boardingStopId,
   stopETAs = {},
   bottomControls,
-  walkMinutesToTarget,
   currentStopIndex,
   atStopIndex,
   unobservedStopIndices,
@@ -196,12 +194,6 @@ export default function RouteTimelineSheet({
                   {isLast && !isTarget && (
                     <span className="pp-chip">
                       {preview ? "Route endpoint" : "Terminus"}
-                    </span>
-                  )}
-                  {isTarget && typeof walkMinutesToTarget === "number" && (
-                    <span className="pp-chip">
-                      <Footprints className="w-3 h-3" aria-hidden="true" />
-                      {walkMinutesToTarget === 0 ? "At stop" : `${walkMinutesToTarget} min walk`}
                     </span>
                   )}
                 </div>

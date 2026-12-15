@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ADR-004 | 1.1 | Current | 2026-11-07 |
+| EKI-ADR-004 | 1.2 | Current | 2026-12-15 |
 
 ## 1. Context
 
@@ -139,7 +139,7 @@ Each candidate was scored from 0 to 10 per criterion, then weighted.
 |---|---|
 | SVG passenger view now (A2, A5) | Replacing the street basemap is a product and UX decision. Configured-geometry repair and the `onGeometryReady` road path that feeds ETAs run inside `DirectionsRoute`, which renders only as a child of a Google map, so swapping the renderer first would silently degrade ETAs. It would also rewrite about 35 `PassengerMap` tests, several end-to-end specs and test names referenced by the QA maps. |
 | Hoisting the map above the key (A1) | Forces pointer-handling and overlay changes for no measured gain, because the key change already reattaches the cached map. |
-| Keeping hidden panels mounted | Keeps the RTDB subscription, `watchPosition` and timers running off-screen. |
+| Keeping hidden panels mounted | Keeps the RTDB subscription and timers running off-screen. |
 | Leaflet, MapLibre or OpenStreetMap tiles | Needs a new dependency, CSP and service worker changes, and tile hosting. The OpenStreetMap Foundation's public tile servers are best-effort, restrict heavy use and may withdraw access without notice [3]. |
 
 ## 6. Evidence

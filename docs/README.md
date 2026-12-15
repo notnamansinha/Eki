@@ -50,12 +50,12 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-GEN-001 | [Eki Campus Bus Tracking](../README.md) | 1.4 | Current | 2026-11-27 |
+| EKI-GEN-001 | [Eki Campus Bus Tracking](../README.md) | 2.0 | Current | 2026-12-15 |
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.9 | Current | 2026-12-02 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
-| EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 3.0 | Current | 2026-12-07 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 4.0 | Current | 2026-12-08 |
-| EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 4.0 | Current | 2026-12-08 |
+| EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 4.1 | Current | 2026-12-15 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 5.3 | Current | 2026-12-15 |
+| EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 5.1 | Current | 2026-12-15 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
 
@@ -63,16 +63,16 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 8.2 | Current | 2026-12-15 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 9.3 | Current | 2026-12-15 |
 
 ### 4.3 Architecture and design (ARC)
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.11 | Current | 2026-12-10 |
-| EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 3.3 | Current | 2026-12-07 |
-| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 4.12 | Current | 2026-12-08 |
-| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 4.0 | Current | 2026-12-09 |
+| EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 4.1 | Current | 2026-12-15 |
+| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 5.1 | Current | 2026-12-15 |
+| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 5.2 | Current | 2026-12-15 |
 
 ### 4.4 Architecture decision records (ADR)
 
@@ -81,23 +81,23 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-ADR-001 | [Realtime Transport Decision](design/REALTIME_TRANSPORT_DECISION.md) | 1.0 | Current | 2026-10-30 |
 | EKI-ADR-002 | [RTDB Region Latency Decision](design/RTDB_REGION_LATENCY_DECISION.md) | 2.2 | Current | 2026-12-12 |
 | EKI-ADR-003 | [Telemetry State Partition Decision](design/TELEMETRY_STATE_PARTITION_DECISION.md) | 1.0 | Current | 2026-10-30 |
-| EKI-ADR-004 | [Google Map Reuse Decision](design/GOOGLE_MAP_REUSE_DECISION.md) | 1.1 | Current | 2026-11-07 |
+| EKI-ADR-004 | [Google Map Reuse Decision](design/GOOGLE_MAP_REUSE_DECISION.md) | 1.2 | Current | 2026-12-15 |
 | EKI-ADR-005 | [Locale Scope Decision](design/LOCALE_SCOPE_DECISION.md) | 1.0 | Proposed | 2026-11-11 |
 
 ### 4.5 User interface (UIX)
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 6.7 | Current | 2026-12-15 |
+| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 7.1 | Current | 2026-12-15 |
 | EKI-UIX-002 | [Transit Artwork Delivery](context-docs/TRANSIT_ARTWORK.md) | 2.1 | Current | 2026-11-08 |
 
 ### 4.6 Interfaces (API)
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 7.0 | Current | 2026-12-09 |
+| EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 8.3 | Current | 2026-12-15 |
 | EKI-API-002 | [HTTP Contract](api/HTTP_CONTRACT.md) | 2.3 | Current | 2026-11-07 |
-| EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 3.4 | Current | 2026-12-08 |
+| EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 4.1 | Current | 2026-12-15 |
 | EKI-API-004 | [Operation Resources](api/OPERATION_RESOURCES.md) | 1.0 | Current | 2026-10-30 |
 | EKI-API-005 | [HTTP Resource Migration](../backend/API_RESOURCE_MIGRATION.md) | 2.1 | Current | 2026-11-06 |
 
@@ -105,7 +105,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 6.2 | Current | 2026-12-12 |
+| EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 7.1 | Current | 2026-12-15 |
 | EKI-DAT-002 | [Eki Storage Architecture](data/STORAGE_ARCHITECTURE.md) | 3.0 | Current | 2026-12-08 |
 
 ### 4.8 Security (SEC)
@@ -113,8 +113,8 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-SEC-001 | [Security Policy](../SECURITY.md) | 1.3 | Current | 2026-11-07 |
-| EKI-SEC-002 | [Security Architecture](security/SECURITY_ARCHITECTURE.md) | 6.1 | Current | 2026-12-09 |
-| EKI-SEC-003 | [Browser API Security](security/BROWSER_API_SECURITY.md) | 3.2 | Current | 2026-12-02 |
+| EKI-SEC-002 | [Security Architecture](security/SECURITY_ARCHITECTURE.md) | 7.1 | Current | 2026-12-15 |
+| EKI-SEC-003 | [Browser API Security](security/BROWSER_API_SECURITY.md) | 4.1 | Current | 2026-12-15 |
 | EKI-SEC-004 | [Privileged Database Authorization](security/PRIVILEGED_DATABASE_AUTHORIZATION.md) | 1.1 | Current | 2026-11-07 |
 | EKI-SEC-005 | [Hardware Security Provisioning](security/HARDWARE_SECURITY_PROVISIONING.md) | 1.1 | Current | 2026-11-07 |
 
@@ -131,20 +131,20 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 5.8 | Current | 2026-12-12 |
 | EKI-OPS-002 | [DNS and Domains](operations/DNS_AND_DOMAINS.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-003 | [ngrok Tunnel for the Backend](operations/NGROK_TUNNEL.md) | 1.5 | Current | 2026-12-08 |
-| EKI-OPS-004 | [Local Web, Phone and Device Testing](operations/LOCAL_TESTING.md) | 1.3 | Current | 2026-11-07 |
-| EKI-OPS-005 | [Live Demo Runbook](operations/LIVE_DEMO_RUNBOOK.md) | 1.10 | Current | 2026-12-08 |
+| EKI-OPS-004 | [Local Web, Phone and Device Testing](operations/LOCAL_TESTING.md) | 2.0 | Current | 2026-12-15 |
+| EKI-OPS-005 | [Live Demo Runbook](operations/LIVE_DEMO_RUNBOOK.md) | 2.0 | Current | 2026-12-15 |
 | EKI-OPS-006 | [University Deployment Checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) | 1.8 | Current | 2026-12-02 |
 | EKI-OPS-007 | [Firestore Index Deployment](operations/FIRESTORE_INDEX_DEPLOYMENT.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-008 | [Field Capture](operations/FIELD_CAPTURE.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 4.0 | Current | 2026-12-09 |
-| EKI-OPS-010 | [Architecture Risk Register](operations/ARCHITECTURE_RISK_REGISTER.md) | 5.1 | Current | 2026-12-02 |
+| EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 5.1 | Current | 2026-12-15 |
+| EKI-OPS-010 | [Architecture Risk Register](operations/ARCHITECTURE_RISK_REGISTER.md) | 6.1 | Current | 2026-12-15 |
 | EKI-OPS-011 | [Production Readiness Audit](operations/PRODUCTION_READINESS_AUDIT.md) | 1.1 | Historical | 2026-11-30 |
 | EKI-OPS-012 | [API Read Caching and Compatibility Retirement](operations/API_READS_AND_RETIREMENT.md) | 1.3 | Current | 2026-11-07 |
 | EKI-OPS-013 | [Browser Telemetry Trace](operations/BROWSER_TELEMETRY_TRACE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-OPS-014 | [Matching and Stale Presence Scans](operations/MATCHING_AND_LIFECYCLE_SCANS.md) | 1.2 | Current | 2026-12-02 |
 | EKI-OPS-015 | [Passenger Account Deletion](operations/PRIVACY_DELETION.md) | 1.6 | Current | 2026-12-08 |
 | EKI-OPS-016 | [Realtime Transport Measurements](operations/REALTIME_TRANSPORT_MEASUREMENTS.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-017 | [Bounded Reconciliation](operations/RECONCILIATION.md) | 1.2 | Current | 2026-12-02 |
+| EKI-OPS-017 | [Bounded Reconciliation](operations/RECONCILIATION.md) | 2.0 | Current | 2026-12-15 |
 | EKI-OPS-018 | [Live Reroute Retry Policy](operations/REROUTE_RETRY_POLICY.md) | 3.0 | Current | 2026-12-08 |
 | EKI-OPS-019 | [Telemetry Route Catalog](operations/ROUTE_CATALOG.md) | 1.4 | Current | 2026-12-08 |
 | EKI-OPS-020 | [Route Geometry Reads and Repair](operations/ROUTE_GEOMETRY_READS.md) | 1.1 | Current | 2026-11-07 |
@@ -194,7 +194,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-TST-001 | [Eki Testing and Evidence Index](testing/README.md) | 1.4 | Current | 2026-12-02 |
 | EKI-TST-002 | [Eki Test Strategy](testing/TEST_STRATEGY.md) | 4.9 | Current | 2026-12-10 |
 | EKI-TST-003 | [Eki QA Programme](../qa/README.md) | 1.1 | Current | 2026-11-07 |
-| EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 1.4 | Current | 2026-12-08 |
+| EKI-TST-004 | [Disposable Browser Acceptance](../qa/BROWSER_ACCEPTANCE.md) | 2.0 | Current | 2026-12-15 |
 | EKI-TST-005 | [Disposable Emulator Acceptance](../qa/EMULATOR_ACCEPTANCE.md) | 1.2 | Current | 2026-12-08 |
 | EKI-TST-006 | [Current-Source Execution Ledger](../qa/EXECUTION_EVIDENCE.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-007 | [Witnessed Field Acceptance Package](../qa/FIELD_ACCEPTANCE.md) | 1.1 | Current | 2026-12-02 |
@@ -208,9 +208,9 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-TST-015 | [Load and Fault Drills](../qa/LOAD_DRILLS.md) | 1.1 | Current | 2026-12-01 |
 | EKI-TST-016 | [Observability Drill](../qa/OBSERVABILITY_DRILL.md) | 1.2 | Current | 2026-12-08 |
 | EKI-TST-017 | [Hosting Cache and CDN Matrix](../qa/CACHE_MATRIX.md) | 1.3 | Current | 2026-12-02 |
-| EKI-TST-018 | [Privacy, Deletion and Sub-Processor Verification](../qa/PRIVACY_VERIFICATION.md) | 1.3 | Current | 2026-12-02 |
-| EKI-TST-019 | [Visual and Accessibility-Tree Baselines](../qa/VISUAL_BASELINES.md) | 1.3 | Current | 2026-12-09 |
-| EKI-TST-020 | [Device and Screen-Reader Acceptance](../qa/DEVICE_AND_SCREEN_READER_ACCEPTANCE.md) | 1.2 | Current | 2026-12-02 |
+| EKI-TST-018 | [Privacy, Deletion and Sub-Processor Verification](../qa/PRIVACY_VERIFICATION.md) | 2.0 | Current | 2026-12-15 |
+| EKI-TST-019 | [Visual and Accessibility-Tree Baselines](../qa/VISUAL_BASELINES.md) | 1.4 | Current | 2026-12-15 |
+| EKI-TST-020 | [Device and Screen-Reader Acceptance](../qa/DEVICE_AND_SCREEN_READER_ACCEPTANCE.md) | 2.0 | Current | 2026-12-15 |
 
 ### 4.14 Evidence records (EVD)
 

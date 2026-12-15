@@ -99,7 +99,7 @@ export const subscribeDemoRideChanges = ride.subscribeChanges;
 /** Start a fresh demo ride now, so a passenger opening it finds the bus approaching. */
 export const restartDemoRide = ride.restart;
 
-/** Boarding in the demo: a short pause instead of a location check and join request. */
+/** Boarding in the demo: a short pause instead of a join request. */
 export function boardDemoRide(signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const done = setTimeout(resolve, DEMO_BOARDING_MS);
