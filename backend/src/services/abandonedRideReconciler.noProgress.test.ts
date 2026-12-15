@@ -120,6 +120,19 @@ describe("completing a ride that stopped reaching stops", () => {
     expect(docs._active_bus_locks.Bus01).toEqual({ sessionId: "s1" });
   });
 
+  it("runs on the defaults when both hour settings are too large to count in milliseconds", async () => {
+    vi.stubEnv("RIDE_NO_PROGRESS_HOURS", "1e305");
+    vi.stubEnv("ABANDONED_RIDE_THRESHOLD_HOURS", "1e305");
+    try {
+      const { docs, live } = stuckRide();
+      const summary = await runAbandonedRideReconciliation({ ...store(docs, live), now });
+      expect(summary).toMatchObject({ noProgressThresholdMs: 3 * HOUR, thresholdMs: 12 * HOUR, completedIds: ["s1"] });
+      expect(docs.ride_sessions.s1.status).toBe("completed");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("refuses a threshold under one hour", async () => {
     const { docs, live } = stuckRide();
     await expect(runAbandonedRideReconciliation({ ...store(docs, live), now, noProgressThresholdMs: 30 * 60_000 }))
