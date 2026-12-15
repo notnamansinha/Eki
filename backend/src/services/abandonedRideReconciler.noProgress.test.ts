@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../lib/firebaseAdmin", () => ({ db: {}, rtdb: {} }));
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { reconcileSilentRide, runAbandonedRideReconciliation, runStaleLiveNodeRetirement } from "./abandonedRideReconciler";
 
 const HOUR = 60 * 60_000;
@@ -192,5 +192,117 @@ describe("completing a ride that stopped reaching stops", () => {
     expect(summary.interruptedIds).toEqual(["s1"]);
     expect(summary.completedIds).toEqual([]);
     expect(docs.ride_sessions.s1).toMatchObject({ status: "interrupted", interruptionReason: "abandoned_session_timeout" });
+  });
+});
+
+describe("no-progress completion against the recorded 14-15 Dec state and concurrent writers", () => {
+  /**
+   * The phantom session as the 02:34 snapshot stored it (ids and coordinates
+   * replaced): stopsReached keyed by index with epoch-ms timestamps, no
+   * activatedAt or updatedAt, the previous ride's completion still on the node.
+   * The tracker went silent 10.6 h before this fix woke it, under the 12 h
+   * abandoned threshold, so the fix carries no rideSilence mark.
+   */
+  function phantomAtMorningWake() {
+    const started = now - 10.6 * HOUR;
+    const docs: any = {
+      ride_sessions: { phantom: { status: "active", busId: "Bus01", routeId: "route_02", driverId: "d1",
+        direction: "forward", directionState: "resolved", originStopId: "stop_a", destinationStopId: "stop_k",
+        armedAt: started - 15 * 60_000, startTime: started,
+        stopsReached: { 0: { stopIndex: 0, stopId: "stop_a", stopName: "Stop A", timestamp: started + 3, evidence: "gnss_progress" } },
+        firstKnownLocation: { lat: 1, lng: 2, sampledAt: started - 30_000, receivedAt: started - 29_000, seq: 10 },
+        lastKnownLocation: { lat: 1, lng: 2, sampledAt: started + 230_000, receivedAt: started + 231_000, seq: 20 },
+        lastSignalLostAt: started + 600_000,
+        connectionEvents: { lost_1_20: { type: "signal_lost", observedAt: started + 600_000,
+          location: { lat: 1, lng: 2, sampledAt: started + 230_000, receivedAt: started + 231_000, seq: 20 } } } } },
+      active_rides: { Bus01_route_02: { sessionId: "phantom", busId: "Bus01", routeId: "route_02", status: "active",
+        tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true, terminalArrival: null, updatedAt: started + 3 } },
+      _active_bus_locks: { Bus01: { sessionId: "phantom", busId: "Bus01", routeId: "route_02" } },
+      bus_locations: { Bus01: { automaticServiceEpoch: 5, sessionId: "phantom", tripState: "in_service", automaticServicePaused: false } },
+    };
+    const live: any = { Bus01_route_02: { sessionId: "phantom", busId: "Bus01", routeId: "route_02", status: "active",
+      tripState: "in_service", currentStopIndex: 1, hasDepartedOrigin: true, direction: "forward", deviceState: "online",
+      lat: 1, lng: 2, timestamp: now - 1000, receivedAt: now - 800, motionState: "stopped",
+      rawLocation: { lat: 1, lng: 2, sampledAt: now - 1000, seq: 21 },
+      lastCompletedSessionId: "earlier", lastCompletedAt: started - 45 * 60_000, lastCompletedRouteId: "route_02" } };
+    return { docs, live };
+  }
+
+  it("completes the recorded phantom ride at the first sweep after its tracker wakes", async () => {
+    const { docs, live } = phantomAtMorningWake();
+    const summary = await runAbandonedRideReconciliation({ ...store(docs, live), now });
+    expect(summary.completedIds).toEqual(["phantom"]);
+    expect(docs.ride_sessions.phantom).toMatchObject({ status: "completed", completionReason: "no_progress_timeout",
+      endTime: now - 10.6 * HOUR + 3, lastProgressAt: now - 10.6 * HOUR + 3 });
+    // Retention selects ride_sessions by a numeric endTime.
+    expect(typeof docs.ride_sessions.phantom.endTime).toBe("number");
+    expect(docs._active_bus_locks.Bus01).toBeUndefined();
+    expect(FieldValue.increment(1).isEqual(docs.bus_locations.Bus01.automaticServiceEpoch)).toBe(true);
+    // The earlier ride's completion stays on the node; the phantom's session does not.
+    expect(live.Bus01_route_02).toMatchObject({ status: "offline", lastCompletedSessionId: "earlier" });
+    expect(live.Bus01_route_02).not.toHaveProperty("sessionId");
+  });
+
+  it("dates progress from Firestore Timestamps and writes endTime as epoch ms", async () => {
+    // The double clones documents, so these reach the reconciler as the Admin SDK's {_seconds, _nanoseconds}.
+    const stamp = (millis: number) => Timestamp.fromMillis(millis);
+    const { docs, live } = stuckRide({ session: { startTime: now - 9 * HOUR, activatedAt: stamp(now - 9 * HOUR),
+      stopsReached: { 0: { stopIndex: 0, timestamp: stamp(now - 9 * HOUR) }, 1: { stopIndex: 1, timestamp: stamp(now - 5 * HOUR) },
+        // An unreadable entry neither protects the ride nor moves its end.
+        2: { stopIndex: 2, timestamp: new Date(now).toISOString() } } } });
+    await runAbandonedRideReconciliation({ ...store(docs, live), now });
+    expect(docs.ride_sessions.s1).toMatchObject({ status: "completed", endTime: now - 5 * HOUR, lastProgressAt: now - 5 * HOUR });
+  });
+
+  /** Runs `change` after the sweep's first read and before its transaction, as a concurrent writer would. */
+  function racing(docs: any, live: any, change: () => void) {
+    const stores = store(docs, live);
+    const transaction = stores.firestore.runTransaction;
+    let raced = false;
+    stores.firestore.runTransaction = async (callback: any) => {
+      if (!raced) { raced = true; change(); }
+      return transaction(callback);
+    };
+    return stores;
+  }
+
+  it("leaves the ride running when the trip engine credits a stop before the transaction", async () => {
+    const { docs, live } = stuckRide();
+    const summary = await runAbandonedRideReconciliation({ ...racing(docs, live, () => {
+      docs.ride_sessions.s1.stopsReached.stop_10 = { stopId: "stop_10", timestamp: now - 1000 };
+    }), now });
+    expect(summary).toMatchObject({ stalledIds: ["s1"], completedIds: [], protectedIds: ["s1"], liveNodeKeysRetired: [] });
+    expect(docs.ride_sessions.s1.status).toBe("active");
+    expect(docs.ride_sessions.s1).not.toHaveProperty("completionReason");
+    expect(docs._active_bus_locks.Bus01).toEqual({ sessionId: "s1" });
+    expect(docs.bus_locations.Bus01.automaticServiceEpoch).toBe(4);
+    expect(live.Bus01_route_02.sessionId).toBe("s1");
+  });
+
+  it("keeps the trip engine's terminal completion and its return intent when that wins", async () => {
+    const { docs, live } = stuckRide();
+    const intent = { sessionId: "s1", consumedBy: null, completedAt: now - 1000 };
+    await runAbandonedRideReconciliation({ ...racing(docs, live, () => {
+      Object.assign(docs.ride_sessions.s1, { status: "completed", terminalArrivalConfirmedAt: now - 1000, endTime: now - 1000 });
+      delete docs._active_bus_locks.Bus01; delete docs.active_rides.Bus01_route_02;
+      docs.bus_locations.Bus01.terminalJourney = intent;
+      docs.completed_trips = { s1: { sessionId: "s1" } };
+    }), now });
+    expect(docs.ride_sessions.s1).toMatchObject({ status: "completed", endTime: now - 1000 });
+    expect(docs.ride_sessions.s1).not.toHaveProperty("completionReason");
+    expect(docs.bus_locations.Bus01).toEqual({ automaticServiceEpoch: 4, terminalJourney: intent });
+    expect(docs.completed_trips.s1).toEqual({ sessionId: "s1" });
+  });
+
+  it("keeps an operator's End ride early and its pause when that wins", async () => {
+    const { docs, live } = stuckRide();
+    await runAbandonedRideReconciliation({ ...racing(docs, live, () => {
+      Object.assign(docs.ride_sessions.s1, { status: "interrupted", interruptionReason: "manual_end_early", endTime: now - 1000 });
+      delete docs._active_bus_locks.Bus01; delete docs.active_rides.Bus01_route_02;
+      Object.assign(docs.bus_locations.Bus01, { automaticServicePaused: true, automaticPauseReason: "manual_end_early" });
+    }), now });
+    expect(docs.ride_sessions.s1).toMatchObject({ status: "interrupted", interruptionReason: "manual_end_early" });
+    expect(docs.ride_sessions.s1).not.toHaveProperty("completionReason");
+    expect(docs.bus_locations.Bus01).toMatchObject({ automaticServiceEpoch: 4, automaticServicePaused: true });
   });
 });

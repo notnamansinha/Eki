@@ -652,5 +652,9 @@ link('frontend/src/lib/joinedRideStatus.acceptance.test.ts', 'joined-session rec
   link('backend/src/services/abandonedRideReconciler.noProgress.test.ts', 'completing a ride that stopped reaching stops > completes a stalled ride whose tracker wakes after a silence, rather than interrupting it',
     'The single-session decision for a waking fix reports completed for a ride with stale progress.'),
   link('backend/src/services/abandonedRideReconciler.noProgress.test.ts', 'completing a ride that stopped reaching stops > still interrupts an abandoned ride that never reached a stop',
-    'A silent active ride with no stop record is still interrupted as abandoned.')],
+    'A silent active ride with no stop record is still interrupted as abandoned.'),
+  link('backend/src/services/abandonedRideReconciler.noProgress.test.ts', 'no-progress completion against the recorded 14-15 Dec state and concurrent writers > completes the recorded phantom ride at the first sweep after its tracker wakes',
+    'The 2026-12-14 phantom session in its stored shape (one stop record, the tracker back after 10.6 h, under the abandoned threshold) is completed with a numeric endTime at that stop, releasing its lock and advancing the epoch.'),
+  link('backend/src/services/abandonedRideReconciler.noProgress.test.ts', 'no-progress completion against the recorded 14-15 Dec state and concurrent writers > leaves the ride running when the trip engine credits a stop before the transaction',
+    'A stop credited between the sweep read and its transaction keeps the ride, its lock, the epoch and its live node.')],
 }];
