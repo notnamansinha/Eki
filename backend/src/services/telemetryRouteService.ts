@@ -1437,6 +1437,7 @@ async function processTelemetryRoute(
       : Number(live?.offRouteSampleCount),
     match,
     isReliableMovingSample(acceptedSample),
+    geometry.source === "dynamic-reroute",
   );
   const departurePlan = matchingContextChanged ? null : departureRoutePlan(live, route, Date.now());
   const guardConfig = readRerouteGuardConfig();

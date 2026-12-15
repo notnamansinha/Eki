@@ -343,12 +343,15 @@ export function matchRoutePosition(
  * A high-quality fix far from the route can confirm immediately. Ordinary or
  * unmatchable fixes require two consecutive reliable moving samples; missing
  * matches are deliberately never classified as a strong deviation.
+ * `onDynamicRoute` is true while the bus is matched against a reroute line:
+ * on it the bus is on the new route, even after a one-fix ambiguous blip.
  */
 export function evaluateRouteAdherence(
   previousState: RouteAdherenceState | undefined,
   previousOffRouteSamples: number,
   match: RouteMatch | null,
   reliablyMoving: boolean,
+  onDynamicRoute = false,
 ): RouteAdherenceDecision {
   if (
     match &&
@@ -358,7 +361,7 @@ export function evaluateRouteAdherence(
   ) {
     return {
       routeState:
-        previousState === "ON_NEW_ROUTE" ? "ON_NEW_ROUTE" : "ON_ROUTE",
+        onDynamicRoute || previousState === "ON_NEW_ROUTE" ? "ON_NEW_ROUTE" : "ON_ROUTE",
       offRouteSampleCount: 0,
       shouldReroute: false,
     };

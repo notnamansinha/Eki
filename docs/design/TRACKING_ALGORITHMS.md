@@ -217,6 +217,7 @@ stateDiagram-v2
   [*] --> ON_ROUTE: confident match
   ON_ROUTE --> POSSIBLE_OFF_ROUTE: weak, ambiguous or missing match
   POSSIBLE_OFF_ROUTE --> ON_ROUTE: confident match
+  POSSIBLE_OFF_ROUTE --> ON_NEW_ROUTE: confident match on a reroute line
   POSSIBLE_OFF_ROUTE --> OFF_ROUTE: second reliable moving deviation
   ON_ROUTE --> OFF_ROUTE: reliable moving fix 120 m or more away
   OFF_ROUTE --> ON_ROUTE: confident match
@@ -234,7 +235,7 @@ Figure 2. Route adherence states of a live node.
 
 | Condition, checked in order | Resulting state | Sample count | Source |
 |---|---|---|---|
-| Match not ambiguous, distance <= 45 m, confidence >= 0.45 | `ON_ROUTE`, or stays `ON_NEW_ROUTE` | 0 | `routeMatching.ts:353` |
+| Match not ambiguous, distance <= 45 m, confidence >= 0.45 | `ON_NEW_ROUTE` while the node is matched against a reroute line (`routeSource` `dynamic-reroute`), so a one-fix ambiguous blip at a junction does not relabel it; otherwise `ON_ROUTE`, or stays `ON_NEW_ROUTE` | 0 | `routeMatching.ts`, `evaluateRouteAdherence` |
 | Match ambiguous | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:370` |
 | Fix not reliably moving | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:379` |
 | Reliably moving, match distance >= 120 m | `OFF_ROUTE` (or stays `REROUTING`) | 2 | `routeMatching.ts:390` |
