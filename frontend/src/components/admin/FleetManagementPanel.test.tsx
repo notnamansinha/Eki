@@ -258,6 +258,35 @@ describe("fleet and personnel controls", () => {
       await user.click(screen.getByRole("button", { name: "Save vehicle changes" }));
       expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: "QA Bus", assignedRoutes: ["qa-route", "qa-route-2"], routeSchedule: [] });
     });
+
+    it("clears the refusal once the corrected windows are saved", async () => {
+      twoRoutes();
+      const fetchMock = vi.fn().mockResolvedValue(new Response('{"saved":true}'));
+      vi.stubGlobal("fetch", fetchMock);
+      render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Edit vehicle QA Bus" }));
+      await user.click(screen.getByRole("button", { name: "Add time window" }));
+      await user.click(screen.getByRole("button", { name: "Add time window" }));
+      setTime("Start of time window 1", "06:00"); setTime("End of time window 1", "12:00");
+      setTime("Start of time window 2", "11:00"); setTime("End of time window 2", "21:00");
+      await user.click(screen.getByRole("button", { name: "Save vehicle changes" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("overlap");
+      setTime("Start of time window 2", "17:00");
+      await user.click(screen.getByRole("button", { name: "Save vehicle changes" }));
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(screen.queryByText(/windows overlap/)).toBeNull();
+    });
+
+    it("keeps keyboard focus in the editor when the last time window is removed", async () => {
+      twoRoutes();
+      live.buses[0].routeSchedule = [{ routeId: "qa-route", start: "06:00", end: "12:00" }, { routeId: "qa-route-2", start: "17:00", end: "21:00" }];
+      render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Edit vehicle QA Bus" }));
+      screen.getByRole("button", { name: "Remove time window 2" }).focus();
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("button", { name: "Remove time window 2" })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add time window" }));
+    });
   });
   it("names the vehicle and operator by display name and ID in the delete dialogs", async () => {
     render(<FleetManagementPanel />); const user = userEvent.setup();

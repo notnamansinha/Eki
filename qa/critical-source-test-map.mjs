@@ -665,7 +665,7 @@ export const criticalSourceTestMap = [{
     'A stored window on an unassigned route makes the schedule read as none.')],
 }, {
   caseId: 'FLEET03',
-  scope: 'Mocked fleet route and mounted Fleet & People panel: a vehicle\'s route schedule is validated, stored sorted by start and removed when omitted, the bus\'s trackers have their cached schedule dropped, and the editor saves, refuses overlaps before any request and lists saved route times. Real authorization and listeners are covered by the browser map.',
+  scope: 'Mocked fleet route and mounted Fleet & People panel: a vehicle\'s route schedule is validated, stored sorted by start, removed with an empty list and kept when omitted, the bus\'s trackers have their cached schedule dropped, and the editor saves, refuses overlaps before any request and lists saved route times. Real authorization and listeners are covered by the browser map.',
   sourcePaths: ['backend/src/routes/fleet.ts', 'frontend/src/components/admin/FleetManagementPanel.tsx', 'frontend/src/lib/busRouteSchedule.ts'],
   tests: [link('backend/src/routes/fleetOperations.test.ts', 'fleet operation resources > stores a vehicle\'s route schedule sorted by start and refreshes its trackers\' cached schedule',
     'The saved schedule is sorted by start, the bound device\'s credential version is republished, and an empty schedule removes it.'),
@@ -681,6 +681,10 @@ export const criticalSourceTestMap = [{
     'The list shows saved route times; the editor loads them, tracks removal as unsaved and disables Add with one route.'),
   link('frontend/src/components/admin/FleetManagementPanel.test.tsx', 'fleet and personnel controls > route time windows > removes the saved route times with an explicit empty schedule, since an omitted one keeps them',
     'Removing the last window saves routeSchedule: [] rather than leaving the field out.'),
+  link('frontend/src/components/admin/FleetManagementPanel.test.tsx', 'fleet and personnel controls > route time windows > clears the refusal once the corrected windows are saved',
+    'An overlap refusal is no longer shown after the corrected windows are saved.'),
+  link('frontend/src/components/admin/FleetManagementPanel.test.tsx', 'fleet and personnel controls > route time windows > keeps keyboard focus in the editor when the last time window is removed',
+    'Removing the last window with the keyboard moves focus to Add time window instead of the page body.'),
   link('frontend/src/lib/busRouteSchedule.test.ts', 'vehicle route schedule in Fleet & People > explains each refusal the backend would give',
     'Each backend refusal has an actionable message before saving.')],
 }];

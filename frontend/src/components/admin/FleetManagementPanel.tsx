@@ -174,8 +174,15 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
 
   const updateScheduleWindow = (index: number, change: Partial<RouteWindow>) =>
     setEditBusSchedule((prev) => prev.map((window, at) => (at === index ? { ...window, ...change } : window)));
-  const removeScheduleWindow = (index: number) =>
+  const addWindowButtonRef = useRef<HTMLButtonElement>(null);
+  const saveVehicleButtonRef = useRef<HTMLButtonElement>(null);
+  const removeScheduleWindow = (index: number) => {
+    // The last row's Remove button goes away with it: keep keyboard focus in the editor.
+    if (index === editBusSchedule.length - 1) {
+      (addWindowButtonRef.current?.disabled ? saveVehicleButtonRef.current : addWindowButtonRef.current)?.focus();
+    }
     setEditBusSchedule((prev) => prev.filter((_, at) => at !== index));
+  };
   const addScheduleWindow = () =>
     setEditBusSchedule((prev) => [...prev, { routeId: editBusRoutes.find((id) => !prev.some((window) => window.routeId === id)) ?? editBusRoutes[0] ?? "", start: "", end: "" }]);
 
@@ -273,6 +280,8 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
       setErrorMsg(validationError);
       return;
     }
+    // An earlier refusal no longer applies to the corrected vehicle.
+    setErrorMsg(null);
     try {
       await runSave(async () => {
         // Saving replaces the whole schedule. The backend keeps a saved one when the
@@ -676,6 +685,7 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
                                 <p className="text-xs text-ui-quiet">Assign two or more routes to switch between them by time.</p>
                               ) : null}
                               <button
+                                ref={addWindowButtonRef}
                                 type="button"
                                 onClick={addScheduleWindow}
                                 disabled={editBusRoutes.length < 2 || editBusSchedule.length >= MAX_ROUTE_WINDOWS}
@@ -685,6 +695,7 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
                               </button>
                             </fieldset>
                             <button
+                              ref={saveVehicleButtonRef}
                               onClick={() => handleSaveBus(bus.id)}
                               aria-label="Save vehicle changes"
                               disabled={saving}
