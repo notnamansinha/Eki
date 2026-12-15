@@ -81,20 +81,28 @@ for (const viewport of [{ width: 1280, height: 585 }, { width: 390, height: 844 
   });
 }
 
-// #752: the developer credit shows on desktops only (at least 64rem wide, a fine
-// pointer, taller than 32rem), inside the footer's bottom padding.
-for (const { viewport, touch = false, shown } of [
-  { viewport: { width: 1280, height: 585 }, shown: true },
-  { viewport: { width: 1280, height: 800 }, shown: true },
-  { viewport: { width: 1920, height: 878 }, shown: true },
-  { viewport: { width: 1024, height: 520 }, shown: true },
-  { viewport: { width: 1280, height: 500 }, shown: false },
-  { viewport: { width: 1000, height: 800 }, shown: false },
-  { viewport: { width: 390, height: 844 }, shown: false },
-  { viewport: { width: 1194, height: 834 }, touch: true, shown: false },
+// #752, then the owner's 15 Dec 2026 request: the developer credit shows on
+// every screen, phones included. It sits in its own footer row, centred on the
+// page directly under the install link, which is centred too, so the two line
+// up; it never overlaps a footer item or widens the page.
+for (const { viewport, touch = false } of [
+  { viewport: { width: 1280, height: 585 } },
+  { viewport: { width: 1280, height: 800 } },
+  { viewport: { width: 1920, height: 878 } },
+  { viewport: { width: 1024, height: 520 } },
+  { viewport: { width: 1280, height: 500 } },
+  { viewport: { width: 1000, height: 800 } },
+  { viewport: { width: 1194, height: 834 }, touch: true },
+  { viewport: { width: 768, height: 1024 }, touch: true },
+  { viewport: { width: 440, height: 956 }, touch: true },
+  { viewport: { width: 390, height: 844 }, touch: true },
+  { viewport: { width: 375, height: 667 }, touch: true },
+  { viewport: { width: 360, height: 800 }, touch: true },
+  { viewport: { width: 320, height: 568 }, touch: true },
+  { viewport: { width: 844, height: 390 }, touch: true },
 ]) {
   const where = `${viewport.width}x${viewport.height}${touch ? " on a touch screen" : ""}`;
-  test(`developer credit is ${shown ? "shown below the footer row" : "hidden"} at ${where}`, async ({ browser, baseURL }) => {
+  test(`developer credit is centred under the install link at ${where}`, async ({ browser, baseURL }) => {
     const context = await browser.newContext({ baseURL, viewport, hasTouch: touch, isMobile: touch });
     try {
       const page = await context.newPage();
@@ -102,23 +110,39 @@ for (const { viewport, touch = false, shown } of [
       await expect(page.getByRole("button", { name: "Continue with Google", exact: true })).toBeEnabled();
       const credit = page.locator(".transit-landing-credit");
       await expect(credit).toHaveCount(1);
-      if (!shown) {
-        await expect(credit).toBeHidden();
-        return;
-      }
       await expect(credit).toBeVisible();
+      await credit.scrollIntoViewIfNeeded();
+      await expect(credit).toBeInViewport({ ratio: 1 });
       const geometry = await page.locator(".transit-landing footer").evaluate(footer => {
         const note = footer.querySelector(".transit-landing-credit")!;
-        const box = note.getBoundingClientRect();
-        const rowBottom = Math.max(...Array.from(footer.children)
-          .filter(child => child !== note)
-          .map(child => child.getBoundingClientRect().bottom));
-        return { top: box.top, bottom: box.bottom, rowBottom, fontSize: parseFloat(getComputedStyle(note).fontSize) };
+        const install = footer.querySelector('a[href="/install"]')!;
+        const box = (el: Element) => {
+          const rect = el.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, centre: (rect.left + rect.right) / 2 };
+        };
+        const others = Array.from(footer.children).filter(child => child !== note && !child.contains(note));
+        return {
+          credit: box(note),
+          install: box(install),
+          others: others.map(box),
+          pageCentre: document.documentElement.clientWidth / 2,
+          fontSize: parseFloat(getComputedStyle(note).fontSize),
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
       });
       expect(geometry.fontSize).toBeGreaterThanOrEqual(12);
-      expect(geometry.top).toBeGreaterThanOrEqual(geometry.rowBottom);
-      expect(geometry.bottom).toBeLessThanOrEqual(viewport.height);
-      expect(await page.evaluate(() => scrollY === 0 && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+      expect(Math.abs(geometry.credit.centre - geometry.pageCentre)).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.install.centre - geometry.pageCentre)).toBeLessThanOrEqual(1);
+      // Its own row, under every other footer item, so nothing overlaps it.
+      expect(geometry.credit.top).toBeGreaterThanOrEqual(Math.max(...geometry.others.map(box => box.bottom)) - 0.5);
+      // The footer items never overlap one another either.
+      for (const [index, a] of geometry.others.entries()) {
+        for (const b of geometry.others.slice(index + 1)) {
+          const apart = a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
+          expect(apart, JSON.stringify({ a, b })).toBe(true);
+        }
+      }
+      expect(geometry.overflow).toBeLessThanOrEqual(0);
     } finally { await context.close(); }
   });
 }
