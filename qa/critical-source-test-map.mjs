@@ -153,7 +153,7 @@ export const criticalSourceTestMap = [{
   link('backend/src/services/tripStateEngine.lifecycle.test.ts', 'trip-state failed lock check cache > still checks the lock for a different session on the same bus',
     'The memory is per session, so a new session on the same bus is not delayed.'),
   link('backend/src/services/tripStateEngine.lifecycle.test.ts', 'trip-state engine lifecycle > hands a completed bus back to automatic service once its return window has passed',
-    'Past the window, with the bus stopped away from the destination, no return is armed and the node keeps only device presence and lastCompleted fields.'),
+    'Past the window, with the bus stopped away from the destination, no return is armed and the node keeps only device presence and lastCompleted fields; the directionResolutionSource and directionResolvedAt go too (ST-04).'),
   link('backend/src/services/tripStateEngine.lifecycle.test.ts', 'trip-state engine lifecycle > keeps a completed bus waiting while it is away from the terminal inside the return window',
     'Inside the window the completed node keeps its session.'),
   link('backend/src/services/durableRideRecovery.integration.test.ts', 'unconsumed return intent policy > holds past its window only for a bus back at the completed destination',

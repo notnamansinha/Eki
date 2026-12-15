@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 6.2 | Current | 2026-12-12 |
+| EKI-DAT-001 | 6.3 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -119,7 +119,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `direction` | `forward`, `reverse`, null | Ride direction; null while pending |
 | `directionState` | `pending`, `resolved` | Direction resolution state |
 | `directionEndpointVersion` | string | Endpoint snapshot used for the direction |
-| `directionResolutionSource` | `endpoint_fix`, `departure_trajectory` | How a pending direction was resolved |
+| `directionResolutionSource` | `endpoint_fix`, `departure_trajectory` | How a pending direction was resolved; removed with the other ride fields when a completed node is returned to device presence |
 | `directionResolvedAt` | RTDB server time | Resolution time |
 | `directionFirestoreSynced` | boolean | `false` while a telemetry-resolved direction still has to be written to the session |
 | `pendingDeparture` | object or null | `{context, samples[]}` departure evidence, at most 8 samples |
@@ -322,7 +322,7 @@ The durable record of one ride.
 | `id`, `busId`, `routeId`, `driverId` | string | Identity and assignment |
 | `status` | `pending`, `armed`, `active`, `completed`, `interrupted`, `failed` | Durable status ([tracking algorithms](../design/TRACKING_ALGORITHMS.md#61-states)) |
 | `direction` | `forward`, `reverse`, null | Ride direction |
-| `directionState`, `directionEndpointVersion`, `directionResolvedAt`, `directionResolutionSource` | string, string, Timestamp, string | Direction resolution |
+| `directionState`, `directionEndpointVersion`, `directionResolvedAt`, `directionResolutionSource` | string, string, Timestamp, string | Direction resolution. `directionResolutionSource` is copied from the live node only by the write that gives a session its first direction, so a session started with a direction never gets a source |
 | `originStopId`, `destinationStopId` | string | Endpoints in travel order |
 | `armedAt`, `startTime`, `endTime` | epoch ms | Creation, service start and terminal time |
 | `activatedAt`, `updatedAt` | Timestamp | Activation and last update |

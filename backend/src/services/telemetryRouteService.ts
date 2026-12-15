@@ -465,7 +465,13 @@ async function persistResolvedSessionDirection(
       direction,
       directionState: "resolved",
       directionEndpointVersion: route.endpointVersion,
-      ...(typeof live.directionResolutionSource === "string" ? { directionResolutionSource: live.directionResolutionSource } : {}),
+      // The node's resolution source describes this session's direction only
+      // when this write gives the session its direction; a session started
+      // with a direction did not get it from telemetry, and the node may still
+      // carry an earlier ride's source.
+      ...(!sessionDirection && typeof live.directionResolutionSource === "string"
+        ? { directionResolutionSource: live.directionResolutionSource }
+        : {}),
       originStopId: origin.id,
       destinationStopId: destination.id,
       ...(sessionData?.directionResolvedAt == null

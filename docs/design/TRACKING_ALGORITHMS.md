@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 4.0 | Current | 2026-12-09 |
+| EKI-ARC-004 | 4.1 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -364,7 +364,7 @@ After completion (Section 7.7) the engine arms the opposite direction (the same 
 | Cross-replica claim | `turnaroundClaimId` on the node; a claim older than 60 s is ignored | `tripStateEngine.ts:116` |
 | Durable checks | No bus lock, completed predecessor with `terminalArrivalConfirmedAt`, unconsumed `terminalJourney` for the same endpoints, driver and bus still assigned | `tripStateEngine.ts:267` |
 | Loop route | First and last stop within 30 m (`LOOP_ENDPOINT_M`): the next lap keeps the completed direction instead of driving the loop backwards | `automaticRideDirection.ts`, `automaticTurnaroundDirection` |
-| Return window | `AUTOMATIC_RETURN_WINDOW_MS`, a code constant (not an environment setting) of 30 min after the dwell ends. Past it the return still arms while the bus is within 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) of the completed destination (for example after a night parked there); otherwise the completed node is returned to device presence (`lastCompleted*` kept), the durable restore no longer recreates it, and the next qualified fix goes through automatic start (Section 6.3) | `durableRideRecoveryPolicy.ts`, `returnIntentHolds`; `tripStateEngine.ts`, `retireExpiredCompletion` |
+| Return window | `AUTOMATIC_RETURN_WINDOW_MS`, a code constant (not an environment setting) of 30 min after the dwell ends. Past it the return still arms while the bus is within 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) of the completed destination (for example after a night parked there); otherwise the completed node is returned to device presence (`lastCompleted*` kept; the ride fields go, including how its direction was resolved, `directionResolutionSource` and `directionResolvedAt`, so the next session cannot inherit them), the durable restore no longer recreates it, and the next qualified fix goes through automatic start (Section 6.3) | `durableRideRecoveryPolicy.ts`, `returnIntentHolds`; `tripStateEngine.ts`, `retireExpiredCompletion` |
 | Return no longer possible | The node is retired the same way, inside the window or at the destination: at once when its `directionEndpointVersion` differs from the route's current stops, and when the durable checks above refuse for another driver, bus or route assignment or another endpoint version while no bus lock is held. A node without a session releases the intent through admission (Section 6.3) | `tripStateEngine.ts`, `maybeArmAutomaticTurnaround`, `retireExpiredCompletion` |
 | Loop limit | A loop bus that completes a lap and drives on without the dwell keeps the completed node for the window, and again while it passes within 120 m of the depot inside it, so that lap is not tracked | `tripStateEngine.ts`, `retireExpiredCompletion` |
 

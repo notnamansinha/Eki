@@ -450,9 +450,13 @@ async function maybeArmAutomaticTurnaround(
   }
 }
 
-/** Ride fields a completed node drops when its return window passes; lastCompleted* stay for passenger feedback. */
+/**
+ * Ride fields a completed node drops when its return window passes; lastCompleted* stay for passenger feedback.
+ * The direction's resolution source and time go too: the next session resolves its own.
+ */
 const EXPIRED_COMPLETION_FIELDS = [
   "sessionId", "driverId", "direction", "directionState", "directionEndpointVersion", "directionFirestoreSynced",
+  "directionResolutionSource", "directionResolvedAt",
   "originStopId", "destinationStopId", "tripState", "currentStopIndex", "hasDepartedOrigin", "terminalArrival",
   "terminalArrivalConfirmedAt", "gnssGap", "atStop", "unobservedStops", "delayMinutes", "delayUpdatedAt",
   "automaticTurnaround", "previousSessionId", "completedAt", "turnaroundEligibleAt", "turnaroundSampledAt",

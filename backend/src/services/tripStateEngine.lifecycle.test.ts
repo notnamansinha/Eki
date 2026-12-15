@@ -970,6 +970,8 @@ describe("trip-state engine lifecycle", () => {
       currentStopIndex: 1, hasDepartedOrigin: true, motionState: "stopped", lat: 23, lng: 72, timestamp: Date.now() - 1_000,
       completedAt, terminalArrivalConfirmedAt: completedAt, turnaroundEligibleAt: completedAt + 30_000, turnaroundSampledAt: completedAt + 30_000,
       lastCompletedSessionId: "session-1", lastCompletedAt: completedAt, lastCompletedRouteId: "route_2", routeState: "OFF_ROUTE",
+      // How the finished ride got its direction; the next session must not inherit it (ST-04, 14 Dec 2026).
+      directionResolutionSource: "endpoint_fix", directionResolvedAt: completedAt - 3_600_000,
     });
     mocks.rtdbHandlers.get("child_changed")!({ key: "bus_1_route_2_expired", val: store.nodeValue, ref: store.ref });
     await flushMicrotasks(40);
@@ -977,7 +979,9 @@ describe("trip-state engine lifecycle", () => {
     expect(mocks.transactionCreate).not.toHaveBeenCalled();
     const node = store.nodeValue() as Record<string, unknown>;
     for (const field of ["sessionId", "driverId", "tripState", "direction", "currentStopIndex", "completedAt",
-      "turnaroundEligibleAt", "turnaroundSampledAt", "routeState"]) expect(node).not.toHaveProperty(field);
+      "turnaroundEligibleAt", "turnaroundSampledAt", "routeState", "directionResolutionSource", "directionResolvedAt"]) {
+      expect(node).not.toHaveProperty(field);
+    }
     expect(node).toMatchObject({ status: "offline", deviceState: "online", lat: 23, lng: 72,
       lastCompletedSessionId: "session-1", lastCompletedAt: completedAt, lastCompletedRouteId: "route_2" });
     await stop();
