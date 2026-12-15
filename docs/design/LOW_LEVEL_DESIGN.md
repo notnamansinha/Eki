@@ -348,7 +348,7 @@ The fix queue holds 100 entries in RTC memory that survives warm resets (`main.c
 |---|---|---|
 | `src/main.cpp` | Tasks, Wi-Fi, clock discipline, HTTPS publishing, OTA validation | Section 6.1 |
 | `src/tls_profile.cpp` | Restricts TLS to ECDHE-RSA with AES-GCM and the P-256 curve by wrapping `mbedtls_ssl_config_defaults`; wraps `mbedtls_ecdh_make_public` so each network task can use an ephemeral key prepared before the handshake | 3 key slots |
-| `include/telemetry_policy.h` | Capture thresholds, motion hysteresis, HTTP timeouts and retry policy | 1 s evaluation and heartbeats, 3-reading motion confirmation, 1 s connect and 1.5 s request timeout, 10 s TLS handshake, retry 1 to 30 s, 55 s freshness margin (`hardware/include/telemetry_policy.h:48`) |
+| `include/telemetry_policy.h` | Capture thresholds, motion hysteresis, HTTP timeouts and retry policy | 1 s evaluation and heartbeats, 3-reading motion confirmation, 1 s connect, 1.5 s request timeout (6 s for the first request after boot or after a failure), 10 s TLS handshake, retry 1 to 30 s, 55 s freshness margin (`hardware/include/telemetry_policy.h:48`) |
 | `include/telemetry_queue.h` | Fixed-capacity ordered ring with newest-first delivery and acknowledgement compaction | Capacity set in `main.cpp` |
 | `include/clock_policy.h` | GNSS and NTP clock discipline | 60 s GNSS refresh, 1.5 s correction threshold |
 | `include/connectivity_policy.h` | Wi-Fi retry and fault codes | Retry 5 to 60 s |
@@ -393,7 +393,7 @@ Native tests are described in the [hardware test guide](../../hardware/test/READ
 | Firmware | `401` | Credential fault latched; publishing stops until restart | `hardware/include/telemetry_policy.h:403` |
 | Firmware | `403`, `404` | Retry after 60 s with Wi-Fi kept on | `telemetry_policy.h:460` |
 | Firmware | `429` | `Retry-After`, at most 5 min, else 60 s | `telemetry_policy.h:455` |
-| Firmware | Transport error, `408`, `5xx` | Retry the newest fix with backoff of 1 to 30 s | `telemetry_policy.h:62` |
+| Firmware | Transport error, `408`, `5xx` | Retry the newest fix: 250 ms to 2 s after a transport error; backoff of 1 to 30 s counting only failures that were not transport errors, at least `Retry-After` (at most 5 s) on `503` | `telemetry_policy.h:62` |
 
 ## 8. Idempotency and concurrency control
 

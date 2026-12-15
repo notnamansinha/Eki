@@ -59,16 +59,25 @@ constexpr uint32_t STOPPED_HEARTBEAT_MS = 3000;
 constexpr uint32_t STOPPED_SETTLE_MS = 3000;
 constexpr uint8_t MOTION_CONFIRMATION_READINGS = 3;
 constexpr uint32_t HTTP_REQUEST_TIMEOUT_MS = 1500;
+// The first request after boot or after a failure may reach a Cloud Run
+// instance that is still starting. Cold starts answered in 4.0 to 4.5 s in the
+// field, so a 1.5 s read abandoned requests the backend went on to accept and
+// sent the same fix again. Warm requests keep the short read.
+constexpr uint32_t HTTP_COLD_REQUEST_TIMEOUT_MS = 6000;
 constexpr uint32_t HTTP_CONNECT_TIMEOUT_MS = 1000;
 // Arduino's secure client takes seconds, independently of HTTPClient timeouts.
 constexpr uint32_t TLS_HANDSHAKE_TIMEOUT_SECONDS = 10;
 constexpr uint32_t MAINTENANCE_HTTP_TIMEOUT_MS = 1500;
 constexpr uint32_t HTTPS_RETRY_BASE_MS = 1000;
 constexpr uint32_t HTTPS_RETRY_MAX_MS = 30000;
+constexpr uint8_t HTTPS_MAX_COUNTED_FAILURES = 6;
 constexpr uint32_t HTTPS_RATE_LIMIT_RETRY_MS = 60000;
 constexpr uint32_t HTTPS_CONFIGURATION_RETRY_MS = 60000;
 constexpr uint32_t HTTPS_REJECTED_SAMPLE_RETRY_MS = 30000;
 constexpr uint32_t HTTPS_RETRY_AFTER_MAX_MS = 5 * 60 * 1000;
+// The backend sends Retry-After: 1 with its 503. Honour up to 5 s of it, so a
+// misconfigured proxy cannot hold telemetry back for minutes.
+constexpr uint32_t HTTPS_UNAVAILABLE_RETRY_AFTER_MAX_MS = 5000;
 constexpr int64_t TELEMETRY_FRESHNESS_MARGIN_MS = 55000;
 constexpr uint32_t DIAGNOSTIC_RETRY_BASE_MS = 5000;
 constexpr uint32_t DIAGNOSTIC_RETRY_MAX_MS = 60UL * 1000;
@@ -498,16 +507,51 @@ inline uint32_t retryDelayMs(uint8_t consecutiveFailures, uint32_t jitter) {
   );
 }
 
-// A single read timeout already consumes up to 1.5s. Retry the retained latest
-// fix quickly once so a transient socket expiry does not become a 4-5s RTDB
-// gap. Repeated transport failures return to a 1-2s cadence to avoid a tight
-// reconnect loop. Explicit server delays still take precedence.
+// A single read timeout already consumes up to 1.5s, or 6s when cold. Retry
+// the retained latest fix quickly once so a transient socket expiry does not
+// become a 4-5s RTDB gap. Repeated transport failures return to a 1-2s cadence
+// to avoid a tight reconnect loop. Explicit server delays still take precedence.
 inline uint32_t deliveryRetryDelayMs(uint8_t failures, uint32_t jitter, bool transportFailure) {
   if (!transportFailure) return retryDelayMs(failures, jitter);
   return failures == 0
     ? 250 + jitter % 500
     : 1000 + jitter % 1000;
 }
+
+/**
+ * Consecutive telemetry failures since the last accepted request, and the delay
+ * each one sets. Transport failures (nothing reached the backend) use their own
+ * short cadence. Every other failure, normally an HTTP status, doubles from 1 s
+ * to 30 s, counting only those failures: a status proves the link works again,
+ * so the first one after an outage backs off as a first failure instead of
+ * inheriting the outage count, while repeated statuses still reach 30 s.
+ */
+class DeliveryRetrySchedule {
+  uint8_t failures_ = 0;
+  uint8_t backoffFailures_ = 0;
+
+public:
+  uint32_t schedule(uint32_t minimumDelayMs, bool transportFailure, uint32_t jitter) {
+    const uint32_t delay = std::max<uint32_t>(
+      deliveryRetryDelayMs(
+        transportFailure ? failures_ : backoffFailures_,
+        jitter,
+        transportFailure
+      ),
+      minimumDelayMs
+    );
+    failures_ = std::min<uint8_t>(failures_ + 1, HTTPS_MAX_COUNTED_FAILURES);
+    if (!transportFailure) {
+      backoffFailures_ = std::min<uint8_t>(backoffFailures_ + 1, HTTPS_MAX_COUNTED_FAILURES);
+    }
+    return delay;
+  }
+  void reset() {
+    failures_ = 0;
+    backoffFailures_ = 0;
+  }
+  uint8_t failures() const { return failures_; }
+};
 
 /**
  * Translate the backend/transport result into delivery behavior. Only the two
@@ -630,6 +674,10 @@ inline uint32_t minimumHttpRetryDelayMs(
       ? std::min<uint32_t>(retryAfterMs, HTTPS_RETRY_AFTER_MAX_MS)
       : HTTPS_RATE_LIMIT_RETRY_MS;
   }
+  // A floor under the 5xx backoff, never a replacement for it.
+  if (responseCode == 503) {
+    return std::min<uint32_t>(retryAfterMs, HTTPS_UNAVAILABLE_RETRY_AFTER_MAX_MS);
+  }
   if (
     responseCode == 403 || responseCode == 404
   ) {
@@ -638,6 +686,14 @@ inline uint32_t minimumHttpRetryDelayMs(
   return httpResponseAction(responseCode) == HttpResponseAction::DropSample
     ? HTTPS_REJECTED_SAMPLE_RETRY_MS
     : 0;
+}
+
+/** Read timeout for the next telemetry request (HTTP_COLD_REQUEST_TIMEOUT_MS). */
+inline uint32_t httpRequestTimeoutMs(int lastResponseCode, uint8_t consecutiveFailures) {
+  return consecutiveFailures == 0 &&
+      httpResponseAction(lastResponseCode) == HttpResponseAction::Accept
+    ? HTTP_REQUEST_TIMEOUT_MS
+    : HTTP_COLD_REQUEST_TIMEOUT_MS;
 }
 
 // The send-time check keeps a sample under 55 s old, but a cold connect can
