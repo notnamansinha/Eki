@@ -176,6 +176,37 @@ integration("authenticated telemetry to durable lifecycle and public emulator pr
     expect((await state.firestore!.collection("ride_sessions").doc(abandoned).get()).data()?.status).toBe("interrupted");
     expect((await state.firestore!.collection("ride_sessions").get()).docs).toHaveLength(2);
   },25000);
+  // The completed ride stays pinned to the automatic start key; only the epoch the reconciler advances frees the bus.
+  it("starts a fresh automatic service after the reconciler completes a ride that reached no stop for three hours", async () => {
+    await state.firestore!.collection("drivers").doc("qa_stalled_driver").set({assignedBusId:bus});
+    const stopped=(seq:number)=>({...fix(seq,0,stops[0].lat),motionState:"stopped",speed:0,timestamp:Date.now(),deviceSentAt:Date.now()});
+    expect((await send(stopped(1))).status).toBe(202);
+    await vi.waitFor(async()=>expect((await state.realtime!.ref(node).get()).val()?.sessionId).toEqual(expect.any(String)),{timeout:10000});
+    await drainAutomaticServiceAdmission();
+    const stalled=(await state.realtime!.ref(node).get()).val().sessionId;
+    // The ride left its first stop; any progress the engine records now is hours before the sweep's clock below.
+    const departedAt=Date.now();
+    await state.firestore!.collection("ride_sessions").doc(stalled).set({status:"active",startTime:departedAt,
+      stopsReached:{0:{stopIndex:0,stopId:"origin",stopName:"Synthetic origin",timestamp:departedAt,evidence:"gnss_progress"}}},{merge:true});
+    await state.firestore!.collection("active_rides").doc(`${bus}_${route}`).set({tripState:"in_service",currentStopIndex:1,hasDepartedOrigin:true},{merge:true});
+    await state.realtime!.ref(node).update({tripState:"in_service",currentStopIndex:1,hasDepartedOrigin:true});
+    const fence=new WorkerFence("qa-worker",41,performance.now()+300000);
+    const summary=await fence.run(()=>runAbandonedRideReconciliation({now:Date.now()+4*60*60*1000}));
+    expect(summary.completedIds).toEqual([stalled]);
+    expect((await state.firestore!.collection("ride_sessions").doc(stalled).get()).data())
+      .toMatchObject({status:"completed",completionReason:"no_progress_timeout"});
+    expect((await state.realtime!.ref(node).get()).val()?.sessionId).toBeUndefined();
+    expect((await send(stopped(2))).status).toBe(202);
+    await vi.waitFor(async()=>{
+      const live=(await state.realtime!.ref(node).get()).val();
+      expect(live?.sessionId).toEqual(expect.any(String));
+      expect(live.sessionId).not.toBe(stalled);
+      expect(live.automaticServiceState).toBeUndefined();
+    },{timeout:10000});
+    expect((await state.firestore!.collection("ride_sessions").doc(stalled).get()).data()?.status).toBe("completed");
+    expect((await state.firestore!.collection("ride_sessions").get()).docs).toHaveLength(2);
+    expect((await state.firestore!.collection("completed_trips").get()).docs).toHaveLength(0);
+  },25000);
   it("starts a fresh automatic service after a consumed return fails", async () => {
     await state.firestore!.collection("drivers").doc("qa_failed_return_driver").set({assignedBusId:bus});
     await state.firestore!.collection("ride_sessions").doc("qa_failed_return").set({status:"failed",busId:bus,routeId:route});

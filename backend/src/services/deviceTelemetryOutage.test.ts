@@ -246,9 +246,19 @@ describe("open ride waking after a silence beyond the abandoned-ride threshold",
     expect(wake(woken, last + 13 * hour + 1000).rideSilence).toEqual({ sessionId: "evening", since: last });
   });
 
+  // The 14-15 Dec phantom: its tracker was off 10.6 h, under the abandoned
+  // threshold, and its last stop was older than RIDE_NO_PROGRESS_HOURS (3 h).
+  it("marks a ride under way after a silence longer than the no-progress threshold", () => {
+    const last = 1_800_000_000_000;
+    expect(wake(ride(last), last + 10 * hour).rideSilence).toEqual({ sessionId: "evening", since: last });
+    expect(wake(ride(last), last + 3 * hour + 1000).rideSilence).toEqual({ sessionId: "evening", since: last });
+    expect(wake(ride(last), last + 3 * hour)).not.toHaveProperty("rideSilence");
+  });
+
   it("does not mark an overnight gap under the threshold, a ride-less node or a completed ride", () => {
     const last = 1_800_000_000_000;
-    expect(wake(ride(last), last + 10 * hour)).not.toHaveProperty("rideSilence");
+    // A ride that has not departed is only ever ended by the abandoned-ride rule.
+    expect(wake(ride(last, { tripState: "pre_departure", status: "active" }), last + 10 * hour)).not.toHaveProperty("rideSilence");
     expect(wake(ride(last, { sessionId: undefined, tripState: undefined }), last + 13 * hour)).not.toHaveProperty("rideSilence");
     expect(wake(ride(last, { tripState: "completed" }), last + 13 * hour)).not.toHaveProperty("rideSilence");
   });

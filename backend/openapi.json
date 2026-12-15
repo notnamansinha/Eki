@@ -11284,6 +11284,13 @@
               "interrupted",
               "failed"
             ]
+          },
+          "completionReason": {
+            "type": "string",
+            "enum": [
+              "no_progress_timeout"
+            ],
+            "description": "Present only on a completed ride the worker closed because it reached no stop for the no-progress threshold (RIDE_NO_PROGRESS_HOURS); the bus did not reach its terminus."
           }
         }
       },

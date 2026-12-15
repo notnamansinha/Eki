@@ -119,6 +119,18 @@ describe("joined ride status authorization and closed HTTP response", () => {
   it.each(["pending", "armed", "active", "completed", "interrupted", "failed"]) ("returns the documented durable status %s", async status => {
     state.session!.status = status; const response = await request(); expect(response.status).toBe(200); expect((await response.json()).status).toBe(status);
   });
+  it("says a ride completed for no progress did not reach its terminus", async () => {
+    state.session!.completionReason = "no_progress_timeout";
+    expect(await (await request()).json()).toEqual({ sessionId: "session_1", busId: "bus_1", routeId: "route_1",
+      status: "completed", completionReason: "no_progress_timeout" });
+  });
+  it.each([
+    { status: "completed", completionReason: "something_else" },
+    { status: "interrupted", completionReason: "no_progress_timeout" },
+  ])("omits a completion reason that is unknown or on another status %j", async fields => {
+    Object.assign(state.session!, fields);
+    expect(await (await request()).json()).not.toHaveProperty("completionReason");
+  });
   it.each(["unknown", ["completed"], null, 123, true, {}])("fails closed on malformed durable status %j", async status => {
     state.session!.status = status; expect((await request()).status).toBe(503);
   });
