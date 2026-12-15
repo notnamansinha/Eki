@@ -25,6 +25,8 @@ describe("no-progress ride completion logic", () => {
     ["", DEFAULT_RIDE_NO_PROGRESS_MS],
     ["0.5", DEFAULT_RIDE_NO_PROGRESS_MS],
     ["abc", DEFAULT_RIDE_NO_PROGRESS_MS],
+    // Finite hours whose milliseconds overflow to Infinity.
+    ["1e305", DEFAULT_RIDE_NO_PROGRESS_MS],
     ["1", HOUR],
     ["4", 4 * HOUR],
   ])("reads RIDE_NO_PROGRESS_HOURS %j as %d ms", (value, expected) => {
@@ -191,5 +193,6 @@ describe("abandoned ride reconciliation logic", () => {
     expect(abandonedRideThresholdMs("13")).toBe(13 * 3_600_000);
     expect(abandonedRideThresholdMs("0.5")).toBe(12 * 3_600_000);
     expect(abandonedRideThresholdMs(undefined)).toBe(12 * 3_600_000);
+    expect(abandonedRideThresholdMs("1e305")).toBe(12 * 3_600_000);
   });
 });
