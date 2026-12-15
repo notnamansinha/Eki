@@ -35,7 +35,7 @@ import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
 import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
-import { EtaCarryForward, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
+import { EtaCarryForward, VehicleSpeedHistory, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -63,6 +63,8 @@ export interface PassengerMapProps {
   liveUpdatesAvailable?: boolean;
   /** Announce a bus's health notice. Off while another live region (the trip dock) already announces it. */
   announceHealth?: boolean;
+  /** Bus speed history that outlives this map; without it the map keeps its own. */
+  speedHistory?: VehicleSpeedHistory;
 }
 
 type IncomingBusData = PassengerMapBus;
@@ -280,6 +282,7 @@ function PassengerMapInner({
   onStopEstimatesChange,
   liveUpdatesAvailable = true,
   announceHealth = true,
+  speedHistory,
 }: {
   targetStop: RouteStop;
   route: DirectedRouteData;
@@ -292,6 +295,7 @@ function PassengerMapInner({
   onStopEstimatesChange?: PassengerMapProps["onStopEstimatesChange"];
   liveUpdatesAvailable?: boolean;
   announceHealth?: boolean;
+  speedHistory?: VehicleSpeedHistory;
 }) {
   const mapRootRef = useRef<HTMLDivElement>(null);
   const [controlsInset, setControlsInset] = useState(0);
@@ -350,7 +354,8 @@ function PassengerMapInner({
   const stopProjectionCache = useRef(new StopProjectionCache());
   // Per-bus speed history is not route state: a route save mid-ride must not
   // restart every bus's stability gate (and blank every ETA for 45 s or more).
-  const etaSpeeds = useRef(new Map<string, VehicleSpeedSmoother>());
+  // The workspace's history also outlives this map, so opening it again keeps it.
+  const etaSpeeds = useMemo(() => speedHistory ?? new VehicleSpeedHistory(() => new VehicleSpeedSmoother()), [speedHistory]);
   const etaCarry = useRef(new Map<string, EtaCarryForward>());
   useEffect(() => {
     const selections = etaMarkerSelections.current;
@@ -570,9 +575,9 @@ function PassengerMapInner({
           etaMarkerSelections.current.delete(id);
           etaSelectionInputs.current.delete(id);
           etaBusPositions.current.delete(id);
-          etaSpeeds.current.delete(id);
         }
       }
+      etaSpeeds.retain(route.id, buses);
       const newArrivals: Record<string, number> = {};
       const arriving = new Set<string>();
       const withinMinute = new Set<string>();
@@ -586,9 +591,7 @@ function PassengerMapInner({
         const publishedNextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
         if (publishedNextStopIndex === undefined) continue;
         // Vehicle-based only: no ETA until the smoothed speed is stable (#666).
-        let smoother = etaSpeeds.current.get(bus.busId);
-        if (!smoother) etaSpeeds.current.set(bus.busId, smoother = new VehicleSpeedSmoother());
-        const vehicleSpeedKmh = smoother.update(bus.timestamp, bus.speed, now);
+        const vehicleSpeedKmh = etaSpeeds.smoother(route.id, bus.busId, bus.sessionId).update(bus.timestamp, bus.speed, now);
         // Each bus projects its position and stops along ITS OWN path so a
         // dynamic reroute on one bus never shifts another bus's ETA. Dynamic
         // geometry is fetched once per route version; until it resolves the
@@ -700,6 +703,7 @@ function PassengerMapInner({
     roadPath,
     dynamicGeometries,
     trackableBusKey,
+    etaSpeeds,
   ]);
 
   // ── ETA Smooth Interpolation ───────────────────────────────────────────────
@@ -975,6 +979,7 @@ export default function PassengerMap(props: PassengerMapProps) {
         onStopEstimatesChange={props.onStopEstimatesChange}
         liveUpdatesAvailable={props.liveUpdatesAvailable}
         announceHealth={props.announceHealth}
+        speedHistory={props.speedHistory}
       />
     </div>
   );

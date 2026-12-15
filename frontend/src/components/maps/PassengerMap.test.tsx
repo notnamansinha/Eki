@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import PassengerMap from "./PassengerMap";
 import { StopProjectionCache } from "@/lib/busEta";
+import { VehicleSpeedHistory, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { stopEstimateLabel } from "@/lib/passengerStopEstimates";
 import { routeInRideDirection } from "@/lib/rideDirection";
 import { LIVE_DELAYED_MS, SIGNAL_LOST_MS } from "@/lib/liveBusFreshness";
@@ -414,6 +415,34 @@ describe("published passenger stop progress", () => {
       next(15_000, 0);
       expect(changed.mock.lastCall?.[0].minutes.b, `${(i + 1) * 15} s at the light`).toBe(shown);
     }
+    state.realSmoother = false;
+  });
+  it("keeps a ride's speed history when the passenger opens the map again", async () => {
+    vi.useFakeTimers();
+    state.realSmoother = true;
+    const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
+    state.arrivals.mockImplementation(busStopArrivalTimestamps);
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
+    let seq = 0;
+    const fix = () => (state.snapshot = { bus: { ...bus, speed: 30, seq: ++seq, timestamp: Date.now(), backendReceivedAt: Date.now() } });
+    const speedHistory = new VehicleSpeedHistory(() => new VehicleSpeedSmoother());
+    fix();
+    const first = vi.fn();
+    const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} speedHistory={speedHistory} onStopEstimatesChange={first} />);
+    for (let i = 0; i < 3; i++) { act(() => { vi.advanceTimersByTime(15_000); }); act(() => state.listener?.(fix())); }
+    expect(first.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    view.unmount();
+    // The passenger looks at another tab for 20 s, then opens the map again.
+    act(() => { vi.advanceTimersByTime(20_000); });
+    fix();
+    const reopened = vi.fn();
+    const again = render(<PassengerMap route={directed} targetStop={route.stops[1]} speedHistory={speedHistory} onStopEstimatesChange={reopened} />);
+    expect(reopened.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    again.unmount();
+    // A map without the shared history starts again, and waits for a stable speed.
+    const fresh = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={fresh} />);
+    expect(fresh.mock.lastCall?.[0].minutes).toEqual({});
     state.realSmoother = false;
   });
   it("keeps the bus's smoothed speed, and so its ETA, when the route is edited mid-ride", async () => {

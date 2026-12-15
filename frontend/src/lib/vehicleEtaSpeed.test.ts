@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ETA_CARRY_MAX_FIX_GAP_MS, ETA_SPEED_MAX_AGE_MS, EtaCarryForward, VehicleSpeedSmoother } from "./vehicleEtaSpeed";
+import { ETA_CARRY_MAX_FIX_GAP_MS, ETA_SPEED_MAX_AGE_MS, EtaCarryForward, VehicleSpeedHistory, VehicleSpeedSmoother } from "./vehicleEtaSpeed";
 
 function feed(s: VehicleSpeedSmoother, speeds: number[], startAt = 0, stepMs = 15_000) {
   let out: number | null = null;
@@ -85,6 +85,35 @@ describe("VehicleSpeedSmoother", () => {
     for (let t = 61_000; t <= ETA_SPEED_MAX_AGE_MS; t += 1_000) speed = s.update(t, 0, t);
     expect(speed).toBe(30); // the first fix is exactly ten minutes old
     expect(s.update(61_000 + ETA_SPEED_MAX_AGE_MS, 0, 61_000 + ETA_SPEED_MAX_AGE_MS)).toBeNull();
+  });
+});
+
+describe("VehicleSpeedHistory", () => {
+  it("keeps one smoother per bus and ride, so a reopened map keeps the bus's speed", () => {
+    const history = new VehicleSpeedHistory();
+    const first = history.smoother("route_1", "bus_1", "session_a");
+    expect(history.smoother("route_1", "bus_1", "session_a")).toBe(first);
+    // A new ride (session) of the same bus starts again.
+    expect(history.smoother("route_1", "bus_1", "session_b")).not.toBe(first);
+    expect(history.smoother("route_1", "bus_2", "session_c")).not.toBe(first);
+  });
+  it("forgets a route's buses that left it, and keeps other routes' buses", () => {
+    const history = new VehicleSpeedHistory();
+    const kept = history.smoother("route_1", "bus_1", "s1");
+    const gone = history.smoother("route_1", "bus_2", "s2");
+    const other = history.smoother("route_2", "bus_3", "s3");
+    history.retain("route_1", new Set(["bus_1"]));
+    expect(history.smoother("route_1", "bus_1", "s1")).toBe(kept);
+    expect(history.smoother("route_1", "bus_2", "s2")).not.toBe(gone);
+    expect(history.smoother("route_2", "bus_3", "s3")).toBe(other);
+  });
+  it("creates smoothers with the given factory and stays bounded", () => {
+    let created = 0;
+    const history = new VehicleSpeedHistory(() => { created++; return new VehicleSpeedSmoother(); });
+    const oldest = history.smoother("route_1", "bus_0", "s");
+    for (let i = 1; i <= 40; i++) history.smoother("route_1", `bus_${i}`, "s");
+    expect(created).toBe(41);
+    expect(history.smoother("route_1", "bus_0", "s")).not.toBe(oldest);
   });
 });
 

@@ -72,6 +72,38 @@ export class VehicleSpeedSmoother {
   }
 }
 
+/** Rides whose speed history is kept at once; the least recently used goes first. */
+const MAX_SPEED_HISTORIES = 32;
+
+/**
+ * Speed smoothers that outlive one map view. The passenger workspace keeps
+ * one, so opening the map again, or its remount once the followed bus is
+ * known, keeps each bus's speed instead of waiting 45 s or more for a stable
+ * one again. One smoother per bus and ride (route and session).
+ */
+export class VehicleSpeedHistory {
+  private readonly rides = new Map<string, VehicleSpeedSmoother>();
+
+  constructor(private readonly create: () => VehicleSpeedSmoother = () => new VehicleSpeedSmoother()) {}
+
+  smoother(routeId: string, busId: string, sessionId: string | undefined): VehicleSpeedSmoother {
+    const key = JSON.stringify([routeId, busId, sessionId ?? null]);
+    const smoother = this.rides.get(key) ?? this.create();
+    this.rides.delete(key);
+    this.rides.set(key, smoother);
+    if (this.rides.size > MAX_SPEED_HISTORIES) this.rides.delete(this.rides.keys().next().value!);
+    return smoother;
+  }
+
+  /** Forgets the route's buses that are no longer on it; other routes keep theirs. */
+  retain(routeId: string, busIds: { has(busId: string): boolean }): void {
+    for (const key of [...this.rides.keys()]) {
+      const [route, bus] = JSON.parse(key) as [string, string];
+      if (route === routeId && !busIds.has(bus)) this.rides.delete(key);
+    }
+  }
+}
+
 /** At or above this latest fix speed the bus is at normal travel speed (#666). */
 export const ETA_CARRY_NORMAL_MIN_KMH = 15;
 /** The shown arrival never sits further than this before the estimate. */

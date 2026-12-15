@@ -60,6 +60,7 @@ import PassengerDate from "@/components/passenger/ui/PassengerDate";
 import { useSheetSwipe } from "@/components/passenger/ui/useSheetSwipe";
 import { isLiveChatDeviceOnline } from "@/lib/activeBusEntries";
 import { stopEstimateContext, type PassengerStopEstimates } from "@/lib/passengerStopEstimates";
+import { VehicleSpeedHistory } from "@/lib/vehicleEtaSpeed";
 import { isPermissionDeniedError, PASSENGER_LIVE_ACCESS_DENIED_MESSAGE } from "@/lib/liveDataErrors";
 import {
   passengerBusAvailabilities,
@@ -268,6 +269,8 @@ export default function PassengerWorkspace() {
   // the tour never overwrites a route or stops chosen or restored meanwhile.
   const tourBorrowedRouteId = useRef<string | null>(null);
   const [mapEstimates, setMapEstimates] = useState<PassengerStopEstimates>();
+  // Each bus's ETA speed outlives the map, which unmounts whenever the passenger leaves tracking.
+  const [etaSpeedHistory] = useState(() => new VehicleSpeedHistory());
   const updateStopEstimates = useCallback((next: PassengerStopEstimates) => {
     setMapEstimates(current => current?.context === next.context && current.nextStopIndex === next.nextStopIndex &&
       current.atStopIndex === next.atStopIndex &&
@@ -1473,6 +1476,7 @@ export default function PassengerWorkspace() {
                     selectedBoardingStopId={tripChoiceShown && mapRoute.stops?.some(stop => stop.id === selectedBoardingStopId) ? selectedBoardingStopId : undefined}
                     offerLocation={!trackingSimulated}
                     onStopEstimatesChange={updateStopEstimates}
+                    speedHistory={etaSpeedHistory}
                     route={mapRoute}
                     resumeGeneration={resumeGeneration}
                     liveUpdatesAvailable={isConnected && !isResuming && !liveDataError}
