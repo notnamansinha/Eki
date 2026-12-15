@@ -15,8 +15,20 @@ const harness = vi.hoisted(() => ({
   sessionStatus: "active",
   adminOnlyReturn: false,
   completeBeforeTransaction: false,
+  // The bus's own fix; the passenger never sends one.
   livePosition: { lat: 23, lng: 72.5 } as { lat: unknown; lng: unknown },
+  // Other fields of the live record: trip-state progress, fix time, session.
+  live: {} as Record<string, unknown>,
+  routeStops: null as null | Array<{ id: string; lat: number; lng: number }>,
 }));
+
+// Stop 1 is where the bus starts, at its own fix; stops are about 2.2 km apart.
+const ROUTE_STOPS = [
+  { id: "stop_1", lat: 23, lng: 72.5 },
+  { id: "stop_2", lat: 23.02, lng: 72.5 },
+  { id: "stop_3", lat: 23.04, lng: 72.5 },
+];
+const METRES_PER_DEGREE = 6_371_000 * Math.PI / 180;
 
 vi.mock("../middleware/requireAuth", () => ({
   requireAuth: (
@@ -47,7 +59,7 @@ vi.mock("../lib/firebaseAdmin", () => {
     get: async () => {
       if (collectionName === "ride_sessions") return snapshot(true, sessionData());
       if (collectionName === "routes") {
-        return snapshot(true, { stops: [{ id: "stop_1" }, { id: "stop_2" }] });
+        return snapshot(true, { stops: harness.routeStops ?? ROUTE_STOPS });
       }
       if (collectionName === "users") return snapshot(harness.profileExists, { displayName: "Profile Name" });
       return snapshot(false);
@@ -85,8 +97,10 @@ vi.mock("../lib/firebaseAdmin", () => {
               status: "active",
               deviceState: "online",
               motionState: "stopped",
+              currentStopIndex: 0,
               ...harness.livePosition,
               timestamp: Date.now(),
+              ...harness.live,
             }),
           };
         },
@@ -131,6 +145,8 @@ beforeEach(() => {
   harness.adminOnlyReturn = false;
   harness.completeBeforeTransaction = false;
   harness.livePosition = { lat: 23, lng: 72.5 };
+  harness.live = {};
+  harness.routeStops = null;
 });
 
 async function join(body: Record<string, unknown>) {
@@ -147,20 +163,31 @@ async function join(body: Record<string, unknown>) {
 
 describe.each([false, true])("session passenger join route v2=%s", mode => {
   beforeEach(() => { v2 = mode; });
-  it("boards a nearby authenticated passenger without a boarding code", async () => {
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+  it("boards a passenger without a location or boarding code once the bus is at their stop", async () => {
+    const response = await join({});
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ joined: true, sessionId: "session_1" });
+    expect(harness.liveReads).toBe(1);
     expect(harness.updates).toHaveLength(1);
+  });
+  it("ignores coordinates an older client still sends and never stores them", async () => {
+    // A position far from the bus and the stop changes nothing: only the bus is judged.
+    const response = await join({ lat: 23.5, lng: 72.9, accuracy: 900 });
+    expect(response.status).toBe(200);
+    const entry = harness.updates[0][2] as Record<string, unknown>;
+    expect(entry).not.toHaveProperty("lat");
+    expect(entry).not.toHaveProperty("lng");
+    expect(entry).not.toHaveProperty("accuracy");
+    expect(JSON.stringify(harness.updates)).not.toContain("72.9");
   });
   it("cannot modify retained membership after profile retirement", async () => {
     harness.profileExists = false;
     harness.sessionPassengers = { passenger_1: { userId: "passenger_1", userName: "Retained name" } };
     expect((await join({})).status).toBe(403); expect(harness.updates).toEqual([]);
   });
-  it("refuses a nearby first-time passenger without a profile with a 403 that carries no too-far code", async () => {
+  it("refuses a first-time passenger without a profile with a 403 that carries no code", async () => {
     harness.profileExists = false;
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+    const response = await join({});
 
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({ error: "An active passenger profile is required." });
@@ -170,7 +197,7 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     "keeps unresolved direction %p from creating forward boarding options",
     async (direction) => {
       harness.sessionDirection = direction;
-      const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+      const response = await join({});
 
       expect(response.status).toBe(409);
       await expect(response.json()).resolves.toEqual({
@@ -181,14 +208,14 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     },
   );
 
-  it("rejects completion between proximity validation and manifest commit", async () => {
+  it("rejects completion between the arrival check and manifest commit", async () => {
     harness.completeBeforeTransaction = true;
-    expect((await join({ lat: 23, lng: 72.5, accuracy: 20 })).status).toBe(409);
+    expect((await join({})).status).toBe(409);
     expect(harness.updates).toHaveLength(0);
   });
 
   it("records membership in an indexable passengerIds array for privacy deletion", async () => {
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+    const response = await join({});
 
     expect(response.status).toBe(200);
     const args = harness.updates[0];
@@ -199,58 +226,115 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
 
   it("never lets a passenger board an admin-only return trip", async () => {
     harness.adminOnlyReturn = true;
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+    const response = await join({});
     expect(response.status).toBe(409);
     expect(harness.updates).toHaveLength(0);
   });
-  it("rejects a first-time passenger without coordinates before live lookup", async () => {
+
+  it("waits, with a code, while the bus has not reached the boarding stop", async () => {
+    harness.livePosition = { lat: 23 - 1_000 / METRES_PER_DEGREE, lng: 72.5 };
     const response = await join({});
 
-    expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({
-      error: "Location access is required to board this bus.",
-    });
-    expect(harness.liveReads).toBe(0);
-    expect(harness.updates).toHaveLength(0);
-  });
-
-  it("tells a first-time passenger when their GPS fix is too imprecise instead of claiming location is missing", async () => {
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 250.4 });
-
-    expect(response.status).toBe(400);
-    const body = await response.json() as { error: string };
-    expect(body.error).toContain("too imprecise");
-    expect(body.error).toContain("250 m");
-    expect(harness.liveReads).toBe(0);
-    expect(harness.updates).toHaveLength(0);
-  });
-
-  it("tells a first-time passenger who is too far from the bus how far away they are", async () => {
-    const response = await join({ lat: 23.01, lng: 72.5, accuracy: 20 });
-
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(409);
     const body = await response.json() as { error: string; code?: string };
-    // The client explains only this 403 as "too far" (#669).
-    expect(body.code).toBe("TOO_FAR_FROM_BUS");
-    expect(body.error).toContain("You must be near the bus to board");
-    expect(body.error).toContain("about 1110 m away");
-    expect(body.error).toContain("150 m or less");
+    expect(body.code).toBe("BUS_NOT_AT_STOP");
+    expect(body.error).toContain("has not reached your stop");
     expect(harness.updates).toHaveLength(0);
   });
 
-  // A bus exactly at the limit: 150 m or less boards, anything beyond is the too-far refusal (#669, #733).
-  it("refuses a passenger just beyond the 150 m boarding radius as too far, and boards one just inside it", async () => {
-    const metresPerDegree = 6_371_000 * Math.PI / 180;
-    const beyond = await join({ lat: 23 + 150.5 / metresPerDegree, lng: 72.5, accuracy: 20 });
-    expect(beyond.status).toBe(403);
-    expect((await beyond.json() as { code?: string }).code).toBe("TOO_FAR_FROM_BUS");
+  it("waits for a later boarding stop the bus is still heading to", async () => {
+    // At stop 1 and not yet at stop 2.
+    const response = await join({ boardingStopId: "stop_2", alightingStopId: "stop_3" });
+    expect(response.status).toBe(409);
+    expect((await response.json() as { code?: string }).code).toBe("BUS_NOT_AT_STOP");
     expect(harness.updates).toHaveLength(0);
-    expect((await join({ lat: 23 + 149.9 / metresPerDegree, lng: 72.5, accuracy: 20 })).status).toBe(200);
+  });
+
+  // The bus's own fix at the limit: 150 m or less from the stop boards, beyond waits.
+  it("counts the bus at the stop within 150 m of it and not beyond", async () => {
+    harness.livePosition = { lat: 23.02 - 150.5 / METRES_PER_DEGREE, lng: 72.5 };
+    const beyond = await join({ boardingStopId: "stop_2", alightingStopId: "stop_3" });
+    expect(beyond.status).toBe(409);
+    expect((await beyond.json() as { code?: string }).code).toBe("BUS_NOT_AT_STOP");
+    expect(harness.updates).toHaveLength(0);
+    harness.livePosition = { lat: 23.02 - 149.9 / METRES_PER_DEGREE, lng: 72.5 };
+    expect((await join({ boardingStopId: "stop_2", alightingStopId: "stop_3" })).status).toBe(200);
     expect(harness.updates).toHaveLength(1);
   });
 
+  it("boards when trip-state progress has the bus at the boarding stop, whatever its last fix", async () => {
+    // Waiting at the origin: marked "at" stop 1 though the last fix is old and 1 km off.
+    harness.livePosition = { lat: 23 - 1_000 / METRES_PER_DEGREE, lng: 72.5 };
+    harness.live = { currentStopIndex: 0, atStop: { sessionId: "session_1", index: 0 }, timestamp: Date.now() - 10 * 60_000 };
+    expect((await join({})).status).toBe(200);
+    expect(harness.updates).toHaveLength(1);
+  });
+
+  it("ignores the stop another session's bus was at", async () => {
+    harness.livePosition = { lat: 23.03, lng: 72.5 };
+    harness.live = { currentStopIndex: 1, atStop: { sessionId: "older_session", index: 1 } };
+    const response = await join({ boardingStopId: "stop_2", alightingStopId: "stop_3" });
+    expect(response.status).toBe(409);
+    expect((await response.json() as { code?: string }).code).toBe("BUS_NOT_AT_STOP");
+  });
+
+  it("boards a passenger whose stop is already behind the bus, even without a fresh fix", async () => {
+    // A late or restored passenger: progress alone shows the bus reached the stop.
+    harness.livePosition = { lat: 23.01, lng: 72.5 };
+    harness.live = { currentStopIndex: 1, timestamp: Date.now() - 10 * 60_000, deviceState: "offline" };
+    const response = await join({});
+    expect(response.status).toBe(200);
+    expect(harness.updates).toHaveLength(1);
+  });
+
+  it("boards at the destination but refuses once the bus has passed both stops", async () => {
+    harness.livePosition = { lat: 23.02, lng: 72.5 };
+    harness.live = { currentStopIndex: 2, atStop: { sessionId: "session_1", index: 1 } };
+    expect((await join({})).status).toBe(200);
+    harness.updates = [];
+    harness.livePosition = { lat: 23.03, lng: 72.5 };
+    harness.live = { currentStopIndex: 2, atStop: null };
+    const passed = await join({});
+    expect(passed.status).toBe(409);
+    expect((await passed.json() as { code?: string }).code).toBe("TRIP_PASSED");
+    expect(harness.updates).toHaveLength(0);
+  });
+
+  it("counts stops in the reverse ride's own order", async () => {
+    harness.sessionDirection = "reverse";
+    // Reverse travel order is stop_3, stop_2, stop_1; stop_3 is behind the bus.
+    harness.livePosition = { lat: 23.03, lng: 72.5 };
+    harness.live = { currentStopIndex: 1 };
+    expect((await join({ boardingStopId: "stop_3", alightingStopId: "stop_1" })).status).toBe(200);
+    harness.updates = [];
+    const ahead = await join({ boardingStopId: "stop_2", alightingStopId: "stop_1" });
+    expect(ahead.status).toBe(409);
+    expect((await ahead.json() as { code?: string }).code).toBe("BUS_NOT_AT_STOP");
+    expect(harness.updates).toHaveLength(0);
+  });
+
+  it("refuses when the live record belongs to another session", async () => {
+    harness.live = { sessionId: "older_session", currentStopIndex: 2 };
+    const response = await join({});
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: "The live bus position is unavailable; wait for a fresh hardware fix.",
+    });
+    expect(harness.updates).toHaveLength(0);
+  });
+
+  it("refuses a stale fix when progress has not reached the stop", async () => {
+    harness.live = { timestamp: Date.now() - 61_000 };
+    const response = await join({});
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: "The live bus position is unavailable; wait for a fresh hardware fix.",
+    });
+    expect(harness.updates).toHaveLength(0);
+  });
+
   it("requires a destination station so every new manifest entry is useful to administrators", async () => {
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20, alightingStopId: null });
+    const response = await join({ alightingStopId: null });
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
@@ -259,11 +343,13 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     expect(harness.updates).toHaveLength(0);
   });
 
-  it("performs live proximity validation for first boarding", async () => {
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+  it("allows first boarding at valid numeric zero coordinates", async () => {
+    harness.routeStops = [{ id: "stop_1", lat: 0, lng: 0 }, { id: "stop_2", lat: 0.02, lng: 0 }];
+    harness.livePosition = { lat: 0, lng: 0 };
+    const response = await join({});
 
     expect(response.status).toBe(200);
-    expect(harness.liveReads).toBe(1);
+    await expect(response.json()).resolves.toEqual({ joined: true, sessionId: "session_1" });
     expect(harness.updates).toHaveLength(1);
   });
 
@@ -272,9 +358,7 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
       "rejects malformed coordinate %p before recording membership",
       async (value) => {
         harness.livePosition[axis] = value;
-        // Match the old coerced coordinate so proximity alone cannot hide the bug.
-        const position = { lat: 23, lng: 72.5, [axis]: value === undefined ? 0 : Number(value) };
-        const response = await join({ ...position, accuracy: 20 });
+        const response = await join({});
 
         expect(response.status).toBe(409);
         await expect(response.json()).resolves.toEqual({
@@ -286,16 +370,7 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     );
   });
 
-  it("allows first boarding at valid numeric zero coordinates", async () => {
-    harness.livePosition = { lat: 0, lng: 0 };
-    const response = await join({ lat: 0, lng: 0, accuracy: 20 });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ joined: true, sessionId: "session_1" });
-    expect(harness.updates).toHaveLength(1);
-  });
-
-  it("updates an existing passenger without another location prompt", async () => {
+  it("updates an existing passenger's stops without another arrival check", async () => {
     harness.sessionPassengers = {
       passenger_1: { userId: "passenger_1", joinedAt: 1234 },
     };
@@ -314,25 +389,13 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
     });
   });
 
-  it("rejects a coordinate-free update if membership disappears before commit", async () => {
+  it("rejects a stops update if membership disappears before commit", async () => {
     harness.sessionPassengers = {
       passenger_1: { userId: "passenger_1", joinedAt: 1234 },
     };
     harness.removePassengerBeforeTransaction = true;
 
     const response = await join({});
-
-    expect(response.status).toBe(409);
-    expect(harness.updates).toHaveLength(0);
-  });
-
-  it("does not trust unchecked coordinates if existing membership disappears", async () => {
-    harness.sessionPassengers = {
-      passenger_1: { userId: "passenger_1", joinedAt: 1234 },
-    };
-    harness.removePassengerBeforeTransaction = true;
-
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
 
     expect(response.status).toBe(409);
     expect(harness.liveReads).toBe(0);
@@ -348,7 +411,7 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
       ]),
     );
 
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+    const response = await join({});
 
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({
@@ -366,7 +429,7 @@ describe.each([false, true])("session passenger join route v2=%s", mode => {
       ]),
     );
 
-    const response = await join({ lat: 23, lng: 72.5, accuracy: 20 });
+    const response = await join({});
 
     expect(response.status).toBe(200);
     expect(harness.updates).toHaveLength(1);

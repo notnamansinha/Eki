@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 7.0 | Current | 2026-12-09 |
+| EKI-API-001 | 8.0 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -127,7 +127,7 @@ Responses are JSON. Errors are an object with a required `error` message and opt
 | Field | Meaning |
 |---|---|
 | `error` | Human-readable message. It never contains stack traces, credentials or upstream response bodies. |
-| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, on the boarding proximity refusal (Section 3.6.1), and on every generic edge error in the table below |
+| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, on the boarding refusals for a bus that has not reached the stop or has passed the trip (Section 3.6.1), and on every generic edge error in the table below |
 | `phase` | Stage that failed: `authentication`, `validation`, `routing`, `persistence` or `places` |
 | `retryAfterMs` | Delay before retrying, in milliseconds |
 | `outcomeUnknown` | `true` when the change may or may not have been committed |
@@ -399,11 +399,11 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 `POST /api/sessions/:sessionId/join` and `PUT /api/v2/ride-sessions/:sessionId/passengers/me`
 
 - Caller: passenger with a `users/{uid}` profile.
-- Request: `{"boardingStopId","alightingStopId","lat","lng","accuracy"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. `lat`, `lng` and `accuracy` (0 to 100 m) are required the first time; a passenger already in the manifest may change stops without them. Other fields, including a legacy `boardingCode`, are ignored.
-- Checks on first boarding: the live record belongs to this session, is active, is not offline or `uncertain`, and has a fix from the last 60 s; the passenger is within 150 m of that fix. The location comes from the browser and is not proof of presence.
+- Request: `{"boardingStopId","alightingStopId"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. Other fields, including a legacy `lat`, `lng`, `accuracy` or `boardingCode`, are ignored and never stored. The backend never asks for or uses the passenger's location.
+- Checks on first boarding: the bus has reached the boarding stop, judged from the bus alone (`boardingStopArrival` in `services/boardingPolicy.ts`). The live record `activeBuses/{busId}_{routeId}` belongs to this session and is `active`. The stop counts as reached when the worker's stop progress puts it behind the bus (its index is below `currentStopIndex`) or has the bus at it (`atStop` recorded for this session), or when the bus's own fix (at most 60 s old and at most 10 s in the future, not offline, motion not `uncertain`) is within 150 m of the stop (`BOARDING_STOP_RADIUS_M`). Stop indices count, as the worker does, only stops with valid coordinates, in the ride's travel order. A passenger whose bus has passed the boarding stop but not the destination is boarded. A passenger already in the manifest may change stops with no arrival check.
 - The automatic return after a ride (a session with `adminOnlyReturn: true`, see the [automatic GNSS service](../operations/AUTOMATIC_GNSS_SERVICE.md#41-admin-only-return-leg-defaults-applied-662)) is never open for boarding.
 - Success: 200 `{"joined":true,"sessionId"}`. Adds or updates only the caller's manifest entry; the name and `joinedAt` are set by the backend.
-- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, session is the admin-only return ("This trip is not open for boarding."), direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
+- Errors: 400 invalid ID or invalid stops; 403 non-passenger role or no profile; 404 unknown session; 409 session not `armed` or `active`, session is the admin-only return ("This trip is not open for boarding."), direction still pending, the bus has not reached the boarding stop (`code: "BUS_NOT_AT_STOP"`, "The bus has not reached your stop yet. You are marked on board when it does."; a client waits for the bus instead of showing an error), the bus has passed the destination too, unless it is at the destination (`code: "TRIP_PASSED"`), live position unavailable (no live record of this session, or no fresh fix while stop progress has not reached the stop), session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
 
 #### 3.6.2 Read the legacy boarding code
 

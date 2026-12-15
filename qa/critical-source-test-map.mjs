@@ -490,7 +490,7 @@ export const criticalSourceTestMap = [{
     'On the shared engine the demo ride still starts in service with three stops passed and the fourth next.')],
 }, {
   caseId: 'PAX01',
-  scope: 'A mounted workspace with synthetic catalog data lists the browser-simulated demo ride under Practice, after the live routes or below "No buses running", outside the route count and only when NEXT_PUBLIC_DEMO_RIDE=true (unset or any other value hides it); opening it shows the From and To stop picker without chat or the walking-time location notice. Real catalog freshness and Maps loading remain separate.',
+  scope: 'A mounted workspace with synthetic catalog data lists the browser-simulated demo ride under Practice, after the live routes or below "No buses running", outside the route count and only when NEXT_PUBLIC_DEMO_RIDE=true (unset or any other value hides it); opening it shows the From and To stop picker without chat or any location prompt. Real catalog freshness and Maps loading remain separate.',
   sourcePaths: ['frontend/src/lib/demoRide.ts', 'frontend/src/components/passenger/PassengerWorkspace.tsx', 'frontend/src/components/passenger/ui/RouteCarousel.tsx'],
   tests: [link('frontend/src/components/passenger/PassengerWorkspace.demoRide.test.tsx', 'demo ride in Live routes > is listed under Practice when no bus is running, without counting as a live route',
     'With no live bus the panel shows "No buses running", "0 routes" and the demo ride under Practice, marked "Not a real bus".'),
@@ -498,8 +498,8 @@ export const criticalSourceTestMap = [{
     'The demo ride card follows the live route card, and the count stays at the one live route.'),
   link('frontend/src/components/passenger/PassengerWorkspace.demoRide.test.tsx', 'demo ride in Live routes > is not listed unless NEXT_PUBLIC_DEMO_RIDE is true, as in production',
     'With NEXT_PUBLIC_DEMO_RIDE unset, as in deployed builds, or false, Live routes shows no demo ride card, Practice label, "Not a real bus" or OpenStreetMap credit.'),
-  link('frontend/src/components/passenger/PassengerWorkspace.demoRide.test.tsx', 'riding the demo > opens with the From → To bar, no chat and no location prompt for walking time',
-    'Opening the demo ride shows the boarding combobox, no live chat button, and tells the map not to offer the walking-time location notice.'),
+  link('frontend/src/components/passenger/PassengerWorkspace.demoRide.test.tsx', 'riding the demo > opens with the From → To bar, no chat and no location prompt',
+    'Opening the demo ride shows the boarding combobox, no live chat button, no "Allow location" notice, and never watches the device location.'),
   link('frontend/src/lib/demoRide.test.ts', 'demo ride route > is hidden unless NEXT_PUBLIC_DEMO_RIDE is true',
     'Only the value true, trimmed and in any case, lists the demo ride; unset, false and 1 hide it.')],
 }, {

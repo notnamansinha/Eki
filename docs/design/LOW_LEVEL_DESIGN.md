@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 4.12 | Current | 2026-12-08 |
+| EKI-ARC-003 | 5.0 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -99,7 +99,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 |---|---|---|---|
 | `devices.ts` | `/api/devices`, `/api/v2/devices` | Device telemetry and diagnostics ingestion, signed firmware manifest and install reservation, admin registry update and disable | `deviceTelemetryService`, `deviceDiagnostics`, `firmwareRelease` |
 | `shifts.ts` | `/api/shifts`, `/api/v2/ride-sessions` | Ride start and resume, ride read, delay, End ride early, message clear, terminal history deletion | `rideSessionStart`, `rideHistoryDeletion`, `adminAuthority` |
-| `sessions.ts` | `/api/sessions`, `/api/v2/ride-sessions` | Ride status for members, boarding code issue for the assigned operator or an administrator (no web client calls it), passenger boarding (no code needed; the passenger must be within 150 m of a fresh bus fix), chat messages | `boardingPolicy`, `chatRateLimit`, `adminAuthority` |
+| `sessions.ts` | `/api/sessions`, `/api/v2/ride-sessions` | Ride status for members, boarding code issue for the assigned operator or an administrator (no web client calls it), passenger boarding (no code or passenger location needed; a first boarding waits until the bus has reached the boarding stop), chat messages | `boardingPolicy`, `chatRateLimit`, `adminAuthority` |
 | `fleet.ts` | `/api/fleet`, `/api/v2/fleet-reconciliation-jobs` | Bus and driver administration with Auth claims and RTDB mirrors; fleet reconciliation and lock recovery | `fleetMutationLock`, `httpOperations`, `userAuthorization` |
 | `polyline.ts` | `/api/routes`, `/api/v2/routes`, `/api/v2/route-geometry-previews` | Route save with geometry, deletion, geometry read and preview operations | `lib/googleMaps`, `lib/routeSaveContract`, `routeGeometryReads`, `httpOperations` |
 | `plan.ts` | `/api/plan`, `/api/v2/routes/{routeId}/segments` | Route segment between two stops from stored geometry; no Google call | `lib/routeSegment` |
@@ -157,7 +157,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 
 | Module | Responsibility | Key exports | Collaborators |
 |---|---|---|---|
-| `boardingPolicy.ts` | Boarding code format, stop order, passenger position and 150 m join radius | `validateStopSelection`, `validateLiveBoardingProjection`, `JOIN_RADIUS_M` | `routes/sessions.ts` |
+| `boardingPolicy.ts` | Boarding code format, stop order, and whether the ride's bus has reached the boarding stop, from its stop progress or its own fresh fix within 150 m of the stop | `validateStopSelection`, `validateLiveBoardingProjection`, `rideStopsForBoarding`, `boardingStopArrival`, `BOARDING_STOP_RADIUS_M` | `routes/sessions.ts` |
 | `chatRateLimit.ts` | Message limits and moderation | `evaluateChatRate`, `moderateChatText` | `routes/sessions.ts` |
 | `feedbackService.ts` | Legacy feedback validation and cooldown | `evaluateFeedback` | `routes/feedback.ts` |
 | `routeGeometryReads.ts` | Bounded cached route geometry reads | `readRouteGeometryDocument`, `invalidateRouteGeometryRead` | `routes/polyline.ts`, `telemetryRouteService` |
@@ -324,7 +324,7 @@ The frontend is a Next.js App Router project built as a static export.
 |---|---|
 | `config/maps.ts` | Maps API key and map ID from public environment variables, default map center, map options shared by every map, and the map reuse policy |
 | `config/passenger.ts` | Service start time text and the 200-word feedback limit |
-| `config/university.ts` | Ahmedabad University links for Profile and the passenger location notice, each hidden while its URL is empty, and the build version and date from `NEXT_PUBLIC_BUILD_VERSION` and `NEXT_PUBLIC_BUILD_DATE` |
+| `config/university.ts` | Ahmedabad University links for Profile, each hidden while its URL is empty, and the build version and date from `NEXT_PUBLIC_BUILD_VERSION` and `NEXT_PUBLIC_BUILD_DATE` |
 | `sw.js` | Workbox service worker: network-first navigation (10 entries, 7 days) that waits at most 2.5 s for Hosting and then serves the HTML shell precached by this worker, or else the cached copy (`frontend/src/sw.js:77`); cache-first hashed chunks; network-only Google Maps, Firebase, Auth and backend traffic |
 
 ## 6. Firmware logical view
@@ -450,7 +450,7 @@ Environment variables and their defaults are listed in [configuration](../CONFIG
 | Pure reducer and matcher modules | Thresholds can be tested on recorded and synthetic tracks without Firebase. |
 | Bounded executors with queue age limits everywhere | A slow dependency degrades into rejected or expired work instead of unbounded memory growth. |
 | Separate public projection | Browsers never read anchors, claims, retry state or worker metadata from the authoritative node. |
-| Browser writes only feedback | Every other write needs server-side checks that rules cannot express, such as proximity and rate limits. |
+| Browser writes only feedback | Every other write needs server-side checks that rules cannot express, such as the bus's arrival at the boarding stop and rate limits. |
 
 ## 11. Constraints and risks
 

@@ -1413,7 +1413,6 @@ export default function PassengerWorkspace() {
                     stopEstimates={tripStopEstimates}
                     tripState={activeBusOnRoute.tripState === "in_service" ? "in_service" : "pre_departure"}
                     liveHealth={activeBusHealth}
-                    busPosition={typeof activeBusOnRoute.lat === "number" && typeof activeBusOnRoute.lng === "number" ? { lat: activeBusOnRoute.lat, lng: activeBusOnRoute.lng } : undefined}
                     boardingBlockedReason={tripBlockedReason}
                     demo={trackingSimulated}
                     realWording={trackingTour}
@@ -1471,7 +1470,6 @@ export default function PassengerWorkspace() {
                     targetStop={targetStop}
                     selectedDestinationStopId={effectiveDestinationStopId}
                     selectedBoardingStopId={tripChoiceShown && mapRoute.stops?.some(stop => stop.id === selectedBoardingStopId) ? selectedBoardingStopId : undefined}
-                    offerLocation={!trackingSimulated}
                     onStopEstimatesChange={updateStopEstimates}
                     route={mapRoute}
                     resumeGeneration={resumeGeneration}

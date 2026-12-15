@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-010 | 5.1 | Current | 2026-12-02 |
+| EKI-OPS-010 | 6.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -17,7 +17,7 @@ Of the eleven risks, four are closed, one is accepted, two are open, and four ha
 | Backend hosting | The staging backend runs as at most one Cloud Run instance, which starts on the first request after an idle period, with no failover, edge limits or alerting. Its lease-owned workers run only while that instance is up, and trackers still built with the retired tunnel origin cannot report. | OPS-01 (High) |
 | Stop tracking | Stop arrival and route matching are validated on simulated rides only; a moving-bus field ride is still needed. | TRK-01 (High) |
 | Tracker firmware | Outage recovery, Secure Boot and signed updates are built but not proven on hardware, and one shared update image would give every tracker the same credentials. | FW-01, FW-02, FW-03 (High) |
-| Access control | A passenger can board by reporting a false location. | SEC-01 (Medium) |
+| Access control | Boarding takes no passenger location, so a passenger anywhere can board a ride once its bus reaches the chosen stop. | SEC-01 (Medium) |
 | Staging isolation | The staging host is the search-indexable public pilot, without access control, until the production project exists. | OPS-04 (Low, accepted) |
 
 ## 2. Status values
@@ -47,9 +47,9 @@ Of the eleven risks, four are closed, one is accepted, two are open, and four ha
 
 ### 3.1 SEC-01: passengers can join a ride without proof of presence
 
-- Evidence: PR #382 (commit `3cf7ade`, 2026-10-25) removed the driver-issued boarding code that PR #23 had introduced as the closing control. `joinSession` in `backend/src/routes/sessions.ts` requires a passenger role (or no role), an existing profile, a session in status `armed` or `active` with a resolved direction, route stops in travel order, browser accuracy of 100 m or better and, on first join, a position within 150 m of a fresh hardware fix bound to the same session, bus and route (`backend/src/services/boardingPolicy.ts`). A transaction re-checks the session, capacity (1,000 entries) and membership. Firestore rules deny every client write to `ride_sessions`.
-- Impact: the browser position is supplied by the client. A signed-in passenger who forges it can join any boarding ride, read and send that ride's chat, and leave ride feedback after completion.
-- Open gate: the product owner records acceptance of this residual risk, or a check that the server can verify (not the browser position) replaces it.
+- Evidence: PR #382 (commit `3cf7ade`, 2026-10-25) removed the driver-issued boarding code that PR #23 had introduced as the closing control. `joinSession` in `backend/src/routes/sessions.ts` requires a passenger role (or no role), an existing profile, a session in status `armed` or `active` with a resolved direction, route stops in travel order and, on first join, the ride's bus at or past the boarding stop, judged from the bus alone: the worker's stop progress for this session, or a fresh hardware fix bound to the same session, bus and route within 150 m of the stop (`boardingStopArrival` in `backend/src/services/boardingPolicy.ts`). Since 2026-12-15, at the user's request, the app no longer asks for the passenger's location and the backend no longer checks it; the earlier 150 m check against the browser position was itself client-supplied. A transaction re-checks the session, capacity (1,000 entries) and membership. Firestore rules deny every client write to `ride_sessions`.
+- Impact: nothing ties a passenger to the bus. A signed-in passenger anywhere can join a ride once its bus reaches the chosen boarding stop, read and send that ride's chat, and leave ride feedback after completion.
+- Open gate: the product owner records acceptance of this residual risk, or a presence check that the server can verify replaces it.
 
 ### 3.2 SEC-02: privileged writes are client-authoritative
 

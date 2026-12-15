@@ -496,60 +496,30 @@ describe("published passenger stop progress", () => {
     expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ minutes: { b: 1 }, unavailable: undefined }));
   });
   it("renders one accessible bus glyph with no duplicate status or passenger-location marker", () => {
-    const watchPosition = vi.fn(success => { success({ coords: { latitude: 24, longitude: 73 } }); return 1; });
-    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { watchPosition, clearWatch: vi.fn() } });
     const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
     const marker = screen.getByTitle(/^qa-bus(?: —.*)?$/);
     expect(marker.getAttribute("role")).toBe("img");
     expect(marker.querySelectorAll(".lucide-bus-front")).toHaveLength(1);
-    expect(view.container.querySelector('[data-marker=\'{"lat":24,"lng":73}\']')).toBeNull();
     expect(view.container.querySelectorAll("[data-marker]")).toHaveLength(route.stops.length + 1);
     view.unmount();
-    delete (navigator as unknown as { geolocation?: unknown }).geolocation;
   });
-  it.each([
-    ["granted", false, true],
-    ["prompt", true, false],
-    // A blocked permission cannot reopen the browser prompt, so "Allow location" would do nothing.
-    ["denied", false, false],
-  ] as const)("location permission %s: notice shown %s, location watched %s", async (permission, notice, watched) => {
+  // The user's request (15 Dec 2026): Eki no longer takes the passenger's location, so the
+  // map neither offers a walking time nor asks about or watches the device location.
+  it.each(["granted", "prompt", "denied"] as const)("never asks for location or shows a walking time (permission %s)", async (permission) => {
     const watchPosition = vi.fn(() => 1);
-    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { watchPosition, clearWatch: vi.fn() } });
-    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: vi.fn(async () => ({ state: permission })) } });
+    const getCurrentPosition = vi.fn();
+    const query = vi.fn(async () => ({ state: permission }));
+    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { watchPosition, getCurrentPosition, clearWatch: vi.fn() } });
+    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query } });
     try {
-      const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
+      const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} selectedDestinationStopId={route.stops[1].id} />);
       await act(async () => {});
-      expect(screen.queryByRole("button", { name: "Allow location" }) !== null).toBe(notice);
-      expect(watchPosition.mock.calls.length > 0).toBe(watched);
-      if (notice) {
-        await userEvent.setup().click(screen.getByRole("button", { name: "Allow location" }));
-        expect(watchPosition).toHaveBeenCalledTimes(1);
-      }
-      view.unmount();
-    } finally {
-      delete (navigator as unknown as { geolocation?: unknown }).geolocation;
-      delete (navigator as unknown as { permissions?: unknown }).permissions;
-    }
-  });
-  it("starts location when the passenger allows it in browser settings while the map is open", async () => {
-    const watchPosition = vi.fn(() => 1);
-    let onChange: (() => void) | undefined;
-    const status = {
-      state: "denied" as PermissionState,
-      addEventListener: vi.fn((_type: string, listener: () => void) => { onChange = listener; }),
-      removeEventListener: vi.fn(),
-    };
-    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { watchPosition, clearWatch: vi.fn() } });
-    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: vi.fn(async () => status) } });
-    try {
-      const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
-      await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Allow location" })).toBeNull();
+      expect(screen.queryByText(/walking time|min walk|Your location/i)).toBeNull();
       expect(watchPosition).not.toHaveBeenCalled();
-      status.state = "granted";
-      act(() => onChange?.());
-      expect(watchPosition).toHaveBeenCalledTimes(1);
+      expect(getCurrentPosition).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
       view.unmount();
-      expect(status.removeEventListener).toHaveBeenCalledWith("change", onChange);
     } finally {
       delete (navigator as unknown as { geolocation?: unknown }).geolocation;
       delete (navigator as unknown as { permissions?: unknown }).permissions;

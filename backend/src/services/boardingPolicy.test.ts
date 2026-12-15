@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOARDING_STOP_RADIUS_M,
   boardingCodesMatch,
+  boardingStopArrival,
   generateBoardingCode,
   normalizeBoardingCode,
+  rideStopsForBoarding,
   validateLiveBoardingProjection,
-  validatePassengerPosition,
   validateStopSelection,
 } from "./boardingPolicy";
 
@@ -24,17 +26,6 @@ describe("boarding policy", () => {
     }
     expect(validateLiveBoardingProjection({ ...live, deviceState: "offline" }, expected, now)).toBeNull();
     expect(validateLiveBoardingProjection({ ...live, status: "completed" }, expected, now)).toBeNull();
-  });
-
-  it("enforces finite passenger accuracy and geographic limits at the exact boundary", () => {
-    for (const accuracy of [0, 0.001, 99.999, 100]) {
-      expect(validatePassengerPosition(-90, 180, accuracy)).toEqual({ lat: -90, lng: 180, accuracy });
-    }
-    for (const accuracy of [-0.001, 100.001, null, undefined, "100", NaN, Infinity]) {
-      expect(validatePassengerPosition(0, 0, accuracy)).toBeNull();
-    }
-    expect(validatePassengerPosition(-90.001, 0, 1)).toBeNull();
-    expect(validatePassengerPosition(0, 180.001, 1)).toBeNull();
   });
 
   it("accepts only eight valid alphabet characters after display normalization", () => {
@@ -101,11 +92,87 @@ describe("boarding policy", () => {
     expect(validateLiveBoardingProjection({ ...live, motionState: "uncertain" }, expected, now)).toBeNull();
   });
 
-  it("rejects low-quality or malformed passenger coordinates", () => {
-    expect(validatePassengerPosition(23, 72.5, 25)).toEqual({ lat: 23, lng: 72.5, accuracy: 25 });
-    expect(validatePassengerPosition(91, 72.5, 25)).toBeNull();
-    expect(validatePassengerPosition(23, 72.5, 101)).toBeNull();
-    expect(validatePassengerPosition("23", 72.5, 25)).toBeNull();
+  it("indexes stops as the trip-state worker does: located stops only, in travel order", () => {
+    const stops = [
+      { id: "a", lat: 23, lng: 72.5 },
+      { id: "unlocated" },
+      { id: "b", lat: 23.01, lng: 72.5 },
+      { id: "far", lat: 91, lng: 72.5 },
+      { id: "c", lat: 23.02, lng: 72.5 },
+    ];
+    expect(rideStopsForBoarding(stops, "forward").map(stop => stop.id)).toEqual(["a", "b", "c"]);
+    expect(rideStopsForBoarding(stops, "reverse").map(stop => stop.id)).toEqual(["c", "b", "a"]);
+    expect(rideStopsForBoarding(undefined, "forward")).toEqual([]);
+  });
+
+  describe("bus arrival at the boarding stop", () => {
+    const now = 1_800_000_000_000;
+    const metresPerDegree = 6_371_000 * Math.PI / 180;
+    const expected = { sessionId: "session_1", busId: "bus_1", routeId: "route_1" };
+    const stops = rideStopsForBoarding([
+      { id: "s1", lat: 23, lng: 72.5 },
+      { id: "s2", lat: 23.02, lng: 72.5 },
+      { id: "s3", lat: 23.04, lng: 72.5 },
+    ], "forward");
+    const live = {
+      ...expected, status: "active", deviceState: "online", motionState: "moving",
+      lat: 23.01, lng: 72.5, timestamp: now - 1_000, currentStopIndex: 1,
+    };
+    const trip = (boardingStopId: string, alightingStopId: string) => ({ boardingStopId, alightingStopId });
+
+    it("is reached once progress puts the stop behind the bus", () => {
+      expect(boardingStopArrival(live, expected, stops, trip("s1", "s3"), now)).toBe("reached");
+      // Progress alone is enough: an old fix from an offline tracker still counts.
+      expect(boardingStopArrival({ ...live, timestamp: now - 3_600_000, deviceState: "offline" }, expected, stops, trip("s1", "s3"), now)).toBe("reached");
+    });
+
+    it("is reached while the bus is at the stop for this session only", () => {
+      const atS2 = { ...live, lat: 23.02, currentStopIndex: 2, atStop: { sessionId: "session_1", index: 1 } };
+      expect(boardingStopArrival(atS2, expected, stops, trip("s2", "s3"), now)).toBe("reached");
+      const origin = { ...live, lat: 22.9, timestamp: now - 3_600_000, currentStopIndex: 0, atStop: { sessionId: "session_1", index: 0 } };
+      expect(boardingStopArrival(origin, expected, stops, trip("s1", "s2"), now)).toBe("reached");
+      const otherSession = { ...origin, atStop: { sessionId: "old_session", index: 0 } };
+      expect(boardingStopArrival(otherSession, expected, stops, trip("s1", "s2"), now)).toBe("unavailable");
+    });
+
+    it("is reached when the bus's own fresh fix is within the radius of the stop, and not beyond", () => {
+      const near = (metres: number) => ({ ...live, lat: 23.02 - metres / metresPerDegree });
+      expect(BOARDING_STOP_RADIUS_M).toBe(150);
+      expect(boardingStopArrival(near(149.9), expected, stops, trip("s2", "s3"), now)).toBe("reached");
+      expect(boardingStopArrival(near(150.5), expected, stops, trip("s2", "s3"), now)).toBe("not_yet");
+      expect(boardingStopArrival(live, expected, stops, trip("s2", "s3"), now)).toBe("not_yet");
+    });
+
+    it("needs a fresh trusted fix when progress has not reached the stop", () => {
+      const near = { ...live, lat: 23.02 };
+      expect(boardingStopArrival({ ...near, timestamp: now - 60_001 }, expected, stops, trip("s2", "s3"), now)).toBe("unavailable");
+      expect(boardingStopArrival({ ...near, motionState: "uncertain" }, expected, stops, trip("s2", "s3"), now)).toBe("unavailable");
+      expect(boardingStopArrival({ ...near, deviceState: "offline" }, expected, stops, trip("s2", "s3"), now)).toBe("unavailable");
+    });
+
+    it("reports a trip the bus has passed both stops of, unless it is at the destination", () => {
+      const pastS2 = { ...live, lat: 23.03, currentStopIndex: 2 };
+      expect(boardingStopArrival(pastS2, expected, stops, trip("s1", "s2"), now)).toBe("trip_passed");
+      expect(boardingStopArrival({ ...pastS2, atStop: { sessionId: "session_1", index: 1 } }, expected, stops, trip("s1", "s2"), now)).toBe("reached");
+    });
+
+    it("is unavailable without this session's active live record or a tracked trip", () => {
+      expect(boardingStopArrival(null, expected, stops, trip("s1", "s3"), now)).toBe("unavailable");
+      for (const key of ["sessionId", "busId", "routeId"] as const) {
+        expect(boardingStopArrival({ ...live, [key]: "other" }, expected, stops, trip("s1", "s3"), now)).toBe("unavailable");
+      }
+      expect(boardingStopArrival({ ...live, status: "completed" }, expected, stops, trip("s1", "s3"), now)).toBe("unavailable");
+      expect(boardingStopArrival(live, expected, stops, trip("missing", "s3"), now)).toBe("unavailable");
+      expect(boardingStopArrival(live, expected, stops, trip("s3", "s1"), now)).toBe("unavailable");
+    });
+
+    it("ignores malformed progress and falls back to the bus's fix", () => {
+      for (const currentStopIndex of [-1, 1.5, "1", null, Number.NaN]) {
+        const atS2 = { ...live, lat: 23.02, currentStopIndex };
+        expect(boardingStopArrival(atS2, expected, stops, trip("s2", "s3"), now)).toBe("reached");
+        expect(boardingStopArrival({ ...live, currentStopIndex }, expected, stops, trip("s1", "s3"), now)).toBe("not_yet");
+      }
+    });
   });
 
   describe("live bus coordinates", () => {

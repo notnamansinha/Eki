@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-003 | 3.2 | Current | 2026-12-01 |
+| EKI-SEC-003 | 4.0 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -83,9 +83,9 @@ Legacy `/api/...` paths and their `/api/v2/...` resource equivalents pass throug
 
 1. A passenger principal with an existing profile.
 2. A session that is boarding, with a bus, a route and a resolved direction.
-3. On first boarding, a browser position with accuracy of 100 m or better, within 150 m of the bus's live fix, and a bus fix no older than 60 s and no more than 10 s in the future.
+3. On first boarding, the ride's bus at or past the boarding stop, judged from the bus alone: the worker's stop progress for this session, or the bus's own fix (no older than 60 s and no more than 10 s in the future) within 150 m of the stop. A bus that has also passed the destination is refused.
 
-The backend adds or updates only the caller's own manifest entry, and takes the display name and timestamps from the server. The browser position is used for the distance check and is not stored. It is reported by the client and is not proof of presence. No boarding code is required; the legacy `POST /api/sessions/{sessionId}/boarding-code` endpoint still issues a code to the assigned driver or an administrator, boarding ignores it, and the Eki web app does not request one.
+The backend adds or updates only the caller's own manifest entry, and takes the display name and timestamps from the server. The request carries only the two stop IDs; the passenger's location is never asked for, and location fields sent by an older client are ignored and not stored. Nothing proves that the passenger is at the stop. No boarding code is required; the legacy `POST /api/sessions/{sessionId}/boarding-code` endpoint still issues a code to the assigned driver or an administrator, boarding ignores it, and the Eki web app does not request one.
 
 ### 3.3 Ride chat
 

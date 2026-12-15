@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-002 | 3.3 | Current | 2026-12-07 |
+| EKI-ARC-002 | 4.0 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -71,7 +71,7 @@ Firebase Authentication identifies people; the backend decides what they may do.
 
 | Role | Granted by | May |
 |---|---|---|
-| Passenger | Any Google account; `POST /api/users/bootstrap` creates the profile with role `passenger` | Read routes, buses, settings (including published route schedules) and route-scoped live views; board a ride near a fresh bus fix; read and send messages in rides they joined; submit feedback on a completed ride they joined, once per 24 h; request account deletion |
+| Passenger | Any Google account; `POST /api/users/bootstrap` creates the profile with role `passenger` | Read routes, buses, settings (including published route schedules) and route-scoped live views; board a ride once its bus reaches the boarding stop (no passenger location is used); read and send messages in rides they joined; submit feedback on a completed ride they joined, once per 24 h; request account deletion |
 | Operator (role `driver`) | An administrator links the user to a `drivers` record and bus through `PUT /api/fleet/drivers/{id}`; the backend publishes `role: driver`, `driverId` and `assignedBusId` | Call the operator API to start, resume, end or delay rides of the assigned bus; read the manifests of sessions they operate. The web app has no operator workspace |
 | Administrator | A project owner sets `role: admin` in the user's Firestore profile and runs `npm run sync-role-claims --workspace=backend`, which publishes `role: admin` and `admin: true` | Every fleet, device, route, settings, ride, feedback, history, privacy and recovery operation; read all public live views |
 | Device | `npm run provision-device --workspace=backend` stores a salted scrypt verifier in `devices/{deviceId}` with the assigned bus and route | Post telemetry and diagnostics and check for firmware releases for its own assignment |
