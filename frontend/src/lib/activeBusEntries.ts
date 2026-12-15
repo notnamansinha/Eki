@@ -420,11 +420,13 @@ export function isFleetBusEntry(
  * keeps it on the admin map as an offline bus. A live record created before
  * its first fix (a driver-started shift) borrows the same fix for its
  * position; `lastKnownLocationAt` keeps that position's age apart from the
- * record's own freshness.
+ * record's own freshness. Only a bus in `registeredBusIds` (the fleet
+ * registry) falls back to its fix; `null` means the registry is unknown.
  */
 export function withLastKnownLocations(
   live: ActiveBusEntry[],
   busLocations: readonly { id: string; routeId?: unknown; lastKnownLocation?: unknown }[],
+  registeredBusIds: ReadonlySet<string> | null = null,
 ): ActiveBusEntry[] {
   const fixes = new Map<string, { routeId?: string; lat: number; lng: number; sampledAt: number }>();
   for (const location of busLocations) {
@@ -448,8 +450,10 @@ export function withLastKnownLocations(
     return { ...entry, lat: fix.lat, lng: fix.lng, lastKnownLocationAt: fix.sampledAt };
   });
   const liveBusIds = new Set(live.map((entry) => entry.busId));
+  // A bus missing from the registry (deleted, or a test device) is not part of
+  // the fleet, however recent its fix (NEW-7, 14 Dec 2026 ride).
   const offline = [...fixes].flatMap(([busId, { sampledAt, ...fix }]): ActiveBusEntry[] =>
-    liveBusIds.has(busId) ? [] : [{
+    liveBusIds.has(busId) || (registeredBusIds !== null && !registeredBusIds.has(busId)) ? [] : [{
       busId,
       ...fix,
       timestamp: sampledAt,

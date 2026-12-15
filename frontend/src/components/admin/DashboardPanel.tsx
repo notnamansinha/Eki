@@ -708,9 +708,16 @@ export default function DashboardPanel() {
     onReadRecovered: onLiveReadRecovered,
   });
   const { busLocations, error: busLocationsError, retry: retryBusLocations } = useBusLocations();
+  const { buses, loading: busesLoading, error: busesError, retry: retryBuses } = useBuses();
+  // Only registered buses fall back to their last fix (NEW-7). None do until
+  // the registry loads; a registry that cannot be read hides none.
+  const registeredBusIds = useMemo(
+    () => busesError ? null : new Set(busesLoading ? [] : buses.map(bus => bus.id)),
+    [buses, busesLoading, busesError],
+  );
   const activeEntries = useMemo(
-    () => withLastKnownLocations(liveFleet, busLocations),
-    [liveFleet, busLocations],
+    () => withLastKnownLocations(liveFleet, busLocations, registeredBusIds),
+    [liveFleet, busLocations, registeredBusIds],
   );
   // Until a snapshot arrives after a reconnect, the live entries are the fleet
   // held from before the drop; nothing about them is current.
@@ -718,7 +725,6 @@ export default function DashboardPanel() {
     () => new Set(isResuming ? liveFleet.map(fleetEntryKey) : []),
     [isResuming, liveFleet],
   );
-  const { buses, error: busesError, retry: retryBuses } = useBuses();
   const { drivers, error: driversError, retry: retryDrivers, loading: driversLoading } = useDrivers();
   const { routes, error: routesError, retry: retryRoutes } = useRoutes();
   // One bus can have a record per route, so a card is selected by bus and route.
