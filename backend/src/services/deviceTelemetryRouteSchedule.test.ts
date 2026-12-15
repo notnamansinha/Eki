@@ -119,6 +119,20 @@ describe("a tracker on a bus with a route schedule", () => {
     expect(store.nodes.get("activeBuses/Bus01_route_01")).toMatchObject({ routeId: "route_01" });
   });
 
+  it("re-reads a credential the switch found stale, so the fix runs on the registry another instance already moved", async () => {
+    // This instance cached route_02 at revision 3; another instance moved the tracker, and its invalidation has not arrived.
+    await post(ist("05:59:59"));
+    store.documents.set("devices/device_01", { ...store.documents.get("devices/device_01")!, routeId: "route_01", assignmentRevision: 4 });
+    switching.outcome = "stale";
+    await post(ist("06:00:05"));
+    expect(switching.calls).toHaveLength(1);
+    expect(store.nodes.get("activeBuses/Bus01_route_01")).toMatchObject({ routeId: "route_01", assignmentRevision: 4, timestamp: ist("06:00:05") });
+    // Within the retry minute, later fixes stay on the current registry too.
+    await post(ist("06:00:06"));
+    expect(store.nodes.get("activeBuses/Bus01_route_01")).toMatchObject({ timestamp: ist("06:00:06") });
+    expect(store.nodes.get("activeBuses/Bus01_route_02")).toMatchObject({ timestamp: ist("05:59:59") });
+  });
+
   it("stores the fix on the current route, without failing it, when the switch is slower than the request can wait", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(ist("06:00:05"));

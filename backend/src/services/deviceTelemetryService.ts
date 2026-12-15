@@ -1103,6 +1103,16 @@ export async function scheduledAssignment(
       deviceId, busId: assignment.busId, routeId: assignment.routeId,
       assignmentRevision: assignment.assignmentRevision ?? 0, targetRouteId: target, now,
     });
+    if (outcome.result === "stale") {
+      // The registry or bus changed since this credential was cached (another
+      // instance moved the tracker, and its invalidation has not arrived). Read
+      // it again rather than store fixes on an assignment the tombstone refuses
+      // until the cache expires (up to 15 min).
+      deferScheduledSwitch(deviceId, now);
+      invalidateDeviceCredentialCache(deviceId);
+      const current = await options.reauthenticate();
+      return current.status === "assigned" ? current.assignment : assignment;
+    }
     if (outcome.result !== "switched") {
       // A completed leftover retirement leaves the switch for the next fix.
       if (outcome.result !== "retirement_completed") deferScheduledSwitch(deviceId, now);

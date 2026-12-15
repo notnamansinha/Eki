@@ -1,7 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../lib/firebaseAdmin", () => ({ db: {}, rtdb: {} }));
+vi.mock("../lib/backgroundFailureTracker", () => ({ recordBackgroundFailure: vi.fn() }));
 import { FieldValue } from "firebase-admin/firestore";
+import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { switchToScheduledRoute, type ScheduledSwitchRequest } from "./scheduledRouteSwitch";
+beforeEach(() => { vi.mocked(recordBackgroundFailure).mockClear(); });
 
 /** 2026-12-15 at HH:mm India time, as epoch ms. */
 const ist = (hhmm: string) => Date.UTC(2026, 11, 15, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3))) - 330 * 60_000;
@@ -171,7 +174,7 @@ describe("scheduled route switch", () => {
     expect(live.Bus01_route_01).toMatchObject({ retiredAssignmentRevision: 3, deviceState: "offline" });
   });
 
-  it("keeps the switch when the ended ride's live node cannot be retired, for the stale-node pass", async () => {
+  it("reports the move once Firestore committed it, even when the old live node cannot be retired", async () => {
     const { docs, live } = morning({
       docs: {
         ride_sessions: { s_idle: { busId: "Bus01", routeId: "route_02", status: "pending", startTime: null } },
@@ -180,11 +183,25 @@ describe("scheduled route switch", () => {
     });
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await expect(switchToScheduledRoute(request(), dependencies(store(docs, live, { failLive: true })))).rejects.toThrow("transient rtdb");
+      // The device is on route_01 now: an error here would store this fix on the retired route_02 assignment.
+      expect(await switchToScheduledRoute(request(), dependencies(store(docs, live, { failLive: true }))))
+        .toEqual({ result: "switched", revision: 4, endedSessionId: "s_idle" });
       expect(errors).toHaveBeenCalled();
     } finally { errors.mockRestore(); }
-    // Firestore committed first: the ride is ended and the device moved; the retirement stays pending for the next fix.
+    expect(recordBackgroundFailure).toHaveBeenCalledWith("devices.routeSchedule", "Scheduled route switch", expect.any(String), expect.any(Error));
+    // The ride is ended and the device moved; the retirement stays pending for the next switch or device save.
     expect(docs.ride_sessions.s_idle.status).toBe("interrupted");
     expect(docs.devices.device_01).toMatchObject({ routeId: "route_01", pendingAssignmentRetirement: { busId: "Bus01", routeId: "route_02", revision: 4 } });
+  });
+
+  it("still tombstones the old node when the credential invalidation cannot be published", async () => {
+    const { docs, live } = morning();
+    const deps = dependencies(store(docs, live));
+    deps.publishInvalidation.mockRejectedValueOnce(new Error("rtdb set failed"));
+    expect(await switchToScheduledRoute(request(), deps)).toEqual({ result: "switched", revision: 4, endedSessionId: null });
+    // Another instance that missed the invalidation keeps revision 3 for a while; the tombstone refuses its fixes on route_02.
+    expect(live.Bus01_route_02).toMatchObject({ retiredAssignmentRevision: 4, deviceState: "offline" });
+    expect(docs.devices.device_01).not.toHaveProperty("pendingAssignmentRetirement");
+    expect(recordBackgroundFailure).toHaveBeenCalledWith("devices.routeSchedule", "Scheduled route switch", expect.any(String), expect.any(Error));
   });
 });

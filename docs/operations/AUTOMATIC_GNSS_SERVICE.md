@@ -67,10 +67,11 @@ A bus with two or more assigned routes can carry a route schedule (Fleet & Peopl
 | No ride holds the bus | The device moves at once, with the checks of an administrator's device reassignment: new assignment revision, old live record tombstoned, cached credentials dropped. |
 | A ride on the old route is `pending` or `armed` and has not left its first stop (a bus idling between services arms one) | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, its lock and ride record are released without a pause, and the device moves. |
 | A ride has left its first stop, or another ride holds the bus or the target route | The device stays on its route. The fix is stored there, and the move is tried again 60 s later, so it happens after the ride completes or is closed. |
-| The registry, bus, schedule or target changed since the credential was read | Nothing is written; the next fix decides again. |
+| The registry, bus, schedule or target changed since the credential was read (for example another backend instance moved the device first) | Nothing is written. The credential is read again, so this fix is stored on the current registry, and the move is tried again 60 s later. |
 | The move takes longer than 2 s (a contended transaction or a cold connection) | The fix is stored on the current route and answered as usual, never 503; the move finishes in the background, and the fixes after it run on the scheduled route. |
+| Firestore has moved the device, but dropping the cached credentials or tombstoning the old live record fails | The move stands and the fix is stored on the scheduled route; each step is tried on its own and the failure is recorded. A pending retirement is completed by the next switch or device save. |
 
-Outside every window the device stays on the route it last ran. The schedule is read with the device credential and cached with it; saving the bus drops that cache, so the next fix uses the new schedule. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
+Outside every window the device stays on the route it last ran. The schedule is read with the device credential and cached with it; saving the bus with its route times drops that cache, so the next fix uses the new schedule. A save without route times (an admin tab loaded before they existed) keeps the saved ones. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
 
 ## 4. Direction and stop progress
 

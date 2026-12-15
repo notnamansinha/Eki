@@ -3,6 +3,7 @@ import type { Database } from "firebase-admin/database";
 import { db, rtdb } from "../lib/firebaseAdmin";
 import { scheduledRouteAt, serviceTimeZone, storedRouteSchedule } from "../lib/busRouteSchedule";
 import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
+import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { retiredDevicePresence } from "./deviceAssignmentRetirement";
 
 /** Interruption reason for a ride ended because its bus's route window ended before it departed. */
@@ -169,8 +170,19 @@ export async function switchToScheduledRoute(
       console.error("[RouteSchedule] Ended ride's live node not retired; the stale-node pass will:", { busId, routeId }, error);
     }
   }
-  await dependencies.publishInvalidation(deviceId);
-  await finishRetirement(firestore, realtimeDatabase, deviceId, { busId, routeId, revision: decision.revision });
+  // The device has moved, so a failure below never undoes or hides the move:
+  // reporting it as an error would store this fix on the retired assignment.
+  // Each step is tried on its own, because the tombstone also refuses fixes
+  // from instances that missed the invalidation.
+  for (const [step, run] of [
+    ["credential invalidation", () => dependencies.publishInvalidation(deviceId)],
+    ["old live record retirement", () => finishRetirement(firestore, realtimeDatabase, deviceId, { busId, routeId, revision: decision.revision })],
+  ] as const) {
+    try { await run(); } catch (error) {
+      recordBackgroundFailure("devices.routeSchedule", "Scheduled route switch",
+        `[RouteSchedule] Tracker ${deviceId} moved to ${targetRouteId}, but its ${step} failed; the next switch or device save completes a pending retirement:`, error);
+    }
+  }
   console.info("[RouteSchedule] Tracker moved to its scheduled route", {
     deviceId, busId, from: routeId, to: targetRouteId, revision: decision.revision, endedSessionId: decision.endSessionId,
   });
