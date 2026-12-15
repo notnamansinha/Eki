@@ -108,6 +108,7 @@ describe("ride-history controls", () => {
   it.each([
     ["manual_end_early", "Manually ended before the final stop."],
     ["abandoned_session_timeout", "Closed after the ride's inactivity limit was reached."],
+    ["route_schedule_switch", "Closed before departure when the vehicle's next route time window began."],
     [undefined, "The interruption reason was not recorded."],
     ["unrecognized_future_reason", "The interruption reason is unavailable."],
   ])("shows recorded interruption provenance without inferring a hardware cause: %s", (reason, message) => {
@@ -116,6 +117,31 @@ describe("ride-history controls", () => {
     render(<RideHistoryPanel />);
     expect(screen.getByText(message!)).toBeTruthy();
     expect(screen.queryByText(/GPS timeout|phone death|GNSS_TIMEOUT_15M/)).toBeNull();
+  });
+  it.each([
+    [3, "Completed automatically: the bus reached no further stop for 3 hours. It did not reach the final stop."],
+    [1, "Completed automatically: the bus reached no further stop for 1 hour. It did not reach the final stop."],
+    [undefined, "Completed automatically: the bus reached no further stop for the no-progress limit. It did not reach the final stop."],
+  ])("says a ride completed for no progress (%s h) did not reach its terminus", (hours, message) => {
+    const session = state.sessions[0] as Record<string, unknown>;
+    Object.assign(session, { completionReason: "no_progress_timeout", noProgressHours: hours });
+    try {
+      render(<RideHistoryPanel />);
+      const row = screen.getByRole("button", { expanded: false });
+      expect(within(row).getByText("Completed")).toBeTruthy();
+      expect(within(row).getByText(message)).toBeTruthy();
+    } finally { delete session.completionReason; delete session.noProgressHours; }
+  });
+  it("adds no completion note to a ride that reached its terminus, or to another status", () => {
+    const session = state.sessions[0] as Record<string, unknown>;
+    render(<RideHistoryPanel />);
+    expect(screen.queryByText(/Completed automatically/)).toBeNull();
+    cleanup();
+    Object.assign(session, { status: "interrupted", completionReason: "no_progress_timeout" });
+    try {
+      render(<RideHistoryPanel />);
+      expect(screen.queryByText(/Completed automatically/)).toBeNull();
+    } finally { delete session.completionReason; }
   });
   // Paging is exercised with three rides per page: mounting the real hundred-ride
   // page took most of each test's time and timed out at 5 s on a loaded machine.

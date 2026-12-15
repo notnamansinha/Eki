@@ -57,10 +57,11 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.example.test");
   fetchMock = vi.fn(() => Promise.resolve(new Response('{"joined":true}')));
   vi.stubGlobal("fetch", fetchMock);
-  gps = vi.fn((success: PositionCallback) => success({ coords: { latitude: 23, longitude: 72, accuracy: 10 } } as GeolocationPosition));
+  // A spy only: boarding never asks for the passenger's location.
+  gps = vi.fn();
   Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
     getCurrentPosition: gps,
-    watchPosition: () => 1, clearWatch: () => {},
+    watchPosition: gps, clearWatch: () => {},
   } });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); localStorage.clear(); });
@@ -110,16 +111,16 @@ describe("a passenger's trip across routes", () => {
     expect(dock()).toContain("On board");
     expect({ from: hidden("boarding-stop"), to: hidden("destination-station"), ...shownMap() })
       .toMatchObject({ from: "a", to: "b", board: "a", dest: "b" });
-    // Nothing is sent again, so there is no second location check.
+    // Nothing is sent again.
     expect(fetchMock).toHaveBeenCalledOnce();
   }, 20_000);
 
   // Review of the field replay fixes: the bar's memory of what it sent went
-  // with the bar, so a restored trip was checked again at the same stage.
-  it("does not check a refused passenger again at the same stage after they look at another route and come back", async () => {
-    // The bus has left Alpha for Beta, and the passenger is too far away.
+  // with the bar, so a restored trip was sent again at the same stage.
+  it("does not send a refused join again at the same stage after the passenger looks at another route and comes back", async () => {
+    // The bus has left Alpha for Beta, and the backend refuses the join.
     map.leftAlpha = true;
-    fetchMock.mockImplementation(() => Promise.resolve(new Response('{"error":"You must be near the bus to board."}', { status: 403 })));
+    fetchMock.mockImplementation(() => Promise.resolve(new Response('{"error":"The live bus position is unavailable; wait for a fresh hardware fix."}', { status: 409 })));
     render(<PassengerWorkspace />); const user = userEvent.setup();
     await track(user, "QA route");
     await chooseAlphaToBeta(user);
@@ -131,7 +132,7 @@ describe("a passenger's trip across routes", () => {
     await track(user, "QA route");
     await settle();
     expect({ from: hidden("boarding-stop"), to: hidden("destination-station") }).toMatchObject({ from: "a", to: "b" });
-    expect(gps).toHaveBeenCalledOnce();
+    expect(gps).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(screen.queryByRole("alert")).toBeNull();
   }, 20_000);

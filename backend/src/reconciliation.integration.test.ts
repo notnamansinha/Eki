@@ -76,6 +76,36 @@ integration("bounded reconciliation against actual Firebase emulators", () => {
     expect((await state.realtime!.ref("activeBuses/expired_route").get()).exists()).toBe(false);
     expect((await state.firestore!.collection("ride_sessions").doc("expired").get()).data()?.status).toBe("interrupted");
   });
+  it("completes an active ride that reached no stop for three hours while its tracker keeps reporting", async () => {
+    const now = Date.now(), hour = 60 * 60_000, lastStop = now - 4 * hour;
+    await state.firestore!.collection("ride_sessions").doc("stalled").set({ busId: "Bus01", routeId: "route_02", driverId: "driver",
+      status: "active", startTime: now - 6 * hour, activatedAt: now - 6 * hour, updatedAt: lastStop,
+      stopsReached: { gate: { stopId: "gate", timestamp: now - 6 * hour }, guest: { stopId: "guest", timestamp: lastStop } } });
+    await state.firestore!.collection("ride_sessions").doc("moving").set({ busId: "Bus02", routeId: "route_02", driverId: "driver",
+      status: "active", startTime: now - 6 * hour, stopsReached: { gate: { stopId: "gate", timestamp: now - hour } } });
+    for (const [busId, sessionId] of [["Bus01", "stalled"], ["Bus02", "moving"]]) {
+      await state.firestore!.collection("active_rides").doc(`${busId}_route_02`).set({ sessionId, tripState: "in_service", updatedAt: now - 60_000 });
+      await state.firestore!.collection("_active_bus_locks").doc(busId).set({ sessionId });
+      await state.firestore!.collection("bus_locations").doc(busId).set({ automaticServiceEpoch: 2 });
+      await seeder.ref(`activeBuses/${busId}_route_02`).set({ sessionId, busId, routeId: "route_02", status: "active",
+        tripState: "in_service", lat: 23.03, lng: 72.5, timestamp: now - 1000, receivedAt: now - 1000 });
+    }
+    const summary = await runAbandonedRideReconciliation({ now });
+    expect(summary.completedIds).toEqual(["stalled"]);
+    expect(summary.protectedIds).toEqual(["moving"]);
+    const session = (await state.firestore!.collection("ride_sessions").doc("stalled").get()).data();
+    expect(session).toMatchObject({ status: "completed", completionReason: "no_progress_timeout", endTime: lastStop, noProgressHours: 3 });
+    expect((await state.firestore!.collection("_active_bus_locks").doc("Bus01").get()).exists).toBe(false);
+    expect((await state.firestore!.collection("active_rides").doc("Bus01_route_02").get()).exists).toBe(false);
+    expect((await state.firestore!.collection("bus_locations").doc("Bus01").get()).data()?.automaticServiceEpoch).toBe(3);
+    expect((await state.firestore!.collection("completed_trips").doc("stalled").get()).exists).toBe(false);
+    const retired = (await state.realtime!.ref("activeBuses/Bus01_route_02").get()).val();
+    expect(retired).toMatchObject({ status: "offline", busId: "Bus01" });
+    expect(retired).not.toHaveProperty("sessionId");
+    expect(retired).not.toHaveProperty("automaticServicePaused");
+    expect((await state.firestore!.collection("_active_bus_locks").doc("Bus02").get()).data()?.sessionId).toBe("moving");
+    expect((await state.realtime!.ref("activeBuses/Bus02_route_02/sessionId").get()).val()).toBe("moving");
+  });
   it("interrupts 201 stale sessions through mutating cursors and preserves newer/unknown lifecycles", async () => {
     const now = Date.now(), old = now - 14 * 60 * 60 * 1000;
     const batch = state.firestore!.batch(); const live: Record<string, unknown> = {};

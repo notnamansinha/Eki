@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-004 | 1.3 | Current | 2026-11-07 |
+| EKI-OPS-004 | 2.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -79,7 +79,7 @@ A board that still uses the original partition layout needs the [journal accepta
 
 1. Power the device with a clear view of the sky. Expected: Live Ops shows the bus online. Once a fresh fix with HDOP of 4 or less arrives, the service starts by itself and the card shows `Direction Pending` or `Awaiting Stop 1`. There is no start action. `Assignment required` means the device, bus, route or operator records do not match ([automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md#3-admission-conditions)).
 2. Move away from stop 1. Expected: the card shows `In Service` once the bus is about 50 m from stop 1 (less when stop 2 is closer).
-3. In a second browser session signed in as a passenger, choose a destination stop and a boarding stop, then select `Board` while within 150 m of the bus. Expected: the passenger is `On board`; no boarding code is requested.
+3. In a second browser session signed in as a passenger, choose a boarding stop the bus has not reached yet and a destination after it. Expected: when the bus reaches the boarding stop in step 4, the passenger is `On board`. There is no Board button, and neither a location prompt nor a boarding code appears.
 4. Pass each stop in order. Expected: the passenger header shows `At <stop>` on arrival and `Next: <stop>` afterwards. A stop missed while telemetry continued shows `Passed · not confirmed`.
 5. Change the delay from Live Ops, send a ride message, and reach the final stop. Expected: the ride completes, the passenger can leave ride feedback, and History lists the ride.
 6. Repeat with `End ride early` from Live Ops. Expected: History shows the ride as `Ended early`, no new service starts, and Live Ops offers `Resume tracking` for that bus while the device is online.

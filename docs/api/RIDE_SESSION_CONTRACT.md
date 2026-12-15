@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 3.4 | Current | 2026-12-08 |
+| EKI-API-003 | 4.1 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -64,6 +64,8 @@ The events in Figure 1:
 | Completion | Telemetry confirms the stopped arrival at the final stop | `completed` |
 | Turnaround | A fresh stopped fix at the destination at least `AUTOMATIC_TURNAROUND_DWELL_MS` (default 30 s) after completion; up to 30 min later, or later still while the bus is back within 120 m of the destination (`TURNAROUND_ARRIVAL_RADIUS_M`) | New `armed` session in the opposite direction (the same direction on a loop route, whose first and last stops are within 30 m) with `automaticTurnaround: true` and `previousSessionId` |
 | Return window passed | No turnaround 30 min after the dwell and the bus is away from the destination; at once when the route's stop pins changed since completion; or another operator or route assignment, found by automatic admission or by the next turnaround attempt | The completed session is unchanged; its unconsumed return intent is dropped and the next qualified fix starts a new automatic service |
+| Route window | The bus's route schedule names another of its routes when a fix arrives, and this `pending` or `armed` ride on the old route has not left its first stop ([automatic GNSS service](../operations/AUTOMATIC_GNSS_SERVICE.md#31-route-schedule-one-bus-on-different-routes-by-time)) | `interrupted`, `interruptionReason: "route_schedule_switch"`; the active bus lock and progress record are released and the device moves to the scheduled route. A ride that has departed is never ended this way. |
+| No progress | Hourly abandoned-ride reconciler: an `active` session with a record for at least one stop has no newer stop record or activation for `RIDE_NO_PROGRESS_HOURS` (default 3 h), whatever its telemetry, so it is closed 3 to 4 h after its last stop. The same check runs at once in the worker leader when the receiver of a ride under way reports again after a silence longer than `RIDE_NO_PROGRESS_HOURS` (or `ABANDONED_RIDE_THRESHOLD_HOURS` when that is shorter), before that fix can credit a stop | `completed`, `completionReason: "no_progress_timeout"`, `endTime` and `lastProgressAt` at the last stop, `noProgressHours`. The matching active bus lock and `active_rides` record are released and the bus's automatic-service epoch advances, so the next qualified fix starts a new automatic service. The bus did not reach its terminus, so no `completed_trips` record or return intent is written; a return intent this session consumed is released. The live record is retired without a pause |
 | End ride early | `POST /api/shifts/stop` (Section 5) | `interrupted`, `interruptionReason: "manual_end_early"` |
 | Inactivity | Hourly abandoned-ride reconciler: no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h); 24 h for a turnaround session that never departed. The same decision runs at once in the worker leader when the receiver reports again after such a silence | `interrupted`, `interruptionReason: "abandoned_session_timeout"`; the matching active bus lock and progress records are released |
 | Lost race | Two starts for the same bus; the loser created its session but could not claim the live record | `failed`, `failureReason: "shift_conflict"`; its active bus lock is released |
@@ -90,7 +92,7 @@ The trip state engine remembers a failed bus-lock check for 30 s per bus and ses
 | Clear chat | Session exists | None |
 | Delete history | `completed`, `interrupted`, `failed` or already deleted | Deletes the session; 409 for a live session |
 
-No HTTP operation completes a ride; only telemetry does. There is no resource-style End ride early operation.
+No HTTP operation completes a ride. Telemetry completes it at the final stop; the only other completion is the worker's no-progress completion (Section 3), which records `completionReason: "no_progress_timeout"` because the bus did not reach its terminus. `GET /api/sessions/{sessionId}/status` returns that reason, so the passenger app says the ride ended before the terminus. There is no resource-style End ride early operation.
 
 ## 5. Ending a ride early
 

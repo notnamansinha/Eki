@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-017 | 1.2 | Current | 2026-12-02 |
+| EKI-OPS-017 | 2.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -55,6 +55,7 @@ Bus mutations record batch and cursor progress in `_fleet_operations`, and the l
 | Abandoned scan interval | 1 h | `backend/src/services/abandonedRideReconciler.ts:18` |
 | Abandoned session concurrency | 4 | `backend/src/services/abandonedRideReconciler.ts:94` |
 | `ABANDONED_RIDE_THRESHOLD_HOURS` | Default 12 h; a value below 1 h or not a number uses the default | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciliationLogic.ts:6` |
+| `RIDE_NO_PROGRESS_HOURS` | Default 3 h; a value below 1 h or not a number uses the default. The same page completes an `active` session that has a stop record but no newer one for this long (`completionReason: "no_progress_timeout"`), before the abandoned-ride rule; dry runs list it in `stalledIds` | `backend/src/services/abandonedRideReconciliationLogic.ts`, `backend/src/services/abandonedRideReconciler.ts` |
 | Fleet Auth batch size | 10 drivers | `backend/src/routes/fleet.ts:188` |
 | Fleet page budget | 30 s | `backend/src/routes/fleet.ts:177`, `backend/src/services/workerCoordinator.ts:147` |
 | Periodic fleet interval | 1 h (plus a 30 s debounced run after an administrator fleet change) | `backend/src/services/workerCoordinator.ts:171` |

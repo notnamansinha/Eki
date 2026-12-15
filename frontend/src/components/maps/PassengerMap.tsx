@@ -7,7 +7,6 @@ import RouteTimelineSheet from "@/components/passenger/RouteTimelineSheet";
 import DirectionsRoute, { type RoutePalette } from "@/components/maps/DirectionsRoute";
 import BusPositionGlyph from "@/components/maps/BusPositionGlyph";
 import { RouteStop } from "@/hooks/useRoutes";
-import { getDistanceMeters } from "@/lib/mapUtils";
 import { serverNow } from "@/lib/serverClock";
 import { isAutomaticServicePaused } from "@/lib/passengerAvailability";
 import { subscribeRouteBuses } from "@/lib/passengerLiveSource";
@@ -20,7 +19,6 @@ import {
 import { passengerRerouteNotice } from "@/lib/passengerRouteStatus";
 
 import { WifiOff, Navigation, MapPin, Route as RouteOverviewIcon } from "lucide-react";
-import { UNIVERSITY_LINKS } from "@/config/university";
 import { MAP_OPTIONS, MAPS_MAP_ID } from "@/config/maps";
 import {
   directionsMatch,
@@ -35,7 +33,7 @@ import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
 import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
-import { EtaCarryForward, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
+import { EtaCarryForward, VehicleSpeedHistory, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -57,17 +55,16 @@ export interface PassengerMapProps {
   selectedDestinationStopId?: string;
   /** The passenger's chosen boarding stop, labelled on the map. */
   selectedBoardingStopId?: string;
-  /** Offer the walking-time location notice; the demo ride never uses location. */
-  offerLocation?: boolean;
   onStopEstimatesChange?: (estimates: PassengerStopEstimates) => void;
   liveUpdatesAvailable?: boolean;
   /** Announce a bus's health notice. Off while another live region (the trip dock) already announces it. */
   announceHealth?: boolean;
+  /** Bus speed history that outlives this map; without it the map keeps its own. */
+  speedHistory?: VehicleSpeedHistory;
 }
 
 type IncomingBusData = PassengerMapBus;
 
-const WALKING_KMH = 5;
 const NO_BOARDING_SIGNAL = "[[],[]]";
 /** The boarding-only stop lists of a publication; an empty list is left out. */
 function boardingSignals(key: string): Pick<PassengerStopEstimates, "arrivingStopIds" | "withinMinuteStopIds"> {
@@ -78,7 +75,6 @@ function boardingSignals(key: string): Pick<PassengerStopEstimates, "arrivingSto
   };
 }
 const HEALTH_SEVERITY: Record<LiveBusHealth["state"], number> = { live: 0, delayed: 1, gnss_lost: 2, lost: 3, offline: 4 };
-const WALKING_M_PER_MIN = (WALKING_KMH * 1000) / 60;
 const BUS_MOTION_COLORS: Record<string, string> = {
   moving:    "#801214",
   stopped:   "#8c5a0b",
@@ -86,16 +82,6 @@ const BUS_MOTION_COLORS: Record<string, string> = {
 };
 /** AU Red line on a white casing; passed stretches in AU Grey (brand guidelines, Part 6). */
 const ROUTE_PALETTE: RoutePalette = { casing: "#ffffff", casingOpacity: 0.95, line: "#801214", active: "#801214", passed: "#939598" };
-const LOCATION_NOTICE_KEY = "eki:location-notice";
-type LocationChoice = "unknown" | "ask" | "allowed" | "declined";
-
-function locationDeclined() {
-  try {
-    return sessionStorage.getItem(LOCATION_NOTICE_KEY) === "declined";
-  } catch {
-    return false;
-  }
-}
 
 const BusMarker = memo(function BusMarker({
   bus,
@@ -276,10 +262,10 @@ function PassengerMapInner({
   selectedBusKey,
   selectedDestinationStopId,
   selectedBoardingStopId,
-  offerLocation = true,
   onStopEstimatesChange,
   liveUpdatesAvailable = true,
   announceHealth = true,
+  speedHistory,
 }: {
   targetStop: RouteStop;
   route: DirectedRouteData;
@@ -288,10 +274,10 @@ function PassengerMapInner({
   selectedBusKey?: string;
   selectedDestinationStopId?: string;
   selectedBoardingStopId?: string;
-  offerLocation?: boolean;
   onStopEstimatesChange?: PassengerMapProps["onStopEstimatesChange"];
   liveUpdatesAvailable?: boolean;
   announceHealth?: boolean;
+  speedHistory?: VehicleSpeedHistory;
 }) {
   const mapRootRef = useRef<HTMLDivElement>(null);
   const [controlsInset, setControlsInset] = useState(0);
@@ -323,8 +309,6 @@ function PassengerMapInner({
     previousBusesRef.current = new Map();
   }, [route.id, route.rideDirection, route.configVersion, route.stops, selectedBusKey]);
 
-  const [passengerLocation, setPassengerLocation] = useState<{ lat: number; lng: number } | null>(null);
-  const [geolocationNotice, setGeolocationNotice] = useState<string | null>(null);
   const [liveReadFailed, setLiveReadFailed] = useState(false);
   const [isCentered, setIsCentered] = useState(true);
   const [focusBus, setFocusBus] = useState(!preview);
@@ -350,7 +334,8 @@ function PassengerMapInner({
   const stopProjectionCache = useRef(new StopProjectionCache());
   // Per-bus speed history is not route state: a route save mid-ride must not
   // restart every bus's stability gate (and blank every ETA for 45 s or more).
-  const etaSpeeds = useRef(new Map<string, VehicleSpeedSmoother>());
+  // The workspace's history also outlives this map, so opening it again keeps it.
+  const etaSpeeds = useMemo(() => speedHistory ?? new VehicleSpeedHistory(() => new VehicleSpeedSmoother()), [speedHistory]);
   const etaCarry = useRef(new Map<string, EtaCarryForward>());
   useEffect(() => {
     const selections = etaMarkerSelections.current;
@@ -418,69 +403,6 @@ function PassengerMapInner({
   const activeBusStopIndex = progressBus
     ? publishedStopIndex(progressBus.currentStopIndex, route.stops.length) : fleetStopIndex;
 
-  // ── Passenger geolocation (read-only — ESP32 is sole source for bus GPS) ──
-  // DPDP notice before consent: explain location use before the browser asks.
-  // Tracking keeps working without it; an earlier grant starts immediately.
-  const [locationChoice, setLocationChoice] = useState<LocationChoice>("unknown");
-  useEffect(() => {
-    if (!navigator.geolocation || !offerLocation) return;
-    let active = true;
-    let status: PermissionStatus | undefined;
-    const fallback = (): LocationChoice => locationDeclined() ? "declined" : "ask";
-    // A blocked permission cannot reopen the browser prompt, so do not offer it.
-    const apply = (state: PermissionState | undefined) =>
-      setLocationChoice(state === "granted" ? "allowed" : state === "denied" ? "declined" : fallback());
-    // Follow changes made in browser settings while the map stays open.
-    const onChange = () => { if (active) apply(status?.state); };
-    Promise.resolve(navigator.permissions?.query({ name: "geolocation" }))
-      .then(result => {
-        if (!active) return;
-        status = result;
-        apply(result?.state);
-        result?.addEventListener?.("change", onChange);
-      })
-      .catch(() => { if (active) setLocationChoice(fallback()); });
-    return () => {
-      active = false;
-      status?.removeEventListener?.("change", onChange);
-    };
-  }, [offerLocation]);
-  const declineLocation = () => {
-    try {
-      sessionStorage.setItem(LOCATION_NOTICE_KEY, "declined");
-    } catch {
-      // The notice simply returns next time.
-    }
-    setLocationChoice("declined");
-  };
-  const privacyNotice = UNIVERSITY_LINKS.find(link => link.label === "Privacy notice" && link.href);
-
-  useEffect(() => {
-    if (locationChoice !== "allowed" || !navigator.geolocation) {
-      return;
-    }
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        setPassengerLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setGeolocationNotice(null);
-      },
-      (error) => {
-        setGeolocationNotice(
-          error.code === error.PERMISSION_DENIED
-            ? "Allow location access to show your walking ETA."
-            : "Your location is temporarily unavailable.",
-        );
-      },
-      { enableHighAccuracy: false, maximumAge: 30_000, timeout: 10_000 }
-    );
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [locationChoice]);
-
-  const walkMinutesToTarget = useMemo(() => {
-    if (!passengerLocation || selectedDestinationStopId !== targetStop.id) return undefined;
-    const dist = getDistanceMeters(passengerLocation, targetStop);
-    return Math.ceil(dist / WALKING_M_PER_MIN);
-  }, [passengerLocation, selectedDestinationStopId, targetStop]);
 
 
   // ── RTDB subscription: filtered by routeId ───────────────────────────────
@@ -570,9 +492,9 @@ function PassengerMapInner({
           etaMarkerSelections.current.delete(id);
           etaSelectionInputs.current.delete(id);
           etaBusPositions.current.delete(id);
-          etaSpeeds.current.delete(id);
         }
       }
+      etaSpeeds.retain(route.id, buses);
       const newArrivals: Record<string, number> = {};
       const arriving = new Set<string>();
       const withinMinute = new Set<string>();
@@ -586,9 +508,7 @@ function PassengerMapInner({
         const publishedNextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
         if (publishedNextStopIndex === undefined) continue;
         // Vehicle-based only: no ETA until the smoothed speed is stable (#666).
-        let smoother = etaSpeeds.current.get(bus.busId);
-        if (!smoother) etaSpeeds.current.set(bus.busId, smoother = new VehicleSpeedSmoother());
-        const vehicleSpeedKmh = smoother.update(bus.timestamp, bus.speed, now);
+        const vehicleSpeedKmh = etaSpeeds.smoother(route.id, bus.busId, bus.sessionId).update(bus.timestamp, bus.speed, now);
         // Each bus projects its position and stops along ITS OWN path so a
         // dynamic reroute on one bus never shifts another bus's ETA. Dynamic
         // geometry is fetched once per route version; until it resolves the
@@ -700,6 +620,7 @@ function PassengerMapInner({
     roadPath,
     dynamicGeometries,
     trackableBusKey,
+    etaSpeeds,
   ]);
 
   // ── ETA Smooth Interpolation ───────────────────────────────────────────────
@@ -796,30 +717,6 @@ function PassengerMapInner({
             <span className="pp-notice-title">{rerouteNotice}</span>
           </div>
         </div>
-      )}
-      {!liveReadFailed && geolocationNotice && signalLostBuses.length === 0 && !rerouteNotice && (
-        <div role="status">
-          <div className="pp-notice">
-            <Navigation className="w-4 h-4" aria-hidden="true" />
-            <span>{geolocationNotice}</span>
-          </div>
-        </div>
-      )}
-      {!liveReadFailed && locationChoice === "ask" && (
-        <section className="pp-notice" aria-label="Location">
-          <MapPin className="w-4 h-4" aria-hidden="true" />
-          <span>
-            <span className="pp-notice-title">Show your walking time?</span>
-            <span className="pp-notice-detail">
-              Eki can use your location to estimate the walk to your stop. It stays on this device, and live tracking works without it.
-              {privacyNotice && <> <a className="underline underline-offset-2" href={privacyNotice.href} target="_blank" rel="noopener noreferrer">Privacy notice<span className="sr-only"> (opens in a new tab)</span></a></>}
-            </span>
-            <span className="pp-notice-actions">
-              <button type="button" className="pp-btn-primary" onClick={() => setLocationChoice("allowed")}>Allow location</button>
-              <button type="button" className="pp-btn-secondary" onClick={declineLocation}>Not now</button>
-            </span>
-          </span>
-        </section>
       )}
 
       </div>
@@ -944,7 +841,6 @@ function PassengerMapInner({
         boardingStopId={selectedBoardingStopId}
         activeBusId={null}
         stopETAs={estimatesUnavailable ? {} : stopETAs}
-        walkMinutesToTarget={walkMinutesToTarget}
         currentStopIndex={activeBusStopIndex}
         atStopIndex={activeBusProgress?.atStopIndex}
         unobservedStopIndices={unobservedKey ? unobservedKey.split(",").map(Number) : undefined}
@@ -971,10 +867,10 @@ export default function PassengerMap(props: PassengerMapProps) {
         selectedBusKey={props.selectedBusKey}
         selectedDestinationStopId={props.selectedDestinationStopId}
         selectedBoardingStopId={props.selectedBoardingStopId}
-        offerLocation={props.offerLocation}
         onStopEstimatesChange={props.onStopEstimatesChange}
         liveUpdatesAvailable={props.liveUpdatesAvailable}
         announceHealth={props.announceHealth}
+        speedHistory={props.speedHistory}
       />
     </div>
   );

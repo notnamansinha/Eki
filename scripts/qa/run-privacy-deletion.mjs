@@ -103,7 +103,7 @@ async function runOuter() {
 const BACKEND = 'http://127.0.0.1:3116';
 const CONTROL = 'http://127.0.0.1:3117';
 const PASSWORD = 'SyntheticOnly123!';
-const COORDINATES = { lat: 23.000713, lng: 72.000913 }; // 122 m from the fixture bus; distinctive in logs
+const COORDINATES = { lat: 23.000713, lng: 72.000913 }; // a seeded pickup request's position; distinctive in logs
 
 async function http(method, url, { token, body } = {}) {
   const response = await fetch(url, { method, redirect: 'error', signal: AbortSignal.timeout(20_000),
@@ -286,11 +286,12 @@ async function runInside() {
     await sleep(1_100); // a new sign-in must be later than the revocation second
     Object.assign(synced, await signIn(synced.email));
     synced.secrets.push(synced.idToken, synced.refreshToken);
-    // A passenger journey through the real endpoints: board, chat, an administrator clear, chat again.
+    // A passenger journey through the real endpoints: board (the bus is at the origin, so the trip alone
+    // boards; no location is sent), chat, an administrator clear, chat again.
     const passenger = accounts[0];
     await expectStatus('Fresh bus fix', [200], await http('POST', `${CONTROL}/telemetry/fresh-origin`));
     await expectStatus('Boarding', [200], await http('PUT', `${BACKEND}/api/v2/ride-sessions/qa_session/passengers/me`,
-      { token: passenger.idToken, body: { ...COORDINATES, accuracy: 12, boardingStopId: 'origin', alightingStopId: 'end' } }));
+      { token: passenger.idToken, body: { boardingStopId: 'origin', alightingStopId: 'end' } }));
     const send = (text, index) => http('POST', `${BACKEND}/api/v2/ride-sessions/qa_session/messages`,
       { token: passenger.idToken, body: { text, requestId: `privacy${suffix}message${index}000` } });
     await expectStatus('First message', [201], await send(passenger.messages[0], 1));

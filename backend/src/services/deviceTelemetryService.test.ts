@@ -390,7 +390,8 @@ describe("HTTPS device credentials", () => {
 describe("credential version listener on a fresh process", () => {
   type Service = typeof import("./deviceTelemetryService");
   const secret = "valid-device-secret-with-enough-entropy";
-  const assigned = { status: "assigned", assignment: { busId: "bus_1", routeId: "route_1" } };
+  // The bus has no route schedule (#793), so the result carries an empty one.
+  const assigned = { status: "assigned", assignment: { busId: "bus_1", routeId: "route_1" }, routeSchedule: [] };
   let fresh: Service;
 
   /** The listener's initial server snapshot, listing `keys`, delivered when the test says. */

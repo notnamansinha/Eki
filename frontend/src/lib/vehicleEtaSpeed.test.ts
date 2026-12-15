@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ETA_CARRY_MAX_FIX_GAP_MS, EtaCarryForward, VehicleSpeedSmoother } from "./vehicleEtaSpeed";
+import { ETA_CARRY_MAX_FIX_GAP_MS, ETA_SPEED_MAX_AGE_MS, EtaCarryForward, VehicleSpeedHistory, VehicleSpeedSmoother } from "./vehicleEtaSpeed";
 
 function feed(s: VehicleSpeedSmoother, speeds: number[], startAt = 0, stepMs = 15_000) {
   let out: number | null = null;
@@ -43,11 +43,77 @@ describe("VehicleSpeedSmoother", () => {
     // A stopped fix adds no sample, but the 90 km/h one expires: 42 -> 30 is a 40% swing.
     expect(s.update(160_000, 0, 160_000)).toBeNull();
   });
-  it("drops samples older than 150 s and ignores repeated or older timestamps", () => {
+  it("ignores repeated or older timestamps", () => {
     const s = new VehicleSpeedSmoother();
     feed(s, [40, 40, 40, 40]);
     expect(s.update(45_000, 99, 45_000)).toBe(40); // duplicate timestamp ignored
-    expect(s.update(45_000, 40, 200_000)).toBeNull(); // all aged out
+    expect(s.update(30_000, 99, 46_000)).toBe(40); // older timestamp ignored
+  });
+  it("drops samples after 150 s of moving time, counting a gap after a moving fix in full", () => {
+    const s = new VehicleSpeedSmoother();
+    feed(s, [40, 40, 40, 40]);
+    // No fix for 155 s after a moving one (an uplink stall): the bus kept moving, so all aged out.
+    expect(s.update(200_000, 40, 200_000)).toBeNull();
+  });
+  it("keeps the speed while the bus waits at a light for longer than the window (14 Dec ride)", () => {
+    const s = new VehicleSpeedSmoother();
+    for (let t = 0; t <= 60_000; t += 1_000) s.update(t, 30, t);
+    // A 167 s queue at 1 Hz: no moving time passes, so nothing expires and the ETA stays.
+    for (let t = 61_000; t <= 228_000; t += 1_000) expect(s.update(t, 0, t), `at ${t / 1000}s`).toBe(30);
+  });
+  it("does not change the speed while the bus stands still (no countdown at a stop)", () => {
+    const s = new VehicleSpeedSmoother();
+    for (let t = 0; t <= 60_000; t += 1_000) s.update(t, 20, t);
+    for (let t = 61_000; t <= 120_000; t += 1_000) s.update(t, 40, t);
+    const before = s.update(121_000, 0, 121_000);
+    expect(before).toBeGreaterThan(25);
+    // With a wall-clock window the 20 km/h fixes expired during the stop and the speed rose to 40.
+    for (let t = 122_000; t <= 300_000; t += 3_000) expect(s.update(t, 0, t), `at ${t / 1000}s`).toBe(before);
+  });
+  it("replaces the speed from before a stop once the bus has moved for another 150 s", () => {
+    const s = new VehicleSpeedSmoother();
+    for (let t = 0; t <= 150_000; t += 1_000) s.update(t, 30, t);
+    for (let t = 151_000; t <= 400_000; t += 3_000) s.update(t, 0, t);
+    let speed: number | null = null;
+    for (let t = 401_000; t <= 560_000; t += 1_000) speed = s.update(t, 50, t);
+    expect(speed).toBe(50);
+  });
+  it("drops moving fixes older than ten minutes however long the bus stands still", () => {
+    const s = new VehicleSpeedSmoother();
+    for (let t = 0; t <= 60_000; t += 1_000) s.update(t, 30, t);
+    let speed: number | null = null;
+    for (let t = 61_000; t <= ETA_SPEED_MAX_AGE_MS; t += 1_000) speed = s.update(t, 0, t);
+    expect(speed).toBe(30); // the first fix is exactly ten minutes old
+    expect(s.update(61_000 + ETA_SPEED_MAX_AGE_MS, 0, 61_000 + ETA_SPEED_MAX_AGE_MS)).toBeNull();
+  });
+});
+
+describe("VehicleSpeedHistory", () => {
+  it("keeps one smoother per bus and ride, so a reopened map keeps the bus's speed", () => {
+    const history = new VehicleSpeedHistory();
+    const first = history.smoother("route_1", "bus_1", "session_a");
+    expect(history.smoother("route_1", "bus_1", "session_a")).toBe(first);
+    // A new ride (session) of the same bus starts again.
+    expect(history.smoother("route_1", "bus_1", "session_b")).not.toBe(first);
+    expect(history.smoother("route_1", "bus_2", "session_c")).not.toBe(first);
+  });
+  it("forgets a route's buses that left it, and keeps other routes' buses", () => {
+    const history = new VehicleSpeedHistory();
+    const kept = history.smoother("route_1", "bus_1", "s1");
+    const gone = history.smoother("route_1", "bus_2", "s2");
+    const other = history.smoother("route_2", "bus_3", "s3");
+    history.retain("route_1", new Set(["bus_1"]));
+    expect(history.smoother("route_1", "bus_1", "s1")).toBe(kept);
+    expect(history.smoother("route_1", "bus_2", "s2")).not.toBe(gone);
+    expect(history.smoother("route_2", "bus_3", "s3")).toBe(other);
+  });
+  it("creates smoothers with the given factory and stays bounded", () => {
+    let created = 0;
+    const history = new VehicleSpeedHistory(() => { created++; return new VehicleSpeedSmoother(); });
+    const oldest = history.smoother("route_1", "bus_0", "s");
+    for (let i = 1; i <= 40; i++) history.smoother("route_1", `bus_${i}`, "s");
+    expect(created).toBe(41);
+    expect(history.smoother("route_1", "bus_0", "s")).not.toBe(oldest);
   });
 });
 

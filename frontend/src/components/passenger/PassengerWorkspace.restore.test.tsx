@@ -65,6 +65,13 @@ describe("verified reload boarding recovery", () => {
     await screen.findByText("Your joined ride has ended."); expect(readJoinedRidePointer(state.user.uid)).toBeNull();
     expect(screen.queryByText("Verified a b")).toBeNull();
   });
+  // A ride the backend completed after it reached no stop for hours never got to its terminus.
+  it("says a ride completed for no progress has ended, as for an interrupted one", async () => {
+    state.status.mockResolvedValue({ ...verified, status: "completed", completionReason: "no_progress_timeout" });
+    saveJoinedRidePointer(state.user.uid, "qa-session"); render(<PassengerWorkspace />);
+    await screen.findByText("Your joined ride has ended."); expect(readJoinedRidePointer(state.user.uid)).toBeNull();
+    expect(screen.queryByText("Verified a b")).toBeNull();
+  });
   it("keeps a joined route's permission denial when another browsed route then fails to connect", async () => {
     setScenario("two-routes");
     state.status.mockResolvedValue(verified);

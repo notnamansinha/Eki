@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 7.0 | Current | 2026-12-09 |
+| EKI-API-001 | 8.3 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -127,7 +127,7 @@ Responses are JSON. Errors are an object with a required `error` message and opt
 | Field | Meaning |
 |---|---|
 | `error` | Human-readable message. It never contains stack traces, credentials or upstream response bodies. |
-| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, on the boarding proximity refusal (Section 3.6.1), and on every generic edge error in the table below |
+| `code` | Stable machine code, on route, Places, durable operation and administrator authorization errors, on the boarding refusals for a bus that has not reached the stop or has passed the trip (Section 3.6.1), and on every generic edge error in the table below |
 | `phase` | Stage that failed: `authentication`, `validation`, `routing`, `persistence` or `places` |
 | `retryAfterMs` | Delay before retrying, in milliseconds |
 | `outcomeUnknown` | `true` when the change may or may not have been committed |
@@ -353,7 +353,7 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 `GET /api/sessions/:sessionId/status`
 
 - Caller: an administrator (current administrator authority, Section 2.3); the operator whose `driverId` and `assignedBusId` claims match the session; or a passenger with a profile and an entry in the manifest.
-- Success: 200 `{"sessionId","busId","routeId","status"}`. For a passenger it adds `boarding` with the passenger's own `boardingStopId` and `alightingStopId`. The web app calls this to recover a joined ride after its live record disappears. It checks at once, then at gaps of 15, 30, 60, 120 and 240 s and every 300 s (each with up to 20 % jitter, or the longer `Retry-After` of a 429 or 503), only while the tab is visible and online. It stops after 30 minutes of absence until the passenger returns or taps Check now, and stops for good on 403 or 404.
+- Success: 200 `{"sessionId","busId","routeId","status"}`. A `completed` ride the worker closed because it reached no stop for the no-progress threshold (`RIDE_NO_PROGRESS_HOURS`) adds `"completionReason":"no_progress_timeout"`: the bus did not reach its terminus. For a passenger it adds `boarding` with the passenger's own `boardingStopId` and `alightingStopId`. The web app calls this to recover a joined ride after its live record disappears. It checks at once, then at gaps of 15, 30, 60, 120 and 240 s and every 300 s (each with up to 20 % jitter, or the longer `Retry-After` of a 429 or 503), only while the tab is visible and online. It stops after 30 minutes of absence until the passenger returns or taps Check now, and stops for good on 403 or 404.
 - Errors: 400 invalid ID; 403 for both an unknown session and a session the caller cannot see, with the same body; 503 (without `Retry-After`) when the stored session or the administrator authorization records cannot be read.
 
 #### 3.5.4 Report a delay
@@ -399,11 +399,11 @@ A ride session is a `ride_sessions/{sessionId}` document with status `pending`, 
 `POST /api/sessions/:sessionId/join` and `PUT /api/v2/ride-sessions/:sessionId/passengers/me`
 
 - Caller: passenger with a `users/{uid}` profile.
-- Request: `{"boardingStopId","alightingStopId","lat","lng","accuracy"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. `lat`, `lng` and `accuracy` (0 to 100 m) are required the first time; a passenger already in the manifest may change stops without them. Other fields, including a legacy `boardingCode`, are ignored.
-- Checks on first boarding: the live record belongs to this session, is active, is not offline or `uncertain`, and has a fix from the last 60 s; the passenger is within 150 m of that fix. The location comes from the browser and is not proof of presence.
+- Request: `{"boardingStopId","alightingStopId"}`. Both stop IDs are required and the alighting stop must come after the boarding stop in the ride's direction. Other fields, including a legacy `lat`, `lng`, `accuracy` or `boardingCode`, are ignored and never stored. The backend never asks for or uses the passenger's location.
+- Checks on first boarding: the bus has reached the boarding stop, judged from the bus alone (`boardingStopArrival` in `services/boardingPolicy.ts`). The live record `activeBuses/{busId}_{routeId}` belongs to this session and is `active`. The stop counts as reached when the worker's stop progress puts it behind the bus (its index is below `currentStopIndex`) or has the bus at it (`atStop` recorded for this session), or when the bus's own fix (at most 60 s old and at most 10 s in the future, not offline, motion not `uncertain`) is within 150 m of the stop the bus is heading to, the one at `currentStopIndex` (`BOARDING_STOP_RADIUS_M`). A later stop is never reached by the fix: closely spaced stops, a loop or an out-and-back's opposite kerbs can put its pin beside a bus that has stops to pass first, such as a next stop beside the origin while the bus waits there. Stop indices count, as the worker does, only stops with valid coordinates, in the ride's travel order. A passenger whose bus has passed the boarding stop but not the destination is boarded. A passenger already in the manifest may change stops with no arrival check.
 - The automatic return after a ride (a session with `adminOnlyReturn: true`, see the [automatic GNSS service](../operations/AUTOMATIC_GNSS_SERVICE.md#41-admin-only-return-leg-defaults-applied-662)) is never open for boarding.
 - Success: 200 `{"joined":true,"sessionId"}`. Adds or updates only the caller's manifest entry; the name and `joinedAt` are set by the backend.
-- Errors: 400 invalid ID, missing location, a location less accurate than 100 m (the message gives the reported accuracy, for example "Your location is too imprecise (about 250 m)…", so the client can tell it from a denied permission) or invalid stops; 403 non-passenger role, no profile, or too far from the bus (the message gives the distance to the bus, rounded to 10 m, and only this refusal has `code: "TOO_FAR_FROM_BUS"`, so a client can tell it from the other 403s); 404 unknown session; 409 session not `armed` or `active`, session is the admin-only return ("This trip is not open for boarding."), direction still pending, live position unavailable, session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
+- Errors: 400 invalid ID or invalid stops; 403 non-passenger role or no profile; 404 unknown session; 409 session not `armed` or `active`, session is the admin-only return ("This trip is not open for boarding."), direction still pending, the bus has not reached the boarding stop (`code: "BUS_NOT_AT_STOP"`, "The bus has not reached your stop yet. You are marked on board when it does."; a client waits for the bus instead of showing an error), the bus has passed the destination too, unless it is at the destination (`code: "TRIP_PASSED"`), live position unavailable (no live record of this session, or no fresh fix while the bus is heading to the stop), session changed during the request, membership changed, or 1,000 passengers reached; 422 session has no bus or route; 500.
 
 #### 3.6.2 Read the legacy boarding code
 
@@ -552,9 +552,10 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 
 `PUT /api/fleet/buses/:id`
 
-- Request: `{"name","assignedRoutes"}`. `name` has 1 to 100 characters; `assignedRoutes` is a list of up to 50 route IDs and is empty when omitted.
-- Success: 200 `{"saved":true}`. Creates or updates `buses/{id}` with only `id`, `name` and `assignedRoutes`, removes the legacy `assignedRouteId`, and republishes the authorization of operators assigned to the bus.
-- Errors: 400 invalid data or unknown route; 409 removing the last route while operators are assigned, or removing a route with an active ride or a registered device; 500.
+- Request: `{"name","assignedRoutes","routeSchedule"}`. `name` has 1 to 100 characters; `assignedRoutes` is a list of up to 50 route IDs and is empty when omitted. `routeSchedule` is an optional list of up to 12 time windows `{"routeId","start","end"}`: `start` and `end` are 24-hour `HH:mm` times in the service time zone (`SERVICE_TIME_ZONE`, default `Asia/Kolkata`), `end` is after `start` on the same day, `routeId` is one of `assignedRoutes`, and windows do not overlap. An empty list removes the schedule. Omitted keeps the saved schedule, so an admin tab loaded before route schedules existed cannot erase it; such a request is refused (409) when it removes a route the saved schedule names.
+- Success: 200 `{"saved":true}`. Creates or updates `buses/{id}` with only `id`, `name`, `assignedRoutes` and `routeSchedule` (sorted by start), removes the legacy `assignedRouteId`, drops the cached credentials of the bus's devices when `routeSchedule` is given, so they read the new schedule on their next fix, and republishes the authorization of operators assigned to the bus.
+- Route schedule: a device whose fix arrives inside a window for another of the bus's routes is moved to that route before the fix is stored, with the checks of `PUT /api/devices/:deviceId`. A ride holds the bus until it ends, except a ride on the old route that is `pending` or `armed` and has not left its first stop: that ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`. A move that cannot happen yet is retried after 60 s. A fix waits at most 2 s for a move; a slower one finishes in the background and that fix is stored on the current route, so the request is not answered 503. Outside every window the device stays on its route.
+- Errors: 400 invalid data, unknown route or invalid route schedule (the message names the problem); 409 removing the last route while operators are assigned, removing a route with an active ride or a registered device, or, without `routeSchedule`, removing a route the saved schedule names; 500.
 
 #### 3.9.3 Delete a bus
 
