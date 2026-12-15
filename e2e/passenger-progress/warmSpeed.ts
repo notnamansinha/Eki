@@ -1,4 +1,4 @@
-import { VehicleSpeedSmoother as RealSmoother } from "../../frontend/src/lib/vehicleEtaSpeed";
+import { VehicleSpeedHistory as RealHistory, VehicleSpeedSmoother as RealSmoother } from "../../frontend/src/lib/vehicleEtaSpeed";
 
 export * from "../../frontend/src/lib/vehicleEtaSpeed";
 
@@ -14,5 +14,15 @@ export class VehicleSpeedSmoother extends RealSmoother {
     if (new URLSearchParams(window.location.search).has("cold")) return;
     const now = Date.now();
     for (const age of [50_000, 35_000, 20_000]) this.update(now - age, 20, now);
+  }
+}
+
+/**
+ * The workspace keeps each ride's smoother in a history across map openings;
+ * its default smoother is the warm one above, as the map's own would be.
+ */
+export class VehicleSpeedHistory extends RealHistory {
+  constructor(create: () => RealSmoother = () => new VehicleSpeedSmoother()) {
+    super(create);
   }
 }
