@@ -2,12 +2,19 @@ export const DEFAULT_ABANDONED_RIDE_THRESHOLD_MS = 12 * 60 * 60 * 1000;
 export const AUTOMATIC_RETURN_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const RECONCILABLE_RIDE_STATUSES = ["pending", "armed", "active"] as const;
 
+/**
+ * An hours setting in milliseconds when it is at least one hour, else the
+ * default. A value too large to count in milliseconds also uses the default:
+ * an infinite threshold would make the hourly sweep throw on every run.
+ */
+function thresholdHoursMs(value: string | undefined, fallback: number): number {
+  const ms = Math.floor(Number(value) * 60 * 60 * 1000);
+  return Number.isFinite(ms) && ms >= 60 * 60 * 1000 ? ms : fallback;
+}
+
 /** ABANDONED_RIDE_THRESHOLD_HOURS (at least one hour), else the 12 h default. */
 export function abandonedRideThresholdMs(value = process.env.ABANDONED_RIDE_THRESHOLD_HOURS): number {
-  const hours = Number(value);
-  return Number.isFinite(hours) && hours >= 1
-    ? Math.floor(hours * 60 * 60 * 1000)
-    : DEFAULT_ABANDONED_RIDE_THRESHOLD_MS;
+  return thresholdHoursMs(value, DEFAULT_ABANDONED_RIDE_THRESHOLD_MS);
 }
 
 /**
@@ -134,10 +141,7 @@ export const NO_PROGRESS_COMPLETION_REASON = "no_progress_timeout";
 
 /** RIDE_NO_PROGRESS_HOURS (at least one hour), else the 3 h default. */
 export function rideNoProgressThresholdMs(value = process.env.RIDE_NO_PROGRESS_HOURS): number {
-  const hours = Number(value);
-  return Number.isFinite(hours) && hours >= 1
-    ? Math.floor(hours * 60 * 60 * 1000)
-    : DEFAULT_RIDE_NO_PROGRESS_MS;
+  return thresholdHoursMs(value, DEFAULT_RIDE_NO_PROGRESS_MS);
 }
 
 /** Stops the ride has a record for (reached, skipped or passed unobserved). */
