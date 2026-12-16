@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-021 | 2.4 | Current | 2026-12-08 |
+| EKI-OPS-021 | 2.5 | Current | 2026-12-16 |
 
 ## 1. Purpose
 
@@ -65,11 +65,11 @@ None of these values is configurable at run time.
 | Handshake cooldown | 5 s | `frontend/src/hooks/useRTDBResume.ts:20` |
 | Retry ceiling start and cap | 1 s, 30 s | `frontend/src/lib/liveBusRetry.ts:1`, `frontend/src/lib/liveBusRetry.ts:2` |
 | Equal jitter | 50 % to 100 % of the ceiling | `frontend/src/lib/liveBusRetry.ts:14` |
-| Role verification deadline | 10 s | `frontend/src/hooks/useAuth.ts:24` |
-| Access retry delays | 1, 2, 4, 8, 16, 30 s | `frontend/src/hooks/useAuth.ts:29` |
-| Transient error codes | `auth/network-request-failed`, `unavailable`, `deadline-exceeded`, deadline | `frontend/src/hooks/useAuth.ts:32` |
-| Sign-in code download retries | 2, 5, 10, 20, then every 30 s; at once on `online` | `frontend/src/hooks/useAuth.ts:30` |
-| Slow restoration notice | 8 s | `frontend/src/hooks/useAuth.ts:27` |
+| Role verification deadline | 10 s | `frontend/src/hooks/useAuth.ts:27` |
+| Access retry delays | 1, 2, 4, 8, 16, 30 s | `frontend/src/hooks/useAuth.ts:32` |
+| Transient error codes | `auth/network-request-failed`, `unavailable`, `deadline-exceeded`, deadline | `frontend/src/hooks/useAuth.ts:35-40` |
+| Sign-in code download retries | 2, 5, 10, 20, then every 30 s; at once on `online` | `frontend/src/hooks/useAuth.ts:33` |
+| Slow restoration notice | 8 s | `frontend/src/hooks/useAuth.ts:30` |
 
 ## 5. Failure modes and recovery
 

@@ -874,3 +874,51 @@ describe("cold open while the sign-in code is still downloading", () => {
     expect(mocks.observe).toHaveBeenCalledOnce(); expect(observers.size).toBe(1);
   });
 });
+// Installed app, 14 Dec 2026 ride: the landing page (app/page.tsx, lib/landingView.ts) keeps a
+// returning account on a loading screen only while this browser says it holds a sign-in.
+describe("sign-in hint for the next cold start", () => {
+  const hint = () => localStorage.getItem("eki:signed-in");
+  it("remembers an account as soon as Firebase reports it, before its role is verified", async () => {
+    const claims = deferred();
+    const account = { uid: "returning", getIdTokenResult: async () => { await claims.promise; return { claims: { role: "passenger" } }; } };
+    const hook = await mount(); mocks.auth.currentUser = account;
+    let verification!: Promise<void>;
+    await act(async () => { verification = mocks.callback!(account); });
+    expect(hint()).toBe("1");
+    expect(hook.result.current.user).toBeNull();
+    await act(async () => { claims.resolve(); await verification; });
+    expect(hook.result.current.user?.role).toBe("passenger");
+    expect(hint()).toBe("1");
+  });
+  it("forgets it when Firebase reports no account, as after a revoked or expired session", async () => {
+    localStorage.setItem("eki:signed-in", "1");
+    const hook = await mount();
+    await act(async () => { await mocks.callback!(null); });
+    expect(hint()).toBeNull();
+    expect(hook.result.current.loading).toBe(false);
+  });
+  it("forgets it on sign-out even before Firebase reports the signed-out state", async () => {
+    const hook = await mount(); const account = user("signing-out"); mocks.auth.currentUser = account;
+    await act(async () => { await mocks.callback!(account); });
+    expect(hint()).toBe("1");
+    await act(async () => { await hook.result.current.logout(); });
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+    expect(hint()).toBeNull();
+  });
+  it("keeps it when a sign-out fails, since the account is still signed in", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const hook = await mount(); const account = user("still-signed-in"); mocks.auth.currentUser = account;
+    await act(async () => { await mocks.callback!(account); });
+    mocks.signOut.mockRejectedValue(Object.assign(new Error("offline"), { code: "auth/network-request-failed" }));
+    await act(async () => { await hook.result.current.logout(); });
+    expect(hook.result.current.roleError).toContain("Sign-out could not complete");
+    expect(hint()).toBe("1");
+  });
+  it("still verifies the account when browser storage refuses the hint", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
+    const hook = await mount(); const account = user("hint-blocked"); mocks.auth.currentUser = account;
+    await act(async () => { await mocks.callback!(account); });
+    expect(hook.result.current.user?.role).toBe("admin");
+    expect(hint()).toBeNull();
+  });
+});

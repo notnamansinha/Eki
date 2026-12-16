@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 4.0 | Current | 2026-12-08 |
+| EKI-CST-001 | 4.1 | Current | 2026-12-16 |
 
 ## 1. Purpose and scope
 
@@ -206,7 +206,7 @@ Usage that scales with the fleet and with passengers:
 | Tracker powered without a ride: restore attempt (a blocked setup waits 30 s; an error waits 2 s, doubling to 60 s, and resets on success) | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
 | Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1132-1176` |
 | Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:465-478,710-762` |
-| Passenger app open: settings listener, user document, `routes` collection listener (one read per route), stored geometry, and the route schedule listener when the passenger opens the Routes tab | `R + 4` reads (upper bound: the Routes tab opened on every app open) | `frontend/src/hooks/useSettings.ts:68`, `frontend/src/hooks/useAuth.ts:293`, `frontend/src/hooks/useRoutes.ts:51`, `backend/src/services/routeGeometryReads.ts:22-24`, `frontend/src/hooks/usePassengerRouteConfig.ts:47` |
+| Passenger app open: settings listener, user document, `routes` collection listener (one read per route), stored geometry, and the route schedule listener when the passenger opens the Routes tab | `R + 4` reads (upper bound: the Routes tab opened on every app open) | `frontend/src/hooks/useSettings.ts:68`, `frontend/src/hooks/useAuth.ts:294`, `frontend/src/hooks/useRoutes.ts:51`, `backend/src/services/routeGeometryReads.ts:22-24`, `frontend/src/hooks/usePassengerRouteConfig.ts:47` |
 | Ride chat opened by an administrator | Up to 200 reads per opening, then 1 per message while open | `frontend/src/components/shared/MessagingPanel.tsx:72-102`, `frontend/src/lib/rideChatMessages.ts:5-12` |
 | Passenger chat unread listener, for the whole joined ride | Up to 10 reads when the ride is joined or the page reloads during it (1 for an empty chat), then 1 per message. It is a separate query from the chat panel's, so opening the chat reads up to 200 more, and while the chat is open each new message is read twice | `frontend/src/hooks/useRideChatUnread.ts:73-87`, `frontend/src/components/passenger/PassengerWorkspace.tsx:744` |
 | Feedback submitted: one transaction over the feedback, cooldown and profile documents | 3 reads and 2 writes | `frontend/src/lib/feedbackStore.ts:76-104` |
@@ -230,13 +230,13 @@ Firestore retention defaults are 180 days for ride sessions, feedback and comple
 
 ### 3.5 Authentication
 
-Eki uses Google sign-in only (`frontend/src/lib/firebaseAuth.ts:30`, `frontend/src/hooks/useAuth.ts:651,696`). There is no phone sign-in, so there are no SMS charges. The Phone provider is turned off in the Firebase console of `bustrack-be165` (checked 2026-11-29); the planned `eki-production` project is not provisioned yet and has not been checked (#575). If phone sign-in is ever added, set an SMS region policy that allows only India and the `sent_sms_count` alert before turning it on. MAU is at most the number of distinct people who sign in during a month. Every scenario in Section 4 stays below 50,000 MAU.
+Eki uses Google sign-in only (`frontend/src/lib/firebaseAuth.ts:30`, `frontend/src/hooks/useAuth.ts:655,700`). There is no phone sign-in, so there are no SMS charges. The Phone provider is turned off in the Firebase console of `bustrack-be165` (checked 2026-11-29); the planned `eki-production` project is not provisioned yet and has not been checked (#575). If phone sign-in is ever added, set an SMS region policy that allows only India and the `sent_sms_count` alert before turning it on. MAU is at most the number of distinct people who sign in during a month. Every scenario in Section 4 stays below 50,000 MAU.
 
 ### 3.6 Hosting
 
 The frontend is a static export (`frontend/next.config.ts:92`) served from `frontend/out` (`firebase.json:13`). It publishes source maps (`frontend/next.config.ts:101`), which count toward storage but are excluded from the service worker precache (`scripts/generate-sw.mjs:49-52`). Files under `/_next/static/` carry a one-year immutable cache header (`firebase.json:77-81`), so a returning device fetches mostly HTML until the next deploy changes the chunk names. Hosting has no rewrites to the backend (`firebase.json`): browsers and trackers call the Cloud Run origin directly, so backend responses are not Hosting transfer ([Hosting rewrite check](../api/HTTP_CONTRACT.md#34-hosting-rewrite-check)).
 
-Measured on a local production build of 2026-10-29. The measurement predates the transit artwork and the self-hosted Roboto and Playfair Display fonts (`frontend/src/app/layout.tsx:12-21`), so measure again before relying on it:
+Measured on a local production build of 2026-10-29. The measurement predates the transit artwork and the self-hosted Roboto and Playfair Display fonts (`frontend/src/app/layout.tsx:13-22`), so measure again before relying on it:
 
 | Item | Size |
 |---|---|
