@@ -21,6 +21,8 @@ import { ExecutionDeadline, TelemetryExecutionFailure, currentExecutionDeadline 
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONAL_ANCHOR_CONFIRM_MS, TELEMETRY_REACQUIRE_AFTER_MS } from "../lib/telemetryMotion";
 import { restoreDurableRide } from "./durableRideRecovery";
+import { scheduledRouteAt, serviceTimeZone, storedRouteSchedule, type RouteWindow } from "../lib/busRouteSchedule";
+import { switchToScheduledRoute, type ScheduledSwitchOutcome, type ScheduledSwitchRequest } from "./scheduledRouteSwitch";
 import { abandonedRideThresholdMs, rideNoProgressThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
@@ -79,7 +81,7 @@ export interface DeviceAssignment {
 
 export type DeviceCredentialResult =
   | { status: "invalid" | "unassigned" }
-  | { status: "assigned"; assignment: DeviceAssignment };
+  | { status: "assigned"; assignment: DeviceAssignment; routeSchedule?: RouteWindow[] };
 
 export class DeviceCredentialVerificationInvalidatedError extends Error {
   constructor() { super("Device credentials changed during verification; retry with the current registry."); }
@@ -87,6 +89,8 @@ export class DeviceCredentialVerificationInvalidatedError extends Error {
 
 interface CredentialCacheEntry {
   assignment: DeviceAssignment | null;
+  /** The bus's route schedule when the credential was read (empty without one). */
+  routeSchedule?: RouteWindow[];
   unassigned: boolean;
   secretDigest: Buffer | null;
   expiresAt: number;
@@ -474,7 +478,7 @@ export async function checkDeviceCredentials(
       cached.secretDigest &&
       safeBufferEqual(suppliedDigest, cached.secretDigest)
     ) {
-      return { status: "assigned", assignment: cached.assignment };
+      return { status: "assigned", assignment: cached.assignment, routeSchedule: cached.routeSchedule };
     }
     return { status: cached.unassigned && cached.secretDigest && safeBufferEqual(suppliedDigest, cached.secretDigest) ? "unassigned" : "invalid" };
   }
@@ -513,7 +517,7 @@ export async function checkDeviceCredentials(
       previouslyVerified.expiresAt + CREDENTIAL_STALE_GRACE_MS > now &&
       previouslyVerified.expiresMonotonicAt + CREDENTIAL_STALE_GRACE_MS > performance.now()
     ) {
-      return { status: "assigned", assignment: previouslyVerified.assignment };
+      return { status: "assigned", assignment: previouslyVerified.assignment, routeSchedule: previouslyVerified.routeSchedule };
     }
     throw error;
   }
@@ -589,14 +593,17 @@ function fillDeviceCredentials(
 
     // Read at publish time, so a fill that outlives a disconnect gets 60 s.
     const lifetimeMs = verifiedCredentialLifetimeMs();
+    // An invalid stored schedule reads as none, so the tracker never switches on it.
+    const routeSchedule = storedRouteSchedule(bus?.routeSchedule, assignedRoutes);
     const published = publish({
       assignment,
+      routeSchedule,
       unassigned: false,
       secretDigest: suppliedDigest,
       expiresAt: now + lifetimeMs,
       expiresMonotonicAt: fillStartedAt + lifetimeMs,
     });
-    return published ? { status: "assigned", assignment } : { status: "invalid" };
+    return published ? { status: "assigned", assignment, routeSchedule } : { status: "invalid" };
   });
 }
 
@@ -1031,6 +1038,107 @@ async function executeDeviceTelemetry(
   return { ok: true, duplicate: !persisted.committed };
 }
 
+/** After a scheduled switch that did not happen (ride in progress, changed registry, failure), wait this long before trying again. */
+export const SCHEDULED_SWITCH_RETRY_MS = 60_000;
+const scheduledSwitchRetryAt = new Map<string, number>();
+
+function deferScheduledSwitch(deviceId: string, now: number): void {
+  if (scheduledSwitchRetryAt.size >= 1_000 && !scheduledSwitchRetryAt.has(deviceId)) {
+    scheduledSwitchRetryAt.delete(scheduledSwitchRetryAt.keys().next().value!);
+  }
+  scheduledSwitchRetryAt.set(deviceId, now + SCHEDULED_SWITCH_RETRY_MS);
+}
+
+export function resetScheduledSwitchRetriesForTests(): void { scheduledSwitchRetryAt.clear(); }
+
+/**
+ * How long a fix waits for its scheduled switch. A slower move (a contended
+ * transaction, a cold connection) goes on in the background and the fix is
+ * stored on the current route: past the 5 s dependency budget the request
+ * would be answered 503 and the tracker would back off for 30 s, and past
+ * 2 s a second request from the tracker queued behind this one expires.
+ */
+export const SCHEDULED_SWITCH_WAIT_MS = 2_000;
+
+class ScheduledSwitchStillRunning extends Error {
+  constructor() { super(`The scheduled route switch took longer than ${SCHEDULED_SWITCH_WAIT_MS} ms; it continues in the background.`); }
+}
+
+/** Waits at most SCHEDULED_SWITCH_WAIT_MS for a switch; a failure after that is still recorded. */
+function awaitScheduledSwitch(deviceId: string, work: Promise<ScheduledSwitchOutcome>): Promise<ScheduledSwitchOutcome> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stillRunning = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new ScheduledSwitchStillRunning());
+      work.catch(error => recordBackgroundFailure("devices.routeSchedule", "Scheduled route switch",
+        `[RouteSchedule] Background switch failed for ${deviceId}:`, error));
+    }, SCHEDULED_SWITCH_WAIT_MS);
+  });
+  return Promise.race([work, stillRunning]).finally(() => clearTimeout(timer));
+}
+
+export interface ScheduledAssignmentOptions {
+  switchRoute: (request: ScheduledSwitchRequest) => Promise<ScheduledSwitchOutcome>;
+  /** Verifies the credential again after a switch, so the fix runs on the new assignment and revision. */
+  reauthenticate: () => Promise<DeviceCredentialResult>;
+  timeZone?: string;
+}
+
+/**
+ * The assignment a fix runs on. When the bus's route schedule names another
+ * of its routes at `now`, the tracker is moved there first
+ * (`scheduledRouteSwitch.ts`), so the first fix of a window already runs on
+ * the scheduled route. Without a schedule, inside the current route's window
+ * or outside every window, this is the verified assignment unchanged and
+ * costs no reads. A switch that cannot happen yet (a ride holds the bus),
+ * fails, or is still running after SCHEDULED_SWITCH_WAIT_MS is retried after
+ * SCHEDULED_SWITCH_RETRY_MS; the fix is never rejected for it.
+ */
+export async function scheduledAssignment(
+  deviceId: string,
+  credential: { assignment: DeviceAssignment; routeSchedule?: RouteWindow[] },
+  now: number,
+  options: ScheduledAssignmentOptions,
+): Promise<DeviceAssignment> {
+  const { assignment } = credential;
+  if (!credential.routeSchedule?.length) return assignment;
+  const target = scheduledRouteAt(credential.routeSchedule, now, options.timeZone ?? serviceTimeZone());
+  if (!target || target === assignment.routeId) return assignment;
+  if ((scheduledSwitchRetryAt.get(deviceId) ?? 0) > now) return assignment;
+  try {
+    const outcome = await options.switchRoute({
+      deviceId, busId: assignment.busId, routeId: assignment.routeId,
+      assignmentRevision: assignment.assignmentRevision ?? 0, targetRouteId: target, now,
+    });
+    if (outcome.result === "stale") {
+      // The registry or bus changed since this credential was cached (another
+      // instance moved the tracker, and its invalidation has not arrived). Read
+      // it again rather than store fixes on an assignment the tombstone refuses
+      // until the cache expires (up to 15 min).
+      deferScheduledSwitch(deviceId, now);
+      invalidateDeviceCredentialCache(deviceId);
+      const current = await options.reauthenticate();
+      return current.status === "assigned" ? current.assignment : assignment;
+    }
+    if (outcome.result !== "switched") {
+      // A completed leftover retirement leaves the switch for the next fix.
+      if (outcome.result !== "retirement_completed") deferScheduledSwitch(deviceId, now);
+      return assignment;
+    }
+    scheduledSwitchRetryAt.delete(deviceId);
+    invalidateDeviceCredentialCache(deviceId);
+    const next = await options.reauthenticate();
+    if (next.status === "assigned") return next.assignment;
+    throw new Error(`Device ${deviceId} could not be verified after its scheduled route switch.`);
+  } catch (error) {
+    deferScheduledSwitch(deviceId, now);
+    recordBackgroundFailure("devices.routeSchedule", "Scheduled route switch", error instanceof ScheduledSwitchStillRunning
+      ? `[RouteSchedule] Switch to ${target} for ${deviceId} is still running; this fix stays on ${assignment.routeId}:`
+      : `[RouteSchedule] Switch to ${target} failed for ${deviceId}; retrying in ${SCHEDULED_SWITCH_RETRY_MS / 1000} s:`, error);
+    return assignment;
+  }
+}
+
 export async function ingestDeviceTelemetry(
   deviceId: string, secret: string, sample: TelemetryPayload, now = Date.now(),
   context: DeviceCredentialContext = {},
@@ -1055,9 +1163,15 @@ export async function ingestDeviceTelemetry(
       if (credential.status !== "assigned") {
         return { ok: false, reason: credential.status === "unassigned" ? "unassigned" : "credentials" };
       }
-      return ingestionExecution.run(deviceId, () => {
+      return ingestionExecution.run(deviceId, async () => {
         deadline.assert();
-        return executeDeviceTelemetry(deviceId, credential.assignment, sample, now, deadline);
+        const assignment = await scheduledAssignment(deviceId, credential, now, {
+          switchRoute: request => deadline.dependency("route schedule", () => awaitScheduledSwitch(deviceId,
+            switchToScheduledRoute(request, { publishInvalidation: publishDeviceCredentialInvalidation }))),
+          reauthenticate: () => authenticateTelemetryDevice(deviceId, secret, now, deadline, context),
+        });
+        deadline.assert();
+        return executeDeviceTelemetry(deviceId, assignment, sample, now, deadline);
       });
     });
     return await deadline.waitForResponse(operation);

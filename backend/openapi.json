@@ -12910,6 +12910,34 @@
             },
             "minItems": 0,
             "maxItems": 50
+          },
+          "routeSchedule": {
+            "description": "Time windows in the service time zone (SERVICE_TIME_ZONE, default Asia/Kolkata) during which the vehicle's trackers run one of its assignedRoutes. A tracker reporting inside another route's window is moved to it once the vehicle has no ride in progress. Windows must not overlap and must end after they start on the same day. An empty list removes the schedule; omitted keeps the saved one (409 when the request removes a route it names).",
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "routeId",
+                "start",
+                "end"
+              ],
+              "properties": {
+                "routeId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                },
+                "start": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "end": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                }
+              }
+            }
           }
         },
         "required": [

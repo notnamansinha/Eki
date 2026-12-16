@@ -5,6 +5,8 @@ export interface BusData {
   name: string; // The display name e.g. "Red Line Express"
   assignedRoutes?: string[]; // Routes it should run on
   assignedRouteId?: string; // Legacy single-route assignment
+  /** Time windows during which its trackers run one of its routes (see lib/busRouteSchedule.ts). */
+  routeSchedule?: { routeId: string; start: string; end: string }[];
 }
 
 /**

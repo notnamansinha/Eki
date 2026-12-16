@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 5.2 | Current | 2026-12-15 |
+| EKI-GEN-005 | 5.3 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -70,6 +70,7 @@ The template is a production template. Copied unchanged, it sets `NODE_ENV=produ
 | `REROUTE_TERMINUS_RADIUS_M` | No | `300` | No reroute when only the final stop remains and the bus is within this many metres of it, or has reached it along its road during the leg and drove on. A whole number; `0` disables the guard. | `services/telemetryRouteService.ts`, `lib/rerouteGuard.ts` |
 | `ABANDONED_RIDE_THRESHOLD_HOURS` | No | `12` | Inactivity after which the worker ends a `pending`, `armed` or `active` session as `interrupted`. Values below `1`, or too large to count in milliseconds, use the default. An automatic return that has not departed gets at least 24 hours. A ride that stopped progressing is completed first under `RIDE_NO_PROGRESS_HOURS`. | `services/abandonedRideReconciler.ts`, `services/abandonedRideReconciliationLogic.ts` |
 | `RIDE_NO_PROGRESS_HOURS` | No | `3` | Hours without a new stop after which the worker completes an `active` session that has a record for at least one stop, with `completionReason: "no_progress_timeout"`, even while its tracker keeps reporting. The hourly sweep closes it up to an hour later. The bus did not reach its terminus, so no `completed_trips` record or automatic return is written, and the next fix starts a new automatic ride. The first fix after a silence longer than this (or than `ABANDONED_RIDE_THRESHOLD_HOURS`, if shorter) on a ride under way is marked `rideSilence`, so the worker leader settles the ride before that fix can credit a stop. Values below `1`, or too large to count in milliseconds, use the default. | `services/abandonedRideReconciler.ts`, `services/abandonedRideReconciliationLogic.ts` |
+| `SERVICE_TIME_ZONE` | No | `Asia/Kolkata` | IANA time zone of vehicle route schedules (`buses/{id}.routeSchedule`, Fleet & People "Route times"). A tracker whose fix arrives inside a window for another of the vehicle's routes is moved to that route once no ride holds the vehicle. An empty or unknown zone uses the default. Keep it equal to the frontend's `NEXT_PUBLIC_SERVICE_TIME_ZONE`. | `lib/busRouteSchedule.ts`, `services/scheduledRouteSwitch.ts`, `services/deviceTelemetryService.ts` |
 
 ### 3.4 Rate limits and authentication
 
@@ -167,7 +168,7 @@ All frontend variables are `NEXT_PUBLIC_*` values: Next.js compiles them into th
 | `NEXT_PUBLIC_BACKEND_URL` | Yes | None | Backend origin for all HTTP commands, without a path or query. HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]`. The build writes this origin into the Hosting CSP `connect-src`. | `src/lib/apiClient.ts` and callers, `scripts/update-csp.mjs` |
 | `NEXT_PUBLIC_SITE_URL` | No | `https://bustrack-be165.web.app` | Canonical origin for metadata, `robots.txt` and the sitemap. Must be an origin without path, query, fragment or credentials. HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]` outside production builds. | `src/lib/siteMetadata.ts` |
 | `NEXT_PUBLIC_SITE_INDEXING` | No | Enabled | `false` disables search indexing and sitemap discovery; any other value enables them. Use `false` for every non-production build except the staging host, which stays indexable as the public pilot until the production project exists ([OPS-04](operations/ARCHITECTURE_RISK_REGISTER.md#311-ops-04-the-staging-host-is-indexable-without-access-control)). | `src/lib/siteMetadata.ts` |
-| `NEXT_PUBLIC_SERVICE_TIME_ZONE` | No | `Asia/Kolkata` | IANA time zone for ride history timestamps. | `src/components/admin/RideHistoryPanel.tsx` |
+| `NEXT_PUBLIC_SERVICE_TIME_ZONE` | No | `Asia/Kolkata` | IANA time zone for ride history timestamps, and the zone Fleet & People names for vehicle route times. Keep it equal to the backend's `SERVICE_TIME_ZONE`. | `src/components/admin/RideHistoryPanel.tsx`, `src/components/admin/FleetManagementPanel.tsx` |
 | `NEXT_PUBLIC_PASSENGER_BUS_START_TIME` | No | `8:00 am` | Service start time shown to passengers when no bus is running and the admin setting is empty. | `src/config/passenger.ts` |
 | `NEXT_PUBLIC_DEMO_RIDE` | No | Disabled | `true` lists the demo ride in Live routes; unset or any other value hides it. Leave it unset for deployed builds: it is for recordings and the [demo ride fixture](e2e/demo-ride/README.md), and the app tour has its own ride. The demo ride is a scripted bus simulated in the browser, marked "Not a real bus", that never contacts Firebase or the backend ([SRS FR-PAS-059](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md#325-boarding)). | `src/lib/demoRide.ts` |
 | `NEXT_PUBLIC_BUS_EXPIRY_MS` | No | `300000` | How long a silent bus stays on the passenger map and route list; Live Ops never removes it. The passenger "Live tracking lost" threshold is the smaller of 30 s and half this value; "Updates delayed" is the smaller of 12 s and that threshold. | `src/lib/liveBusFreshness.ts` |

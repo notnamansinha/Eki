@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 5.0 | Current | 2026-12-15 |
+| EKI-OPS-009 | 5.1 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -57,6 +57,21 @@ The backend starts a service when an accepted fix meets every condition below. I
 | The fix is at most 60 s old and at most 10 s in the future, has HDOP between 0 and 4, and is not marked `uncertain` | Telemetry |
 
 Admission runs in a bounded per-bus queue outside the telemetry acknowledgement, so the device's request is answered without waiting for the session. A blocked bus is retried after 30 s; a failed attempt after 2 s. The backend uses the same session operation as the authenticated API, with a fixed idempotency key and the durable per-bus lock, so retries and several backend instances create one session. If a start is interrupted, the live record carries `serviceSetupPending` and the next accepted fix completes it. A device registry change clears the 30 s back-off at once.
+
+### 3.1 Route schedule: one bus on different routes by time
+
+A bus with two or more assigned routes can carry a route schedule (Fleet & People, "Route times"): windows in `SERVICE_TIME_ZONE` (default `Asia/Kolkata`) during which its tracker runs one of those routes. For example, Bus01 runs route_01 from 06:00 to 12:00 and route_02 from 17:00 to 21:00. Before a fix is stored, ingest compares the bus's schedule with the server time. When the window names another route than the device's, the device is moved to that route first, so the first fix of a window already runs on the scheduled route and admission starts the service there ([`scheduledRouteSwitch.ts`](../../backend/src/services/scheduledRouteSwitch.ts)).
+
+| Situation at the start of a window | Result |
+|---|---|
+| No ride holds the bus | The device moves at once, with the checks of an administrator's device reassignment: new assignment revision, old live record tombstoned, cached credentials dropped. |
+| A ride on the old route is `pending` or `armed` and has not left its first stop (a bus idling between services arms one) | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, its lock and ride record are released without a pause, and the device moves. |
+| A ride has left its first stop, or another ride holds the bus or the target route | The device stays on its route. The fix is stored there, and the move is tried again 60 s later, so it happens after the ride completes or is closed. |
+| The registry, bus, schedule or target changed since the credential was read (for example another backend instance moved the device first) | Nothing is written. The credential is read again, so this fix is stored on the current registry, and the move is tried again 60 s later. |
+| The move takes longer than 2 s (a contended transaction or a cold connection) | The fix is stored on the current route and answered as usual, never 503; the move finishes in the background, and the fixes after it run on the scheduled route. |
+| Firestore has moved the device, but dropping the cached credentials or tombstoning the old live record fails | The move stands and the fix is stored on the scheduled route; each step is tried on its own and the failure is recorded. A pending retirement is completed by the next switch or device save. |
+
+Outside every window the device stays on the route it last ran. The schedule is read with the device credential and cached with it; saving the bus with its route times drops that cache, so the next fix uses the new schedule. A save without route times (an admin tab loaded before they existed) keeps the saved ones. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
 
 ## 4. Direction and stop progress
 

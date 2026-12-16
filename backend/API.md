@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 8.2 | Current | 2026-12-15 |
+| EKI-API-001 | 8.3 | Current | 2026-12-15 |
 
 ## 1. Introduction
 
@@ -552,9 +552,10 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 
 `PUT /api/fleet/buses/:id`
 
-- Request: `{"name","assignedRoutes"}`. `name` has 1 to 100 characters; `assignedRoutes` is a list of up to 50 route IDs and is empty when omitted.
-- Success: 200 `{"saved":true}`. Creates or updates `buses/{id}` with only `id`, `name` and `assignedRoutes`, removes the legacy `assignedRouteId`, and republishes the authorization of operators assigned to the bus.
-- Errors: 400 invalid data or unknown route; 409 removing the last route while operators are assigned, or removing a route with an active ride or a registered device; 500.
+- Request: `{"name","assignedRoutes","routeSchedule"}`. `name` has 1 to 100 characters; `assignedRoutes` is a list of up to 50 route IDs and is empty when omitted. `routeSchedule` is an optional list of up to 12 time windows `{"routeId","start","end"}`: `start` and `end` are 24-hour `HH:mm` times in the service time zone (`SERVICE_TIME_ZONE`, default `Asia/Kolkata`), `end` is after `start` on the same day, `routeId` is one of `assignedRoutes`, and windows do not overlap. An empty list removes the schedule. Omitted keeps the saved schedule, so an admin tab loaded before route schedules existed cannot erase it; such a request is refused (409) when it removes a route the saved schedule names.
+- Success: 200 `{"saved":true}`. Creates or updates `buses/{id}` with only `id`, `name`, `assignedRoutes` and `routeSchedule` (sorted by start), removes the legacy `assignedRouteId`, drops the cached credentials of the bus's devices when `routeSchedule` is given, so they read the new schedule on their next fix, and republishes the authorization of operators assigned to the bus.
+- Route schedule: a device whose fix arrives inside a window for another of the bus's routes is moved to that route before the fix is stored, with the checks of `PUT /api/devices/:deviceId`. A ride holds the bus until it ends, except a ride on the old route that is `pending` or `armed` and has not left its first stop: that ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`. A move that cannot happen yet is retried after 60 s. A fix waits at most 2 s for a move; a slower one finishes in the background and that fix is stored on the current route, so the request is not answered 503. Outside every window the device stays on its route.
+- Errors: 400 invalid data, unknown route or invalid route schedule (the message names the problem); 409 removing the last route while operators are assigned, removing a route with an active ride or a registered device, or, without `routeSchedule`, removing a route the saved schedule names; 500.
 
 #### 3.9.3 Delete a bus
 
