@@ -13369,7 +13369,7 @@ Created `2026-08-09T18:45:51Z`; state **closed**; older. Current regression link
 
 **Problem:** `time_t` on ESP32 is 32-bit. After 2038-01-19, `gettimeofday` overflows, `epochMilliseconds()` goes negative, `clockIsSynchronized()` returns false, and publishing halts permanently. `UTC_YEAR_MAX=2099` in the clock policy is unattainable.
 
-**Evidence:** `hardware/include/clock_policy.h:10`; `hardware/src/main.cpp:422-426`.
+**Evidence:** `hardware/include/clock_policy.h:10`; `hardware/src/main.cpp:449-453`.
 
 **Impact:** Latent fault ~12 years out; cheap to future-proof now (use int64 epoch or clamp).
 
@@ -13394,7 +13394,7 @@ Created `2026-08-09T18:45:50Z`; state **closed**; older. Current regression link
 
 **Problem:** Permanent/reject retry delays (`HTTPS_CONFIGURATION_RETRY_MS` and rate-limit delays are >=60s) are longer than the 55s freshness margin, so any sample held for those statuses is always dropped as stale when the retry finally runs — the retry machinery for those statuses is dead code in practice.
 
-**Evidence:** `hardware/src/main.cpp:38` (55s margin), `:937-941`, `:371-380`, `:729-730`; `hardware/include/telemetry_policy.h:66-70` (>=60s delays).
+**Evidence:** `hardware/src/main.cpp:40` (55s margin), `:937-941`, `:371-380`, `:729-730`; `hardware/include/telemetry_policy.h:106-110` (>=60s delays).
 
 **Fix:** Align retry hold times with the freshness margin, or skip holding samples for permanent statuses entirely.
 
@@ -13417,7 +13417,7 @@ Created `2026-08-09T18:45:48Z`; state **closed**; older. Current regression link
 
 **Problem:** The diagnostics publish path records "attempted" before the request completes and never retries transport/5xx/429 failures, so remote diagnostics can silently miss events.
 
-**Evidence:** `hardware/src/main.cpp:793-799`, `:811-819`.
+**Evidence:** `hardware/src/main.cpp:838-844`, `:811-819`.
 
 **Fix:** Record only after a successful send, or retry with backoff like telemetry.
 
@@ -13583,7 +13583,7 @@ Created `2026-08-09T18:45:37Z`; state **closed**; older. Current regression link
 
 **Problem:** `currentFix()` rejects when `gps.location.age() > 5000` but never checks the age of `hdop`, `speed`, or `course`. If the receiver emits RMC (location/speed/course stay fresh) while GGA fails or stalls, HDOP stays valid-but-stale (or the reverse) and the gate passes on hours-old quality data.
 
-**Evidence:** `hardware/src/main.cpp:828-843`.
+**Evidence:** `hardware/src/main.cpp:873-888`.
 
 **Impact:** Fixes accepted on stale signal-quality data; HDOP reject threshold effectively disabled in that receiver failure mode.
 
@@ -13682,7 +13682,7 @@ Created `2026-08-09T18:45:31Z`; state **closed**; older. Current regression link
 
 **Problem:** The ETA effect returns early when `buses.size === 0` WITHOUT clearing `arrivalTimestampsRef`/`stopETAs`, and is not reset on route change. The 15s UI interval keeps counting down stale arrivals to "0 min" for stops with no live bus; a route switch flashes the previous route's ETAs.
 
-**Evidence:** `frontend/src/components/maps/PassengerMap.tsx:388-391`, `:434-439`.
+**Evidence:** `frontend/src/components/maps/PassengerMap.tsx:449-452`, `:434-439`.
 
 **Impact:** Passengers see misleading "arriving now" ETAs after the bus has gone; wrong ETA flash on route change. Silent (no error state).
 
@@ -13706,7 +13706,7 @@ Created `2026-08-09T18:45:29Z`; state **closed**; older. Current regression link
 
 **Problem:** Per-node processing is serialized via `telemetryQueues`, but `child_removed` is handled outside that queue. A queued snapshot processed after `runStaleSweep` removes the node can call `.update()` on the removed path and RECREATE it (phantom bus) with stale computed lifecycle and no fresh timestamp, resurrecting an offline node for up to the next sweep interval.
 
-**Evidence:** `backend/src/services/tripStateEngine.ts:371-379` (plain `update()`), `:568-576` (`child_removed`), `:608-637` (stale sweep removals).
+**Evidence:** `backend/src/services/tripStateEngine.ts:442-450` (plain `update()`), `:568-576` (`child_removed`), `:608-637` (stale sweep removals).
 
 **Impact:** Phantom/offline-but-`in_service` bus nodes with stale coordinates on the live map. Narrow trigger (device dying exactly around a state transition) but a genuine ordering race with no test coverage.
 
@@ -13751,7 +13751,7 @@ Created `2026-08-09T18:45:26Z`; state **closed**; older. Current regression link
 
 **Problem:** After the engine completes a ride it schedules a 30s pending cleanup. If the driver taps start again inside that window, `/shifts/start`'s resume branch re-arms the OLD completed session: the live node keeps `tripState:"completed"` (the reducer treats it as terminal), the new ride never reaches `in_service`, and ~30s later the pending cleanup still matches and flips the just-restarted node to offline.
 
-**Evidence:** `backend/src/routes/shifts.ts:136-191` (resume branch matches `status:"active"` + same driver + `sessionId`, re-arms even when `tripState === "completed"`); `backend/src/services/tripStateEngine.ts:421-423` (cleanup cancelled only for non-completed data), `:503-539` (30s pending cleanup; guard passes because resume preserved `tripState`/`sessionId`); `tripStateReducer.ts:170-184` (completed is terminal).
+**Evidence:** `backend/src/routes/shifts.ts:136-191` (resume branch matches `status:"active"` + same driver + `sessionId`, re-arms even when `tripState === "completed"`); `backend/src/services/tripStateEngine.ts:595-597` (cleanup cancelled only for non-completed data), `:503-539` (30s pending cleanup; guard passes because resume preserved `tripState`/`sessionId`); `tripStateReducer.ts:170-184` (completed is terminal).
 
 **Impact:** In the natural demo flow (bus completes the final stop at the terminus, driver immediately starts the next run) the restart appears to succeed but the bus stays frozen at `completed`, never advances stops, and flips offline ~30s later. Contradictory session/completed-trip records.
 
@@ -13772,7 +13772,7 @@ Created `2026-08-09T18:45:24Z`; state **closed**; older. Current regression link
 
 **Problem:** The recovery/provisioning portal (from #61) binds port 80 on all interfaces. When a credential fault is latched (rotated/revoked device secret or backend registry change — a documented fleet procedure), the portal stays up even while the device is connected to campus Wi-Fi, so the "WPA2-protected" config mode is also reachable at the device's STA IP from the whole campus network. The only remaining gate is a freely fetchable CSRF token → unauthenticated configuration takeover (Wi-Fi creds, device secret, backend URL; position spoofing or redirecting telemetry to an attacker backend).
 
-**Evidence:** `hardware/src/recovery_portal.cpp:130` (`RecoveryPortal::RecoveryPortal() : server_(80)`), `:267-273` (`WiFi.softAP` + `server_.begin()`); WebServer→WiFiServer binds `INADDR_ANY`. `hardware/src/main.cpp:530-536` stops the portal only when `connected && active && !credentialFaultActive`; `:734`/`:762` latch `credentialFaultActive`. `handleRoot` serves the CSRF token to any client; `handleProvisioningUpdate` accepts POST /provision.
+**Evidence:** `hardware/src/recovery_portal.cpp:130` (`RecoveryPortal::RecoveryPortal() : server_(80)`), `:267-273` (`WiFi.softAP` + `server_.begin()`); WebServer→WiFiServer binds `INADDR_ANY`. `hardware/src/main.cpp:557-563` stops the portal only when `connected && active && !credentialFaultActive`; `:734`/`:762` latch `credentialFaultActive`. `handleRoot` serves the CSRF token to any client; `handleProvisioningUpdate` accepts POST /provision.
 
 **Impact:** Device hijack from the network while the device is in fault mode; the WPA2 gate is bypassed entirely via the STA interface.
 

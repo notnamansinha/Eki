@@ -48,10 +48,10 @@ None of these values is configurable at run time.
 
 | Item | Value | Source |
 |---|---|---|
-| Entry lifetime | No expiry while the watcher is current; otherwise 5 min, monotonic | `backend/src/services/telemetryRouteService.ts:67`, `backend/src/services/telemetryRouteService.ts:190` |
-| Catalog and generation table size | 1,000 routes each, least recently used | `backend/src/services/telemetryRouteService.ts:112`, `backend/src/services/telemetryRouteService.ts:116` |
+| Entry lifetime | No expiry while the watcher is current; otherwise 5 min, monotonic | `backend/src/services/telemetryRouteService.ts:75`, `backend/src/services/telemetryRouteService.ts:198` |
+| Catalog and generation table size | 1,000 routes each, least recently used | `backend/src/services/telemetryRouteService.ts:120`, `backend/src/services/telemetryRouteService.ts:124` |
 | Watcher reconnect delay | 1 s, doubling to 30 s, shared by both subscribers | `backend/src/services/routeCatalogWatcher.ts:27` |
-| Largest accepted encoded polyline | 500,000 characters | `backend/src/services/telemetryRouteService.ts:70` |
+| Largest accepted encoded polyline | 500,000 characters | `backend/src/services/telemetryRouteService.ts:78` |
 | Watcher start | Every replica, with its workers (`WORKER_START_MODE`) | `backend/src/server.ts:341`, `backend/src/services/workerStartup.ts` |
 
 ## 5. Failure modes and recovery
