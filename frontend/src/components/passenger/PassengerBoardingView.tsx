@@ -336,9 +336,9 @@ export default function PassengerBoardingView({
   const tripPassed = rideOrderKnown && !hasJoined && !restorePending && stopsChosen && isBehindBus(progress?.states[alightingIndex]);
   // Published minutes round up, so 1 means at most 60 s away.
   const boardingMinutes = boarding && !stopEstimates?.unavailable ? stopEstimates?.minutes[boarding.id] : undefined;
-  // While the ETA is withheld until the bus's speed is stable (#666), the map
-  // still says from the bus position alone when it is a minute or less from the
-  // stop, or at the stop's point on the road. Boarding uses either signal.
+  // The map also says, from its estimate before any minute is carried (#666),
+  // when the bus is a minute or less from the stop, or at the stop's point on
+  // the road. Boarding uses either signal.
   const signalled = (stopIds?: readonly string[]) => Boolean(boarding && !stopEstimates?.unavailable && stopIds?.includes(boarding.id));
   const boardingReached = boardingMinutes === 0 || signalled(stopEstimates?.arrivingStopIds);
   const boardingWithinMinute = boardingReached || (typeof boardingMinutes === "number" && boardingMinutes <= 1)

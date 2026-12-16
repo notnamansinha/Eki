@@ -30,7 +30,9 @@ vi.mock("@/lib/vehicleEtaSpeed", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/vehicleEtaSpeed")>();
   return { ...actual, VehicleSpeedSmoother: class {
     private real = new actual.VehicleSpeedSmoother();
-    update(at: number, kmh: number, now: number) { return state.realSmoother ? this.real.update(at, kmh, now) : kmh; }
+    private kmh = 0;
+    update(at: number, kmh: number, now: number) { this.kmh = kmh; return state.realSmoother ? this.real.update(at, kmh, now) : kmh; }
+    priceKmh(plannedKmh: number) { return state.realSmoother ? this.real.priceKmh(plannedKmh) : this.kmh; }
   } };
 });
 vi.mock("@/lib/busEta", async (importOriginal) => ({
