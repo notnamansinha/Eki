@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 7.2 | Current | 2026-12-15 |
+| EKI-DAT-001 | 7.2 | Current | 2026-12-16 |
 
 ## 1. Purpose
 
@@ -241,9 +241,9 @@ Retention: the leader prunes routes deleted in Firestore, 5 minutes after it sta
 | Path | Fields | Writer and readers | Retention |
 |---|---|---|---|
 | `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent`. Role sync writes it for every profile, passengers included | Deleted with a passenger account (`privacyDeletionWorker.ts:73`); kept for operators and administrators |
-| `driverRouteAssignments/{driverId}` | `{ {busId}: { {routeId}: true } }` | Written and removed by fleet management and role sync (`backend/src/routes/fleet.ts:125`, `backend/src/syncRoleClaims.ts:82`); read only by fleet reconciliation | Removed on unassignment |
+| `driverRouteAssignments/{driverId}` | `{ {busId}: { {routeId}: true } }` | Written and removed by fleet management and role sync (`backend/src/routes/fleet.ts:127`, `backend/src/syncRoleClaims.ts:82`); read only by fleet reconciliation | Removed on unassignment |
 | `_deviceRateLimits/{deviceId}` | `{startedAt, count}`, a fixed one-minute window | Distributed device rate limiter (`deviceTelemetryService.ts:697`) | Overwritten each window |
-| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:307`, `deviceTelemetryService.ts:950`) | Kept |
+| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:398`, `deviceTelemetryService.ts:1258`) | Kept |
 | `_health` | None | Read on every 30 s health probe to open the connection (`backend/src/lib/healthState.ts:7`) | Not applicable |
 | `users`, `messages` | Legacy trees | No writer or reader | Deleted by the retention sweep after 180 days without activity when `LEGACY_RTDB_RETIRED=true` (`rtdbRetention.ts:142`) |
 
@@ -338,13 +338,13 @@ The durable record of one ride.
 | `failureReason` | string | `shift_conflict` |
 | `automaticTurnaround`, `previousSessionId`, `directionFirestoreSynced` | boolean, string, boolean | Automatic return ride |
 | `adminOnlyReturn` | boolean | The automatic return after a ride (#662, Section 3.1): never boardable; History labels it `Return trip (admin only)` |
-| `boardingCode`, `boardingCodeIssuedAt` | 8-character string, Timestamp | Issued by the legacy boarding code endpoint, `POST /api/sessions/{sessionId}/boarding-code` or `POST /api/v2/ride-sessions/{sessionId}/boarding-code`, which the Eki web app does not call. Boarding does not check it (`backend/src/routes/sessions.ts:175`) |
+| `boardingCode`, `boardingCodeIssuedAt` | 8-character string, Timestamp | Issued by the legacy boarding code endpoint, `POST /api/sessions/{sessionId}/boarding-code` or `POST /api/v2/ride-sessions/{sessionId}/boarding-code`, which the Eki web app does not call. Boarding does not check it (`backend/src/routes/sessions.ts:186`) |
 | `path` | legacy | Declared in the admin history type only; no code writes or reads it |
 
 | Item | Value |
 |---|---|
 | Writers | Ride start (`rideSessionStart.ts`), boarding (`sessions.ts:325`), trip-state engine progress and completion (`tripStateEngine.ts:916-925`, `tripStateEngine.ts:1340-1348`), stop endpoint (`shifts.ts:354`), abandoned-ride reconciler |
-| Readers | Admin Ride History (`frontend/src/components/admin/RideHistoryPanel.tsx:202`, ordered by `armedAt` and by `startTime`) and feedback rules. The client rule also admits the assigned current driver, but no browser screen reads the document as a driver |
+| Readers | Admin Ride History (`frontend/src/components/admin/RideHistoryPanel.tsx:256`, ordered by `armedAt` and by `startTime`) and feedback rules. The client rule also admits the assigned current driver, but no browser screen reads the document as a driver |
 | Client rule | Read by a current admin or the assigned current driver; no writes (`firestore.rules:111`) |
 | Retention | Terminal sessions are deleted recursively 180 days after `endTime` (`RIDE_SESSION_RETENTION_DAYS`) and on admin history deletion (Section 7) |
 
@@ -396,7 +396,7 @@ Clients cannot read or write any of these collections, by explicit rule or throu
 | Collection | Fields | Writer and purpose | Retention |
 |---|---|---|---|
 | `devices/{deviceId}` | `deviceId`, `busId`, `routeId`, `enabled`, `assignmentRevision`, `secretHash` (salt and scrypt key in hex), `credentialRotatedAt`, `updatedAt`, optional `disabledAt`, `pendingAssignmentRetirement` and `scheduledRouteSwitchAt` (epoch ms of the last move to a scheduled route) | Provisioning script, admin device endpoints and the scheduled route switch on telemetry ingest (`backend/src/provisionDevice.ts:80`, `backend/src/routes/devices.ts:427`, `backend/src/services/scheduledRouteSwitch.ts`); one device per bus and route | Admin |
-| `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields (including `adminOnlyReturn`) on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:760`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:1009`) | Deleted at completion, early end or reconciliation |
+| `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields (including `adminOnlyReturn`) on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:928`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:1183`) | Deleted at completion, early end or reconciliation |
 | `_active_bus_locks/{busId}` | `busId`, `routeId`, `driverId`, `sessionId`, `direction`, optional `automaticTurnaround`, `adminOnlyReturn` and direction fields, `createdAt`, `updatedAt` | One non-terminal ride per bus; created in the ride-start transaction (`rideSessionStart.ts:420`) | Deleted with the ride's terminal state |
 | `_ride_session_creation_keys/{hash}` | `driverId`, `busId`, `routeId`, `sessionId`, `createdAt` | Idempotency binding of a ride start; the ID is the SHA-256 of the principal scope and the `Idempotency-Key` (`rideSessionStart.ts:138`) | Kept; survives session deletion |
 | `_userAuthorization/{uid}` | As RTDB Section 3.6 | `publishUserAuthorization`; read by rules (`firestore.rules:21`) | Deleted with a passenger account (`privacyDeletionWorker.ts:67`); kept for operators and administrators |
