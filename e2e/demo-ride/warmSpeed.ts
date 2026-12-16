@@ -7,7 +7,8 @@ export * from "../../frontend/src/lib/vehicleEtaSpeed";
  * The real smoother, started with the history of a bus that has already been
  * driving for 45 s at the demo speed (four moving fixes over more than 45 s,
  * counting the first live one). The demo bus is scripted as already in service,
- * and the passenger ETA is hidden until the smoothed speed is stable (#666).
+ * and until the smoothed speed is stable the passenger ETA is priced at the
+ * route's planned speed (#666), not the demo speed.
  */
 export class VehicleSpeedSmoother extends RealSmoother {
   constructor() {

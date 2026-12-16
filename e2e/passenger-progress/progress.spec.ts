@@ -35,26 +35,28 @@ test("live ETAs stay responsive and ignore the administrator's Live Ops delay", 
   await page.screenshot({ path: info.outputPath("eta-ignores-admin-delay.png"), fullPage: true });
 });
 
-test("a bus that has just appeared shows Calculating until 4 steady moving fixes span 45 s, then a vehicle-based ETA (#666)", async ({ page }) => {
+// On 14 Dec a passenger who opened the map saw "Calculating" for 45 s or more
+// while the bus drove (#666): until its own speed is stable, the ETA is priced at
+// the route's planned speed, here the 25 km/h floor as the route has no plan.
+test("a bus that has just appeared shows an ETA at once, before 4 steady moving fixes span 45 s (#666)", async ({ page }) => {
   await page.clock.install();
   await page.goto("/?cold");
   const picker = page.getByRole("combobox", { name: "Destination station" });
   const delta = page.getByRole("option", { name: "Delta", exact: true });
   await picker.click();
-  await expect(delta).toContainText("Calculating");
-  await expect(delta).not.toContainText(/\d+\s*min/);
+  await expect(delta).toContainText(/\d+\s*min/);
+  await expect(delta).not.toContainText("Calculating");
   await picker.press("Escape");
-  for (const fix of [1, 2, 3]) {
+  for (let fix = 0; fix < 3; fix++) {
     await page.clock.runFor(16_000);
     await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
     await picker.click();
-    if (fix < 3) await expect(delta).toContainText("Calculating");
-    else await expect(delta).toContainText(/\d+\s*min/);
+    await expect(delta).toContainText(/\d+\s*min/);
     await picker.press("Escape");
   }
 });
 
-test("a bus silent for over 150 s loses its ETA until enough moving fixes arrive again (#666)", async ({ page }) => {
+test("a bus silent for over 150 s shows an ETA again from its first fresh fix (#666)", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
   const picker = page.getByRole("combobox", { name: "Destination station" });
@@ -65,7 +67,8 @@ test("a bus silent for over 150 s loses its ETA until enough moving fixes arrive
   await page.clock.runFor(200_000);
   await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
   await picker.click();
-  await expect(delta).toContainText("Calculating");
+  await expect(delta).toContainText(/\d+\s*min/);
+  await expect(delta).not.toContainText("Calculating");
   await picker.press("Escape");
   for (let fix = 0; fix < 3; fix++) {
     await page.clock.runFor(16_000);
