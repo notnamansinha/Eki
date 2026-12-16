@@ -939,10 +939,15 @@ describe("demo ride boarding", () => {
   });
 
   it("says the bus has passed the boarding stop in the drawer instead of calculating", async () => {
+    // Choosing a passed stop sends a late attempt; the drawer asks to change
+    // stops once it finishes without boarding (here the backend judges the bus
+    // short of Beta). Unmocked, the attempt raced a real request.
+    const fetchMock = vi.fn().mockResolvedValue(notYet()); vi.stubGlobal("fetch", fetchMock);
     render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service"
       stopEstimates={{ context: "s", minutes: { gamma: 5 }, nextStopIndex: 2 }} />);
     const drawer = await chooseStops(userEvent.setup(), "Beta", "Gamma");
-    expect(drawer.textContent).toContain("The bus has passed your stop. Change stops?");
+    await waitFor(() => expect(drawer.textContent).toContain("The bus has passed your stop. Change stops?"));
+    expect(fetchMock).toHaveBeenCalledOnce();
     expect(drawer.textContent).not.toContain("alculating");
   });
 
