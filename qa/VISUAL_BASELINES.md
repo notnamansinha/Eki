@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-019 | 1.3 | Current | 2026-12-09 |
+| EKI-TST-019 | 1.4 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -115,7 +115,7 @@ When `@playwright/test` changes version, `scripts/qa-visual.test.mjs` fails with
 
 ## 5. Tolerance
 
-Screenshots are compared with zero differing pixels tolerated, except `passenger-tracking` and `passenger-tracking-gnss-lost`, which tolerate up to 1000 differing pixels (0.1 % of the desktop viewport). In these two states, anti-aliasing of the text on the translucent route timeline sheet and of the location prompt over the map varied by 133 to 660 pixels between runs (133 to 543 on the first review; 660 after the passenger baselines were regenerated for the demo ride and the thumb drawer). Turning off the sheet's backdrop blur did not remove this. The accessibility trees of these two states are still compared exactly, so a changed label fails there.
+Screenshots are compared with zero differing pixels tolerated, except `passenger-tracking` and `passenger-tracking-gnss-lost`, which tolerate up to 1000 differing pixels (0.1 % of the desktop viewport). In these two states, anti-aliasing of the text on the translucent route timeline sheet and of the location prompt over the map varied by 133 to 660 pixels between runs (133 to 543 on the first review; 660 after the passenger baselines were regenerated for the demo ride and the thumb drawer). The location prompt was removed on 2026-12-15, when the app stopped asking for passenger location, and both states were regenerated without it. Turning off the sheet's backdrop blur did not remove this. The accessibility trees of these two states are still compared exactly, so a changed label fails there.
 
 `admin-feedback` tolerates up to 10 differing pixels. On 2026-12-08 and 2026-12-09 it failed twice in about 60 CI runs, once on tablet and once on desktop, each time with exactly one pixel over the threshold. On desktop that pixel was the anti-aliased bottom-right corner of the "All statuses" filter, and about 800 other pixels across the panel differed by one colour level, below the threshold. The other projects and every other state passed in the same runs, so the change is rendering noise, not a layout change. Its accessibility tree is still compared exactly.
 

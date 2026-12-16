@@ -34,10 +34,6 @@ beforeEach(() => {
   setScenario("forward");
   localStorage.clear();
   vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://qa.example.test");
-  Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
-    getCurrentPosition: (success: PositionCallback) => success({ coords: { latitude: 23, longitude: 72, accuracy: 10 } } as GeolocationPosition),
-    watchPosition: () => 1, clearWatch: () => {},
-  } });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); localStorage.clear(); });
 

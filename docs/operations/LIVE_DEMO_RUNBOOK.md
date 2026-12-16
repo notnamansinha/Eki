@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-005 | 1.10 | Current | 2026-12-08 |
+| EKI-OPS-005 | 2.0 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -79,7 +79,7 @@ Viewers use the deployed frontend. Exposing the laptop frontend needs a second s
 Open the deployed frontend in two signed-in sessions: one administrator (Live Ops) and one passenger.
 
 1. With the bus parked at stop 1 and the device on. Expected: Live Ops shows the bus online and, after a fresh fix, the card shows `Direction Pending` or `Awaiting Stop 1` without any start action. The passenger route list shows the bus.
-2. Board as the passenger within 150 m of the bus: choose the destination stop and boarding stop, then `Board`. Expected: `On board`.
+2. As the passenger, choose stop 1 as the boarding stop and a later stop as the destination. Expected: `On board`, with no Board button, location prompt or boarding code, because the bus is at the boarding stop.
 3. Drive away from stop 1. Expected: the card shows `In Service` after about 50 m.
 4. Stop at each intermediate stop. Expected: the passenger header shows `At <stop>` on arrival, then `Next: <stop>` after departure.
 5. Parked at an intermediate stop, disconnect the GNSS antenna. Expected: the passenger view shows `GPS signal lost` at once. Reconnect it. Expected: the live state returns.

@@ -5340,7 +5340,7 @@
           "Sessions"
         ],
         "summary": "Join or update the authenticated passenger manifest entry",
-        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. A valid position with accuracy >100m returns 400 naming the reported accuracy (not the missing-location message); a passenger beyond 150m gets 403 naming the distance to the bus, rounded to 10m, with code TOO_FAR_FROM_BUS (the other 403s carry no code). Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence. The admin-only return after a ride (adminOnlyReturn, #662) is never open for boarding: 409.",
+        "description": "Requires passenger token, route-owned stops ordered by session direction. The passenger's location is never asked for or used. A first join goes ahead once this ride's bus has reached the boarding stop, judged from the bus alone: the live record must belong to this exact session/bus/route and be active, and the stop is reached when trip-state progress puts it behind the bus or has the bus at it (atStop for this session), or, for the stop the bus is heading to (index currentStopIndex) only, when the bus's own fresh <=60s nonfuture, online, motion-certain fix is within 150m of it; a later stop is never reached by the fix. Stops are indexed like the trip-state worker (located stops, in travel order). Not reached yet: 409 with code BUS_NOT_AT_STOP; the bus has passed the destination too (and is not at it): 409 with code TRIP_PASSED; no matching live record, or no fresh fix while the bus is heading to the stop: 409 live position unavailable. Existing authenticated membership may update stops with no arrival check; transaction rechecks state/assignment/direction/membership. Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required; lat/lng/accuracy from older clients are ignored. The admin-only return after a ride (adminOnlyReturn, #662) is never open for boarding: 409.",
         "security": [
           {
             "FirebaseBearer": []
@@ -8671,7 +8671,7 @@
           "Sessions"
         ],
         "summary": "Join or update the authenticated passenger manifest entry",
-        "description": "Requires passenger token, route-owned stops ordered by session direction. First join requires lat/lng/accuracy<=100m within 150m of fresh <=60s nonfuture device-backed exact session/bus/route fix. Existing authenticated membership may update stops without coordinates; transaction rechecks state/assignment/direction/membership. A valid position with accuracy >100m returns 400 naming the reported accuracy (not the missing-location message); a passenger beyond 150m gets 403 naming the distance to the bus, rounded to 10m, with code TOO_FAR_FROM_BUS (the other 403s carry no code). Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required. Browser coordinates remain client-supplied location evidence. The admin-only return after a ride (adminOnlyReturn, #662) is never open for boarding: 409.",
+        "description": "Requires passenger token, route-owned stops ordered by session direction. The passenger's location is never asked for or used. A first join goes ahead once this ride's bus has reached the boarding stop, judged from the bus alone: the live record must belong to this exact session/bus/route and be active, and the stop is reached when trip-state progress puts it behind the bus or has the bus at it (atStop for this session), or, for the stop the bus is heading to (index currentStopIndex) only, when the bus's own fresh <=60s nonfuture, online, motion-certain fix is within 150m of it; a later stop is never reached by the fix. Stops are indexed like the trip-state worker (located stops, in travel order). Not reached yet: 409 with code BUS_NOT_AT_STOP; the bus has passed the destination too (and is not at it): 409 with code TRIP_PASSED; no matching live record, or no fresh fix while the bus is heading to the stop: 409 live position unavailable. Existing authenticated membership may update stops with no arrival check; transaction rechecks state/assignment/direction/membership. Manifest limit 1000; UID/name/timestamps are server-derived. Boarding codes are not required; lat/lng/accuracy from older clients are ignored. The admin-only return after a ride (adminOnlyReturn, #662) is never open for boarding: 409.",
         "security": [
           {
             "FirebaseBearer": []
@@ -12826,21 +12826,6 @@
           "alightingStopId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
-          },
-          "lat": {
-            "type": "number",
-            "minimum": -90,
-            "maximum": 90
-          },
-          "lng": {
-            "type": "number",
-            "minimum": -180,
-            "maximum": 180
-          },
-          "accuracy": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 100
           }
         },
         "required": [
@@ -12848,7 +12833,7 @@
           "alightingStopId"
         ],
         "additionalProperties": true,
-        "description": "Choose boarding and destination stops. First boarding also requires a fresh browser location near the live bus. No boarding code is required; legacy extra fields are ignored."
+        "description": "Choose boarding and destination stops. The passenger's location is never sent or used: a first boarding goes ahead once the ride's bus has reached the boarding stop. No boarding code is required; legacy extra fields, including lat, lng and accuracy from older clients, are ignored and never stored."
       },
       "Joined": {
         "type": "object",
