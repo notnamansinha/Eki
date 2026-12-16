@@ -159,12 +159,19 @@ describe("developer credit (#752)", () => {
     fixture.auth.loading = false;
     render(<HomePage />);
     const credit = screen.getByText(DEVELOPER_CREDIT);
-    expect(credit.closest("footer")).not.toBeNull();
+    const footer = credit.closest("footer")!;
+    expect(footer).not.toBeNull();
     // jsdom applies no stylesheet: e2e/admin-access/landing-layout.spec.ts checks
-    // in a browser where .transit-landing-credit shows and that it clears the footer row.
-    for (const token of ["transit-landing-credit", "pointer-events-none", "absolute", "text-xs"]) {
+    // in a browser that the credit shows on every screen, centred under the install link.
+    for (const token of ["transit-landing-credit", "pointer-events-none", "select-none", "text-xs"]) {
       expect(credit.classList.contains(token), token).toBe(true);
     }
+    // Its own footer row in normal flow (owner, 15 Dec 2026), not laid over the
+    // footer's bottom padding, where a phone's home indicator would cover it.
+    for (const token of ["absolute", "hidden"]) expect(credit.classList.contains(token), token).toBe(false);
+    expect(credit.parentElement).toBe(footer);
+    const install = screen.getByRole("link", { name: "Install the app" });
+    expect(install.compareDocumentPosition(credit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(credit.tabIndex).toBe(-1);
     expect(credit.querySelector("a, button")).toBeNull();
   });
