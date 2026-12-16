@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 9.5 | Current | 2026-12-15 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 9.6 | Current | 2026-12-16 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -88,7 +88,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 7.2 | Current | 2026-12-15 |
+| EKI-UIX-001 | [Eki UI Design System](design/UI_DESIGN_SYSTEM.md) | 7.3 | Current | 2026-12-16 |
 | EKI-UIX-002 | [Transit Artwork Delivery](context-docs/TRANSIT_ARTWORK.md) | 2.1 | Current | 2026-11-08 |
 
 ### 4.6 Interfaces (API)

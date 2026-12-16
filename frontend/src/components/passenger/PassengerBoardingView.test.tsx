@@ -692,6 +692,145 @@ describe("passenger boarding workflow", () => {
   });
 });
 
+// Live ride, 14 Dec 2026: signed in as an administrator, the bar sent a join at each stage of
+// the bus and showed the backend's 403 with Try again, so the error and the next attempt
+// alternated. An account that is not a passenger account can never board.
+describe("an account that is not a passenger account", () => {
+  const ACCOUNT_NOTICE = "Boarding needs a passenger account. You can still track the bus.";
+  /** The join route's reply to an administrator or operator (backend/src/routes/sessions.ts). */
+  const notPassenger = () => new Response('{"error":"A passenger account is required to board."}', { status: 403 });
+  const leftAlpha = { context: "s", minutes: { beta: 2 }, nextStopIndex: 1 };
+
+  it("sends no join for an administrator or operator and says why, at every stage of the bus", async () => {
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    const { user, joined, arrive } = await prepare({ passengerAccount: false });
+    const drawer = screen.getByRole("group", { name: "Your trip" });
+    expect(screen.getByText(ACCOUNT_NOTICE)).toBeTruthy();
+    // It does not promise boarding.
+    expect(screen.queryByText(BOARDING_NOTICE)).toBeNull();
+    expect(drawer.textContent).toContain("Bus in 2 min");
+    for (const stopEstimates of [arriving, atAlpha, leftAlpha]) {
+      arrive({ stopEstimates });
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(screen.queryByText(/Marking you on board/)).toBeNull();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(joined).not.toHaveBeenCalled();
+    expect(screen.getByText(ACCOUNT_NOTICE)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    // The reopened bar says it too, with nothing to retry.
+    await user.click(screen.getByRole("button", { name: "Show trip" }));
+    expect(screen.getByText(ACCOUNT_NOTICE)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("takes the backend's refusal of a non-passenger account as final: no Try again and no try at a later stage", async () => {
+    const fetchMock = vi.fn(async () => notPassenger()); vi.stubGlobal("fetch", fetchMock);
+    const attemptsChange = vi.fn();
+    const { user, joined, arrive } = await prepare({ onAttemptsChange: attemptsChange });
+    arrive({ stopEstimates: arriving });
+    expect(await screen.findByText(ACCOUNT_NOTICE)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByText(BOARDING_NOTICE)).toBeNull();
+    // The bus at the stop, then gone: neither is another attempt.
+    arrive();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    arrive({ stopEstimates: leftAlpha });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(screen.getByText(ACCOUNT_NOTICE)).toBeTruthy();
+    // Nor is another destination.
+    await user.click(screen.getByRole("button", { name: "Show trip" }));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "Destination station" }));
+    await user.click(screen.getByRole("option", { name: "Gamma" }));
+    await screen.findByRole("group", { name: "Your trip" }, DOCKED);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(joined).not.toHaveBeenCalled();
+    // Nor is a bar mounted again for this ride (after another route, say).
+    const attempts = Object.assign({}, ...attemptsChange.mock.calls.map(([change]) => change));
+    cleanup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" initialBoardingStopId="alpha" destinationStopId="beta"
+      stopEstimates={atAlpha} attempts={attempts} />);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(screen.getByText(ACCOUNT_NOTICE)).toBeTruthy();
+  });
+
+  it("still offers Try again for a 403 that is not about the account's role", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"error":"An active passenger profile is required."}', { status: 403 })));
+    const { arrive } = await prepare(); arrive();
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "An active passenger profile is required.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText(ACCOUNT_NOTICE)).toBeNull();
+  });
+
+  it("takes the refusal as final for a passenger on board who changes stops, and sends nothing more", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response('{"joined":true}')).mockResolvedValue(notPassenger());
+    vi.stubGlobal("fetch", fetchMock);
+    const { user, joined, arrive } = await prepare(); arrive();
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    // Made an operator mid-ride: the next change of stops is refused.
+    await user.click(screen.getByRole("button", { name: "Show trip" }));
+    await user.click(screen.getByRole("combobox", { name: "Destination station" }));
+    await user.click(screen.getByRole("option", { name: "Gamma" }));
+    expect(await screen.findByText(ACCOUNT_NOTICE)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    arrive({ stopEstimates: leftAlpha });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("boards at the current stage once a verified role says passenger", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"joined":true}')); vi.stubGlobal("fetch", fetchMock);
+    const { joined, arrive } = await prepare({ passengerAccount: false });
+    arrive({ passengerAccount: false });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetchMock).not.toHaveBeenCalled();
+    arrive({ passengerAccount: true });
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce());
+    expect(screen.queryByText(ACCOUNT_NOTICE)).toBeNull();
+  });
+
+  it("boards any account on the demo ride, which sends nothing", async () => {
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    const joined = vi.fn();
+    const props = { sessionId: "demo-1", route, tripState: "in_service" as const, demo: true, passengerAccount: false, onJoined: joined };
+    const view = render(<PassengerBoardingView {...props} stopEstimates={{ context: "demo", minutes: { beta: 3, gamma: 6 }, nextStopIndex: 1 }} />);
+    await chooseStops(userEvent.setup(), "Beta", "Gamma");
+    expect(screen.getByText(DEMO_NOTICE)).toBeTruthy();
+    expect(screen.queryByText(ACCOUNT_NOTICE)).toBeNull();
+    view.rerender(<PassengerBoardingView {...props} stopEstimates={{ context: "demo", minutes: { gamma: 3 }, nextStopIndex: 2, atStopIndex: 1 }} />);
+    await waitFor(() => expect(joined).toHaveBeenCalledOnce(), { timeout: DEMO_BOARDING_MS + 1_000 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a refusal that arrives after the account signed out", async () => {
+    let refuse = () => {};
+    const fetchMock = vi.fn(() => new Promise<Response>(resolve => { refuse = () => resolve(notPassenger()); }));
+    vi.stubGlobal("fetch", fetchMock);
+    const attemptsChange = vi.fn();
+    const { arrive } = await prepare({ onAttemptsChange: attemptsChange }); arrive();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const signedIn = mocks.auth.currentUser;
+    mocks.auth.currentUser = null as unknown as typeof signedIn;
+    onTestFinished(() => { mocks.auth.currentUser = signedIn; });
+    await act(async () => refuse());
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(screen.queryByText(ACCOUNT_NOTICE)).toBeNull();
+    expect(attemptsChange.mock.calls.some(([change]) => "refused" in change)).toBe(false);
+  });
+
+  // The client knows the refusal by its text: the backend sends no code with it.
+  it("matches the backend's refusal text", () => {
+    const source = readFileSync(join(__dirname, "../../../../backend/src/routes/sessions.ts"), "utf8");
+    expect(source).toContain('res.status(403).json({ error: "A passenger account is required to board." });');
+  });
+});
+
 describe("demo ride boarding", () => {
   const approachingBeta = { context: "demo", minutes: { beta: 3, gamma: 6 }, nextStopIndex: 1 };
   const atBeta = { context: "demo", minutes: { gamma: 3 }, nextStopIndex: 2, atStopIndex: 1 };

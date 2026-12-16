@@ -73,12 +73,13 @@ vi.mock("next/dynamic", () => ({ default: (loader: () => unknown) => {
     return <div data-testid="fixture-carousel" data-routes={props.routes.map(route => route.id).join(",")}><button onClick={() => props.onClick("A")}>Track A</button><button onClick={() => props.onClick("B")}>Track B</button></div>;
   };
   // Like the real bar, it cannot join while boarding is held.
-  if (source.includes("PassengerBoardingView")) return function FixtureBoarding({ sessionId, boardingBlockedReason, onJoined, onBoardingStopChange, onDestinationStopChange }: {
-    sessionId?: string; boardingBlockedReason?: string; onJoined: () => void; onBoardingStopChange: (stopId: string) => void; onDestinationStopChange: (stopId: string) => void;
+  if (source.includes("PassengerBoardingView")) return function FixtureBoarding({ sessionId, boardingBlockedReason, passengerAccount = true, onJoined, onBoardingStopChange, onDestinationStopChange }: {
+    sessionId?: string; boardingBlockedReason?: string; passengerAccount?: boolean; onJoined: () => void; onBoardingStopChange: (stopId: string) => void; onDestinationStopChange: (stopId: string) => void;
   }) {
     // "Choose stops" follows the ride without boarding it (#665).
     return <>
-      {boardingBlockedReason ? <p>Held for {sessionId ?? "no session"}: {boardingBlockedReason}</p> : <button onClick={onJoined}>Join {sessionId}</button>}
+      {!passengerAccount ? <p>Not a passenger account: {sessionId}</p>
+        : boardingBlockedReason ? <p>Held for {sessionId ?? "no session"}: {boardingBlockedReason}</p> : <button onClick={onJoined}>Join {sessionId}</button>}
       <button onClick={() => { onBoardingStopChange("a"); onDestinationStopChange("b"); }}>Choose stops</button>
     </>;
   };
@@ -235,6 +236,21 @@ describe("scoped passenger acceptance", () => {
     expect(screen.getByText("Held for no session: Boarding opens when this bus starts its ride.")).toBeTruthy();
     act(() => emit("A", { bus_A: bus("new") }));
     expect(screen.getByRole("button", { name: "Join new" })).toBeTruthy();
+  });
+
+  // Live ride, 14 Dec 2026: an administrator in the passenger workspace kept sending joins the
+  // backend refuses. The bar learns from the verified role that this account never boards.
+  it("tells the trip bar that an administrator or operator account cannot board, and a passenger or an account with no role can", async () => {
+    // No role yet (a legacy account): the backend decides, so the bar may still try.
+    for (const [role, canBoard] of [["admin", false], ["driver", false], ["passenger", true], [null, true]] as const) {
+      fixture.user = { uid: "account", role } as unknown as typeof fixture.user;
+      render(<PassengerWorkspace />);
+      await userEvent.setup().click(screen.getByRole("button", { name: "Track A" }));
+      act(() => emit("A", { bus_A: bus() }));
+      expect([role, screen.queryByText("Not a passenger account: old") !== null]).toEqual([role, !canBoard]);
+      expect([role, screen.queryByRole("button", { name: "Join old" }) !== null]).toEqual([role, canBoard]);
+      cleanup();
+    }
   });
 
   // Bus01, 1 Dec 2026: its automatic service was paused by "End ride early", and the live

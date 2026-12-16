@@ -1437,6 +1437,8 @@ export default function PassengerWorkspace() {
                     tripState={activeBusOnRoute.tripState === "in_service" ? "in_service" : "pre_departure"}
                     liveHealth={activeBusHealth}
                     boardingBlockedReason={tripBlockedReason}
+                    // The backend boards only passengers (or an account with no role yet).
+                    passengerAccount={user?.role !== "admin" && user?.role !== "driver"}
                     demo={trackingSimulated}
                     realWording={trackingTour}
                     presetTrip={trackingTour ? tourTrip : undefined}
