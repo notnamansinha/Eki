@@ -193,13 +193,13 @@ export default function HomePage() {
         )}
       </section>
 
-      <footer className="transit-landing-footer relative z-10 w-full pb-8 px-6 md:px-12 flex flex-wrap gap-x-4 gap-y-2 justify-between items-center text-white">
-        <span className="text-xs font-bold drop-shadow-md">© 2026 Eki Transit</span>
-        <InstallGuideLink />
-        <span className="text-xs font-bold uppercase tracking-widest drop-shadow-md">Ahmedabad, India</span>
-        {/* #752: placed in the footer's bottom padding so it never shifts the layout.
-            globals.css (.transit-landing-credit) decides where it shows. */}
-        <p className="transit-landing-credit pointer-events-none absolute inset-x-0 bottom-0.5 select-none text-center text-xs leading-none text-white drop-shadow-md">
+      {/* A grid, so the install link and the developer credit under it (#752)
+          sit exactly on the page's centre line; globals.css places each item. */}
+      <footer className="transit-landing-footer relative z-10 w-full pb-8 px-6 md:px-12 text-white">
+        <span className="transit-landing-copyright text-xs font-bold drop-shadow-md">© 2026 Eki Transit</span>
+        <span className="transit-landing-install"><InstallGuideLink /></span>
+        <span className="transit-landing-place text-xs font-bold uppercase tracking-widest drop-shadow-md">Ahmedabad, India</span>
+        <p className="transit-landing-credit pointer-events-none select-none text-center text-xs leading-none text-white drop-shadow-md">
           {DEVELOPER_CREDIT}
         </p>
       </footer>
