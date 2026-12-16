@@ -33,7 +33,7 @@ import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
 import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
-import { EtaCarryForward, VehicleSpeedHistory, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
+import { EtaCarryForward, plannedEtaSpeedKmh, VehicleSpeedHistory, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
 import { stopLabel } from "@/lib/stopLabel";
@@ -296,9 +296,9 @@ function PassengerMapInner({
   const [buses, setBuses] = useState<Map<string, IncomingBusData>>(new Map<string, IncomingBusData>());
   const previousBusesRef = useRef<Map<string, IncomingBusData>>(new Map());
   const [stopETAs, setStopETAs] = useState<Record<string, number>>({});
-  // Stops the bus is at, and stops it is a minute or less from, judged
-  // without the stability gate: [at, within a minute]. Only boarding reads
-  // them; they are never shown as an ETA (#666).
+  // Stops the bus is at, and stops it is a minute or less from, judged from
+  // the estimate itself, never the carried label: [at, within a minute].
+  // Only boarding reads them; they are never shown as an ETA (#666).
   const [boardingSignalKey, setBoardingSignalKey] = useState(NO_BOARDING_SIGNAL);
   const [uiNow, setUiNow] = useState(() => serverNow());
   const routeRef = useRef(route);
@@ -333,10 +333,12 @@ function PassengerMapInner({
   }>());
   const stopProjectionCache = useRef(new StopProjectionCache());
   // Per-bus speed history is not route state: a route save mid-ride must not
-  // restart every bus's stability gate (and blank every ETA for 45 s or more).
+  // restart every bus's stability gate (and price every ETA at the plan again).
   // The workspace's history also outlives this map, so opening it again keeps it.
   const etaSpeeds = useMemo(() => speedHistory ?? new VehicleSpeedHistory(() => new VehicleSpeedSmoother()), [speedHistory]);
   const etaCarry = useRef(new Map<string, EtaCarryForward>());
+  // What an ETA is priced at until a bus's own speed is stable.
+  const plannedEtaKmh = plannedEtaSpeedKmh(route);
   useEffect(() => {
     const selections = etaMarkerSelections.current;
     const inputs = etaSelectionInputs.current;
@@ -507,8 +509,11 @@ function PassengerMapInner({
         if (health !== "live" && health !== "delayed") continue;
         const publishedNextStopIndex = publishedStopIndex(bus.currentStopIndex, route.stops.length);
         if (publishedNextStopIndex === undefined) continue;
-        // Vehicle-based only: no ETA until the smoothed speed is stable (#666).
-        const vehicleSpeedKmh = etaSpeeds.smoother(route.id, bus.busId, bus.sessionId).update(bus.timestamp, bus.speed, now);
+        // The smoothed vehicle speed once it is stable, never one momentary fix
+        // (#666); until then the route's planned speed, so a passenger who opens
+        // the map sees an ETA at once rather than "Calculating" (14 Dec 2026 ride).
+        const speedSmoother = etaSpeeds.smoother(route.id, bus.busId, bus.sessionId);
+        speedSmoother.update(bus.timestamp, bus.speed, now);
         // Each bus projects its position and stops along ITS OWN path so a
         // dynamic reroute on one bus never shifts another bus's ETA. Dynamic
         // geometry is fetched once per route version; until it resolves the
@@ -557,7 +562,7 @@ function PassengerMapInner({
         const rawArrivals = busStopArrivalTimestamps({
           busPoint,
           heading: bus.heading,
-          speedKmh: vehicleSpeedKmh ?? bus.speed,
+          speedKmh: speedSmoother.priceKmh(plannedEtaKmh),
           path: busPath,
           remainingStops,
           now,
@@ -571,7 +576,6 @@ function PassengerMapInner({
           if (minutes <= 0) arriving.add(stopId);
           if (minutes <= 1) withinMinute.add(stopId);
         }
-        if (vehicleSpeedKmh === null) continue;
         // A one-minute wobble may not raise a displayed minute while a live bus
         // moves at normal speed (#666). A delayed fix shows the estimate as is.
         let arrivals = rawArrivals;
@@ -593,7 +597,7 @@ function PassengerMapInner({
           }
         }
       }
-      // A skipped, unstable, delayed or departed bus starts afresh next time.
+      // A skipped, delayed or departed bus starts afresh next time.
       for (const id of [...etaCarry.current.keys()]) {
         if (!carriedBuses.has(id)) etaCarry.current.delete(id);
       }
@@ -621,6 +625,7 @@ function PassengerMapInner({
     dynamicGeometries,
     trackableBusKey,
     etaSpeeds,
+    plannedEtaKmh,
   ]);
 
   // ── ETA Smooth Interpolation ───────────────────────────────────────────────

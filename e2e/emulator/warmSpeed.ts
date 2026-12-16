@@ -4,11 +4,12 @@ export * from "../../frontend/src/lib/vehicleEtaSpeed";
 
 /**
  * The real smoother, started with the history of a bus that has already been
- * driving at the fixture's 20 km/h detour speed (#666). The passenger ETA is
- * hidden until the smoothed speed is stable (4 moving fixes over 45 s), and the
- * authenticated telemetry controls send fewer, closer fixes than that. Four
- * fixes already make it stable, so a bus parked just short of a stop (whose
- * stopped fixes add no samples) still gets the "<1 min" ETA that starts its
+ * driving at the fixture's 20 km/h detour speed (#666). Until the smoothed speed
+ * is stable (4 moving fixes over 45 s) the passenger ETA is priced at the route's
+ * planned speed, and the authenticated telemetry controls send fewer, closer
+ * fixes than that. Four fixes already make it stable, so the ETAs follow the
+ * measured speed from the start, and a bus parked just short of a stop (whose
+ * stopped fixes add no samples) gets the "<1 min" ETA that starts its
  * passengers' boarding. The history is dated before the controls' back-dated
  * sample times (about 20-28 s ago) so their fixes still count as newer.
  */

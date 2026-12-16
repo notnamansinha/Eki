@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ETA_CARRY_MAX_FIX_GAP_MS, ETA_SPEED_MAX_AGE_MS, EtaCarryForward, VehicleSpeedHistory, VehicleSpeedSmoother } from "./vehicleEtaSpeed";
+import {
+  ETA_CARRY_MAX_FIX_GAP_MS, ETA_PLANNED_MAX_KMH, ETA_SPEED_MAX_AGE_MS, EtaCarryForward, plannedEtaSpeedKmh, VehicleSpeedHistory,
+  VehicleSpeedSmoother,
+} from "./vehicleEtaSpeed";
+import { routeInRideDirection } from "./rideDirection";
 
 function feed(s: VehicleSpeedSmoother, speeds: number[], startAt = 0, stepMs = 15_000) {
   let out: number | null = null;
@@ -85,6 +89,68 @@ describe("VehicleSpeedSmoother", () => {
     for (let t = 61_000; t <= ETA_SPEED_MAX_AGE_MS; t += 1_000) speed = s.update(t, 0, t);
     expect(speed).toBe(30); // the first fix is exactly ten minutes old
     expect(s.update(61_000 + ETA_SPEED_MAX_AGE_MS, 0, 61_000 + ETA_SPEED_MAX_AGE_MS)).toBeNull();
+  });
+});
+
+describe("plannedEtaSpeedKmh", () => {
+  it("is the route's road distance over its planned duration", () => {
+    // Route 2 on the 14 Dec 2026 ride: 25,606 m planned at 3,423 s.
+    expect(plannedEtaSpeedKmh({ distanceMeters: 25_606, duration: "3423s" })).toBeCloseTo(26.93, 2);
+  });
+  it("never goes below the 25 km/h floor or above a bus's top average", () => {
+    expect(plannedEtaSpeedKmh({ distanceMeters: 10_000, duration: "3600s" })).toBe(25);
+    expect(plannedEtaSpeedKmh({ distanceMeters: 25_606, duration: "60s" })).toBe(ETA_PLANNED_MAX_KMH);
+  });
+  it("uses the plan of the ride's direction", () => {
+    const route = { id: "r", name: "R", color: "#000", waypoints: [], stops: [],
+      distanceMeters: 25_000, duration: "3600s", reverseDistanceMeters: 30_000, reverseDuration: "2700s" };
+    expect(plannedEtaSpeedKmh(routeInRideDirection(route, "forward"))).toBe(25);
+    expect(plannedEtaSpeedKmh(routeInRideDirection(route, "reverse"))).toBe(40);
+  });
+  it("is the floor when the route has no usable plan", () => {
+    for (const plan of [{}, { distanceMeters: 1_000 }, { duration: "600s" }, { distanceMeters: 1_000, duration: "0s" },
+      { distanceMeters: 1_000, duration: "soon" }, { distanceMeters: -1_000, duration: "600s" }, { distanceMeters: 1_000, duration: "-600s" }]) {
+      expect(plannedEtaSpeedKmh(plan), JSON.stringify(plan)).toBe(25);
+    }
+  });
+});
+
+describe("VehicleSpeedSmoother.priceKmh", () => {
+  it("prices at the planned speed until the measured speed is stable, so a fresh open shows an ETA (14 Dec ride)", () => {
+    const s = new VehicleSpeedSmoother();
+    expect(s.priceKmh(27)).toBe(27); // no fix yet
+    s.update(0, 35, 0);
+    expect(s.priceKmh(27)).toBe(27); // one moving fix
+    s.update(2_000, 0, 2_000);
+    expect(s.priceKmh(27)).toBe(27); // standing at a light when the map opened
+  });
+  it("takes a faster measured speed at once, so the estimates only come down", () => {
+    const s = new VehicleSpeedSmoother();
+    expect(feed(s, [40, 40, 40, 40])).toBe(40);
+    expect(s.priceKmh(27)).toBe(40);
+  });
+  it("blends a slower measured speed in over the 150 s window, so a displayed minute does not jump up", () => {
+    const s = new VehicleSpeedSmoother();
+    expect(feed(s, [10, 12, 11, 10])).toBe(25);
+    // 45 s of moving time covered: 30% measured, 70% planned.
+    expect(s.priceKmh(40)).toBeCloseTo(35.5, 6);
+    let last = s.priceKmh(40);
+    for (let t = 60_000; t <= 150_000; t += 15_000) {
+      s.update(t, 10, t);
+      expect(s.priceKmh(40), `at ${t / 1000}s`).toBeLessThan(last);
+      last = s.priceKmh(40);
+    }
+    expect(last).toBe(25); // the whole window covered
+  });
+  it("prices at the planned speed again while the measured speed swings", () => {
+    const s = new VehicleSpeedSmoother();
+    expect(feed(s, [30, 30, 30, 90])).toBeNull();
+    expect(s.priceKmh(27)).toBe(27);
+  });
+  it("is never under the floor, whatever plan it is given", () => {
+    const s = new VehicleSpeedSmoother();
+    expect(s.priceKmh(Number.NaN)).toBe(25);
+    expect(s.priceKmh(5)).toBe(25);
   });
 });
 
