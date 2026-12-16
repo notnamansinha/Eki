@@ -69,7 +69,7 @@ const rows = [
     auth('discards a timed-out verification after a successful retry'),
     auth('cancels queued automatic recovery on sign-out, account change and unmount')]],
   ['BOARD01', 'Actual boarding component sends the selected stops once, with no code and no passenger location, announcing only a joined acknowledgement. Server UID manifest/arrival/transaction acceptance remains separate.', boardingSources, [boarding('submits the chosen stops once, with no location, and only announces a confirmed join'), boarding('allows stop selection and boarding without displaying or submitting a code')]],
-  ['BOARD02', 'Actual boarding component resets destination when boarding stop changes, synchronizes changed destination props without losing its draft, and has no Board button: boarding is sent only once both stops are set and the bus has reached the boarding stop (a published ETA of 1 min, rounded up, counts as arriving, with one more quiet try at 0 min, and a stop the bus has left counts too), and never once the bus has passed the destination too. The passenger location is never asked for: no location prompt, distance line or on-the-bus button, and a "not at your stop yet" refusal (BUS_NOT_AT_STOP) is waited out quietly until the next stage. Passenger boarding has no code-length requirement.',
+  ['BOARD02', 'Actual boarding component resets destination when boarding stop changes, synchronizes changed destination props without losing its draft, and has no Board button: boarding is sent only once both stops are set and the bus has reached the boarding stop (a published ETA of 1 min, rounded up, counts as arriving, with one more quiet try at 0 min, and a stop the bus has left counts too: while that late attempt is about to be sent or in flight the note says "The bus has left your stop. Marking you on board…" and the drawer "Bus has passed", asking to change stops only once it has failed or been refused, also for Try again and a remounted bar, and never to a restored or held passenger), and never once the bus has passed the destination too. The passenger location is never asked for: no location prompt, distance line or on-the-bus button, and a "not at your stop yet" refusal (BUS_NOT_AT_STOP) is waited out quietly until the next stage. Passenger boarding has no code-length requirement.',
     // boardingProximity.ts (the on-device location watch) was removed on 2026-12-15; it stays listed for the coverage gate.
     [...boardingSources, 'frontend/src/lib/boardingProximity.ts'], [
     noLocation('waits at the stop with no location prompt, distance line or on-the-bus button'),
@@ -77,6 +77,11 @@ const rows = [
     boarding('waits quietly in the trip bar the passenger has reopened while the bus is not at the stop yet'),
     boarding('gives the next ride its own attempts after the bus was not at the stop on another'),
     boarding('boards a passenger who names a stop the bus has already left, as the bus reached it'),
+    boarding('at a stop the bus has left > says the bus has left while it marks the passenger on board, and asks to change stops only once that fails'),
+    boarding("at a stop the bus has left > says it again for Try again, and the bar's kicker shows no question either way"),
+    boarding('at a stop the bus has left > asks to change stops once the backend says the bus has not reached the stop'),
+    boarding('at a stop the bus has left > does not say it is marking a passenger whose confirmed trip is being restored, or one whose boarding is held'),
+    boarding('at a stop the bus has left > keeps the late wording for a bar mounted again mid-ride, and not once that attempt has finished'),
     boarding('keeps boarding and destination stops distinct'), boarding('starts as a From → To bar with no Board button and nothing chosen'), budget('synchronizes changed destination props while preserving the boarding draft and local edits'),
     boarding('boards while the bus is a minute away'), boarding("tries again, quietly, once the bus is at the stop's point on the road, and never twice for either"),
     boarding('does not join once the bus has passed the destination too, and says so')]],

@@ -161,7 +161,12 @@ focus moves in FR-PAS-058.
 The drawer has no Board button. The passenger is boarded once the bus has reached the boarding stop: under a minute away (the
 origin may not be marked "at" before departure), at the stop, or already past
 it, so a passenger who opens the app late is still boarded (the backend judges
-arrival from the bus, 2026-12-15). Each stage is one attempt; a
+arrival from the bus, 2026-12-15). While that late attempt is about to be sent
+or in flight (`lateAttempt`), the note says "The bus has left your stop.
+Marking you on board…" and the drawer "Bus has passed"; it asks "The bus has
+passed your stop. Change stops?" only once the attempt has finished without
+boarding (live ride, 2026-12-14: "has reached your stop" showed beside
+"Change stops?"). Each stage is one attempt; a
 `BUS_NOT_AT_STOP` reply waits quietly for the next stage, and any other failed
 check offers Try again rather than retrying by itself (FR-PAS-052).
 The backend boards only passenger accounts (or one with no role yet). For an

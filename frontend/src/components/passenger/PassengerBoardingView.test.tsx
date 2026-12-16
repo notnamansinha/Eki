@@ -548,6 +548,93 @@ describe("passenger boarding workflow", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ boardingStopId: "beta", alightingStopId: "gamma" });
   });
 
+  // Live ride, 14 Dec 2026: boarding at a stop the bus had left, the note said "The bus has
+  // reached your stop. Marking you on board…" while the drawer said "The bus has passed your
+  // stop. Change stops?".
+  describe("at a stop the bus has left", () => {
+    const passedAlpha = { context: "s", minutes: { beta: 2, gamma: 6 }, nextStopIndex: 1 };
+    const LEFT_NOTICE = "The bus has left your stop. Marking you on board…";
+
+    it("says the bus has left while it marks the passenger on board, and asks to change stops only once that fails", async () => {
+      let settle: (response: Response) => void = () => {};
+      const fetchMock = vi.fn(() => new Promise<Response>(resolve => { settle = resolve; }));
+      vi.stubGlobal("fetch", fetchMock);
+      render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={passedAlpha} />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));
+      await user.click(screen.getByRole("option", { name: "Alpha" }));
+      await user.click(screen.getByRole("option", { name: "Beta" }));
+      // The whole trip before it docks: the kicker agrees.
+      expect(screen.getByRole("combobox", { name: "Boarding stop" }).textContent).toContain("From · bus has passed");
+      const drawer = await screen.findByRole("group", { name: "Your trip" }, DOCKED);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(screen.getByText(LEFT_NOTICE)).toBeTruthy();
+      expect(drawer.textContent).toContain("Bus has passed");
+      expect(drawer.textContent).not.toContain("Change stops?");
+      expect(document.body.textContent).not.toContain("has reached your stop");
+      await act(async () => settle(unavailable()));
+      expect(await screen.findByRole("alert")).toHaveProperty("textContent", "The live bus position is unavailable; wait for a fresh hardware fix.");
+      expect(drawer.textContent).toContain("The bus has passed your stop. Change stops?");
+      expect(screen.queryByText(LEFT_NOTICE)).toBeNull();
+    });
+
+    it("says it again for Try again, and the bar's kicker shows no question either way", async () => {
+      const fetchMock = vi.fn().mockResolvedValueOnce(unavailable())
+        .mockImplementation(() => new Promise<Response>(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={passedAlpha} />);
+      const user = userEvent.setup();
+      const drawer = await chooseStops(user);
+      await screen.findByRole("alert");
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByText(LEFT_NOTICE)).toBeTruthy();
+      expect(drawer.textContent).not.toContain("Change stops?");
+      await user.click(screen.getByRole("button", { name: "Show trip" }));
+      expect(screen.getByRole("combobox", { name: "Boarding stop" }).textContent).toContain("From · bus has passed");
+      expect(document.body.textContent).not.toContain("Change stops?");
+    });
+
+    it("asks to change stops once the backend says the bus has not reached the stop", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(notYet()); vi.stubGlobal("fetch", fetchMock);
+      render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" stopEstimates={passedAlpha} />);
+      const drawer = await chooseStops(userEvent.setup());
+      await waitFor(() => expect(drawer.textContent).toContain("The bus has passed your stop. Change stops?"));
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(screen.queryByText(LEFT_NOTICE)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("does not say it is marking a passenger whose confirmed trip is being restored, or one whose boarding is held", async () => {
+      const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+      const props: Props = { sessionId: "qa-session", route, tripState: "in_service", initialBoardingStopId: "alpha", destinationStopId: "beta", stopEstimates: passedAlpha };
+      render(<PassengerBoardingView {...props} restoredBoarding={{ boardingStopId: "alpha", alightingStopId: "beta" }} />);
+      expect(screen.queryByText(LEFT_NOTICE)).toBeNull();
+      await waitFor(() => expect(screen.getByRole("group", { name: "Your trip" }).textContent).toContain("On board"));
+      expect(screen.queryByText(LEFT_NOTICE)).toBeNull();
+      cleanup();
+      const held = "Boarding resumes when live tracking returns.";
+      render(<PassengerBoardingView {...props} boardingBlockedReason={held} />);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(screen.getByText(held)).toBeTruthy();
+      expect(screen.queryByText(LEFT_NOTICE)).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps the late wording for a bar mounted again mid-ride, and not once that attempt has finished", async () => {
+      const fetchMock = vi.fn(() => new Promise<Response>(() => {})); vi.stubGlobal("fetch", fetchMock);
+      const props: Props = { sessionId: "qa-session", route, tripState: "in_service", initialBoardingStopId: "alpha", destinationStopId: "beta", stopEstimates: passedAlpha };
+      render(<PassengerBoardingView {...props} />);
+      expect(await screen.findByText(LEFT_NOTICE)).toBeTruthy();
+      expect(screen.getByRole("group", { name: "Your trip" }).textContent).not.toContain("Change stops?");
+      cleanup();
+      // The parent kept that attempt as finished (a quiet "not yet"): the stop is passed, so ask.
+      render(<PassengerBoardingView {...props} attempts={{ settled: "qa-session|alpha|beta|left" }} />);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(screen.getByRole("group", { name: "Your trip" }).textContent).toContain("The bus has passed your stop. Change stops?");
+    });
+  });
+
   // A bus can pass both stops in one update (field ride, 1 Dec 2026: 5 → 8), or while
   // tracking is lost, or before the view mounts. The trip is over: nothing is sent.
   it("does not join once the bus has passed the destination too, and says so", async () => {

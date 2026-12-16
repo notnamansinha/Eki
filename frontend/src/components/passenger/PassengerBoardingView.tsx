@@ -94,6 +94,8 @@ export const BOARDING_NOTICE = "You are marked on board when the bus reaches you
 export const DEMO_NOTICE = "Demo ride: you are marked on board when the bus reaches your stop. Your location is not used.";
 const JOINING_NOTICE = "The bus has reached your stop. Marking you on board…";
 const ARRIVING_NOTICE = "The bus is almost at your stop. Marking you on board…";
+/** Boarding at a stop the bus has already left (a passenger who opens the app late). */
+const LEFT_NOTICE = "The bus has left your stop. Marking you on board…";
 /**
  * `code` on the join route's 409 while the bus has not reached the boarding
  * stop (backend API §3.6.1). The bar waits quietly and tries at the next stage.
@@ -125,9 +127,13 @@ function untilCancelled<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>
   });
 }
 
-/** "4 min" → "bus in 4 min"; other labels describe the bus at the stop. */
-function busEta(label: string, capital = false): string {
-  if (capital && (label === "Passed" || label.startsWith("Passed ·"))) return "The bus has passed your stop. Change stops?";
+/**
+ * "4 min" → "bus in 4 min"; other labels describe the bus at the stop. The
+ * drawer (`capital`) asks to change a passed stop, unless `askToChange` is
+ * false: boarding there is still under way.
+ */
+function busEta(label: string, capital = false, askToChange = capital): string {
+  if (askToChange && (label === "Passed" || label.startsWith("Passed ·"))) return "The bus has passed your stop. Change stops?";
   const text = /^(\d+) min$/.test(label) ? `bus in ${label}`
     : label === "<1 min" ? "bus arriving"
     : label === "Bus is here" ? "bus is here"
@@ -180,6 +186,9 @@ export default function PassengerBoardingView({
   // The backend refused this account as not a passenger account: no stage,
   // stop change or Try again sends anything more for this ride.
   const [accountRefused, setAccountRefused] = useState(attempts?.refused === true);
+  // The last attempt that finished, for render: a late attempt still to finish
+  // is worded as boarding under way.
+  const [settledAttempt, setSettledAttempt] = useState<string | null>(attempts?.settled ?? null);
   // The route timeline, opened from the bar as a stop picker.
   const [picker, setPicker] = useState<PickerField | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | undefined>(undefined);
@@ -360,6 +369,18 @@ export default function PassengerBoardingView({
   // The demo ride sends nothing, so it boards any account.
   const accountBlocked = !demo && (!passengerAccount || accountRefused);
 
+  // There is no Board button: the passenger is marked on board when the bus
+  // reaches their stop, and changed stops are sent once they are on board.
+  // Nothing is sent twice for the same key; after a failure, Try again or the
+  // bus's next stage (at the stop, then gone) tries again.
+  const readyToSend = Boolean(sessionId) && stopsChosen && !boardingBlockedReason && !accountBlocked && joinState !== "joining" &&
+    (hasJoined || arrivalStage !== undefined);
+  // Boarding at a stop the bus has left, about to be sent or in flight: the
+  // bar says the bus has left and does not ask to change stops unless it fails
+  // (live ride, 14 Dec 2026). The demo ride never boards behind its bus.
+  const lateAttempt = !demo && !hasJoined && !restorePending && arrivalStage === "left" &&
+    (joinState === "joining" || (readyToSend && settledAttempt !== sendKey));
+
   // Above the drawer: what is happening now, else why boarding waits, else
   // how boarding works until the first join (FR-PAS-053), inline in the
   // drawer. An error, the account note and the wrong-way note also show above
@@ -371,7 +392,8 @@ export default function PassengerBoardingView({
     // so an earlier failed try gives way to why boarding waits.
     : joinState === "error" && boardingBlockedReason && stopsChosen && !hasJoined ? { text: boardingBlockedReason }
     : joinState === "error" && joinError ? { text: joinError, tone: "danger", role: "alert" }
-    : joinState === "joining" ? { text: demoWording ? DEMO_JOINING_NOTICE : hasJoined ? UPDATING_NOTICE : arrivalStage === "arriving" ? ARRIVING_NOTICE : JOINING_NOTICE, role: "status" }
+    : joinState === "joining" || lateAttempt ? { text: demoWording ? DEMO_JOINING_NOTICE : hasJoined ? UPDATING_NOTICE
+      : arrivalStage === "arriving" ? ARRIVING_NOTICE : arrivalStage === "left" ? LEFT_NOTICE : JOINING_NOTICE, role: "status" }
     : onBoard ? undefined
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
@@ -403,7 +425,10 @@ export default function PassengerBoardingView({
 
     submittedTrip.current = sendKey;
     const attempt = sendKey;
-    const settleAttempt = () => attemptsChange.current?.({ settled: attempt });
+    const settleAttempt = () => {
+      setSettledAttempt(attempt);
+      attemptsChange.current?.({ settled: attempt });
+    };
     // Try again leaves while the attempt runs; once on board, focus returns to the trip.
     const retrying = document.activeElement === retryRef.current && retryRef.current !== null;
     setJoinState("joining");
@@ -496,12 +521,7 @@ export default function PassengerBoardingView({
     setJoinError("");
   };
 
-  // There is no Board button: the passenger is marked on board when the bus
-  // reaches their stop, and changed stops are sent once they are on board.
-  // Nothing is sent twice for the same key; after a failure, Try again or the
-  // bus's next stage (at the stop, then gone) tries again.
-  const readyToSend = Boolean(sessionId) && stopsChosen && !boardingBlockedReason && !accountBlocked && joinState !== "joining" &&
-    (hasJoined || arrivalStage !== undefined);
+  // Each key in `readyToSend` is sent once.
   const joinLatest = useRef(joinRide);
   useEffect(() => { joinLatest.current = joinRide; });
   useEffect(() => {
@@ -803,7 +823,7 @@ export default function PassengerBoardingView({
           {badge(boardingIndex, "origin")}
           <div className="pp-trip-drawer-text">
             <p className="pp-trip-drawer-title" data-tone={onBoard ? "live" : undefined}>{onBoard ? "On board" : boarding.name}</p>
-            <p className="pp-trip-drawer-detail">{onBoard ? rideEta(alightingDetail, alighting.name) : busEta(boardingDetail, true)}</p>
+            <p className="pp-trip-drawer-detail">{onBoard ? rideEta(alightingDetail, alighting.name) : busEta(boardingDetail, true, !lateAttempt)}</p>
             {note?.inline && (
               <div id={noteId} className="pp-trip-drawer-note">
                 <p>{note.text}</p>
