@@ -113,11 +113,12 @@ describe("scoped live store acceptance", () => {
     const { createLiveBusStore } = await import("./createLiveBusStore");
     const store = createLiveBusStore("publicRouteBuses/route:A/buses"), next = vi.fn();
     fixture.disposals.push(store.subscribeSnapshot(next)); await flush();
-    const preview = { "node:bus": { timestamp: Date.now() - 60_000, backendReceivedAt: Date.now(), deviceState: "online" } };
+    // A receipt pairs with a sample up to 10 s older (BX-12).
+    const preview = { "node:bus": { timestamp: Date.now() - 10_000, backendReceivedAt: Date.now(), deviceState: "online" } };
     fixture.values[0].next(snapshot(preview));
-    await vi.advanceTimersByTimeAsync(Math.max(1, BUS_EXPIRY_MS - 60_000 + 1));
+    await vi.advanceTimersByTimeAsync(Math.max(1, BUS_EXPIRY_MS - 10_000 + 1));
     expect(next).toHaveBeenLastCalledWith(preview, "listener");
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(next).toHaveBeenLastCalledWith(null, "expiry");
   });
 

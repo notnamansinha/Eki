@@ -4,6 +4,7 @@ import { RouteData } from "@/hooks/useRoutes";
 import BottomSheet from "./ui/BottomSheet";
 import { publishedStopIndex } from "@/lib/publishedStopIndex";
 import { isBehindBus, stopProgress, stopVisitLabel } from "@/lib/stopProgress";
+import { distinctShortName } from "@/lib/stopLabel";
 
 interface RouteTimelineSheetProps {
   route: RouteData | null;
@@ -112,6 +113,8 @@ export default function RouteTimelineSheet({
           const isFirst = index === 0;
 
           const etaMinutes = preview ? undefined : stopETAs[stop.id];
+          // Only a short name that adds to the name gets a chip (live ride, 14 Dec 2026).
+          const shortName = distinctShortName(stop);
           // Missing geometry or ETA is never evidence that a stop was reached.
           const visit = progress?.states[index];
           const isPast = isBehindBus(visit);
@@ -175,9 +178,7 @@ export default function RouteTimelineSheet({
                   {stop.name}
                 </p>
                 <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                  <span className="pp-chip">
-                    {stop.shortName}
-                  </span>
+                  {shortName && <span className="pp-chip">{shortName}</span>}
                   {isTarget && (
                     <span className="pp-chip" data-tone="accent">
                       {preview ? "Selected stop" : trip || isLast ? "Destination" : isFirst ? "Boarding stop" : "Selected stop"}

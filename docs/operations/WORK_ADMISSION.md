@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-027 | 1.3 | Current | 2026-12-08 |
+| EKI-OPS-027 | 1.4 | Current | 2026-12-16 |
 
 ## 1. Purpose
 
@@ -46,15 +46,15 @@ None of these values is configurable at run time. The defaults of the shared exe
 
 | Work | Running | Waiting | Waiting per key | Queue age | Source |
 |---|---:|---:|---:|---:|---|
-| Telemetry ingestion, keyed by device | 8 | 32 | 1 | 2 s | `backend/src/services/deviceTelemetryService.ts:43` |
-| Credential check for an unverified pair | 16 fills | 64 callers per fill | | 5 s caller deadline | `backend/src/services/deviceTelemetryService.ts:143` |
-| Credential refill for a previously verified pair | 8 fills | 64 callers per fill | | 5 s caller deadline | `backend/src/services/deviceTelemetryService.ts:149` |
-| scrypt KDF | 4 | 32 | 1 | 5 s | `backend/src/services/deviceTelemetryService.ts:38` |
-| scrypt KDF, verified refill lane | 2 | 8 | 1 | 5 s | `backend/src/services/deviceTelemetryService.ts:42` |
-| Durable fleet and active-ride writes | 8 | 256 | 32 | 5 s | `backend/src/services/tripStateEngine.ts:59` |
-| Ordered live lifecycle intake | 8 | 256 | 32 | 5 s | `backend/src/services/tripStateEngine.ts:62` |
-| Route matching, newest position per live record | 8 | 256 records | 1 | 5 s | `backend/src/services/telemetryRouteService.ts:1546` |
-| Rerouting, newest position per live record | 2 | 64 records | 1 | 5 s | `backend/src/services/telemetryRouteService.ts:1610` |
+| Telemetry ingestion, keyed by device | 8 | 32 | 1 | 2 s | `backend/src/services/deviceTelemetryService.ts:53` |
+| Credential check for an unverified pair | 16 fills | 64 callers per fill | | 5 s caller deadline | `backend/src/services/deviceTelemetryService.ts:167` |
+| Credential refill for a previously verified pair | 8 fills | 64 callers per fill | | 5 s caller deadline | `backend/src/services/deviceTelemetryService.ts:173` |
+| scrypt KDF | 4 | 32 | 1 | 5 s | `backend/src/services/deviceTelemetryService.ts:48` |
+| scrypt KDF, verified refill lane | 2 | 8 | 1 | 5 s | `backend/src/services/deviceTelemetryService.ts:52` |
+| Durable fleet and active-ride writes | 8 | 256 | 32 | 5 s | `backend/src/services/tripStateEngine.ts:65` |
+| Ordered live lifecycle intake | 8 | 256 | 32 | 5 s | `backend/src/services/tripStateEngine.ts:68` |
+| Route matching, newest position per live record | 8 | 256 records | 1 | 5 s | `backend/src/services/telemetryRouteService.ts:1555` |
+| Rerouting, newest position per live record | 2 | 64 records | 1 | 5 s | `backend/src/services/telemetryRouteService.ts:1619` |
 | Passenger projection, newest value per live record | 2 | 64 | 1 | 5 s | `backend/src/services/liveBusProjection.ts:195` |
 | Automatic service admission | 8 | 128 | 1 | 10 s | `backend/src/services/automaticServiceAdmission.ts:14` |
 | Lifecycle recovery page | 1 page of 25 | | | | `backend/src/services/pagedLifecycleReplay.ts:8` |

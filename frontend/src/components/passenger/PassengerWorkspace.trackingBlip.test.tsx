@@ -68,6 +68,19 @@ async function openBoarding() {
   return user;
 }
 
+/** Chat is offered only on board (NEW-5): the bus reaches Alpha, then the chat opens. */
+async function openChatOnBoard() {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"joined":true}')));
+  const user = await openBoarding();
+  await chooseStops(user);
+  map.atAlpha = true;
+  act(() => setScenario("forward"));
+  await waitFor(() => expect(screen.getByRole("group", { name: "Your trip" }).textContent).toContain("On board"));
+  await user.click(await screen.findByRole("button", { name: "Open live chat" }));
+  await screen.findByText("QA chat");
+  return user;
+}
+
 describe("one untrusted packet must not reset the passenger's boarding card or chat", () => {
   it("keeps a chosen boarding stop through a one-packet GNSS/held-jump blip", async () => {
     const user = await openBoarding();
@@ -115,9 +128,7 @@ describe("one untrusted packet must not reset the passenger's boarding card or c
   }, 20_000);
 
   it("keeps an open live chat through a GNSS blip without remounting it", async () => {
-    const user = await openBoarding();
-    await user.click(await screen.findByRole("button", { name: "Open live chat" }));
-    await screen.findByText("QA chat");
+    await openChatOnBoard();
     const mountsBefore = chat.mounts;
     act(() => setScenario("gnss-lost"));
     await screen.findByText("GPS signal lost");
@@ -130,9 +141,7 @@ describe("one untrusted packet must not reset the passenger's boarding card or c
   }, 20_000);
 
   it("hides chat when live tracking is lost and the Back button then really goes back", async () => {
-    const user = await openBoarding();
-    await user.click(await screen.findByRole("button", { name: "Open live chat" }));
-    await screen.findByText("QA chat");
+    await openChatOnBoard();
     act(() => setScenario("stale"));
     await screen.findByText("Live tracking lost");
     expect(screen.queryByText("QA chat")).toBeNull();
@@ -146,9 +155,7 @@ describe("one untrusted packet must not reset the passenger's boarding card or c
 // 1 Dec 2026, AB N09: "Live tracking lost" beside a "Live" peek).
 describe("live health between presence ticks", () => {
   it("judges a fresh fix live even when the presence timer has fallen behind", async () => {
-    const user = await openBoarding();
-    await user.click(await screen.findByRole("button", { name: "Open live chat" }));
-    await screen.findByText("QA chat");
+    await openChatOnBoard();
     const mountsBefore = chat.mounts;
     // A throttled or resumed tab: 20 s pass without the 2 s presence timer
     // firing, then the next 1 Hz fix arrives (field ride 1 Dec 2026, AB N09).

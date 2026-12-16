@@ -21,22 +21,30 @@ export function classifyLiveReadFailure(error: unknown): LiveReadFailure {
   return isPermissionDeniedError(error) ? "permission_denied" : "unavailable";
 }
 
-export type LiveDataStatus = "live" | "loading" | "connecting" | "access_denied" | "read_failed";
+/**
+ * "reconnect_grace": live data dropped after it had arrived and the reconnect is
+ * still inside its grace (useRTDBResume isReconnecting), so it is neither an
+ * error nor an outage yet; "connecting" is a reconnect that outlasted it.
+ */
+export type LiveDataStatus = "live" | "loading" | "reconnect_grace" | "connecting" | "access_denied" | "read_failed";
 
 /**
  * One answer for the admin live-data banners. A denied read never delivers a
  * snapshot, so `isResuming` stays true forever; while the socket is up that
  * is an access problem, not a reconnect.
  */
-export function liveDataStatus({ isConnected, isResuming, isLoading = false, readFailure }: {
+export function liveDataStatus({ isConnected, isResuming, isLoading = false, isReconnecting = false, readFailure }: {
   isConnected: boolean;
   isResuming: boolean;
   /** First snapshot still pending and no disconnect seen: show loading, not an error. */
   isLoading?: boolean;
+  /** A reconnect inside its grace: show reconnecting, not unavailable. */
+  isReconnecting?: boolean;
   readFailure: LiveReadFailure | null;
 }): LiveDataStatus {
   if (readFailure === "permission_denied" && isConnected) return "access_denied";
   if (isLoading && !readFailure) return "loading";
+  if (isResuming && isReconnecting && !readFailure) return "reconnect_grace";
   if (isResuming) return "connecting";
   if (readFailure) return "read_failed";
   return "live";

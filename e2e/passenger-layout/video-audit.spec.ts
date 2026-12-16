@@ -320,8 +320,9 @@ test("edge: landscape phone and tiny heights keep the panel above a painted foot
 
       if (landscape) {
         // The open timeline's header takes taps across its width, including where
-        // the boarding card and chat button float over the map.
-        await page.goto("/?scenario=forward");
+        // the boarding card and chat button float over the map. joined=1 boards
+        // the passenger, so the chat button is offered (NEW-5).
+        await page.goto("/?scenario=forward&joined=1");
         await injectInsets(page, 0, 21);
         await page.addStyleTag({ content: "aside[aria-label='QA fixture controls']{display:none}" });
         await trackRoute(page);
@@ -376,7 +377,8 @@ test("edge: the collapsed route timeline paints and takes pointers only on its h
 });
 
 test("edge: chat overlay ends at the navigation instead of under it", async ({ page }) => {
-  await page.goto("/?scenario=forward");
+  // Chat is offered on board only (NEW-5); joined=1 boards the passenger.
+  await page.goto("/?scenario=forward&joined=1");
   await injectInsets(page);
   await trackRoute(page);
   const open = page.getByRole("button", { name: "Open live chat", exact: true });

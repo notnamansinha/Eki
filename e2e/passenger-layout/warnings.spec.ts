@@ -126,10 +126,11 @@ test("navigation cannot scroll the tracking frame under the viewport", async ({ 
 });
 
 test("a GNSS-loss packet is announced at once in the header and map without overlap, and clears on a fresh fix", async ({ page }, info) => {
-  await page.goto("/");
+  // The stubbed boarding card boards the passenger, so chat is offered (NEW-5).
+  await page.goto("/?joined=1");
   await scenario(page, "forward");
   await trackRoute(page);
-  // The boarding card is stubbed here; live chat shows the bus is selectable.
+  // Live chat shows the bus is selectable.
   await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toBeVisible();
   await scenario(page, "gnss-lost");
   const header = page.getByRole("button", { name: "Back to home", exact: true }).locator("..").locator("..");

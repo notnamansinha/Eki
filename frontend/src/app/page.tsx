@@ -4,10 +4,11 @@ import { Loader2 } from "lucide-react";
 import Image from "next/image";
 import { useAuth } from "@/hooks/useAuth";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import TransitArtwork from "@/components/shared/TransitArtwork";
 import InstallGuideLink from "@/components/shared/InstallGuideLink";
 import { DEVELOPER_CREDIT } from "@/config/branding";
+import { RESTORE_SCREEN_MAX_MS, RESTORING_ATTRIBUTE, hasSignedInHint, landingView } from "@/lib/landingView";
 
 const WORKSPACES = ["/admin", "/passenger"] as const;
 
@@ -19,6 +20,11 @@ function canOpenWorkspace(role: string | null, path: string): boolean {
   if (role === "admin") return WORKSPACES.includes(path as (typeof WORKSPACES)[number]);
   return path === "/passenger";
 }
+
+const subscribeNothing = () => () => {};
+// Unknown while hydrating: the server-rendered landing page stays, hidden by the
+// head script's mark when this browser holds a sign-in, until React reads the hint.
+const hintUnknown = () => null;
 
 export default function HomePage() {
   const {
@@ -68,7 +74,28 @@ export default function HomePage() {
     }
   }, [user, loading, roleError, router]);
 
-  if (!loading && roleError) {
+  // A returning account sees a loading screen, not the signed-out landing page,
+  // while sign-in restores (installed-app cold start, 14 Dec 2026 ride).
+  const signedInHint = useSyncExternalStore<boolean | null>(subscribeNothing, hasSignedInHint, hintUnknown);
+  const [waitedTooLong, setWaitedTooLong] = useState(false);
+  const view = landingView({
+    signedIn: user !== null, loading, roleError, loginError, restoreSlow, signedInHint: signedInHint === true, waitedTooLong,
+  });
+  const restoring = view === "restoring";
+
+  useEffect(() => {
+    if (!restoring) return;
+    const timer = window.setTimeout(() => setWaitedTooLong(true), RESTORE_SCREEN_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [restoring]);
+
+  // The head script's mark hides the landing page; drop it once the page shows anything else.
+  useLayoutEffect(() => {
+    if (signedInHint !== null && !restoring) document.documentElement.removeAttribute(RESTORING_ATTRIBUTE);
+  }, [signedInHint, restoring]);
+  useLayoutEffect(() => () => document.documentElement.removeAttribute(RESTORING_ATTRIBUTE), []);
+
+  if (view === "access-error") {
     return (
       <main className="min-h-dvh flex flex-col items-center justify-center gap-4 px-6 text-center bg-black text-white" role="alert">
         <h1 className="text-xl font-semibold">Access could not be verified</h1>
@@ -86,7 +113,9 @@ export default function HomePage() {
   // Only replace the page with a redirect spinner once we KNOW there's a
   // signed-in user. Do NOT block on `loading` — that hides the hero and
   // tanks LCP by 7–22 seconds in Lighthouse while Firebase Auth initialises.
-  if (user) {
+  // The one exception is a browser that holds a sign-in (landingView.ts), never
+  // a first visit, and only for RESTORE_SCREEN_MAX_MS.
+  if (view === "signed-in") {
     return (
       <main className="min-h-dvh flex flex-col items-center justify-center gap-3 bg-black text-white">
         <Loader2 className="w-6 h-6 animate-spin" />
@@ -98,6 +127,15 @@ export default function HomePage() {
             Try reloading
           </button>
         )}
+      </main>
+    );
+  }
+
+  if (restoring) {
+    return (
+      <main className="min-h-dvh flex flex-col items-center justify-center gap-3 bg-black text-white">
+        <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
+        <p className="text-sm text-white/80" role="status">Checking your sign-in…</p>
       </main>
     );
   }

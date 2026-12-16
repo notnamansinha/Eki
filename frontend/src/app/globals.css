@@ -1579,3 +1579,18 @@ html:has(.passenger-layout) body {
 .public-page-shell {
   overflow-wrap: anywhere;
 }
+
+/* A returning account must not see the signed-out landing page while sign-in
+   restores (installed-app cold start, 14 Dec 2026 ride). The script in
+   layout.tsx sets data-eki-restoring before the first paint when this browser
+   holds a sign-in, and the page shows a loading screen once React runs. If React
+   never does, the landing page shows anyway after 8 s, landingView.ts's
+   RESTORE_SCREEN_MAX_MS. */
+html[data-eki-restoring] .transit-landing {
+  visibility: hidden;
+  animation: eki-restoring-reveal 0s 8s forwards;
+}
+
+@keyframes eki-restoring-reveal {
+  to { visibility: visible; }
+}

@@ -57,6 +57,8 @@ export interface PassengerMapProps {
   selectedBoardingStopId?: string;
   onStopEstimatesChange?: (estimates: PassengerStopEstimates) => void;
   liveUpdatesAvailable?: boolean;
+  /** Live data is reconnecting inside its grace: the page banner says so, so no "reload to retry" here. */
+  liveUpdatesReconnecting?: boolean;
   /** Announce a bus's health notice. Off while another live region (the trip dock) already announces it. */
   announceHealth?: boolean;
   /** Bus speed history that outlives this map; without it the map keeps its own. */
@@ -264,6 +266,7 @@ function PassengerMapInner({
   selectedBoardingStopId,
   onStopEstimatesChange,
   liveUpdatesAvailable = true,
+  liveUpdatesReconnecting = false,
   announceHealth = true,
   speedHistory,
 }: {
@@ -276,6 +279,7 @@ function PassengerMapInner({
   selectedBoardingStopId?: string;
   onStopEstimatesChange?: PassengerMapProps["onStopEstimatesChange"];
   liveUpdatesAvailable?: boolean;
+  liveUpdatesReconnecting?: boolean;
   announceHealth?: boolean;
   speedHistory?: VehicleSpeedHistory;
 }) {
@@ -690,7 +694,7 @@ function PassengerMapInner({
   return (
     <div ref={mapRootRef} data-passenger-map className="relative h-full w-full" style={{ "--tracking-controls-inset": `${controlsInset}px` } as CSSProperties}>
       <div data-map-notices className="pointer-events-none absolute left-4 right-20 z-40 flex flex-col gap-2" style={{ top: "calc(var(--tracking-controls-inset, 0px) + 16px)" }}>
-      {(liveReadFailed || !liveUpdatesAvailable) && (
+      {(liveReadFailed || (!liveUpdatesAvailable && !liveUpdatesReconnecting)) && (
         <div className="pp-notice" data-tone="warning" role="alert">
           <WifiOff className="w-4 h-4" aria-hidden="true" />
           <span>Live bus updates are unavailable. Check your connection and reload to retry.</span>
@@ -874,6 +878,7 @@ export default function PassengerMap(props: PassengerMapProps) {
         selectedBoardingStopId={props.selectedBoardingStopId}
         onStopEstimatesChange={props.onStopEstimatesChange}
         liveUpdatesAvailable={props.liveUpdatesAvailable}
+        liveUpdatesReconnecting={props.liveUpdatesReconnecting}
         announceHealth={props.announceHealth}
         speedHistory={props.speedHistory}
       />

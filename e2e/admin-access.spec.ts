@@ -248,9 +248,9 @@ test("route projection uses receipt freshness for both preview and catalog and e
   expect(reads).not.toContain("activeBuses");
   await expect(page.getByLabel("Preview count", { exact: true })).toHaveText("1");
   await expect(page.getByLabel("Catalog preview count")).toHaveText("1");
-  await page.clock.runFor(221_000); // Sample exceeds five minutes; its server receipt remains fresh.
+  await page.clock.runFor(261_000); // Sample exceeds five minutes; its server receipt remains fresh.
   await expect(page.getByLabel("Preview count", { exact: true })).toHaveText("1");
-  await page.clock.runFor(49_001);
+  await page.clock.runFor(9_001);
   await expect(page.getByLabel("Preview count", { exact: true })).toHaveText("0");
   await expect(page.getByLabel("Catalog preview count")).toHaveText("0");
 });

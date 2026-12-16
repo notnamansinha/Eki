@@ -24,12 +24,14 @@ export interface TripStops {
 /**
  * What a bar for one ride has already done, kept by its parent so a bar
  * mounted again for that ride (after another route, say) does not repeat it:
- * the last boarding attempt that finished, and the trip whose bus reached
- * the boarding stop's point on the road.
+ * the last boarding attempt that finished, the trip whose bus reached the
+ * boarding stop's point on the road, and whether the backend refused the
+ * account as not a passenger account.
  */
 export interface BoardingAttempts {
   settled?: string;
   reached?: string;
+  refused?: boolean;
 }
 
 interface Props {
@@ -56,6 +58,12 @@ interface Props {
   liveHealth?: LiveBusHealth;
   /** Boarding needs live tracking; the card stays mounted while it returns. */
   boardingBlockedReason?: string;
+  /**
+   * False for an account the backend never boards (an administrator or an
+   * operator, by its verified role): no join is sent and the bar says why.
+   * The backend decides for any other account.
+   */
+  passengerAccount?: boolean;
   /** The demo ride boards without a join request. */
   demo?: boolean;
   /** With `demo`, word notices as a real ride (the app tour). The demo ride says it is a demo. */
@@ -86,6 +94,8 @@ export const BOARDING_NOTICE = "You are marked on board when the bus reaches you
 export const DEMO_NOTICE = "Demo ride: you are marked on board when the bus reaches your stop. Your location is not used.";
 const JOINING_NOTICE = "The bus has reached your stop. Marking you on board…";
 const ARRIVING_NOTICE = "The bus is almost at your stop. Marking you on board…";
+/** Boarding at a stop the bus has already left (a passenger who opens the app late). */
+const LEFT_NOTICE = "The bus has left your stop. Marking you on board…";
 /**
  * `code` on the join route's 409 while the bus has not reached the boarding
  * stop (backend API §3.6.1). The bar waits quietly and tries at the next stage.
@@ -94,6 +104,12 @@ const BUS_NOT_AT_STOP = "BUS_NOT_AT_STOP";
 const UPDATING_NOTICE = "Updating your stops…";
 const DEMO_JOINING_NOTICE = "The demo bus has reached your stop. Marking you on board…";
 const TRIP_PASSED_NOTICE = "This bus has passed your stops. Choose stops ahead of it.";
+const ACCOUNT_NOTICE = "Boarding needs a passenger account. You can still track the bus.";
+/**
+ * The join route's 403 for a role other than passenger
+ * (backend/src/routes/sessions.ts). It has no `code`, so the text names it.
+ */
+const PASSENGER_ACCOUNT_REQUIRED = "A passenger account is required to board.";
 
 function untilCancelled<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -111,9 +127,13 @@ function untilCancelled<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>
   });
 }
 
-/** "4 min" → "bus in 4 min"; other labels describe the bus at the stop. */
-function busEta(label: string, capital = false): string {
-  if (capital && (label === "Passed" || label.startsWith("Passed ·"))) return "The bus has passed your stop. Change stops?";
+/**
+ * "4 min" → "bus in 4 min"; other labels describe the bus at the stop. The
+ * drawer (`capital`) asks to change a passed stop, unless `askToChange` is
+ * false: boarding there is still under way.
+ */
+function busEta(label: string, capital = false, askToChange = capital): string {
+  if (askToChange && (label === "Passed" || label.startsWith("Passed ·"))) return "The bus has passed your stop. Change stops?";
   const text = /^(\d+) min$/.test(label) ? `bus in ${label}`
     : label === "<1 min" ? "bus arriving"
     : label === "Bus is here" ? "bus is here"
@@ -143,6 +163,7 @@ export default function PassengerBoardingView({
   restoredBoarding,
   liveHealth,
   boardingBlockedReason,
+  passengerAccount = true,
   demo = false,
   realWording = false,
   presetTrip,
@@ -162,6 +183,12 @@ export default function PassengerBoardingView({
   const [renderedBoarding, setRenderedBoarding] = useState(initialBoardingStopId);
   // The trip whose bus has reached the boarding stop's point on the road.
   const [reachedTrip, setReachedTrip] = useState<string | null>(attempts?.reached ?? null);
+  // The backend refused this account as not a passenger account: no stage,
+  // stop change or Try again sends anything more for this ride.
+  const [accountRefused, setAccountRefused] = useState(attempts?.refused === true);
+  // The last attempt that finished, for render: a late attempt still to finish
+  // is worded as boarding under way.
+  const [settledAttempt, setSettledAttempt] = useState<string | null>(attempts?.settled ?? null);
   // The route timeline, opened from the bar as a stop picker.
   const [picker, setPicker] = useState<PickerField | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | undefined>(undefined);
@@ -337,18 +364,36 @@ export default function PassengerBoardingView({
   // A passenger not yet on board gets one attempt per stage; one on board
   // has each change of stops sent once.
   const sendKey = hasJoined ? trip : `${trip}|${stageKey}`;
+  // An administrator or operator is never boarded, whether the verified role
+  // says so or the backend did: nothing is sent and nothing offers a retry.
+  // The demo ride sends nothing, so it boards any account.
+  const accountBlocked = !demo && (!passengerAccount || accountRefused);
+
+  // There is no Board button: the passenger is marked on board when the bus
+  // reaches their stop, and changed stops are sent once they are on board.
+  // Nothing is sent twice for the same key; after a failure, Try again or the
+  // bus's next stage (at the stop, then gone) tries again.
+  const readyToSend = Boolean(sessionId) && stopsChosen && !boardingBlockedReason && !accountBlocked && joinState !== "joining" &&
+    (hasJoined || arrivalStage !== undefined);
+  // Boarding at a stop the bus has left, about to be sent or in flight: the
+  // bar says the bus has left and does not ask to change stops unless it fails
+  // (live ride, 14 Dec 2026). The demo ride never boards behind its bus.
+  const lateAttempt = !demo && !hasJoined && !restorePending && arrivalStage === "left" &&
+    (joinState === "joining" || (readyToSend && settledAttempt !== sendKey));
 
   // Above the drawer: what is happening now, else why boarding waits, else
   // how boarding works until the first join (FR-PAS-053), inline in the
-  // drawer. An error and the wrong-way note also show above the open bar or
-  // picker, since an attempt can finish while it is open.
+  // drawer. An error, the account note and the wrong-way note also show above
+  // the open bar or picker, since an attempt can finish while it is open.
   const note: { text: string; tone?: "danger"; role?: "alert" | "status"; inline?: true } | undefined =
-    tripPassed && joinState !== "joining" ? { text: TRIP_PASSED_NOTICE, role: "status" }
+    accountBlocked && stopsChosen && !onBoard ? { text: ACCOUNT_NOTICE, role: "status" }
+    : tripPassed && joinState !== "joining" ? { text: TRIP_PASSED_NOTICE, role: "status" }
     // While boarding is held (GPS lost, live tracking lost) Try again is hidden,
     // so an earlier failed try gives way to why boarding waits.
     : joinState === "error" && boardingBlockedReason && stopsChosen && !hasJoined ? { text: boardingBlockedReason }
     : joinState === "error" && joinError ? { text: joinError, tone: "danger", role: "alert" }
-    : joinState === "joining" ? { text: demoWording ? DEMO_JOINING_NOTICE : hasJoined ? UPDATING_NOTICE : arrivalStage === "arriving" ? ARRIVING_NOTICE : JOINING_NOTICE, role: "status" }
+    : joinState === "joining" || lateAttempt ? { text: demoWording ? DEMO_JOINING_NOTICE : hasJoined ? UPDATING_NOTICE
+      : arrivalStage === "arriving" ? ARRIVING_NOTICE : arrivalStage === "left" ? LEFT_NOTICE : JOINING_NOTICE, role: "status" }
     : onBoard ? undefined
     : wrongWay ? { text: `This bus reaches ${alighting!.name} before ${boarding!.name}. Choose stops in its direction.`, role: "status" }
     : boardingBlockedReason && stopsChosen ? { text: boardingBlockedReason }
@@ -358,8 +403,8 @@ export default function PassengerBoardingView({
   const joinRide = async () => {
     // State updates are batched; a ref closes the same-render double-click gap.
     if (joinAbortRef.current || !sessionId) return;
-    // Not even Try again boards a trip the bus has finished.
-    if (tripPassed) return;
+    // Not even Try again boards a trip the bus has finished, or an account the backend refuses.
+    if (tripPassed || accountBlocked) return;
     const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL?.replace(/\/$/, "");
     const currentUser = auth.currentUser;
     if (!demo && !backendUrl) {
@@ -380,7 +425,10 @@ export default function PassengerBoardingView({
 
     submittedTrip.current = sendKey;
     const attempt = sendKey;
-    const settleAttempt = () => attemptsChange.current?.({ settled: attempt });
+    const settleAttempt = () => {
+      setSettledAttempt(attempt);
+      attemptsChange.current?.({ settled: attempt });
+    };
     // Try again leaves while the attempt runs; once on board, focus returns to the trip.
     const retrying = document.activeElement === retryRef.current && retryRef.current !== null;
     setJoinState("joining");
@@ -438,6 +486,16 @@ export default function PassengerBoardingView({
       // If the server no longer sees the prior manifest entry, the next
       // attempt is a first boarding again.
       if (updatingExistingPassenger) setHasJoined(false);
+      // Not a passenger account (an administrator or operator): no later stage
+      // or stop change can board it, so the bar says why and sends nothing more.
+      if (error instanceof ApiError && error.status === 403 && error.message === PASSENGER_ACCOUNT_REQUIRED) {
+        attemptsChange.current?.({ refused: true });
+        setAccountRefused(true);
+        setJoinState("idle");
+        // Try again goes away; focus stays in the trip.
+        if (retrying) (showTripRef.current ?? fromRef.current)?.focus({ preventScroll: true });
+        return;
+      }
       // The bus is not at the stop yet (the backend judged it short of the
       // stop): not an error. The notice already says boarding happens when it
       // gets there, and the next stage tries again.
@@ -463,12 +521,7 @@ export default function PassengerBoardingView({
     setJoinError("");
   };
 
-  // There is no Board button: the passenger is marked on board when the bus
-  // reaches their stop, and changed stops are sent once they are on board.
-  // Nothing is sent twice for the same key; after a failure, Try again or the
-  // bus's next stage (at the stop, then gone) tries again.
-  const readyToSend = Boolean(sessionId) && stopsChosen && !boardingBlockedReason && joinState !== "joining" &&
-    (hasJoined || arrivalStage !== undefined);
+  // Each key in `readyToSend` is sent once.
   const joinLatest = useRef(joinRide);
   useEffect(() => { joinLatest.current = joinRide; });
   useEffect(() => {
@@ -725,7 +778,7 @@ export default function PassengerBoardingView({
   const openOnClick = (field: PickerField) => { if (picker !== field) openPicker(field); };
 
   // A failed attempt can be tried again; the demo ride boards in the browser and has nothing to retry.
-  const canRetry = joinState === "error" && !demo && Boolean(sessionId) && stopsChosen && !boardingBlockedReason && !tripPassed;
+  const canRetry = joinState === "error" && !demo && Boolean(sessionId) && stopsChosen && !boardingBlockedReason && !tripPassed && !accountBlocked;
 
   const fromKicker = !boarding ? "From" : onBoard ? "From · on board" : `From · ${busEta(boardingDetail)}`;
   const toKicker = alighting && !/^Passed/.test(alightingDetail) ? `To · ${alightingDetail === "Bus is here" ? "bus is here" : alightingDetail}` : "To";
@@ -749,7 +802,7 @@ export default function PassengerBoardingView({
         {progressSummary && <p>{progressSummary}</p>}
         {onBoard && <p>On board</p>}
       </div>
-      {note && !docked && (joinState === "error" || wrongWay) && (canRetry && picker === null ? (
+      {note && !docked && (joinState === "error" || wrongWay || accountBlocked) && (canRetry && picker === null ? (
         // The reopened bar offers Try again too (FR-PAS-052); only one copy is ever mounted.
         <div className="pp-trip-retry">
           <p id={noteId} className="pp-trip-note" data-tone={note.tone} role={note.role}>{note.text}</p>
@@ -770,7 +823,7 @@ export default function PassengerBoardingView({
           {badge(boardingIndex, "origin")}
           <div className="pp-trip-drawer-text">
             <p className="pp-trip-drawer-title" data-tone={onBoard ? "live" : undefined}>{onBoard ? "On board" : boarding.name}</p>
-            <p className="pp-trip-drawer-detail">{onBoard ? rideEta(alightingDetail, alighting.name) : busEta(boardingDetail, true)}</p>
+            <p className="pp-trip-drawer-detail">{onBoard ? rideEta(alightingDetail, alighting.name) : busEta(boardingDetail, true, !lateAttempt)}</p>
             {note?.inline && (
               <div id={noteId} className="pp-trip-drawer-note">
                 <p>{note.text}</p>

@@ -19,7 +19,8 @@ const HIDDEN_OFFLINE_MS = MIN_SUSPENSION_MS;
 const RECONNECT_DEBOUNCE_MS = 500;
 const RECONNECT_COOLDOWN_MS = 5_000;
 // How long a first load may show "loading" before it counts as an outage.
-// The 1 Dec field load took about 4 s to its first snapshot (#680).
+// The 1 Dec field load took about 4 s to its first snapshot (#680). A reconnect
+// gets the same grace (NEW-6); hidden-tab returns took 1.2 to 3.2 s on 14 Dec.
 export const FIRST_LOAD_GRACE_MS = 10_000;
 
 export interface RTDBResumeState {
@@ -27,6 +28,12 @@ export interface RTDBResumeState {
   isResuming: boolean;
   /** Waiting for the first snapshot with no disconnect seen: not an error. */
   isLoading: boolean;
+  /**
+   * Live data dropped after the first connection, the browser is online and the
+   * reconnect is still inside its grace: keep the last data and say
+   * "reconnecting", not "unavailable". Runs once per outage.
+   */
+  isReconnecting: boolean;
   resumeGeneration: number;
   connectionGeneration: number;
   markSnapshotReceived: () => void;
@@ -57,7 +64,8 @@ export function useRTDBResume(): RTDBResumeState {
       connected = false;
       if (!disconnected) invalidateLiveBusCache();
       disconnected = true;
-      dispatch({ type: "connection", connected: false, outage: true });
+      dispatch({ type: "connection", connected: false, outage: true,
+        visible: document.visibilityState !== "hidden", browserOnline: navigator.onLine });
     };
     const scheduleReconnect = (afterSuspension = false) => {
       suspensionRefresh ||= afterSuspension;
@@ -131,6 +139,7 @@ export function useRTDBResume(): RTDBResumeState {
         return;
       }
       cancelHiddenTimer();
+      dispatch({ type: "page-visible" });
       const elapsed = hiddenSince === null ? 0 : performance.now() - hiddenSince;
       hiddenSince = null;
       scheduleReconnect(offlineWhileHidden || elapsed >= MIN_SUSPENSION_MS);
@@ -161,6 +170,17 @@ export function useRTDBResume(): RTDBResumeState {
     };
   }, []);
 
+  // The grace of the current outage ends after FIRST_LOAD_GRACE_MS of running.
+  const graceRunning = lifecycle.reconnectGrace === "running";
+  const graceEpisode = lifecycle.graceEpisode;
+  useEffect(() => {
+    if (!graceRunning) return;
+    const timer = window.setTimeout(() => {
+      dispatch({ type: "reconnect-grace-ended", episode: graceEpisode });
+    }, FIRST_LOAD_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, [graceRunning, graceEpisode]);
+
   const markSnapshotReceived = useCallback(() => {
     dispatch({ type: "snapshot-received" });
   }, []);
@@ -170,6 +190,7 @@ export function useRTDBResume(): RTDBResumeState {
     isResuming: !lifecycle.connected || lifecycle.awaitingSnapshot,
     resumeGeneration: lifecycle.resumeGeneration,
     isLoading: lifecycle.awaitingSnapshot && !lifecycle.outage,
+    isReconnecting: lifecycle.reconnectGrace === "pending" || lifecycle.reconnectGrace === "running",
     connectionGeneration: lifecycle.connectionGeneration,
     markSnapshotReceived,
   };

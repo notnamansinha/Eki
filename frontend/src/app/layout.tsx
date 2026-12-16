@@ -5,6 +5,7 @@ import "./globals.css";
 import Providers from "@/components/Providers";
 import ServiceWorkerRegistrar from "@/components/ServiceWorkerRegistrar";
 import { publicPageSocialMetadata, siteOrigin, siteIndexingEnabled } from "@/lib/siteMetadata";
+import { SIGNED_IN_HINT_SCRIPT } from "@/lib/landingView";
 
 
 // Ahmedabad University's web pair, self-hosted at build time so the CSP needs
@@ -53,6 +54,10 @@ export default function RootLayout({
   return (
     <html lang="en" className={`h-full ${roboto.variable} ${playfair.variable}`} suppressHydrationWarning data-scroll-behavior="smooth">
       <head>
+        {/* Before the first paint: hides the signed-out landing page from a
+            returning account while sign-in restores (lib/landingView.ts). A
+            constant; the build hashes it into the CSP (scripts/update-csp.mjs). */}
+        <script dangerouslySetInnerHTML={{ __html: SIGNED_IN_HINT_SCRIPT }} />
         {/* Preconnect to the origins on the actual critical path.
             apis.google.com hosts Firebase Auth's iframe JS (400ms LCP savings per Lighthouse).
             identitytoolkit is only on the critical path for /passenger's token refresh,

@@ -161,9 +161,21 @@ focus moves in FR-PAS-058.
 The drawer has no Board button. The passenger is boarded once the bus has reached the boarding stop: under a minute away (the
 origin may not be marked "at" before departure), at the stop, or already past
 it, so a passenger who opens the app late is still boarded (the backend judges
-arrival from the bus, 2026-12-15). Each stage is one attempt; a
+arrival from the bus, 2026-12-15). While that late attempt is about to be sent
+or in flight (`lateAttempt`), the note says "The bus has left your stop.
+Marking you on board…" and the drawer "Bus has passed"; it asks "The bus has
+passed your stop. Change stops?" only once the attempt has finished without
+boarding (live ride, 2026-12-14: "has reached your stop" showed beside
+"Change stops?"). Each stage is one attempt; a
 `BUS_NOT_AT_STOP` reply waits quietly for the next stage, and any other failed
 check offers Try again rather than retrying by itself (FR-PAS-052).
+The backend boards only passenger accounts (or one with no role yet). For an
+administrator or operator the workspace passes `passengerAccount={false}`: no
+join is sent and the note says "Boarding needs a passenger account. You can
+still track the bus." with no Try again. Its 403 "A passenger account is
+required to board." (no `code`, so the bar matches the text) is final the same
+way for the rest of that ride, kept in `attempts.refused` (live ride,
+2026-12-14: an administrator's 403 and the next stage's attempt alternated).
 
 Field replay fixes (2026-12-02): published ETAs round up, so "under a minute"
 is an ETA of 1 min, and the bus reaching the stop's point on the road (under
