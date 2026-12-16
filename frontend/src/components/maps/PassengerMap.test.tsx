@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import PassengerMap from "./PassengerMap";
 import { StopProjectionCache } from "@/lib/busEta";
+import { VehicleSpeedHistory, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { stopEstimateLabel } from "@/lib/passengerStopEstimates";
 import { routeInRideDirection } from "@/lib/rideDirection";
 import { LIVE_DELAYED_MS, SIGNAL_LOST_MS } from "@/lib/liveBusFreshness";
@@ -39,7 +40,9 @@ vi.mock("@/lib/vehicleEtaSpeed", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/vehicleEtaSpeed")>();
   return { ...actual, VehicleSpeedSmoother: class {
     private real = new actual.VehicleSpeedSmoother();
-    update(at: number, kmh: number, now: number) { return state.realSmoother ? this.real.update(at, kmh, now) : kmh; }
+    private kmh = 0;
+    update(at: number, kmh: number, now: number) { this.kmh = kmh; return state.realSmoother ? this.real.update(at, kmh, now) : kmh; }
+    priceKmh(plannedKmh: number) { return state.realSmoother ? this.real.priceKmh(plannedKmh) : this.kmh; }
   }, EtaCarryForward: class extends actual.EtaCarryForward {
     apply(...args: Parameters<InstanceType<typeof actual.EtaCarryForward>["apply"]>) {
       return Object.fromEntries(Object.entries(super.apply(...args)).map(([id, at]) => [id, at - state.carryLeadMs]));
@@ -353,7 +356,7 @@ describe("published passenger stop progress", () => {
     act(() => state.listener?.({ bus: { ...bus, timestamp: Date.now(), backendReceivedAt: Date.now() } }));
     expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ unavailable: undefined }));
   });
-  it("shows no ETA until the smoothed vehicle speed is stable, then a vehicle-based one (#666)", async () => {
+  it("shows an ETA on opening, at the route's planned speed until the vehicle speed is stable (#666, 14 Dec ride)", async () => {
     vi.useFakeTimers();
     state.realSmoother = true;
     const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
@@ -362,16 +365,22 @@ describe("published passenger stop progress", () => {
     const fix = (n: number) => ({ bus: { ...bus, seq: n, timestamp: Date.now(), backendReceivedAt: Date.now() } });
     state.snapshot = fix(0);
     const changed = vi.fn();
-    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
-    expect(changed.mock.lastCall?.[0].minutes).toEqual({});
+    // Planned at 30 km/h (30 km in an hour); the bus reports 40 km/h.
+    render(<PassengerMap route={{ ...directed, distanceMeters: 30_000, duration: "3600s" }} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    // A fresh open has no speed history: the ETA shows at once, priced at the plan, not at one momentary fix.
+    expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    expect(state.arrivals).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 30 }));
     for (const n of [1, 2]) { act(() => { vi.advanceTimersByTime(15_000); }); act(() => state.listener?.(fix(n))); }
-    expect(changed.mock.lastCall?.[0].minutes).toEqual({});
+    expect(state.arrivals).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 30 }));
+    expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    // 4 moving fixes over 45 s: the stable vehicle speed, faster than the plan, takes over at once.
     act(() => { vi.advanceTimersByTime(15_000); });
     act(() => state.listener?.(fix(3)));
+    expect(state.arrivals).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 40 }));
     expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
     state.realSmoother = false;
   });
-  it("withholds the ETA when an expiring sample moves the smoothed speed more than 20% (#738 review)", async () => {
+  it("prices at the plan, never the swinging mean, when an expiring sample moves the smoothed speed more than 20% (#738 review)", async () => {
     vi.useFakeTimers();
     state.realSmoother = true;
     const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
@@ -385,11 +394,69 @@ describe("published passenger stop progress", () => {
     const next = (ms: number, speed: number) => { act(() => { vi.advanceTimersByTime(ms); }); act(() => state.listener?.(fix(speed))); };
     for (let i = 0; i < 3; i++) next(15_000, 30); // 30 km/h at 0, 15, 30 and 45 s
     expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
-    for (let i = 0; i < 7; i++) next(15_000, 0); // held at a light until 150 s: live, but no moving sample
+    expect(state.arrivals).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 30 }));
+    // An uplink stall: no fix for 106 s after a moving one, so the bus counts as moving
+    // throughout. At 151 s the 0 s sample expires: the mean is 37.5 km/h, 25% above 30.
+    // That is not stable, so the trip is priced at the plan (this route has no distance:
+    // the 25 km/h floor) until it is.
+    next(106_000, 60);
+    expect(state.arrivals).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 25 }));
     expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
-    next(1_000, 60); // 151 s: the 0 s sample expires, so the mean is 37.5 km/h, 25% above 30
-    expect(changed.mock.lastCall?.[0].minutes).toEqual({});
     expect(changed.mock.lastCall?.[0].unavailable).toBeUndefined();
+    state.realSmoother = false;
+  });
+  it("keeps the ETA while the bus waits at a light for longer than the speed window (14 Dec 2026 ride)", async () => {
+    vi.useFakeTimers();
+    state.realSmoother = true;
+    const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
+    state.arrivals.mockImplementation(busStopArrivalTimestamps);
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
+    let seq = 0;
+    const fix = (speed: number) => ({ bus: { ...bus, speed, seq: ++seq, timestamp: Date.now(), backendReceivedAt: Date.now() } });
+    state.snapshot = fix(30);
+    const changed = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    const next = (ms: number, speed: number) => { act(() => { vi.advanceTimersByTime(ms); }); act(() => state.listener?.(fix(speed))); };
+    for (let i = 0; i < 3; i++) next(15_000, 30);
+    expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    next(15_000, 0);
+    const shown = changed.mock.lastCall?.[0].minutes.b;
+    expect(shown).toBeGreaterThan(0);
+    // Four minutes in a queue, reporting all along: the ETA stays, and does not count down.
+    for (let i = 1; i < 16; i++) {
+      next(15_000, 0);
+      expect(changed.mock.lastCall?.[0].minutes.b, `${(i + 1) * 15} s at the light`).toBe(shown);
+    }
+    state.realSmoother = false;
+  });
+  it("keeps a ride's speed history when the passenger opens the map again", async () => {
+    vi.useFakeTimers();
+    state.realSmoother = true;
+    const { busStopArrivalTimestamps } = await vi.importActual<typeof import("@/lib/busEta")>("@/lib/busEta");
+    state.arrivals.mockImplementation(busStopArrivalTimestamps);
+    const bus = { ...fixtureBus("forward"), currentStopIndex: 1 };
+    let seq = 0;
+    const fix = () => (state.snapshot = { bus: { ...bus, speed: 30, seq: ++seq, timestamp: Date.now(), backendReceivedAt: Date.now() } });
+    const speedHistory = new VehicleSpeedHistory(() => new VehicleSpeedSmoother());
+    fix();
+    const first = vi.fn();
+    const view = render(<PassengerMap route={directed} targetStop={route.stops[1]} speedHistory={speedHistory} onStopEstimatesChange={first} />);
+    for (let i = 0; i < 3; i++) { act(() => { vi.advanceTimersByTime(15_000); }); act(() => state.listener?.(fix())); }
+    expect(first.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    view.unmount();
+    // The passenger looks at another tab for 20 s, then opens the map again.
+    act(() => { vi.advanceTimersByTime(20_000); });
+    fix();
+    const reopened = vi.fn();
+    const again = render(<PassengerMap route={directed} targetStop={route.stops[1]} speedHistory={speedHistory} onStopEstimatesChange={reopened} />);
+    expect(reopened.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    expect(state.arrivals).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 30 }));
+    again.unmount();
+    // A map without the shared history starts again, at the plan (here the 25 km/h floor).
+    const fresh = vi.fn();
+    render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={fresh} />);
+    expect(fresh.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
+    expect(state.arrivals).toHaveBeenLastCalledWith(expect.objectContaining({ speedKmh: 25 }));
     state.realSmoother = false;
   });
   it("keeps the bus's smoothed speed, and so its ETA, when the route is edited mid-ride", async () => {
@@ -411,7 +478,7 @@ describe("published passenger stop progress", () => {
     expect(changed.mock.lastCall?.[0].minutes.b).toBeGreaterThan(0);
     state.realSmoother = false;
   });
-  it("still tells boarding, from the bus position alone, which stops it is a minute or less from or at while ETAs are withheld (#666)", async () => {
+  it("tells boarding which stops the bus is a minute or less from or at before its speed is stable (#666)", async () => {
     vi.useFakeTimers();
     state.realSmoother = true;
     const bus = { ...fixtureBus("forward"), currentStopIndex: 1, speed: 40 };
@@ -421,19 +488,18 @@ describe("published passenger stop progress", () => {
     state.snapshot = { bus };
     const changed = vi.fn();
     render(<PassengerMap route={directed} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
-    // Two minutes out (rounded up): no ETA yet, and nothing for boarding either.
-    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: {}, unavailable: undefined });
+    // Two minutes out (rounded up), priced at the plan: nothing for boarding yet.
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: { b: 2 }, unavailable: undefined });
     expect(changed.mock.lastCall?.[0].withinMinuteStopIds).toBeUndefined();
     away(45_000); fix(2);
-    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: {}, withinMinuteStopIds: ["b"] });
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: { b: 1 }, withinMinuteStopIds: ["b"] });
     expect(changed.mock.lastCall?.[0].arrivingStopIds).toBeUndefined();
     away(0); fix(3);
-    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: {}, withinMinuteStopIds: ["b"], arrivingStopIds: ["b"] });
-    // toMatchObject's `minutes: {}` matches any minutes; the ETA itself must really be withheld.
-    expect(changed.mock.lastCall?.[0].minutes).toEqual({});
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: { b: 0 }, withinMinuteStopIds: ["b"], arrivingStopIds: ["b"] });
     // A bus whose tracking is lost tells boarding nothing.
     await act(async () => { await vi.advanceTimersByTimeAsync(SIGNAL_LOST_MS + 50); });
-    expect(changed.mock.lastCall?.[0]).toMatchObject({ minutes: {}, unavailable: "Live tracking lost" });
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ unavailable: "Live tracking lost" });
+    expect(changed.mock.lastCall?.[0].minutes).toEqual({});
     expect(changed.mock.lastCall?.[0].withinMinuteStopIds).toBeUndefined();
     expect(changed.mock.lastCall?.[0].arrivingStopIds).toBeUndefined();
     state.realSmoother = false;
