@@ -2,12 +2,19 @@ export const DEFAULT_ABANDONED_RIDE_THRESHOLD_MS = 12 * 60 * 60 * 1000;
 export const AUTOMATIC_RETURN_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const RECONCILABLE_RIDE_STATUSES = ["pending", "armed", "active"] as const;
 
+/**
+ * An hours setting in milliseconds when it is at least one hour, else the
+ * default. A value too large to count in milliseconds also uses the default:
+ * an infinite threshold would make the hourly sweep throw on every run.
+ */
+function thresholdHoursMs(value: string | undefined, fallback: number): number {
+  const ms = Math.floor(Number(value) * 60 * 60 * 1000);
+  return Number.isFinite(ms) && ms >= 60 * 60 * 1000 ? ms : fallback;
+}
+
 /** ABANDONED_RIDE_THRESHOLD_HOURS (at least one hour), else the 12 h default. */
 export function abandonedRideThresholdMs(value = process.env.ABANDONED_RIDE_THRESHOLD_HOURS): number {
-  const hours = Number(value);
-  return Number.isFinite(hours) && hours >= 1
-    ? Math.floor(hours * 60 * 60 * 1000)
-    : DEFAULT_ABANDONED_RIDE_THRESHOLD_MS;
+  return thresholdHoursMs(value, DEFAULT_ABANDONED_RIDE_THRESHOLD_MS);
 }
 
 /**
@@ -121,6 +128,66 @@ export interface ReconciliationDecision {
   stale: boolean;
   lastActivity: number | null;
   reason: "stale" | "terminal" | "recent" | "unknown_activity" | "ready";
+}
+
+/**
+ * A ride that has left its first stop but reaches no further stop for this
+ * long is completed by the worker (`completionReason: "no_progress_timeout"`),
+ * even while its tracker keeps reporting. The hourly sweep closes it between
+ * this threshold and one hour later.
+ */
+export const DEFAULT_RIDE_NO_PROGRESS_MS = 3 * 60 * 60 * 1000;
+export const NO_PROGRESS_COMPLETION_REASON = "no_progress_timeout";
+
+/** RIDE_NO_PROGRESS_HOURS (at least one hour), else the 3 h default. */
+export function rideNoProgressThresholdMs(value = process.env.RIDE_NO_PROGRESS_HOURS): number {
+  return thresholdHoursMs(value, DEFAULT_RIDE_NO_PROGRESS_MS);
+}
+
+/** Stops the ride has a record for (reached, skipped or passed unobserved). */
+export function reachedStopCount(session: Record<string, unknown>): number {
+  return recordValues(session.stopsReached).length;
+}
+
+/** When the ride last moved on: its newest stop record, else when it became active. */
+export function latestRideProgress(session: Record<string, unknown>): number | null {
+  const times = [session.startTime, session.activatedAt, ...recordValues(session.stopsReached).map(stop => stop.timestamp)]
+    .map(timestampMillis)
+    .filter((value): value is number => value !== null);
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+export interface NoProgressDecision {
+  stalled: boolean;
+  lastProgress: number | null;
+  reason: "not_active" | "no_stop_reached" | "completing" | "unknown_progress" | "progressing" | "stalled";
+}
+
+/**
+ * Whether an active ride stopped progressing: it has a record for at least one
+ * stop, and neither a stop record nor its activation is newer than `cutoff`.
+ * Telemetry still arriving does not count as progress; only a stop does. A
+ * ride whose live or durable state is already confirming the terminal is left
+ * to the trip state engine.
+ */
+export function noProgressDecision(
+  sessionId: string,
+  session: Record<string, unknown>,
+  activeRide: Record<string, unknown> | null,
+  liveBus: Record<string, unknown> | null,
+  cutoff: number,
+): NoProgressDecision {
+  if (session.status !== "active") return { stalled: false, lastProgress: null, reason: "not_active" };
+  if (reachedStopCount(session) === 0) return { stalled: false, lastProgress: null, reason: "no_stop_reached" };
+  if ((matchingSession(liveBus, sessionId) && liveBus?.tripState === "completed") ||
+      (matchingSession(activeRide, sessionId) && activeRide?.tripState === "completed")) {
+    return { stalled: false, lastProgress: null, reason: "completing" };
+  }
+  const lastProgress = latestRideProgress(session);
+  if (lastProgress === null) return { stalled: false, lastProgress: null, reason: "unknown_progress" };
+  return lastProgress <= cutoff
+    ? { stalled: true, lastProgress, reason: "stalled" }
+    : { stalled: false, lastProgress, reason: "progressing" };
 }
 
 export function reconciliationDecision(

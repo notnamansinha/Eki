@@ -7,6 +7,7 @@ import { db, rtdb } from "../lib/firebaseAdmin";
 import { haversineMeters } from "../lib/geo";
 import { singleRouteParam } from "../lib/requestParams";
 import { normalizeRideDirection } from "../lib/rideDirection";
+import { NO_PROGRESS_COMPLETION_REASON } from "../services/abandonedRideReconciliationLogic";
 import {
   evaluateChatRate,
   moderateChatText,
@@ -567,7 +568,11 @@ router.get("/:sessionId/status", requireAuth, async (req: AuthenticatedRequest, 
       (entry.alightingStopId === null || (typeof entry.alightingStopId === "string" && SAFE_ID.test(entry.alightingStopId)))
       ? { boardingStopId: entry.boardingStopId, alightingStopId: entry.alightingStopId }
       : undefined;
+    // A ride the worker completed after it stopped reaching stops says so, so
+    // the passenger is not told the bus reached its terminus.
+    const completedWithoutProgress = data.status === "completed" && data.completionReason === NO_PROGRESS_COMPLETION_REASON;
     res.json({ sessionId, busId: data.busId, routeId: data.routeId, status: data.status,
+      ...(completedWithoutProgress ? { completionReason: NO_PROGRESS_COMPLETION_REASON } : {}),
       ...(ownBoarding ? { boarding: ownBoarding } : {}) });
   } catch { res.status(503).json({ error: "Ride status is temporarily unavailable." }); }
 });
