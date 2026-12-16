@@ -81,7 +81,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 
 | Item | Value |
 |---|---|
-| Writers | Telemetry ingestion (`backend/src/services/deviceTelemetryService.ts:821`), matching and rerouting (`backend/src/services/telemetryRouteService.ts`), ride start and stop (`backend/src/services/rideSessionStart.ts`, `backend/src/routes/shifts.ts`), and on the leader the trip-state engine and stale sweep (`backend/src/services/tripStateEngine.ts`, `backend/src/services/staleBusSweeper.ts`). Every write is a transaction on the node. |
+| Writers | Telemetry ingestion (`backend/src/services/deviceTelemetryService.ts:971`), matching and rerouting (`backend/src/services/telemetryRouteService.ts`), ride start and stop (`backend/src/services/rideSessionStart.ts`, `backend/src/routes/shifts.ts`), and on the leader the trip-state engine and stale sweep (`backend/src/services/tripStateEngine.ts`, `backend/src/services/staleBusSweeper.ts`). Every write is a transaction on the node. |
 | Readers | Backend only. Browsers read the projection in Section 3.3. |
 | Client rule | Read and write denied (`database.rules.json:5`) |
 | Indexes | `routeId`, `busId`, `timestamp` (`database.rules.json:8`) |
@@ -153,7 +153,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `routeDirection`, `routeSessionId`, `routeGeometryVersion` | string, string, integer | Context the match belongs to; `routeSessionId` is `device-only` without a ride |
 | `routeState` | `ON_ROUTE`, `POSSIBLE_OFF_ROUTE`, `OFF_ROUTE`, `REROUTING`, `ON_NEW_ROUTE` | Route adherence |
 | `offRouteSampleCount` | integer | Deviation count, 0 to 2 |
-| `matchedLocation` | object or null | `{lat, lng, segmentIndex, segmentFraction, alongRouteDistanceM, distanceToRouteM, headingDifference, matchConfidence, seq, sampledAt, routeVersion, speed, uncertain?}`. `speed` (km/h) is not public. `uncertain: true` marks a match made from a GNSS-loss fix: it is displayed but never becomes `routeMatchAnchor` (`backend/src/services/telemetryRouteService.ts:709-713`) |
+| `matchedLocation` | object or null | `{lat, lng, segmentIndex, segmentFraction, alongRouteDistanceM, distanceToRouteM, headingDifference, matchConfidence, seq, sampledAt, routeVersion, speed, uncertain?}`. `speed` (km/h) is not public. `uncertain: true` marks a match made from a GNSS-loss fix: it is displayed but never becomes `routeMatchAnchor` (`backend/src/services/telemetryRouteService.ts:730-734`) |
 | `routeMatchAnchor` | object or null | Same shape: the last confident match of a reliable fix, used as the progress anchor |
 | `routeMatchHistory` | array | Up to 4 `{lat, lng, seq, sampledAt}` for the trajectory heading |
 | `matchConfidence`, `distanceToActiveRoute` | number | Latest confidence (0 to 1) and distance to the path in metres |

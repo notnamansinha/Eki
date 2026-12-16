@@ -99,7 +99,7 @@ Of the eleven risks, four are closed, one is accepted, two are open, and four ha
 
 ### 3.9 FW-03: OTA images carry device secrets but the backend serves one release
 
-- Evidence: the firmware compiles `DEVICE_ID`, `DEVICE_SECRET`, Wi-Fi credentials and the backend origin from `hardware/include/secrets.h` into the application image (`hardware/src/main.cpp:9`, `:618` to `:641`, `:2132` to `:2135`). The backend reads one global release descriptor from the six `FIRMWARE_RELEASE_*` values (`backend/src/services/firmwareRelease.ts:47`) and returns it to every authenticated, assigned device whose sequence is lower (`backend/src/routes/devices.ts:197` to `:222`).
+- Evidence: the firmware compiles `DEVICE_ID`, `DEVICE_SECRET`, Wi-Fi credentials and the backend origin from `hardware/include/secrets.h` into the application image (`hardware/src/main.cpp:9`, `:628` to `:668`, `:2319` to `:2328`). The backend reads one global release descriptor from the six `FIRMWARE_RELEASE_*` values (`backend/src/services/firmwareRelease.ts:47`) and returns it to every authenticated, assigned device whose sequence is lower (`backend/src/routes/devices.ts:197` to `:222`).
 - Impact: a release built for one device would install that device's identity and secret on every device that updates, so all of them authenticate as one device and the secret is exposed to anyone who obtains the image. Over-the-air updates cannot be used for a fleet as built.
 - Open gate: per-device release descriptors and images, or credentials provisioned outside the update image (for example in encrypted NVS), with a test that one device cannot receive another device's image.
 

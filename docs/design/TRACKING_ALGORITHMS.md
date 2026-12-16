@@ -70,7 +70,7 @@ A `timestamp` ahead of the server clock is clamped to the server time; the raw v
 
 ### 3.2 Ordering and deduplication
 
-All ordering happens inside one RTDB transaction on the live node (`backend/src/services/deviceTelemetryService.ts:795`). `telemetrySampleIsNewer` (`deviceTelemetryService.ts:258`) decides whether a fix replaces the stored one:
+All ordering happens inside one RTDB transaction on the live node (`backend/src/services/deviceTelemetryService.ts:982`). `telemetrySampleIsNewer` (`deviceTelemetryService.ts:277`) decides whether a fix replaces the stored one:
 
 1. A node without a valid stored `timestamp` accepts the fix.
 2. A fix whose `seq` and raw capture time are both lower than the stored fix is a late delivery and is rejected. Requiring both lets a reboot (sequence restarts) or a clock correction (time goes back) through.
@@ -108,15 +108,15 @@ When a provisional anchor is replaced, the ingest transaction also removes `rout
 
 An implausible fix is not dropped. The node keeps the previous accepted coordinates with `speed: 0` and `motionState: uncertain`, and stores the raw fix in `rawLocation` (`deviceTelemetryService.ts:872-884`). Reacquisition progress is kept in `plausibilityReacquisition` until the third fix is accepted.
 
-When GNSS is lost, the firmware sends one packet at the last position with HDOP 99 and `motionState: uncertain` (`hardware/src/main.cpp:2058`). The backend accepts it so that browsers learn of the loss, but it never replaces an existing anchor (`deviceTelemetryService.ts:781`). Otherwise the first good fixes after GNSS returns would be held as jumps from a stationary, untrusted point.
+When GNSS is lost, the firmware sends one packet at the last position with HDOP 99 and `motionState: uncertain` (`hardware/src/main.cpp:2198`). The backend accepts it so that browsers learn of the loss, but it never replaces an existing anchor (`deviceTelemetryService.ts:890`). Otherwise the first good fixes after GNSS returns would be held as jumps from a stationary, untrusted point.
 
 ### 3.4 Derived fields
 
 | Field | Rule | Source |
 |---|---|---|
-| `signalState` | `gnss_lost` when the accepted fix is `uncertain`, else `connected`. The stale sweep sets `lost`. | `deviceTelemetryService.ts:856`, `backend/src/services/staleBusSweeper.ts:58` |
-| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or when the device's assignment is retired. Completing a ride does not change it: a tracker that keeps reporting after the last stop stays `online` | `deviceTelemetryService.ts:792` |
-| `backendReceivedAt` | Request receipt time on the server, used by browsers for freshness | `deviceTelemetryService.ts:860` |
+| `signalState` | `gnss_lost` when the accepted fix is `uncertain`, else `connected`. The stale sweep sets `lost`. | `deviceTelemetryService.ts:962`, `backend/src/services/staleBusSweeper.ts:58` |
+| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or when the device's assignment is retired. Completing a ride does not change it: a tracker that keeps reporting after the last stop stays `online` | `deviceTelemetryService.ts:961` |
+| `backendReceivedAt` | Request receipt time on the server, used by browsers for freshness | `deviceTelemetryService.ts:966` |
 
 ## 4. Map matching
 
@@ -129,8 +129,8 @@ Every committed fix schedules `processTelemetryRoute` (`backend/src/services/tel
 | Geometry | The stored `forwardPolyline` or `reversePolyline` for the direction, or the reroute polyline from `activeRouteGeometry` when `routeSource` is `dynamic-reroute` | `telemetryRouteService.ts:663` |
 | Route context version | `routeVersion` increases when direction, session or `routeGeometryVersion` changes, and when reroute geometry is missing | `telemetryRouteService.ts:1344` |
 | Point | The accepted coordinates on the live node, so a held implausible fix is matched at the held position | `telemetryRouteService.ts:1367` |
-| Heading | Trajectory heading of the last four accepted points when they span at least 8 m, else the receiver heading. Used only when `speed >= 3` and `motionState` is `moving` | `telemetryRouteService.ts:1173`, `backend/src/services/routeMatching.ts:78` |
-| Position uncertainty | The error budget of Section 3.3 for this fix | `telemetryRouteService.ts:1183` |
+| Heading | Trajectory heading of the last four accepted points when they span at least 8 m, else the receiver heading. Used only when `speed >= 3` and `motionState` is `moving` | `telemetryRouteService.ts:1390`, `backend/src/services/routeMatching.ts:78` |
+| Position uncertainty | The error budget of Section 3.3 for this fix | `telemetryRouteService.ts:1398` |
 | Previous match (anchor) | `routeMatchAnchor`, else `matchedLocation` unless it is marked `uncertain`, if it has the same `routeVersion` and is at most 5 min old. Discarded on a context change or when the plausibility anchor is more than 5 min old | `telemetryRouteService.ts:1651`, `telemetryRouteService.ts:731`, `telemetryRouteService.ts:310` |
 
 ### 4.2 Candidates
@@ -143,7 +143,7 @@ window = (speed + 15) / 3.6 * elapsed_s + 2 * uncertainty      (only when 0 < el
 keep candidates with |along - anchor.along| <= window
 ```
 
-The window comes from `telemetryRouteService.ts:1200`. Without an anchor, or after a longer gap, every segment is a candidate.
+The window comes from `telemetryRouteService.ts:1416`. Without an anchor, or after a longer gap, every segment is a candidate.
 
 ### 4.3 Candidate score
 
@@ -191,18 +191,18 @@ Source: `routeMatching.ts:314`.
 
 ### 4.5 Turnaround leg after a long gap
 
-When the anchor is older than 10 s and its stored speed is higher than the current speed, the faster old speed only widens the window. The service then matches again with the current speed alone. If that second match lies on another leg (along-route difference greater than straight-line difference plus 10 m), the first match is marked ambiguous and its confidence multiplied by 0.55 (`telemetryRouteService.ts:1209`, `telemetryRouteService.ts:323`).
+When the anchor is older than 10 s and its stored speed is higher than the current speed, the faster old speed only widens the window. The service then matches again with the current speed alone. If that second match lies on another leg (along-route difference greater than straight-line difference plus 10 m), the first match is marked ambiguous and its confidence multiplied by 0.55 (`telemetryRouteService.ts:1424`, `telemetryRouteService.ts:334`).
 
 ### 4.6 Outputs
 
-The match is written in a transaction that aborts when the fix is no longer the newest, the session or direction changed, or a reroute changed `routeVersion` meanwhile (`telemetryRouteService.ts:1231`).
+The match is written in a transaction that aborts when the fix is no longer the newest, the session or direction changed, or a reroute changed `routeVersion` meanwhile (`telemetryRouteService.ts:1446`).
 
 | Field | Written when | Source |
 |---|---|---|
 | `matchedLocation` | Match is not ambiguous and confidence >= 0.45; otherwise `null`. A match made from an `uncertain` fix carries `uncertain: true` and is displayed but never used as the progress anchor | `telemetryRouteService.ts:1492` |
 | `routeMatchAnchor` | Same condition and the fix is not `uncertain`; otherwise the previous anchor is kept | `telemetryRouteService.ts:1481` |
-| `matchConfidence`, `distanceToActiveRoute`, `mapMatchSeq`, `mapMatchSampledAt` | Every pass | `telemetryRouteService.ts:1272` |
-| `routeState`, `offRouteSampleCount` | Every pass (Section 5) | `telemetryRouteService.ts:1259` |
+| `matchConfidence`, `distanceToActiveRoute`, `mapMatchSeq`, `mapMatchSampledAt` | Every pass | `telemetryRouteService.ts:1487` |
+| `routeState`, `offRouteSampleCount` | Every pass (Section 5) | `telemetryRouteService.ts:1476` |
 
 The 0.45 threshold is `MATCHED_POSITION_CONFIDENCE` (`telemetryRouteService.ts:77`). Browsers draw the matched position while it belongs to the current fix, hold the previous match for up to 2 s while matching is pending, and otherwise draw the raw fix marked uncertain (`frontend/src/lib/liveBusMarkerPosition.ts:13`).
 
@@ -254,17 +254,17 @@ A reroute is scheduled each time the matching transaction commits a confirmed de
 1. Acquires the process-wide provider circuit (Section 5.4). If it is open, the request is skipped.
 2. Claims the node in an RTDB transaction. The claim requires `routeState: OFF_ROUTE`, the same `routeVersion`, session and direction, `in_service`, and no retry backoff in progress. It sets `routeState: REROUTING`, a new `rerouteRequestId`, `lastRerouteAttemptAt`, and reserves the next backoff in `rerouteRetry` before any billable call.
 3. Builds the itinerary: the remaining stops from `currentStopIndex`, skipping the origin when the index is 0, at most 100 stops (`telemetryRouteService.ts:736`, `telemetryRouteService.ts:1256`). Leading stops the bus has clearly passed are left out, so the provider is never asked for a U-turn back to them (`rerouteFirstStopIndex`, `telemetryRouteService.ts:774`, issue #659). A stop is passed when the moving fix (heading known) projects unambiguously onto the configured directional path within 500 m of it and at most 45° from its direction, the stop itself projects unambiguously and in order, it lies more than 150 m behind the bus along the path, the stop's own stretch of the path does not run against the bus (it is at most 135° from the bus heading), and the stop lies behind the bus's heading on the ground and outside its arrival corridor (`STOP_ARRIVAL_GEOFENCE_M`). The heading check keeps the next stops when a bus turned back before reaching them on an out-and-back road with separate carriageways or a U-shaped loop: the bus then projects onto the return leg, and the stops on the outbound road it never reached would otherwise look passed. At most `REROUTE_MAX_PASSED_STOPS` (2) stops are left out per reroute, the terminus never is, and `currentStopIndex` is not changed. The departure route in service uses the same rule.
-4. Calls Google Routes `computeRoutes` [2] from the bus fix to the last remaining stop through the others, with `routingPreference: TRAFFIC_AWARE`, a 3.5 s timeout and the fix heading when `speed >= 3` and moving (`telemetryRouteService.ts:1053`, `backend/src/lib/googleMaps.ts:24`). More than 25 intermediates are split into chained requests (`googleMaps.ts:51`).
+4. Calls Google Routes `computeRoutes` [2] from the bus fix to the last remaining stop through the others, with `routingPreference: TRAFFIC_AWARE`, a 3.5 s timeout and the fix heading when `speed >= 3` and moving (`telemetryRouteService.ts:1263`, `backend/src/lib/googleMaps.ts:24`). More than 25 intermediates are split into chained requests (`googleMaps.ts:51`).
 5. Activates the result (`telemetryRouteService.ts:912`). The polyline must have at least 2 points and the triggering fix must match it within 45 m, or the attempt fails. The geometry is written once to `activeRouteGeometry/{busId}_{routeId}/{version}` with `version = max(previous + 1, now)` and `firstStopIndex`, the first stop of the itinerary, which can be ahead of `currentStopIndex`. A second transaction then publishes `routeSource: dynamic-reroute`, the new `routeVersion` and `routeState: ON_NEW_ROUTE`, but only if the request ID, version, session, direction and `currentStopIndex` are unchanged and the geometry is less than 24 h old.
-6. On any failure, the node returns to `OFF_ROUTE` with `rerouteError` and `rerouteFailedAt`; the reserved backoff stays (`telemetryRouteService.ts:1010`).
+6. On any failure, the node returns to `OFF_ROUTE` with `rerouteError` and `rerouteFailedAt`; the reserved backoff stays (`telemetryRouteService.ts:1224`).
 
 ### 5.4 Retry and provider circuit
 
 | Rule | Value | Source |
 |---|---|---|
 | Per-ride backoff | min(300 s, 10 s * 2^(failures - 1)), times a random factor from 0.5 to 1 | `backend/src/services/rerouteRetry.ts:10` |
-| Failure counter cap | 32 | `telemetryRouteService.ts:1002` |
-| Backoff scope | One route context: session, direction, route version, route config version, geometry signature | `telemetryRouteService.ts:969` |
+| Failure counter cap | 32 | `telemetryRouteService.ts:1208` |
+| Backoff scope | One route context: session, direction, route version, route config version, geometry signature | `telemetryRouteService.ts:1158` |
 | Circuit opens | After 5 consecutive provider failures, or a failed probe | `rerouteRetry.ts:47` |
 | Circuit open time | min(300 s, 60 s * 2^(openings - 1)), times 0.5 to 1 | `rerouteRetry.ts:49` |
 | Half-open | One probe request at a time | `rerouteRetry.ts:33` |
@@ -343,7 +343,7 @@ A route has forward and reverse directions; reverse visits the stops in the oppo
 
 | Rule | Value | Source |
 |---|---|---|
-| Sample admission | `moving`, HDOP 0 to 4, at most 60 s old, within 15 m of either direction's path, not ambiguous | `telemetryRouteService.ts:521` |
+| Sample admission | `moving`, HDOP 0 to 4, at most 60 s old, within 15 m of either direction's path, not ambiguous | `telemetryRouteService.ts:542` |
 | Sample spacing and retention | At least 2 s apart; at most 8 kept (the first and the latest 7); any fix that fails admission clears the list | `departureDirection.ts:57`, `departureDirection.ts:65` |
 | Minimum evidence | 3 samples spanning at least 2 s, consecutive samples at most 250 m apart | `departureDirection.ts:21` |
 | Trajectory heading | Displacement of at least 30 m | `departureDirection.ts:27` |
@@ -376,7 +376,7 @@ The new session is created `armed` with `automaticTurnaround: true` and `previou
 | Cause | Trigger | Effect | Source |
 |---|---|---|---|
 | End ride early | `POST /api/shifts/stop` by the assigned driver, or by an administrator with current authority (`role: admin`, `admin: true`, and an `authorizationVersion` matching `_userAuthorization` in both Firestore and RTDB) even if the operator was reassigned | Session `interrupted`, `interruptionReason: manual_end_early`, `interruptedBy`; lock and `active_rides` removed; `automaticServicePaused: true`; node retired to `status: offline` without lifecycle fields | `backend/src/routes/shifts.ts:276`, `shifts.ts:290`, `shifts.ts:23`, `backend/src/middleware/adminAuthority.ts:13` |
-| Abandoned ride | Hourly scan finds a `pending`, `armed` or `active` session with no activity for 12 h (`ABANDONED_RIDE_THRESHOLD_HOURS`); an unused automatic return gets 24 h. An engine restart that replays a swept-offline receiver's old fix does not count as activity, and neither does the first fix after a longer silence: ingest marks it `rideSilence`, and the leader decides on that session at once from the time the silence began. While the marker is set, ingest schedules no durable restore and no route processing, and direction resolution refuses the node, so no direction write refreshes the session first | Session `interrupted`, `interruptionReason: abandoned_session_timeout` | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciler.ts:24`, `backend/src/services/tripStateEngine.ts:527`, `backend/src/services/tripStateEngine.ts:1177` |
+| Abandoned ride | Hourly scan finds a `pending`, `armed` or `active` session with no activity for 12 h (`ABANDONED_RIDE_THRESHOLD_HOURS`); an unused automatic return gets 24 h. An engine restart that replays a swept-offline receiver's old fix does not count as activity, and neither does the first fix after a longer silence: ingest marks it `rideSilence`, and the leader decides on that session at once from the time the silence began. While the marker is set, ingest schedules no durable restore and no route processing, and direction resolution refuses the node, so no direction write refreshes the session first | Session `interrupted`, `interruptionReason: abandoned_session_timeout` | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciler.ts:24`, `backend/src/services/tripStateEngine.ts:527`, `backend/src/services/tripStateEngine.ts:1183` |
 | Route window | A fix arrives inside the bus's route schedule window for another of its routes while a `pending` or `armed` ride on the device's route has not left its first stop (no `startTime`, and neither the durable record nor the live node shows `hasDepartedOrigin` or `in_service`) | Session `interrupted`, `interruptionReason: route_schedule_switch`, `endTime` at the fix's receipt; lock and `active_rides` removed in the transaction that moves the device to the scheduled route with a new `assignmentRevision`; node retired to `status: offline` without a pause, then tombstoned with `retiredAssignmentRevision` | `backend/src/services/scheduledRouteSwitch.ts`, `backend/src/services/deviceTelemetryService.ts` |
 | No progress | The same hourly scan finds an `active` session with a record for at least one stop and no newer stop record or activation for 3 h (`RIDE_NO_PROGRESS_HOURS`), however recent its telemetry; checked before the abandoned-ride rule, and also for a `rideSilence` fix. Ingest marks a ride under way (`in_service`) after a silence of 3 h already, the shorter of the two thresholds, so the waking fix cannot credit a stop first; a ride that has not departed is marked only after the abandoned-ride threshold | Session `completed`, `completionReason: no_progress_timeout`, `endTime` at the last stop; lock and `active_rides` removed; automatic-service epoch advanced; no `completed_trips` record or return intent; node retired to `status: offline` without a pause | `backend/src/services/abandonedRideReconciliationLogic.ts`, `backend/src/services/abandonedRideReconciler.ts`, `backend/src/services/deviceTelemetryService.ts` |
 | Start conflict | Another session won the live claim | Session `failed`, `failureReason: shift_conflict` | `rideSessionStart.ts:557` |
@@ -389,7 +389,7 @@ A completed session is never interrupted; the stop endpoint reports `alreadyComp
 
 The trip-state engine handles live-node events one at a time per node (`tripStateEngine.ts:1491`). Events that change no lifecycle field are skipped (`backend/src/services/lifecycleIntake.ts:2`). For a node with a resolved direction and a fix newer than the last one processed for the same session and direction, the engine calls the pure reducer `reduceTripState` (`backend/src/services/tripStateReducer.ts:397`) with the previous fix as segment start (`tripStateEngine.ts:1132`). It then:
 
-1. unless the node is offline and its fix is more than 60 s from the server time, writes the result to `active_rides` and missing `stopsReached` entries to the session in one Firestore transaction, guarded by the bus lock (`tripStateEngine.ts:710`). The stop index never moves backward;
+1. unless the node is offline and its fix is more than 60 s from the server time, writes the result to `active_rides` and missing `stopsReached` entries to the session in one Firestore transaction, guarded by the bus lock (`tripStateEngine.ts:878`). The stop index never moves backward;
 2. computes `atStopIndex` and the unobserved stop list (Sections 7.8 and 7.5);
 3. writes `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGap`, `atStop` and `unobservedStops` to the node in a transaction guarded by session and direction (`tripStateEngine.ts:1213`).
 
@@ -634,13 +634,13 @@ Age is measured on the server timeline: `serverNow()` is the device clock correc
 | "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:657-658` |
 | Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:795-798` |
 | New boarding (bus selectable) | Allowed | Allowed | Withheld | Withheld | `frontend/src/lib/passengerAvailability.ts:10` |
-| Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:470` |
+| Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:708` |
 
-Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:190`), and after a live read error (`PassengerWorkspace.tsx:453`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:652-655`). Stop progress from `currentStopIndex` stays visible in every state.
+Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:190`), and after a live read error (`PassengerWorkspace.tsx:682`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:652-655`). Stop progress from `currentStopIndex` stays visible in every state.
 
 ### 9.4 What the administrator interface withholds
 
-The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:746`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:72-75,88-90`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:751`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:406`), and the delay buttons are disabled until the receiver reports again. **End ride early** stays available for such a ride. The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:914`).
+The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:746`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:75-78,101-103`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:751`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:406`), and the delay buttons are disabled until the receiver reports again. **End ride early** stays available for such a ride. The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:914`).
 
 ### 9.5 Backend staleness
 

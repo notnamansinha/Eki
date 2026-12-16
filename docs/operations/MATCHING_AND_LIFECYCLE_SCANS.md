@@ -43,7 +43,7 @@ Counters are process-local. Compare deltas per fix or per cycle on the current l
 
 ### 3.4 Replay of swept records
 
-When the trip engine starts, for example after a restart or a leadership change, it replays every live record in `activeBuses`. For a record that the sweep marked `deviceState: offline` and whose fix time differs from the backend clock by more than 60 s, the engine writes neither the ride's `active_rides` lifecycle checkpoint nor the live record, so the replay does not refresh the ride's activity for the [abandoned-session reconciler](RECONCILIATION.md#33-cross-store-safety) (`backend/src/services/tripStateEngine.ts:1177` to `:999`). The ride's recorded signal-loss time for that fix stays unchanged, both on replay and when the record is later removed (`backend/src/services/tripStateEngine.ts:574`). The next fresh fix from the device marks the record online again and the ride continues.
+When the trip engine starts, for example after a restart or a leadership change, it replays every live record in `activeBuses`. For a record that the sweep marked `deviceState: offline` and whose fix time differs from the backend clock by more than 60 s, the engine writes neither the ride's `active_rides` lifecycle checkpoint nor the live record, so the replay does not refresh the ride's activity for the [abandoned-session reconciler](RECONCILIATION.md#33-cross-store-safety) (`backend/src/services/tripStateEngine.ts:1177` to `:1185`). The ride's recorded signal-loss time for that fix stays unchanged, both on replay and when the record is later removed (`backend/src/services/tripStateEngine.ts:574`). The next fresh fix from the device marks the record online again and the ride continues.
 
 ## 4. Configuration
 
