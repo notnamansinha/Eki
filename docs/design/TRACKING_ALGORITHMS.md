@@ -70,7 +70,7 @@ A `timestamp` ahead of the server clock is clamped to the server time; the raw v
 
 ### 3.2 Ordering and deduplication
 
-All ordering happens inside one RTDB transaction on the live node (`backend/src/services/deviceTelemetryService.ts:795`). `telemetrySampleIsNewer` (`deviceTelemetryService.ts:246`) decides whether a fix replaces the stored one:
+All ordering happens inside one RTDB transaction on the live node (`backend/src/services/deviceTelemetryService.ts:982`). `telemetrySampleIsNewer` (`deviceTelemetryService.ts:277`) decides whether a fix replaces the stored one:
 
 1. A node without a valid stored `timestamp` accepts the fix.
 2. A fix whose `seq` and raw capture time are both lower than the stored fix is a late delivery and is rejected. Requiring both lets a reboot (sequence restarts) or a clock correction (time goes back) through.
@@ -80,7 +80,7 @@ A rejected fix aborts the transaction and the endpoint answers `200` with `dupli
 
 ### 3.3 Plausibility filter
 
-The filter compares the fix with `plausibilityAnchor`, the last physically accepted fix, not with the newest stored fix (`deviceTelemetryService.ts:667`).
+The filter compares the fix with `plausibilityAnchor`, the last physically accepted fix, not with the newest stored fix (`deviceTelemetryService.ts:840`).
 
 The horizontal error budget for one fix is (`backend/src/lib/telemetryMotion.ts:37`):
 
@@ -99,39 +99,39 @@ error     = clamp(quality + multipath + gap, 15, 50) metres
 | Travel envelope | distance <= max(error budgets of both fixes) + max(speed of both fixes) * min(gap, 60 s) | `telemetryMotion.ts:83` |
 | Gap after which any fix re-anchors | more than 5 min; the new anchor is provisional | `telemetryMotion.ts:13`, `telemetryMotion.ts:75` |
 | Reacquisition after a 60 s to 5 min gap | three coherent fixes, HDOP <= 4, each 0.5 to 5 s after the previous, all inside the full-gap travel envelope | `telemetryMotion.ts:132` |
-| Re-anchoring from a provisional anchor | the same three coherent fixes at any gap up to 5 min, each within 50 m + 200 km/h * gap of the anchor | `telemetryMotion.ts:17-20`, `telemetryMotion.ts:132`, `deviceTelemetryService.ts:793-801` |
-| Confirmation of a provisional anchor | an ordinary plausible fix more than 60 s after the anchor was accepted unchecked | `telemetryMotion.ts:24`, `deviceTelemetryService.ts:831-835` |
+| Re-anchoring from a provisional anchor | the same three coherent fixes at any gap up to 5 min, each within 50 m + 200 km/h * gap of the anchor | `telemetryMotion.ts:17-20`, `telemetryMotion.ts:132`, `deviceTelemetryService.ts:862-870` |
+| Confirmation of a provisional anchor | an ordinary plausible fix more than 60 s after the anchor was accepted unchecked | `telemetryMotion.ts:24`, `deviceTelemetryService.ts:900-904` |
 
 The first fix of a new node, and the first fix after more than 5 min, become the anchor unchecked. The anchor stores the time of that acceptance as `provisionalSince`. Such a fix may be a cold-start outlier, and so may the next few fixes, which are often off by a similar amount. While the anchor is provisional, three coherent fixes reachable from it at 200 km/h replace it without waiting for a 60 s gap, as the firmware's re-anchoring does (`hardware/include/telemetry_policy.h`). Ordinary plausible fixes carry `provisionalSince` forward with the anchor; the first one more than 60 s after it confirms the anchor and drops the field. Inside that minute a short multipath cluster can capture the anchor, as it can in the firmware. A confirmed anchor keeps the reported-speed rules, so such a cluster is then held. A node created by a GNSS-loss packet also starts with a provisional anchor, because its stale coordinates are the least trustworthy anchor possible.
 
-When a provisional anchor is replaced, the ingest transaction also removes `routeMatchAnchor`, `matchedLocation` and `routeMatchHistory` (`deviceTelemetryService.ts:849-854`). They were built on the replaced anchor, so map matching of the next fix starts without a prior, as it does after more than 5 min. Otherwise the outlier's along-route distance would pin the match for up to a minute and a moving bus would look off route.
+When a provisional anchor is replaced, the ingest transaction also removes `routeMatchAnchor`, `matchedLocation` and `routeMatchHistory` (`deviceTelemetryService.ts:918-923`). They were built on the replaced anchor, so map matching of the next fix starts without a prior, as it does after more than 5 min. Otherwise the outlier's along-route distance would pin the match for up to a minute and a moving bus would look off route.
 
-An implausible fix is not dropped. The node keeps the previous accepted coordinates with `speed: 0` and `motionState: uncertain`, and stores the raw fix in `rawLocation` (`deviceTelemetryService.ts:803-815`). Reacquisition progress is kept in `plausibilityReacquisition` until the third fix is accepted.
+An implausible fix is not dropped. The node keeps the previous accepted coordinates with `speed: 0` and `motionState: uncertain`, and stores the raw fix in `rawLocation` (`deviceTelemetryService.ts:872-884`). Reacquisition progress is kept in `plausibilityReacquisition` until the third fix is accepted.
 
-When GNSS is lost, the firmware sends one packet at the last position with HDOP 99 and `motionState: uncertain` (`hardware/src/main.cpp:2015`). The backend accepts it so that browsers learn of the loss, but it never replaces an existing anchor (`deviceTelemetryService.ts:717`). Otherwise the first good fixes after GNSS returns would be held as jumps from a stationary, untrusted point.
+When GNSS is lost, the firmware sends one packet at the last position with HDOP 99 and `motionState: uncertain` (`hardware/src/main.cpp:2198`). The backend accepts it so that browsers learn of the loss, but it never replaces an existing anchor (`deviceTelemetryService.ts:890`). Otherwise the first good fixes after GNSS returns would be held as jumps from a stationary, untrusted point.
 
 ### 3.4 Derived fields
 
 | Field | Rule | Source |
 |---|---|---|
-| `signalState` | `gnss_lost` when the accepted fix is `uncertain`, else `connected`. The stale sweep sets `lost`. | `deviceTelemetryService.ts:786`, `backend/src/services/staleBusSweeper.ts:58` |
-| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or when the device's assignment is retired. Completing a ride does not change it: a tracker that keeps reporting after the last stop stays `online` | `deviceTelemetryService.ts:785` |
-| `backendReceivedAt` | Request receipt time on the server, used by browsers for freshness | `deviceTelemetryService.ts:790` |
+| `signalState` | `gnss_lost` when the accepted fix is `uncertain`, else `connected`. The stale sweep sets `lost`. | `deviceTelemetryService.ts:962`, `backend/src/services/staleBusSweeper.ts:58` |
+| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or when the device's assignment is retired. Completing a ride does not change it: a tracker that keeps reporting after the last stop stays `online` | `deviceTelemetryService.ts:961` |
+| `backendReceivedAt` | Request receipt time on the server, used by browsers for freshness | `deviceTelemetryService.ts:966` |
 
 ## 4. Map matching
 
-Every committed fix schedules `processTelemetryRoute` (`backend/src/services/telemetryRouteService.ts:1297`) on a latest-pending scheduler: one running and one newest waiting task per live node (`telemetryRouteService.ts:1546`). Matching runs only after the ride direction is resolved (Section 6.4).
+Every committed fix schedules `processTelemetryRoute` (`backend/src/services/telemetryRouteService.ts:1305`) on a latest-pending scheduler: one running and one newest waiting task per live node (`telemetryRouteService.ts:1555`). Matching runs only after the ride direction is resolved (Section 6.4).
 
 ### 4.1 Inputs
 
 | Input | Rule | Source |
 |---|---|---|
-| Geometry | The stored `forwardPolyline` or `reversePolyline` for the direction, or the reroute polyline from `activeRouteGeometry` when `routeSource` is `dynamic-reroute` | `telemetryRouteService.ts:636` |
-| Route context version | `routeVersion` increases when direction, session or `routeGeometryVersion` changes, and when reroute geometry is missing | `telemetryRouteService.ts:1118` |
-| Point | The accepted coordinates on the live node, so a held implausible fix is matched at the held position | `telemetryRouteService.ts:1141` |
-| Heading | Trajectory heading of the last four accepted points when they span at least 8 m, else the receiver heading. Used only when `speed >= 3` and `motionState` is `moving` | `telemetryRouteService.ts:1165`, `backend/src/services/routeMatching.ts:78` |
-| Position uncertainty | The error budget of Section 3.3 for this fix | `telemetryRouteService.ts:1175` |
-| Previous match (anchor) | `routeMatchAnchor`, else `matchedLocation` unless it is marked `uncertain`, if it has the same `routeVersion` and is at most 5 min old. Discarded on a context change or when the plausibility anchor is more than 5 min old | `telemetryRouteService.ts:1137`, `telemetryRouteService.ts:704`, `telemetryRouteService.ts:299` |
+| Geometry | The stored `forwardPolyline` or `reversePolyline` for the direction, or the reroute polyline from `activeRouteGeometry` when `routeSource` is `dynamic-reroute` | `telemetryRouteService.ts:663` |
+| Route context version | `routeVersion` increases when direction, session or `routeGeometryVersion` changes, and when reroute geometry is missing | `telemetryRouteService.ts:1344` |
+| Point | The accepted coordinates on the live node, so a held implausible fix is matched at the held position | `telemetryRouteService.ts:1367` |
+| Heading | Trajectory heading of the last four accepted points when they span at least 8 m, else the receiver heading. Used only when `speed >= 3` and `motionState` is `moving` | `telemetryRouteService.ts:1390`, `backend/src/services/routeMatching.ts:78` |
+| Position uncertainty | The error budget of Section 3.3 for this fix | `telemetryRouteService.ts:1398` |
+| Previous match (anchor) | `routeMatchAnchor`, else `matchedLocation` unless it is marked `uncertain`, if it has the same `routeVersion` and is at most 5 min old. Discarded on a context change or when the plausibility anchor is more than 5 min old | `telemetryRouteService.ts:1651`, `telemetryRouteService.ts:731`, `telemetryRouteService.ts:310` |
 
 ### 4.2 Candidates
 
@@ -143,7 +143,7 @@ window = (speed + 15) / 3.6 * elapsed_s + 2 * uncertainty      (only when 0 < el
 keep candidates with |along - anchor.along| <= window
 ```
 
-The window comes from `telemetryRouteService.ts:1192`. Without an anchor, or after a longer gap, every segment is a candidate.
+The window comes from `telemetryRouteService.ts:1416`. Without an anchor, or after a longer gap, every segment is a candidate.
 
 ### 4.3 Candidate score
 
@@ -191,26 +191,26 @@ Source: `routeMatching.ts:314`.
 
 ### 4.5 Turnaround leg after a long gap
 
-When the anchor is older than 10 s and its stored speed is higher than the current speed, the faster old speed only widens the window. The service then matches again with the current speed alone. If that second match lies on another leg (along-route difference greater than straight-line difference plus 10 m), the first match is marked ambiguous and its confidence multiplied by 0.55 (`telemetryRouteService.ts:1201`, `telemetryRouteService.ts:323`).
+When the anchor is older than 10 s and its stored speed is higher than the current speed, the faster old speed only widens the window. The service then matches again with the current speed alone. If that second match lies on another leg (along-route difference greater than straight-line difference plus 10 m), the first match is marked ambiguous and its confidence multiplied by 0.55 (`telemetryRouteService.ts:1424`, `telemetryRouteService.ts:334`).
 
 ### 4.6 Outputs
 
-The match is written in a transaction that aborts when the fix is no longer the newest, the session or direction changed, or a reroute changed `routeVersion` meanwhile (`telemetryRouteService.ts:1223`).
+The match is written in a transaction that aborts when the fix is no longer the newest, the session or direction changed, or a reroute changed `routeVersion` meanwhile (`telemetryRouteService.ts:1446`).
 
 | Field | Written when | Source |
 |---|---|---|
-| `matchedLocation` | Match is not ambiguous and confidence >= 0.45; otherwise `null`. A match made from an `uncertain` fix carries `uncertain: true` and is displayed but never used as the progress anchor | `telemetryRouteService.ts:1267` |
-| `routeMatchAnchor` | Same condition and the fix is not `uncertain`; otherwise the previous anchor is kept | `telemetryRouteService.ts:1256` |
-| `matchConfidence`, `distanceToActiveRoute`, `mapMatchSeq`, `mapMatchSampledAt` | Every pass | `telemetryRouteService.ts:1264` |
-| `routeState`, `offRouteSampleCount` | Every pass (Section 5) | `telemetryRouteService.ts:1251` |
+| `matchedLocation` | Match is not ambiguous and confidence >= 0.45; otherwise `null`. A match made from an `uncertain` fix carries `uncertain: true` and is displayed but never used as the progress anchor | `telemetryRouteService.ts:1492` |
+| `routeMatchAnchor` | Same condition and the fix is not `uncertain`; otherwise the previous anchor is kept | `telemetryRouteService.ts:1481` |
+| `matchConfidence`, `distanceToActiveRoute`, `mapMatchSeq`, `mapMatchSampledAt` | Every pass | `telemetryRouteService.ts:1487` |
+| `routeState`, `offRouteSampleCount` | Every pass (Section 5) | `telemetryRouteService.ts:1476` |
 
-The 0.45 threshold is `MATCHED_POSITION_CONFIDENCE` (`telemetryRouteService.ts:56`). Browsers draw the matched position while it belongs to the current fix, hold the previous match for up to 2 s while matching is pending, and otherwise draw the raw fix marked uncertain (`frontend/src/lib/liveBusMarkerPosition.ts:13`).
+The 0.45 threshold is `MATCHED_POSITION_CONFIDENCE` (`telemetryRouteService.ts:77`). Browsers draw the matched position while it belongs to the current fix, hold the previous match for up to 2 s while matching is pending, and otherwise draw the raw fix marked uncertain (`frontend/src/lib/liveBusMarkerPosition.ts:13`).
 
 ## 5. Route adherence and rerouting
 
 ### 5.1 States
 
-`evaluateRouteAdherence` (`routeMatching.ts:347`) classifies each matched fix. A context change resets the previous state and the sample count.
+`evaluateRouteAdherence` (`routeMatching.ts:349`) classifies each matched fix. A context change resets the previous state and the sample count.
 
 ```mermaid
 stateDiagram-v2
@@ -236,35 +236,35 @@ Figure 2. Route adherence states of a live node.
 | Condition, checked in order | Resulting state | Sample count | Source |
 |---|---|---|---|
 | Match not ambiguous, distance <= 45 m, confidence >= 0.45 | `ON_NEW_ROUTE` while the node is matched against a reroute line (`routeSource` `dynamic-reroute`), so a one-fix ambiguous blip at a junction does not relabel it; otherwise `ON_ROUTE`, or stays `ON_NEW_ROUTE` | 0 | `routeMatching.ts`, `evaluateRouteAdherence` |
-| Match ambiguous | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:370` |
-| Fix not reliably moving | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:379` |
-| Reliably moving, match distance >= 120 m | `OFF_ROUTE` (or stays `REROUTING`) | 2 | `routeMatching.ts:390` |
-| Reliably moving, any other deviation, including no match | `POSSIBLE_OFF_ROUTE` at count 1, `OFF_ROUTE` at count 2 | +1, capped at 2 | `routeMatching.ts:393` |
+| Match ambiguous | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:373` |
+| Fix not reliably moving | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:382` |
+| Reliably moving, match distance >= 120 m | `OFF_ROUTE` (or stays `REROUTING`) | 2 | `routeMatching.ts:393` |
+| Reliably moving, any other deviation, including no match | `POSSIBLE_OFF_ROUTE` at count 1, `OFF_ROUTE` at count 2 | +1, capped at 2 | `routeMatching.ts:396` |
 
-A fix is reliably moving when `motionState` is `moving`, `speed >= 3` and HDOP is a number from 0 to 4 (`telemetryRouteService.ts:1298`). A fix without HDOP (older schemas) can never confirm a deviation. A `REROUTING` state whose `lastRerouteAttemptAt` is more than 60 s old counts as `OFF_ROUTE` (`telemetryRouteService.ts:291`). Constants: `ROUTE_MATCH_DISTANCE_M` 45, `OFF_ROUTE_CONFIRMATION_SAMPLES` 2, `STRONG_OFF_ROUTE_DISTANCE_M` 120 (`routeMatching.ts:8`).
+A fix is reliably moving when `motionState` is `moving`, `speed >= 3` and HDOP is a number from 0 to 4 (`telemetryRouteService.ts:1533`). A fix without HDOP (older schemas) can never confirm a deviation. A `REROUTING` state whose `lastRerouteAttemptAt` is more than 60 s old counts as `OFF_ROUTE` (`telemetryRouteService.ts:302`). Constants: `ROUTE_MATCH_DISTANCE_M` 45, `OFF_ROUTE_CONFIRMATION_SAMPLES` 2, `STRONG_OFF_ROUTE_DISTANCE_M` 120 (`routeMatching.ts:8`).
 
 Passengers are told about a deviation only for `OFF_ROUTE` and `REROUTING`, never for `POSSIBLE_OFF_ROUTE` (`frontend/src/lib/passengerRouteStatus.ts:9`).
 
 ### 5.3 Reroute trigger and request
 
-A reroute is scheduled each time the matching transaction commits a confirmed deviation (`shouldReroute`: sample count 2 and a previous state other than `REROUTING`) on a node with `status: active` and `tripState: in_service` (`telemetryRouteService.ts:1278`). While the node stays `OFF_ROUTE`, every further deviating fix schedules again; the terminus guard, the success rate guard and the persisted backoff of Section 5.4 decide whether a request is sent. The same matching transaction records, once per leg, the first reliable fix (not `uncertain`, HDOP from 0 to 4) at the terminus while only the final stop remains, on route or not (`rerouteGuard.terminusReachedAt`). At the terminus means within the terminus radius of the pin and also there along the road: the moving fix projects unambiguously onto the configured directional path, at most 45° from its direction, with at most the radius of road left to the terminus's own projection, or past it. A road that only passes near the pin before the final approach (a loop, ring road or flyover, or a two-stop loop whose origin is beside its terminus) does not record it. A separate latest-pending scheduler runs at most 2 reroutes at once with 64 waiting nodes (`telemetryRouteService.ts:1610`).
+A reroute is scheduled each time the matching transaction commits a confirmed deviation (`shouldReroute`: sample count 2 and a previous state other than `REROUTING`) on a node with `status: active` and `tripState: in_service` (`telemetryRouteService.ts:1503`). While the node stays `OFF_ROUTE`, every further deviating fix schedules again; the terminus guard, the success rate guard and the persisted backoff of Section 5.4 decide whether a request is sent. The same matching transaction records, once per leg, the first reliable fix (not `uncertain`, HDOP from 0 to 4) at the terminus while only the final stop remains, on route or not (`rerouteGuard.terminusReachedAt`). At the terminus means within the terminus radius of the pin and also there along the road: the moving fix projects unambiguously onto the configured directional path, at most 45° from its direction, with at most the radius of road left to the terminus's own projection, or past it. A road that only passes near the pin before the final approach (a loop, ring road or flyover, or a two-stop loop whose origin is beside its terminus) does not record it. A separate latest-pending scheduler runs at most 2 reroutes at once with 64 waiting nodes (`telemetryRouteService.ts:1619`).
 
-`requestReroute` (`telemetryRouteService.ts:1136`):
+`requestReroute` (`telemetryRouteService.ts:1144`):
 
 1. Acquires the process-wide provider circuit (Section 5.4). If it is open, the request is skipped.
 2. Claims the node in an RTDB transaction. The claim requires `routeState: OFF_ROUTE`, the same `routeVersion`, session and direction, `in_service`, and no retry backoff in progress. It sets `routeState: REROUTING`, a new `rerouteRequestId`, `lastRerouteAttemptAt`, and reserves the next backoff in `rerouteRetry` before any billable call.
-3. Builds the itinerary: the remaining stops from `currentStopIndex`, skipping the origin when the index is 0, at most 100 stops (`telemetryRouteService.ts:730`, `telemetryRouteService.ts:1248`). Leading stops the bus has clearly passed are left out, so the provider is never asked for a U-turn back to them (`rerouteFirstStopIndex`, `telemetryRouteService.ts:768`, issue #659). A stop is passed when the moving fix (heading known) projects unambiguously onto the configured directional path within 500 m of it and at most 45° from its direction, the stop itself projects unambiguously and in order, it lies more than 150 m behind the bus along the path, the stop's own stretch of the path does not run against the bus (it is at most 135° from the bus heading), and the stop lies behind the bus's heading on the ground and outside its arrival corridor (`STOP_ARRIVAL_GEOFENCE_M`). The heading check keeps the next stops when a bus turned back before reaching them on an out-and-back road with separate carriageways or a U-shaped loop: the bus then projects onto the return leg, and the stops on the outbound road it never reached would otherwise look passed. At most `REROUTE_MAX_PASSED_STOPS` (2) stops are left out per reroute, the terminus never is, and `currentStopIndex` is not changed. The departure route in service uses the same rule.
-4. Calls Google Routes `computeRoutes` [2] from the bus fix to the last remaining stop through the others, with `routingPreference: TRAFFIC_AWARE`, a 3.5 s timeout and the fix heading when `speed >= 3` and moving (`telemetryRouteService.ts:1045`, `backend/src/lib/googleMaps.ts:24`). More than 25 intermediates are split into chained requests (`googleMaps.ts:51`).
-5. Activates the result (`telemetryRouteService.ts:745`). The polyline must have at least 2 points and the triggering fix must match it within 45 m, or the attempt fails. The geometry is written once to `activeRouteGeometry/{busId}_{routeId}/{version}` with `version = max(previous + 1, now)` and `firstStopIndex`, the first stop of the itinerary, which can be ahead of `currentStopIndex`. A second transaction then publishes `routeSource: dynamic-reroute`, the new `routeVersion` and `routeState: ON_NEW_ROUTE`, but only if the request ID, version, session, direction and `currentStopIndex` are unchanged and the geometry is less than 24 h old.
-6. On any failure, the node returns to `OFF_ROUTE` with `rerouteError` and `rerouteFailedAt`; the reserved backoff stays (`telemetryRouteService.ts:1002`).
+3. Builds the itinerary: the remaining stops from `currentStopIndex`, skipping the origin when the index is 0, at most 100 stops (`telemetryRouteService.ts:736`, `telemetryRouteService.ts:1256`). Leading stops the bus has clearly passed are left out, so the provider is never asked for a U-turn back to them (`rerouteFirstStopIndex`, `telemetryRouteService.ts:774`, issue #659). A stop is passed when the moving fix (heading known) projects unambiguously onto the configured directional path within 500 m of it and at most 45° from its direction, the stop itself projects unambiguously and in order, it lies more than 150 m behind the bus along the path, the stop's own stretch of the path does not run against the bus (it is at most 135° from the bus heading), and the stop lies behind the bus's heading on the ground and outside its arrival corridor (`STOP_ARRIVAL_GEOFENCE_M`). The heading check keeps the next stops when a bus turned back before reaching them on an out-and-back road with separate carriageways or a U-shaped loop: the bus then projects onto the return leg, and the stops on the outbound road it never reached would otherwise look passed. At most `REROUTE_MAX_PASSED_STOPS` (2) stops are left out per reroute, the terminus never is, and `currentStopIndex` is not changed. The departure route in service uses the same rule.
+4. Calls Google Routes `computeRoutes` [2] from the bus fix to the last remaining stop through the others, with `routingPreference: TRAFFIC_AWARE`, a 3.5 s timeout and the fix heading when `speed >= 3` and moving (`telemetryRouteService.ts:1263`, `backend/src/lib/googleMaps.ts:24`). More than 25 intermediates are split into chained requests (`googleMaps.ts:51`).
+5. Activates the result (`telemetryRouteService.ts:912`). The polyline must have at least 2 points and the triggering fix must match it within 45 m, or the attempt fails. The geometry is written once to `activeRouteGeometry/{busId}_{routeId}/{version}` with `version = max(previous + 1, now)` and `firstStopIndex`, the first stop of the itinerary, which can be ahead of `currentStopIndex`. A second transaction then publishes `routeSource: dynamic-reroute`, the new `routeVersion` and `routeState: ON_NEW_ROUTE`, but only if the request ID, version, session, direction and `currentStopIndex` are unchanged and the geometry is less than 24 h old.
+6. On any failure, the node returns to `OFF_ROUTE` with `rerouteError` and `rerouteFailedAt`; the reserved backoff stays (`telemetryRouteService.ts:1224`).
 
 ### 5.4 Retry and provider circuit
 
 | Rule | Value | Source |
 |---|---|---|
 | Per-ride backoff | min(300 s, 10 s * 2^(failures - 1)), times a random factor from 0.5 to 1 | `backend/src/services/rerouteRetry.ts:10` |
-| Failure counter cap | 32 | `telemetryRouteService.ts:994` |
-| Backoff scope | One route context: session, direction, route version, route config version, geometry signature | `telemetryRouteService.ts:963` |
+| Failure counter cap | 32 | `telemetryRouteService.ts:1208` |
+| Backoff scope | One route context: session, direction, route version, route config version, geometry signature | `telemetryRouteService.ts:1158` |
 | Circuit opens | After 5 consecutive provider failures, or a failed probe | `rerouteRetry.ts:47` |
 | Circuit open time | min(300 s, 60 s * 2^(openings - 1)), times 0.5 to 1 | `rerouteRetry.ts:49` |
 | Half-open | One probe request at a time | `rerouteRetry.ts:33` |
@@ -276,7 +276,7 @@ A reached cap is reported before the interval. A held reroute leaves the ride `O
 
 ### 5.5 Departure route
 
-Unless `LIVE_DEPARTURE_ROUTES_ENABLED` is `false`, `0`, `no` or `off` (trimmed, case-insensitive; any other value stops the backend at startup, `backend/src/lib/booleanEnv.ts:23`), an active ride with a resolved direction also gets a traffic-aware route through the same scheduler, circuit and activation path (`telemetryRouteService.ts:872`). Before departure the route runs from the origin through every stop; at departure a preview computed within the last 5 min is reused, otherwise the route is computed from the bus position. Both use `TRAFFIC_AWARE_OPTIMAL`. Each context gets at most 3 attempts: a claimed attempt holds off the next for 60 s, and a failed attempt waits the retry backoff of Section 5.4 (`telemetryRouteService.ts:889`, `telemetryRouteService.ts:916`).
+Unless `LIVE_DEPARTURE_ROUTES_ENABLED` is `false`, `0`, `no` or `off` (trimmed, case-insensitive; any other value stops the backend at startup, `backend/src/lib/booleanEnv.ts:23`), an active ride with a resolved direction also gets a traffic-aware route through the same scheduler, circuit and activation path (`telemetryRouteService.ts:1039`). Before departure the route runs from the origin through every stop; at departure a preview computed within the last 5 min is reused, otherwise the route is computed from the bus position. Both use `TRAFFIC_AWARE_OPTIMAL`. Each context gets at most 3 attempts: a claimed attempt holds off the next for 60 s, and a failed attempt waits the retry backoff of Section 5.4 (`telemetryRouteService.ts:1058`, `telemetryRouteService.ts:1085`).
 
 ## 6. Ride lifecycle
 
@@ -321,7 +321,7 @@ Figure 3. Durable ride status. `pending` and `armed` have `tripState: pre_depart
 
 ### 6.3 Automatic start
 
-A committed fix on a node that has no session and is not paused, or that has `serviceSetupPending`, first restores any durable ride and otherwise schedules `scheduleAutomaticServiceAdmission` (`backend/src/services/deviceTelemetryService.ts:996`, `backend/src/services/automaticServiceAdmission.ts:172`).
+A committed fix on a node that has no session and is not paused, or that has `serviceSetupPending`, first restores any durable ride and otherwise schedules `scheduleAutomaticServiceAdmission` (`backend/src/services/deviceTelemetryService.ts:1065`, `backend/src/services/automaticServiceAdmission.ts:172`).
 
 | Gate | Rule | Source |
 |---|---|---|
@@ -343,7 +343,7 @@ A route has forward and reverse directions; reverse visits the stops in the oppo
 
 | Rule | Value | Source |
 |---|---|---|
-| Sample admission | `moving`, HDOP 0 to 4, at most 60 s old, within 15 m of either direction's path, not ambiguous | `telemetryRouteService.ts:515` |
+| Sample admission | `moving`, HDOP 0 to 4, at most 60 s old, within 15 m of either direction's path, not ambiguous | `telemetryRouteService.ts:542` |
 | Sample spacing and retention | At least 2 s apart; at most 8 kept (the first and the latest 7); any fix that fails admission clears the list | `departureDirection.ts:57`, `departureDirection.ts:65` |
 | Minimum evidence | 3 samples spanning at least 2 s, consecutive samples at most 250 m apart | `departureDirection.ts:21` |
 | Trajectory heading | Displacement of at least 30 m | `departureDirection.ts:27` |
@@ -351,19 +351,19 @@ A route has forward and reverse directions; reverse visits the stops in the oppo
 | Progress | Never more than 2.5 m behind the furthest sample; net progress >= 30 m | `departureDirection.ts:7`, `departureDirection.ts:47` |
 | Decision | Exactly one direction qualifies | `departureDirection.ts:49` |
 
-A resolved direction on a session-bound node is written to the session and lock before matching continues. If Firestore refuses it, the provisional live direction is cleared (`telemetryRouteService.ts:1110`).
+A resolved direction on a session-bound node is written to the session and lock before matching continues. If Firestore refuses it, the provisional live direction is cleared (`telemetryRouteService.ts:1336`).
 
 ### 6.5 Automatic turnaround
 
-After completion (Section 7.7) the engine arms the opposite direction (the same direction on a loop route) when `automaticTurnaroundIsReady` holds (`backend/src/lib/automaticRideDirection.ts:104`, `backend/src/services/tripStateEngine.ts:174`):
+After completion (Section 7.7) the engine arms the opposite direction (the same direction on a loop route) when `automaticTurnaroundIsReady` holds (`backend/src/lib/automaticRideDirection.ts:130`, `backend/src/services/tripStateEngine.ts:202`):
 
 | Rule | Value | Source |
 |---|---|---|
-| Dwell after completion | `AUTOMATIC_TURNAROUND_DWELL_MS`, default 30 s | `tripStateEngine.ts:111` |
+| Dwell after completion | `AUTOMATIC_TURNAROUND_DWELL_MS`, default 30 s | `tripStateEngine.ts:117` |
 | Fix | Taken after the dwell, at most 60 s old, `stopped`, HDOP 0 to 4 | `automaticRideDirection.ts:108` |
 | Position | Within 120 m of the completed destination (never below `TERMINAL_COMPLETION_RADIUS_M`) | `automaticRideDirection.ts:14` |
-| Cross-replica claim | `turnaroundClaimId` on the node; a claim older than 60 s is ignored | `tripStateEngine.ts:116` |
-| Durable checks | No bus lock, completed predecessor with `terminalArrivalConfirmedAt`, unconsumed `terminalJourney` for the same endpoints, driver and bus still assigned | `tripStateEngine.ts:267` |
+| Cross-replica claim | `turnaroundClaimId` on the node; a claim older than 60 s is ignored | `tripStateEngine.ts:122` |
+| Durable checks | No bus lock, completed predecessor with `terminalArrivalConfirmedAt`, unconsumed `terminalJourney` for the same endpoints, driver and bus still assigned | `tripStateEngine.ts:309` |
 | Loop route | First and last stop within 30 m (`LOOP_ENDPOINT_M`): the next lap keeps the completed direction instead of driving the loop backwards | `automaticRideDirection.ts`, `automaticTurnaroundDirection` |
 | Return window | `AUTOMATIC_RETURN_WINDOW_MS`, a code constant (not an environment setting) of 30 min after the dwell ends. Past it the return still arms while the bus is within 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) of the completed destination (for example after a night parked there); otherwise the completed node is returned to device presence (`lastCompleted*` kept; the ride fields go, including how its direction was resolved, `directionResolutionSource` and `directionResolvedAt`, so the next session cannot inherit them), the durable restore no longer recreates it, and the next qualified fix goes through automatic start (Section 6.3) | `durableRideRecoveryPolicy.ts`, `returnIntentHolds`; `tripStateEngine.ts`, `retireExpiredCompletion` |
 | Return no longer possible | The node is retired the same way, inside the window or at the destination: at once when its `directionEndpointVersion` differs from the route's current stops, and when the durable checks above refuse for another driver, bus or route assignment or another endpoint version while no bus lock is held. A node without a session releases the intent through admission (Section 6.3) | `tripStateEngine.ts`, `maybeArmAutomaticTurnaround`, `retireExpiredCompletion` |
@@ -376,7 +376,7 @@ The new session is created `armed` with `automaticTurnaround: true` and `previou
 | Cause | Trigger | Effect | Source |
 |---|---|---|---|
 | End ride early | `POST /api/shifts/stop` by the assigned driver, or by an administrator with current authority (`role: admin`, `admin: true`, and an `authorizationVersion` matching `_userAuthorization` in both Firestore and RTDB) even if the operator was reassigned | Session `interrupted`, `interruptionReason: manual_end_early`, `interruptedBy`; lock and `active_rides` removed; `automaticServicePaused: true`; node retired to `status: offline` without lifecycle fields | `backend/src/routes/shifts.ts:276`, `shifts.ts:290`, `shifts.ts:23`, `backend/src/middleware/adminAuthority.ts:13` |
-| Abandoned ride | Hourly scan finds a `pending`, `armed` or `active` session with no activity for 12 h (`ABANDONED_RIDE_THRESHOLD_HOURS`); an unused automatic return gets 24 h. An engine restart that replays a swept-offline receiver's old fix does not count as activity, and neither does the first fix after a longer silence: ingest marks it `rideSilence`, and the leader decides on that session at once from the time the silence began. While the marker is set, ingest schedules no durable restore and no route processing, and direction resolution refuses the node, so no direction write refreshes the session first | Session `interrupted`, `interruptionReason: abandoned_session_timeout` | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciler.ts:18`, `backend/src/services/tripStateEngine.ts:465`, `backend/src/services/tripStateEngine.ts:1094` |
+| Abandoned ride | Hourly scan finds a `pending`, `armed` or `active` session with no activity for 12 h (`ABANDONED_RIDE_THRESHOLD_HOURS`); an unused automatic return gets 24 h. An engine restart that replays a swept-offline receiver's old fix does not count as activity, and neither does the first fix after a longer silence: ingest marks it `rideSilence`, and the leader decides on that session at once from the time the silence began. While the marker is set, ingest schedules no durable restore and no route processing, and direction resolution refuses the node, so no direction write refreshes the session first | Session `interrupted`, `interruptionReason: abandoned_session_timeout` | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciler.ts:24`, `backend/src/services/tripStateEngine.ts:527`, `backend/src/services/tripStateEngine.ts:1183` |
 | Route window | A fix arrives inside the bus's route schedule window for another of its routes while a `pending` or `armed` ride on the device's route has not left its first stop (no `startTime`, and neither the durable record nor the live node shows `hasDepartedOrigin` or `in_service`) | Session `interrupted`, `interruptionReason: route_schedule_switch`, `endTime` at the fix's receipt; lock and `active_rides` removed in the transaction that moves the device to the scheduled route with a new `assignmentRevision`; node retired to `status: offline` without a pause, then tombstoned with `retiredAssignmentRevision` | `backend/src/services/scheduledRouteSwitch.ts`, `backend/src/services/deviceTelemetryService.ts` |
 | No progress | The same hourly scan finds an `active` session with a record for at least one stop and no newer stop record or activation for 3 h (`RIDE_NO_PROGRESS_HOURS`), however recent its telemetry; checked before the abandoned-ride rule, and also for a `rideSilence` fix. Ingest marks a ride under way (`in_service`) after a silence of 3 h already, the shorter of the two thresholds, so the waking fix cannot credit a stop first; a ride that has not departed is marked only after the abandoned-ride threshold | Session `completed`, `completionReason: no_progress_timeout`, `endTime` at the last stop; lock and `active_rides` removed; automatic-service epoch advanced; no `completed_trips` record or return intent; node retired to `status: offline` without a pause | `backend/src/services/abandonedRideReconciliationLogic.ts`, `backend/src/services/abandonedRideReconciler.ts`, `backend/src/services/deviceTelemetryService.ts` |
 | Start conflict | Another session won the live claim | Session `failed`, `failureReason: shift_conflict` | `rideSessionStart.ts:557` |
@@ -387,11 +387,11 @@ A completed session is never interrupted; the stop endpoint reports `alreadyComp
 
 ### 7.1 Processing order
 
-The trip-state engine handles live-node events one at a time per node (`tripStateEngine.ts:1312`). Events that change no lifecycle field are skipped (`backend/src/services/lifecycleIntake.ts:2`). For a node with a resolved direction and a fix newer than the last one processed for the same session and direction, the engine calls the pure reducer `reduceTripState` (`backend/src/services/tripStateReducer.ts:332`) with the previous fix as segment start (`tripStateEngine.ts:970`). It then:
+The trip-state engine handles live-node events one at a time per node (`tripStateEngine.ts:1491`). Events that change no lifecycle field are skipped (`backend/src/services/lifecycleIntake.ts:2`). For a node with a resolved direction and a fix newer than the last one processed for the same session and direction, the engine calls the pure reducer `reduceTripState` (`backend/src/services/tripStateReducer.ts:397`) with the previous fix as segment start (`tripStateEngine.ts:1132`). It then:
 
-1. unless the node is offline and its fix is more than 60 s from the server time, writes the result to `active_rides` and missing `stopsReached` entries to the session in one Firestore transaction, guarded by the bus lock (`tripStateEngine.ts:672`). The stop index never moves backward;
+1. unless the node is offline and its fix is more than 60 s from the server time, writes the result to `active_rides` and missing `stopsReached` entries to the session in one Firestore transaction, guarded by the bus lock (`tripStateEngine.ts:878`). The stop index never moves backward;
 2. computes `atStopIndex` and the unobserved stop list (Sections 7.8 and 7.5);
-3. writes `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGap`, `atStop` and `unobservedStops` to the node in a transaction guarded by session and direction (`tripStateEngine.ts:1049`).
+3. writes `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGap`, `atStop` and `unobservedStops` to the node in a transaction guarded by session and direction (`tripStateEngine.ts:1213`).
 
 `currentStopIndex` is the next stop expected while in service and the terminal stop once completed.
 
@@ -401,7 +401,7 @@ The stops come from the engine's route cache, filled by a watcher on `routes` or
 
 A stop is reached when the fix lies within 40 m of the stop, or when the straight segment from the previous reliable fix (at most 250 m long and at most 10 s earlier) passes within 40 m of it (`tripStateReducer.ts:120`, `tripStateReducer.ts:294`). The 40 m corridor covers a stop pin placed in a bay or lane beside the road plus receiver error (issue #656: the bus stopped or passed 26 to 45 m from correct pins); the offside gate and the route-direction evidence still reject the far carriageway. Two stops closer than 80 m (`SHARED_STOP_LOCATION_M`) count as one shared location, and a fix between them credits only the one it is at least as close to.
 
-On a forward ride, a moving bus does not reach a stop that lies more than 6 m to its offside (`tripStateReducer.ts:596-601`). Traffic keeps left in India, so stops are pinned on the forward bus's left (`tripStateReducer.ts:150`). A reverse ride visits the same pins in the opposite order (Section 6.4), so on a divided road every pin is on its far kerb. The gate does not apply to a reverse ride; the engine passes the ride's direction to the reducer for this (`tripStateEngine.ts:1139`). The direction of travel comes from the last two fixes when they are at least 2 m apart, else from the receiver heading when speed is at least 5 km/h; with neither, the gate does not apply (`tripStateReducer.ts:257`). A stop the gate refuses is still not stranded: once the bus has driven on past it, it is credited as `passed_unobserved`, never as an arrival (Section 7.5).
+On a forward ride, a moving bus does not reach a stop that lies more than 6 m to its offside (`tripStateReducer.ts:596-601`). Traffic keeps left in India, so stops are pinned on the forward bus's left (`tripStateReducer.ts:150`). A reverse ride visits the same pins in the opposite order (Section 6.4), so on a divided road every pin is on its far kerb. The gate does not apply to a reverse ride; the engine passes the ride's direction to the reducer for this (`tripStateEngine.ts:1151`). The direction of travel comes from the last two fixes when they are at least 2 m apart, else from the receiver heading when speed is at least 5 km/h; with neither, the gate does not apply (`tripStateReducer.ts:257`). A stop the gate refuses is still not stranded: once the bus has driven on past it, it is credited as `passed_unobserved`, never as an arrival (Section 7.5).
 
 | Constant | Value | Source |
 |---|---|---|
@@ -442,7 +442,7 @@ A target pinned along a leg the ride has not driven yet is skipped, and the sear
 
 ### 7.6 GNSS gaps
 
-A gap opens at the time of the previous fix when this fix or the previous fix is unreliable, the segment is longer than 250 m, or more than 10 s (`GNSS_GAP_MS`, ten missed 1 Hz heartbeats) passed between them (`tripStateReducer.ts:380`). A gap also opens when the engine has no earlier fix for an in-service ride, for example after a restart or leadership change (`tripStateEngine.ts:1133-1136`). A fix more than 60 s old or more than 10 s in the future changes nothing and opens no gap (`tripStateReducer.ts:422`). The open gap is stored as `gnssGap: {sessionId, since, until, hiddenThrough}` on the node and `gnssGapSince` in `active_rides`.
+A gap opens at the time of the previous fix when this fix or the previous fix is unreliable, the segment is longer than 250 m, or more than 10 s (`GNSS_GAP_MS`, ten missed 1 Hz heartbeats) passed between them (`tripStateReducer.ts:380`). A gap also opens when the engine has no earlier fix for an in-service ride, for example after a restart or leadership change (`tripStateEngine.ts:1145-1148`). A fix more than 60 s old or more than 10 s in the future changes nothing and opens no gap (`tripStateReducer.ts:422`). The open gap is stored as `gnssGap: {sessionId, since, until, hiddenThrough}` on the node and `gnssGapSince` in `active_rides`.
 
 While a gap is open and the next stop is not reached, the reducer looks at later stops in order and credits the stops before the first one that is (`tripStateReducer.ts:692`):
 
@@ -473,18 +473,18 @@ A gap seeded at a restart, or re-anchored at a revisited location, starts at its
 
 The terminal stop requires `hasDepartedOrigin`, a `stopped` fix with HDOP 0 to 4, speed at most 2.5 km/h and a position within `TERMINAL_COMPLETION_RADIUS_M` (120 m) of the pin and at least as close to it as to the previous stop, or anywhere once the bus has passed within 40 m of the pin moving in the route's direction (the pass is stored as `passedAt`). The admin-only return after a ride (#662) tracks only its first and last stop, so the straight line between them says nothing about the road into the terminal: there the pass needs a moving segment of at least 4 m through the corridor but no heading test (`directTerminalLeg`). The first such stopped fix starts `terminalArrival: {startedAt, lastSampledAt}`. A later qualifying fix no more than 60 s after the previous one extends it, and completion is confirmed when the evidence spans `TERMINAL_ARRIVAL_CONFIRMATION_MS`, default 10 s, minimum 1 s (`tripStateReducer.ts`).
 
-On completion one Firestore transaction (`tripStateEngine.ts:1258`):
+On completion one Firestore transaction (`tripStateEngine.ts:1270`):
 
 - merges `completed_trips/{sessionId}`;
 - sets the session `completed` with `terminalArrivalConfirmedAt`, `endTime` and missing `stopsReached`;
 - deletes the matching `active_rides` document and bus lock;
 - writes the `terminalJourney` checkpoint on `bus_locations/{busId}` for the automatic turnaround.
 
-The node then gets `tripState: completed`, `completedAt`, `turnaroundEligibleAt` and `lastCompleted*`. After 30 s it is retired to `status: offline` (`tripStateEngine.ts:1451`).
+The node then gets `tripState: completed`, `completedAt`, `turnaroundEligibleAt` and `lastCompleted*`. After 30 s it is retired to `status: offline` (`tripStateEngine.ts:1476`).
 
 ### 7.8 Current stop (`atStopIndex`)
 
-`visitedStopIndex` (`tripStateReducer.ts:862`) gives the stop the bus is at now, so passengers see "At B" on arrival rather than at the next stop. It needs a reliable fix at most 60 s from the server time (`tripStateEngine.ts:1165`).
+`visitedStopIndex` (`tripStateReducer.ts:862`) gives the stop the bus is at now, so passengers see "At B" on arrival rather than at the next stop. It needs a reliable fix at most 60 s from the server time (`tripStateEngine.ts:1177`).
 
 | Ride position | `atStopIndex` |
 |---|---|
@@ -510,7 +510,7 @@ The terminal row uses the same rule as completion (Section 7.7). A terminal whos
 | `skipped_gnss_gap` | Credited while a GNSS gap was open (Section 7.6); not observed | `Passed · not confirmed` |
 | `passed_unobserved` | Missed with telemetry running; credited by a later stop, or once the bus has driven past it | `Passed · not confirmed` |
 
-The live node also carries `unobservedStops: {sessionId, indices}` with both unobserved kinds, published as `unobservedStopIndices` (at most 500 entries) (`tripStateEngine.ts:1182`, `liveBusProjection.ts:86-94`). Browsers derive the per-stop state `passed`, `unobserved`, `at`, `next` or `upcoming` from `currentStopIndex`, `atStopIndex` and `unobservedStopIndices` only, never from proximity (`frontend/src/lib/stopProgress.ts:25`).
+The live node also carries `unobservedStops: {sessionId, indices}` with both unobserved kinds, published as `unobservedStopIndices` (at most 500 entries) (`tripStateEngine.ts:1194`, `liveBusProjection.ts:86-94`). Browsers derive the per-stop state `passed`, `unobserved`, `at`, `next` or `upcoming` from `currentStopIndex`, `atStopIndex` and `unobservedStopIndices` only, never from proximity (`frontend/src/lib/stopProgress.ts:25`).
 
 ### 7.10 Reducer outline
 
@@ -537,7 +537,7 @@ reduce(fix, previous, ride):
 
 ## 8. Arrival time estimates
 
-The passenger map computes estimates in the browser (`frontend/src/components/maps/PassengerMap.tsx:562`, `frontend/src/lib/busEta.ts:145`). For each bus whose health is `live` or `delayed` (Section 9), and for each stop from `currentStopIndex` onward. For a bus on a dynamic reroute whose `firstStopIndex` is ahead of `currentStopIndex` (stops it had passed were left out, Section 5.3), the stops start at `firstStopIndex` instead: the stops before it are behind the bus and get no estimate, and the dwell counts from the first planned stop (`etaItineraryStartIndex`, issue #659).
+The passenger map computes estimates in the browser (`frontend/src/components/maps/PassengerMap.tsx:566`, `frontend/src/lib/busEta.ts:145`). For each bus whose health is `live` or `delayed` (Section 9), and for each stop from `currentStopIndex` onward. For a bus on a dynamic reroute whose `firstStopIndex` is ahead of `currentStopIndex` (stops it had passed were left out, Section 5.3), the stops start at `firstStopIndex` instead: the stops before it are behind the bus and get no estimate, and the dwell counts from the first planned stop (`etaItineraryStartIndex`, issue #659).
 
 ```text
 distance = max(0, stop position - bus position) along the bus's own path
@@ -550,9 +550,9 @@ Stop positions come from the same ordered itinerary as the route line. When the 
 
 The speed is smoothed per bus (`frontend/src/lib/vehicleEtaSpeed.ts`). Fixes under 5 km/h are ignored, so no walking-pace or standstill value is ever used. The smoothed speed is the mean of the bus's moving speeds, at least 25 km/h. It is stable once the bus has at least 4 moving fixes spanning at least 45 s and the last 3 smoothed speeds are within a ratio of 1.2 of each other (#666); until then it is not used. The window is the last 150 s of moving time, not of clock time: the time after a moving fix counts in full, so a tracking gap while the bus moves ages the samples, but the time after a fix under 5 km/h does not, so a bus waiting at a light, in a queue or at a stop keeps the speed it last moved at. No fix older than 10 minutes is used (`ETA_SPEED_MAX_AGE_MS`). The mean is taken over the samples kept in the window, and a mean that changes only because an old sample expired is checked against the same ratio before it is used. On the ride of 2026-12-14 a clock-time window emptied during a 167 s queue, so the next stop showed "Calculating" for 113 s after the bus moved again, and samples expiring while the bus stood still counted a stop's estimate down by 5 minutes with the bus not moving.
 
-Until the smoothed speed is stable, the estimate is priced at the route's planned speed: its saved road distance over its saved drive time in the ride's direction (`distanceMeters` and `duration`, or `reverseDistanceMeters` and `reverseDuration`), at least 25 km/h and at most 50 km/h (`plannedEtaSpeedKmh`, `vehicleEtaSpeed.ts:27`, `PassengerMap.tsx:341`). A route without a usable plan is priced at 25 km/h. So a live bus shows an estimate as soon as the map opens, never "Calculating" for want of a speed. Once the smoothed speed is stable, a faster one is used at once. A slower one is blended in by the share of the 150 s window its samples cover, so it is used in full only when the window is full, and a passenger who has just opened the map does not see every minute rise together (`VehicleSpeedSmoother.priceKmh`, `vehicleEtaSpeed.ts:74`). When the smoothed speed stops being stable the estimate is priced at the plan again, and the carried times below keep a displayed minute from rising. On the ride of 2026-12-14 waiting for a stable speed showed "Calculating" for 45 s or more after every opening of the map. Replayed, an opening at the start of each screen-recorded clip showed it for 62% and 97% of the clip, as the bus had just stood still after Guest house and in a 164 s queue.
+Until the smoothed speed is stable, the estimate is priced at the route's planned speed: its saved road distance over its saved drive time in the ride's direction (`distanceMeters` and `duration`, or `reverseDistanceMeters` and `reverseDuration`), at least 25 km/h and at most 50 km/h (`plannedEtaSpeedKmh`, `vehicleEtaSpeed.ts:27`, `PassengerMap.tsx:345`). A route without a usable plan is priced at 25 km/h. So a live bus shows an estimate as soon as the map opens, never "Calculating" for want of a speed. Once the smoothed speed is stable, a faster one is used at once. A slower one is blended in by the share of the 150 s window its samples cover, so it is used in full only when the window is full, and a passenger who has just opened the map does not see every minute rise together (`VehicleSpeedSmoother.priceKmh`, `vehicleEtaSpeed.ts:74`). When the smoothed speed stops being stable the estimate is priced at the plan again, and the carried times below keep a displayed minute from rising. On the ride of 2026-12-14 waiting for a stable speed showed "Calculating" for 45 s or more after every opening of the map. Replayed, an opening at the start of each screen-recorded clip showed it for 62% and 97% of the clip, as the bus had just stood still after Guest house and in a 164 s queue.
 
-The smoothed speed is kept per route, bus and session for as long as the passenger screen is open (`VehicleSpeedHistory`, `vehicleEtaSpeed.ts:126`, `frontend/src/components/passenger/PassengerWorkspace.tsx:274`), not per map view (`frontend/src/components/maps/PassengerMap.tsx:338`). Leaving the tracking view and opening it again keeps it, as does the map starting again when the first live snapshot chooses the bus, and a stable speed prices estimates at once. The history is fed only while the map is open: after more than about 150 s away from a moving bus its samples have left the window, and the estimates are priced at the plan until 4 new moving fixes over 45 s arrive, as on a first open. A new session starts a new history. A bus that leaves the map's bus list is forgotten, including when the passenger chooses another bus or direction, and at most 32 bus rides are kept. A route edit during a ride does not reset it.
+The smoothed speed is kept per route, bus and session for as long as the passenger screen is open (`VehicleSpeedHistory`, `vehicleEtaSpeed.ts:126`, `frontend/src/components/passenger/PassengerWorkspace.tsx:275`), not per map view (`frontend/src/components/maps/PassengerMap.tsx:342`). Leaving the tracking view and opening it again keeps it, as does the map starting again when the first live snapshot chooses the bus, and a stable speed prices estimates at once. The history is fed only while the map is open: after more than about 150 s away from a moving bus its samples have left the window, and the estimates are priced at the plan until 4 new moving fixes over 45 s arrive, as on a first open. A new session starts a new history. A bus that leaves the map's bus list is forgotten, including when the passenger chooses another bus or direction, and at most 32 bus rides are kept. A route edit during a ride does not reset it.
 
 While a live bus moves at normal speed (its latest fix at 15 km/h or more), a one-minute wobble in the estimate does not raise a stop's displayed minute (`EtaCarryForward`, `vehicleEtaSpeed.ts:179`). Each stop keeps a ceiling, the end of the whole minute it last showed, that only lowers, so a dip in the smoothed speed cannot turn 8 minutes into 9 and the label counts down on its own through the wobble. The shown time never sits more than one minute before the estimate, and neither does the stored ceiling. A bus slower than its price speed falls behind every estimate: its label follows the estimate one minute early rather than counting down at clock speed, and a rise of more than a minute shows, less that minute. In a stop's last minute (an estimate 60 s or less away) the estimate shows as is, so a stop shows 1 or 0 minutes only when its estimate does.
 
@@ -566,16 +566,16 @@ The estimate is responsive only. The delay an administrator sets in Live Ops is 
 |---|---|---|
 | Speed floor | 25 km/h | `frontend/src/lib/etaConstants.ts:1` |
 | Speed smoothing | Last 150 s of moving time (a gap after a moving fix counts, standing still does not); no fix older than 10 min; moving means 5 km/h or more; stable after 4 fixes over 45 s with the last 3 speeds within 1.2x | `vehicleEtaSpeed.ts:5`, `vehicleEtaSpeed.ts:7`, `vehicleEtaSpeed.ts:50` |
-| Price speed | Route's planned speed (25 to 50 km/h; 25 km/h with no plan) until the smoothed speed is stable; then a faster smoothed speed at once, a slower one blended in by its share of the 150 s window | `vehicleEtaSpeed.ts:27`, `vehicleEtaSpeed.ts:74`, `PassengerMap.tsx:341` |
-| Speed history | Per route, bus and session while the passenger screen is open; at most 32 | `vehicleEtaSpeed.ts:126`, `PassengerWorkspace.tsx:274` |
-| No rise from a one-minute wobble | Live bus, latest fix 15 km/h or more; ceiling per stop, never more than 60 s before the estimate; the estimate as is in its last minute | `vehicleEtaSpeed.ts:150`, `vehicleEtaSpeed.ts:197`, `PassengerMap.tsx:585` |
-| Carried times dropped | Fix under 15 km/h; fix more than 12 s old or 12 s after the previous; health not `live`; bus skipped; new route version, session or direction | `vehicleEtaSpeed.ts:189`, `PassengerMap.tsx:602` |
-| Boarding signals | From the estimate, never the carried time | `PassengerMap.tsx:574` |
+| Price speed | Route's planned speed (25 to 50 km/h; 25 km/h with no plan) until the smoothed speed is stable; then a faster smoothed speed at once, a slower one blended in by its share of the 150 s window | `vehicleEtaSpeed.ts:27`, `vehicleEtaSpeed.ts:74`, `PassengerMap.tsx:345` |
+| Speed history | Per route, bus and session while the passenger screen is open; at most 32 | `vehicleEtaSpeed.ts:126`, `PassengerWorkspace.tsx:275` |
+| No rise from a one-minute wobble | Live bus, latest fix 15 km/h or more; ceiling per stop, never more than 60 s before the estimate; the estimate as is in its last minute | `vehicleEtaSpeed.ts:150`, `vehicleEtaSpeed.ts:197`, `PassengerMap.tsx:589` |
+| Carried times dropped | Fix under 15 km/h; fix more than 12 s old or 12 s after the previous; health not `live`; bus skipped; new route version, session or direction | `vehicleEtaSpeed.ts:189`, `PassengerMap.tsx:606` |
+| Boarding signals | From the estimate, never the carried time | `PassengerMap.tsx:578` |
 | Dwell per intermediate stop | 45 s | `busEta.ts:165` |
-| Several buses | Earliest estimate per stop | `PassengerMap.tsx:591` |
-| Display | Whole minutes, rounded up | `PassengerMap.tsx:610` |
-| Recalculation | On each new snapshot, every 15 s, and when a bus becomes or stops being trackable | `PassengerMap.tsx:616`, `PassengerMap.tsx:633`, `PassengerMap.tsx:471` |
-| Rerouted bus | Skipped until its reroute geometry has loaded | `PassengerMap.tsx:521` |
+| Several buses | Earliest estimate per stop | `PassengerMap.tsx:595` |
+| Display | Whole minutes, rounded up | `PassengerMap.tsx:614` |
+| Recalculation | On each new snapshot, every 15 s, and when a bus becomes or stops being trackable | `PassengerMap.tsx:620`, `PassengerMap.tsx:637`, `PassengerMap.tsx:475` |
+| Rerouted bus | Skipped until its reroute geometry has loaded | `PassengerMap.tsx:525` |
 
 Estimates are heuristic. They use no live traffic data and no historical speeds; the planned speed comes from the drive time saved with the route.
 
@@ -618,7 +618,7 @@ Figure 4. Live health of one bus as seen by a browser.
 | `SIGNAL_LOST_MS` | min(30 s, half of `BUS_EXPIRY_MS`) | `liveBusFreshness.ts:21` |
 | `LIVE_DELAYED_MS` | min(12 s, `SIGNAL_LOST_MS`) | `liveBusFreshness.ts:22` |
 | Accepted receipt skew | `backendReceivedAt` is used when it lies from 10 s before to 10 s after the fix time, else the fix time, so a fix that arrived late is aged from its sample (BX-12) | `liveBusFreshness.ts:27-43` |
-| Future tolerance | A receipt more than 10 s ahead of the server clock is invalid | `liveBusFreshness.ts:44` |
+| Future tolerance | A receipt more than 10 s ahead of the server clock is invalid | `liveBusFreshness.ts:49` |
 
 Age is measured on the server timeline: `serverNow()` is the device clock corrected by the RTDB `.info/serverTimeOffset` estimate (`frontend/src/lib/serverClock.ts:16`).
 
@@ -630,23 +630,23 @@ Age is measured on the server timeline: `serverNow()` is the device clock correc
 
 | Item | `live` | `delayed` | `gnss_lost` | `lost` or `offline` | Source |
 |---|---|---|---|---|---|
-| Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:589-590`, `liveBusHealth.ts:93` |
-| "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:731-732` |
-| Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:893-896` |
+| Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:512-513`, `liveBusHealth.ts:93` |
+| "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:657-658` |
+| Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:795-798` |
 | New boarding (bus selectable) | Allowed | Allowed | Withheld | Withheld | `frontend/src/lib/passengerAvailability.ts:10` |
-| Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:455` |
+| Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:708` |
 
-Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:170`), and after a live read error (`PassengerWorkspace.tsx:438`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:726-729`). Stop progress from `currentStopIndex` stays visible in every state.
+Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:190`), and after a live read error (`PassengerWorkspace.tsx:682`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:652-655`). Stop progress from `currentStopIndex` stays visible in every state.
 
 ### 9.4 What the administrator interface withholds
 
-The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:643`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:72-75,88-90`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:648`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:327`), and the delay buttons are disabled until the receiver reports again. **End ride early** stays available for such a ride. The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:798`).
+The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:746`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:75-78,101-103`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:751`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:406`), and the delay buttons are disabled until the receiver reports again. **End ride early** stays available for such a ride. The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:914`).
 
 ### 9.5 Backend staleness
 
-The leader's stale sweep reads one page of 25 nodes ordered by `timestamp` each second until it has covered every node older than the cutoff, then waits `BUS_STALE_MS` or 60 s, whichever is shorter, before the next pass (`STALE_SWEEP_MAX_INTERVAL_MS`). A cycle fixes its cutoff when it starts, so a bus that falls silent just after a cutoff is marked offline within `BUS_STALE_MS` plus 60 s (`tripStateEngine.ts:1361`, `staleBusSweeper.ts:4`, `staleBusSweeper.ts:79`). A node silent for longer than `BUS_STALE_MS` (default 300 s, minimum 90 s, `tripStateEngine.ts:110`) is marked `deviceState: offline`, `signalState: lost` when it carries an active ride, and removed otherwise. The browser thresholds of Section 9.1 do not depend on this sweep.
+The leader's stale sweep reads one page of 25 nodes ordered by `timestamp` each second until it has covered every node older than the cutoff, then waits `BUS_STALE_MS` or 60 s, whichever is shorter, before the next pass (`STALE_SWEEP_MAX_INTERVAL_MS`). A cycle fixes its cutoff when it starts, so a bus that falls silent just after a cutoff is marked offline within `BUS_STALE_MS` plus 60 s (`tripStateEngine.ts:1564`, `staleBusSweeper.ts:4`, `staleBusSweeper.ts:79`). A node silent for longer than `BUS_STALE_MS` (default 300 s, minimum 90 s, `tripStateEngine.ts:116`) is marked `deviceState: offline`, `signalState: lost` when it carries an active ride, and removed otherwise. The browser thresholds of Section 9.1 do not depend on this sweep.
 
-When the stale sweep marks a ride's node offline, or a ride's node is removed, the engine writes the last raw fix to the session as `lastKnownLocation` and records the loss once per fix: `lastSignalLostAt` and a `connectionEvents.lost_<sampledAt>_<seq>` entry of type `signal_lost` (`<seq>` is 0 when the fix has none). An engine restart replays every live node; a replayed fix whose entry already exists keeps its original loss time, and so does the later removal of a node already marked offline (`tripStateEngine.ts:433`). The replay of an offline node whose fix is more than 60 s from the server clock also skips the durable lifecycle write to `active_rides` and the session, so the replay does not count as activity for the abandoned-ride timeout of Section 6.6 (`tripStateEngine.ts:1019`).
+When the stale sweep marks a ride's node offline, or a ride's node is removed, the engine writes the last raw fix to the session as `lastKnownLocation` and records the loss once per fix: `lastSignalLostAt` and a `connectionEvents.lost_<sampledAt>_<seq>` entry of type `signal_lost` (`<seq>` is 0 when the fix has none). An engine restart replays every live node; a replayed fix whose entry already exists keeps its original loss time, and so does the later removal of a node already marked offline (`tripStateEngine.ts:574`). The replay of an offline node whose fix is more than 60 s from the server clock also skips the durable lifecycle write to `active_rides` and the session, so the replay does not count as activity for the abandoned-ride timeout of Section 6.6 (`tripStateEngine.ts:1183`).
 
 ## 10. Design rationale
 

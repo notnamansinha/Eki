@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-014 | 1.2 | Current | 2026-12-02 |
+| EKI-OPS-014 | 1.3 | Current | 2026-12-16 |
 
 ## 1. Purpose
 
@@ -43,7 +43,7 @@ Counters are process-local. Compare deltas per fix or per cycle on the current l
 
 ### 3.4 Replay of swept records
 
-When the trip engine starts, for example after a restart or a leadership change, it replays every live record in `activeBuses`. For a record that the sweep marked `deviceState: offline` and whose fix time differs from the backend clock by more than 60 s, the engine writes neither the ride's `active_rides` lifecycle checkpoint nor the live record, so the replay does not refresh the ride's activity for the [abandoned-session reconciler](RECONCILIATION.md#33-cross-store-safety) (`backend/src/services/tripStateEngine.ts:991` to `:999`). The ride's recorded signal-loss time for that fix stays unchanged, both on replay and when the record is later removed (`backend/src/services/tripStateEngine.ts:433`). The next fresh fix from the device marks the record online again and the ride continues.
+When the trip engine starts, for example after a restart or a leadership change, it replays every live record in `activeBuses`. For a record that the sweep marked `deviceState: offline` and whose fix time differs from the backend clock by more than 60 s, the engine writes neither the ride's `active_rides` lifecycle checkpoint nor the live record, so the replay does not refresh the ride's activity for the [abandoned-session reconciler](RECONCILIATION.md#33-cross-store-safety) (`backend/src/services/tripStateEngine.ts:1177` to `:1185`). The ride's recorded signal-loss time for that fix stays unchanged, both on replay and when the record is later removed (`backend/src/services/tripStateEngine.ts:574`). The next fresh fix from the device marks the record online again and the ride continues.
 
 ## 4. Configuration
 
@@ -54,9 +54,9 @@ When the trip engine starts, for example after a restart or a leadership change,
 | Sweep page size | 25 nodes | `backend/src/services/staleBusSweeper.ts:4` |
 | Concurrent sweep transactions | 4 | `backend/src/services/staleBusSweeper.ts:5` |
 | Retry after a failed page | 1 s, doubling to 30 s | `backend/src/services/staleBusSweeper.ts:18` |
-| Sweep tick | 1 s | `backend/src/services/tripStateEngine.ts:1367` |
+| Sweep tick | 1 s | `backend/src/services/tripStateEngine.ts:1570` |
 | Wait between cycles | `BUS_STALE_MS` or 60 s (`STALE_SWEEP_MAX_INTERVAL_MS`), whichever is shorter; an idle cycle is one page read | `backend/src/services/staleBusSweeper.ts` |
-| `BUS_STALE_MS` | Default 300,000 ms; a value below 90,000 ms or not a number uses the default | `backend/src/services/tripStateEngine.ts:110` |
+| `BUS_STALE_MS` | Default 300,000 ms; a value below 90,000 ms or not a number uses the default | `backend/src/services/tripStateEngine.ts:116` |
 | RTDB index | `activeBuses` `.indexOn` includes `timestamp` | `database.rules.json:8` |
 
 ## 5. Failure modes and recovery

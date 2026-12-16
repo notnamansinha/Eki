@@ -61,7 +61,7 @@ None of these values is configurable at run time.
 |---|---|---|
 | Hidden time before going offline | 30 s | `frontend/src/hooks/useRTDBResume.ts:18` |
 | Minimum hidden time for a forced reconnect | 30 s | `frontend/src/hooks/useRTDBResume.ts:14` |
-| Reconnect debounce | 500 ms plus the first retry delay | `frontend/src/hooks/useRTDBResume.ts:19`, `frontend/src/hooks/useRTDBResume.ts:87` |
+| Reconnect debounce | 500 ms plus the first retry delay | `frontend/src/hooks/useRTDBResume.ts:19`, `frontend/src/hooks/useRTDBResume.ts:95` |
 | Handshake cooldown | 5 s | `frontend/src/hooks/useRTDBResume.ts:20` |
 | Retry ceiling start and cap | 1 s, 30 s | `frontend/src/lib/liveBusRetry.ts:1`, `frontend/src/lib/liveBusRetry.ts:2` |
 | Equal jitter | 50 % to 100 % of the ceiling | `frontend/src/lib/liveBusRetry.ts:14` |
