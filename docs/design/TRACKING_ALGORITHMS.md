@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 5.3 | Current | 2026-12-16 |
+| EKI-ARC-004 | 5.4 | Current | 2026-12-16 |
 
 ## 1. Introduction
 
@@ -115,7 +115,7 @@ When GNSS is lost, the firmware sends one packet at the last position with HDOP 
 | Field | Rule | Source |
 |---|---|---|
 | `signalState` | `gnss_lost` when the accepted fix is `uncertain`, else `connected`. The stale sweep sets `lost`. | `deviceTelemetryService.ts:786`, `backend/src/services/staleBusSweeper.ts:58` |
-| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or ride retirement | `deviceTelemetryService.ts:785` |
+| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or when the device's assignment is retired. Completing a ride does not change it: a tracker that keeps reporting after the last stop stays `online` | `deviceTelemetryService.ts:785` |
 | `backendReceivedAt` | Request receipt time on the server, used by browsers for freshness | `deviceTelemetryService.ts:790` |
 
 ## 4. Map matching
@@ -217,6 +217,7 @@ stateDiagram-v2
   [*] --> ON_ROUTE: confident match
   ON_ROUTE --> POSSIBLE_OFF_ROUTE: weak, ambiguous or missing match
   POSSIBLE_OFF_ROUTE --> ON_ROUTE: confident match
+  POSSIBLE_OFF_ROUTE --> ON_NEW_ROUTE: confident match on a reroute line
   POSSIBLE_OFF_ROUTE --> OFF_ROUTE: second reliable moving deviation
   ON_ROUTE --> OFF_ROUTE: reliable moving fix 120 m or more away
   OFF_ROUTE --> ON_ROUTE: confident match
@@ -234,7 +235,7 @@ Figure 2. Route adherence states of a live node.
 
 | Condition, checked in order | Resulting state | Sample count | Source |
 |---|---|---|---|
-| Match not ambiguous, distance <= 45 m, confidence >= 0.45 | `ON_ROUTE`, or stays `ON_NEW_ROUTE` | 0 | `routeMatching.ts:353` |
+| Match not ambiguous, distance <= 45 m, confidence >= 0.45 | `ON_NEW_ROUTE` while the node is matched against a reroute line (`routeSource` `dynamic-reroute`), so a one-fix ambiguous blip at a junction does not relabel it; otherwise `ON_ROUTE`, or stays `ON_NEW_ROUTE` | 0 | `routeMatching.ts`, `evaluateRouteAdherence` |
 | Match ambiguous | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:370` |
 | Fix not reliably moving | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:379` |
 | Reliably moving, match distance >= 120 m | `OFF_ROUTE` (or stays `REROUTING`) | 2 | `routeMatching.ts:390` |
@@ -364,7 +365,7 @@ After completion (Section 7.7) the engine arms the opposite direction (the same 
 | Cross-replica claim | `turnaroundClaimId` on the node; a claim older than 60 s is ignored | `tripStateEngine.ts:116` |
 | Durable checks | No bus lock, completed predecessor with `terminalArrivalConfirmedAt`, unconsumed `terminalJourney` for the same endpoints, driver and bus still assigned | `tripStateEngine.ts:267` |
 | Loop route | First and last stop within 30 m (`LOOP_ENDPOINT_M`): the next lap keeps the completed direction instead of driving the loop backwards | `automaticRideDirection.ts`, `automaticTurnaroundDirection` |
-| Return window | `AUTOMATIC_RETURN_WINDOW_MS`, a code constant (not an environment setting) of 30 min after the dwell ends. Past it the return still arms while the bus is within 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) of the completed destination (for example after a night parked there); otherwise the completed node is returned to device presence (`lastCompleted*` kept), the durable restore no longer recreates it, and the next qualified fix goes through automatic start (Section 6.3) | `durableRideRecoveryPolicy.ts`, `returnIntentHolds`; `tripStateEngine.ts`, `retireExpiredCompletion` |
+| Return window | `AUTOMATIC_RETURN_WINDOW_MS`, a code constant (not an environment setting) of 30 min after the dwell ends. Past it the return still arms while the bus is within 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) of the completed destination (for example after a night parked there); otherwise the completed node is returned to device presence (`lastCompleted*` kept; the ride fields go, including how its direction was resolved, `directionResolutionSource` and `directionResolvedAt`, so the next session cannot inherit them), the durable restore no longer recreates it, and the next qualified fix goes through automatic start (Section 6.3) | `durableRideRecoveryPolicy.ts`, `returnIntentHolds`; `tripStateEngine.ts`, `retireExpiredCompletion` |
 | Return no longer possible | The node is retired the same way, inside the window or at the destination: at once when its `directionEndpointVersion` differs from the route's current stops, and when the durable checks above refuse for another driver, bus or route assignment or another endpoint version while no bus lock is held. A node without a session releases the intent through admission (Section 6.3) | `tripStateEngine.ts`, `maybeArmAutomaticTurnaround`, `retireExpiredCompletion` |
 | Loop limit | A loop bus that completes a lap and drives on without the dwell keeps the completed node for the window, and again while it passes within 120 m of the depot inside it, so that lap is not tracked | `tripStateEngine.ts`, `retireExpiredCompletion` |
 
