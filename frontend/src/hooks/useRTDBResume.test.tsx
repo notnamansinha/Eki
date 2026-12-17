@@ -60,6 +60,59 @@ describe("RTDB first load (#680)", () => {
   });
 });
 
+// NEW-6, 14 Dec 2026 ride: a hidden tab's reopened socket showed "no buses" and
+// "check your connection" while the browser was online.
+describe("RTDB reconnect grace", () => {
+  it("calls a drop after live data a reconnect for the grace period, then an outage", async () => {
+    const hook = ready();
+    expect(hook.result.current.isReconnecting).toBe(false);
+    connection(false);
+    expect(hook.result.current.isResuming).toBe(true);
+    expect(hook.result.current.isReconnecting).toBe(true);
+    await advance(FIRST_LOAD_GRACE_MS - 1); expect(hook.result.current.isReconnecting).toBe(true);
+    await advance(1); expect(hook.result.current.isReconnecting).toBe(false);
+    expect(hook.result.current.isResuming).toBe(true); expect(hook.result.current.isLoading).toBe(false);
+  });
+  it("counts the grace from the return of a hidden tab whose socket was closed", async () => {
+    const hook = ready(); visibility(false); await advance(30_000); connection(false);
+    await advance(5 * 60_000);
+    expect(hook.result.current.isReconnecting).toBe(true);
+    visibility(true); await advance(FIRST_LOAD_GRACE_MS - 1);
+    expect(hook.result.current.isReconnecting).toBe(true);
+    connection(true); act(() => hook.result.current.markSnapshotReceived());
+    expect(hook.result.current.isReconnecting).toBe(false); expect(hook.result.current.isResuming).toBe(false);
+  });
+  it("does not restart the grace while the socket flaps", async () => {
+    const hook = ready(); connection(false); await advance(4_000);
+    connection(true); await advance(1_000); connection(false); await advance(4_000);
+    connection(true); await advance(500); connection(false);
+    expect(hook.result.current.isReconnecting).toBe(true);
+    await advance(FIRST_LOAD_GRACE_MS - 9_500);
+    expect(hook.result.current.isReconnecting).toBe(false);
+    connection(true); connection(false); await advance(100);
+    expect(hook.result.current.isReconnecting).toBe(false);
+  });
+  it("starts a new grace for the next drop once live data returned", async () => {
+    const hook = ready(); connection(false); await advance(FIRST_LOAD_GRACE_MS);
+    expect(hook.result.current.isReconnecting).toBe(false);
+    connection(true); act(() => hook.result.current.markSnapshotReceived());
+    connection(false); expect(hook.result.current.isReconnecting).toBe(true);
+  });
+  it("shows the outage at once when the browser goes offline", async () => {
+    const hook = ready(); connection(false); expect(hook.result.current.isReconnecting).toBe(true);
+    online = false; act(() => window.dispatchEvent(new Event("offline")));
+    expect(hook.result.current.isReconnecting).toBe(false);
+    const fresh = ready(); online = false; act(() => window.dispatchEvent(new Event("offline")));
+    expect(fresh.result.current.isReconnecting).toBe(false); expect(fresh.result.current.isResuming).toBe(true);
+  });
+  it("leaves the first load as loading, not reconnecting", async () => {
+    const hook = renderHook(() => useRTDBResume()); connection(false);
+    expect(hook.result.current.isReconnecting).toBe(false); expect(hook.result.current.isLoading).toBe(true);
+    await advance(FIRST_LOAD_GRACE_MS);
+    expect(hook.result.current.isReconnecting).toBe(false); expect(hook.result.current.isLoading).toBe(false);
+  });
+});
+
 describe("RTDB resume gate", () => {
   it("preserves a healthy fleet and connection across a short tab switch", async () => {
     const hook = ready(); const before = hook.result.current;

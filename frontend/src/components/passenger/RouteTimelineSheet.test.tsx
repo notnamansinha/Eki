@@ -152,3 +152,25 @@ it("scrolls the bus's stop into view when the timeline opens, past the greyed st
     Element.prototype.scrollIntoView = original;
   }
 });
+
+// Live ride, 14 Dec 2026: every stop showed its name and then a grey chip repeating it, the
+// route editor's 32-character cut ("Godrej Garden (Global School cro").
+it("shows no chip that only repeats a stop's name or cuts it short, and keeps the chips that add something", async () => {
+  const base = route.stops[0];
+  const stops = [
+    { ...base, id: "g", name: "Godrej Garden (Global School crossroad)", shortName: "Godrej Garden (Global School cro" },
+    { ...base, id: "h", name: "Guest House", shortName: " guest  house " },
+    { ...base, id: "c", name: "Central Campus", shortName: "CC" },
+    { ...base, id: "n", name: "No short name", shortName: "" },
+    { ...base, id: "u", name: "Ahmedabad University, Navrangpura", shortName: "Ahmedabad University" },
+  ];
+  render(<RouteTimelineSheet route={{ ...route, stops }} boardingStopId="h" targetStopId="c" currentStopIndex={1} stopETAs={{}} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Route timeline" }));
+  const chips = (name: string) => [...inTimeline(name).closest(".pp-stop-row")!.querySelectorAll(".pp-chip")].map(chip => chip.textContent);
+  expect(chips("Godrej Garden (Global School crossroad)")).toEqual(["Start"]);
+  expect(chips("Guest House")).toEqual(["Boarding stop"]);
+  expect(chips("Central Campus")).toEqual(["CC", "Destination"]);
+  expect(chips("No short name")).toEqual([]);
+  expect(chips("Ahmedabad University, Navrangpura")).toEqual(["Terminus"]);
+  expect(screen.queryByText("Godrej Garden (Global School cro")).toBeNull();
+});

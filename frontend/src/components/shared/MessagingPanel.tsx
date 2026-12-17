@@ -9,9 +9,16 @@ import { rideChatMessagesQuery } from "@/lib/rideChatMessages";
 import { beginMessageWriteTrace, recordMessageWriteTrace, recordMessageListenerTrace, recordRealtimePayload, recordRealtimeWatch, telemetryTraceEnabled } from "@/lib/telemetryTrace";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { apiRequest } from "@/lib/apiClient";
+import { isPermissionDeniedError } from "@/lib/liveDataErrors";
 
 const MAX_MESSAGE_LENGTH = 500;
 const MAX_MESSAGES_PER_MINUTE = 10;
+// A denied read or a 403 send is an access answer, not a connection problem:
+// Retry cannot fix it (NEW-5, 14 Dec 2026 ride).
+const ACCESS_COPY = {
+  passenger: { title: "Board this bus to chat", detail: "Chat opens once you are marked on board.", send: "Board this bus to chat." },
+  admin: { title: "No access to this chat", detail: "This account cannot read this ride's messages.", send: "This account cannot send to this chat." },
+};
 
 interface Message {
   id: string;
@@ -44,7 +51,7 @@ export default function MessagingPanel({
 }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesSource, setMessagesSource] = useState<string | null>(null);
-  const [chatError, setChatError] = useState<{ sessionId: string; message: string } | null>(null);
+  const [chatError, setChatError] = useState<{ sessionId: string; denied: boolean } | null>(null);
   const [retryGeneration, setRetryGeneration] = useState(0);
   const [newMessage, setNewMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -54,6 +61,8 @@ export default function MessagingPanel({
   // Messages belong to one session: after a session switch, prior-session
   // messages must not render as if they were the new session's chat (#47).
   const visibleMessages = messagesSource === sessionId ? messages : [];
+  const accessDenied = chatError?.sessionId === sessionId && chatError.denied;
+  const accessCopy = ACCESS_COPY[currentUserRole];
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rateLimitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingMessageRef = useRef<{ text: string; requestId: string } | null>(null);
@@ -96,7 +105,7 @@ export default function MessagingPanel({
             }, 100);
         }, (error) => {
           console.warn("[Chat] messages read failed:", error.message);
-          setChatError({ sessionId, message: "Could not load messages. Check your connection and try again." });
+          setChatError({ sessionId, denied: isPermissionDeniedError(error) });
         }
       );
       recordRealtimeWatch("messages", true);
@@ -206,6 +215,10 @@ export default function MessagingPanel({
       if (code === 409) pendingMessageRef.current = null;
       if (code === 409) {
         showTransientMessage("This message request was already used. Check the chat before sending again.");
+      } else if (code === 403) {
+        showTransientMessage(accessCopy.send);
+      } else if (code === 401) {
+        showTransientMessage("Your sign-in expired. Sign in again to chat.");
       } else if (code === 429 || (typeof error === "object" && error !== null && "message" in error && String((error as { message?: string }).message).includes("wait"))) {
         showTransientMessage("Please wait before sending another message.");
       } else {
@@ -274,6 +287,16 @@ export default function MessagingPanel({
               </p>
               <p className="text-[12px] mt-1" style={{ color: "var(--text-ghost)" }}>
                 {unavailableMessage}
+              </p>
+            </div>
+        ) : accessDenied ? (
+            <div className="flex-1 flex flex-col items-center justify-center animate-fade-in px-5 text-center">
+              <MessageCircle className="w-8 h-8 mb-3" style={{ color: "var(--status-warning)" }} />
+              <p className="text-[13px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                {accessCopy.title}
+              </p>
+              <p className="text-[12px] mt-1" style={{ color: "var(--text-ghost)" }}>
+                {accessCopy.detail}
               </p>
             </div>
         ) : chatError && chatError.sessionId === sessionId ? (
@@ -371,7 +394,7 @@ export default function MessagingPanel({
             aria-label="Chat message"
             value={newMessage}
             onChange={(e) => setNewMessage(e.target.value)}
-            disabled={Boolean(unavailableMessage)}
+            disabled={Boolean(unavailableMessage) || accessDenied}
             maxLength={MAX_MESSAGE_LENGTH}
             placeholder={unavailableMessage ? "Waiting for ride session…" : "Message…"}
             className="flex-1 h-11 rounded-xl px-4 text-[16px] font-medium focus:outline-none transition-all"
@@ -383,7 +406,7 @@ export default function MessagingPanel({
           />
           <button
             type="submit"
-            disabled={sending || Boolean(unavailableMessage) || !newMessage.trim()}
+            disabled={sending || Boolean(unavailableMessage) || accessDenied || !newMessage.trim()}
             className="w-11 h-11 rounded-xl flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed active:scale-95 transition-all"
             style={{ background: "var(--accent)", color: "var(--accent-contrast, var(--surface-0))" }}
             aria-label="Send message"

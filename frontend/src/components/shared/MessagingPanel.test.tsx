@@ -115,10 +115,43 @@ describe("ride chat user workflows", () => {
   it("reconnects a failed read when Retry is clicked and unsubscribes the previous listener", async () => {
     const stop = vi.fn(); mocks.listen.mockReturnValue(stop); panel();
     await waitFor(() => expect(mocks.listen).toHaveBeenCalledOnce());
-    act(() => mocks.listen.mock.calls[0][3](new Error("permission denied")));
+    act(() => mocks.listen.mock.calls[0][3](Object.assign(new Error("Failed to get documents: the client is offline."), { code: "unavailable" })));
     expect(screen.getByText("Couldn't load messages")).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: /retry/i }));
     await waitFor(() => expect(mocks.listen).toHaveBeenCalledTimes(2));
     expect(stop).toHaveBeenCalledOnce();
+  });
+  // NEW-5, 14 Dec 2026 ride: a passenger who had not boarded opened chat and read
+  // "Check your connection" with Retry, then "please try again" on send.
+  const denied = () => Object.assign(new Error("Missing or insufficient permissions."), { code: "permission-denied" });
+  it("shows an access message without Retry when the messages read is permission-denied", async () => {
+    panel();
+    await waitFor(() => expect(mocks.listen).toHaveBeenCalledOnce());
+    act(() => mocks.listen.mock.calls[0][3](denied()));
+    expect(screen.getByText("Board this bus to chat")).toBeTruthy();
+    expect(screen.queryByText(/Check your connection/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+    expect((screen.getByRole("textbox", { name: "Chat message" }) as HTMLInputElement).disabled).toBe(true);
+  });
+  it("tells an administrator a denied read is an access problem, not a connection one", async () => {
+    render(<MessagingPanel sessionId="qa-session" currentUserRole="admin" currentUserId="qa-admin" />);
+    await waitFor(() => expect(mocks.listen).toHaveBeenCalledOnce());
+    act(() => mocks.listen.mock.calls[0][3](denied()));
+    expect(screen.getByText("No access to this chat")).toBeTruthy();
+    expect(screen.queryByText(/Check your connection/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+  });
+  it("shows the access message when a send is refused with 403, keeping the draft", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"You are not part of this ride."}', { status: 403 })));
+    panel(); await send();
+    expect(await screen.findByText("Board this bus to chat.")).toBeTruthy();
+    expect(screen.queryByText(/try again/)).toBeNull();
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Please wait at Alpha.");
+  });
+  it("asks the passenger to sign in again when a send returns 401", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"Authentication required."}', { status: 401 })));
+    panel(); await send();
+    expect(await screen.findByText("Your sign-in expired. Sign in again to chat.")).toBeTruthy();
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Please wait at Alpha.");
   });
 });

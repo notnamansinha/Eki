@@ -321,13 +321,27 @@ describe("admin fleet last location", () => {
   it("falls back to the durable last fix only for buses without a live entry", () => {
     const live = [{ busId: "bus_1", lat: 23, lng: 72, timestamp: now, deviceState: "online" as const }];
     const fix = { lat: 23.1, lng: 72.1, sampledAt: stale };
+    const registered = new Set(["bus_1", "bus_2", "bus_3", "bus_4"]);
+    // A stale fix of a registered bus is kept: there is no age cutoff.
     expect(withLastKnownLocations(live, [
       { id: "bus_1", routeId: "r1", lastKnownLocation: fix },
       { id: "bus_2", routeId: "r2", lastKnownLocation: fix },
       { id: "bus_3", lastKnownLocation: { lat: 91, lng: 72, sampledAt: stale } },
       { id: "bus_4", lastKnownLocation: null },
-    ])).toEqual([...live, { busId: "bus_2", routeId: "r2", lat: 23.1, lng: 72.1, timestamp: stale, status: "offline", deviceState: "offline" }]);
-    expect(withLastKnownLocations(live, [])).toBe(live);
+    ], registered)).toEqual([...live, { busId: "bus_2", routeId: "r2", lat: 23.1, lng: 72.1, timestamp: stale, status: "offline", deviceState: "offline" }]);
+    expect(withLastKnownLocations(live, [], registered)).toBe(live);
+  });
+
+  // NEW-7, 14 Dec 2026 ride: a TEST_ETA bus, last seen 312 h earlier and in no
+  // fleet registry, showed on Live Ops from its old bus_locations fix.
+  it("draws no last fix for a bus that is not in the fleet registry", () => {
+    const live = [{ busId: "bus_1", lat: 23, lng: 72, timestamp: now, deviceState: "online" as const }];
+    const fix = { lat: 23.1, lng: 72.1, sampledAt: stale };
+    const locations = [{ id: "bus_2", lastKnownLocation: fix }, { id: "TEST_X", lastKnownLocation: fix }];
+    expect(withLastKnownLocations(live, locations, new Set(["bus_1", "bus_2"])).map(entry => entry.busId)).toEqual(["bus_1", "bus_2"]);
+    expect(withLastKnownLocations(live, locations, new Set())).toBe(live);
+    // A registry that cannot be read is not evidence that a bus is unregistered.
+    expect(withLastKnownLocations(live, locations, null).map(entry => entry.busId)).toEqual(["bus_1", "bus_2", "TEST_X"]);
   });
 
   it("gives a live entry without a position the durable last fix, keeping its own freshness", () => {

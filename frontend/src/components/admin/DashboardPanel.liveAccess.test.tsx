@@ -10,18 +10,19 @@ const state = vi.hoisted(() => ({
   connected: true,
   resuming: true,
   loading: false,
+  reconnecting: false,
 }));
 vi.mock("@vis.gl/react-google-maps", () => ({ Map: ({ children }: { children: ReactNode }) => <div>{children}</div>, AdvancedMarker: () => null, useMap: () => null }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ role: "admin", user: { uid: "qa-admin" } }) }));
 vi.mock("@/hooks/useActiveBuses", () => ({ useActiveBuses: (options: UseActiveBusesOptions) => { state.options = options; return []; } }));
 vi.mock("@/hooks/useBusLocations", () => ({ useBusLocations: () => ({ busLocations: [], error: null, retry: () => {} }) }));
-vi.mock("@/hooks/useRTDBResume", () => ({ useRTDBResume: () => ({ isConnected: state.connected, isResuming: state.resuming, isLoading: state.loading, connectionGeneration: 1, resumeGeneration: 0, markSnapshotReceived: () => {} }) }));
+vi.mock("@/hooks/useRTDBResume", () => ({ useRTDBResume: () => ({ isConnected: state.connected, isResuming: state.resuming, isLoading: state.loading, isReconnecting: state.reconnecting, connectionGeneration: 1, resumeGeneration: 0, markSnapshotReceived: () => {} }) }));
 vi.mock("@/hooks/useBuses", () => ({ useBuses: () => ({ buses: [] }) }));
 vi.mock("@/hooks/useDrivers", () => ({ useDrivers: () => ({ drivers: [], loading: false }) }));
 vi.mock("@/hooks/useRoutes", () => ({ useRoutes: () => ({ routes: [{ ...route, stops: [] }] }) }));
 vi.mock("@/components/shared/MessagingPanel", () => ({ default: () => null }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: { currentUser: null } }));
-beforeEach(() => { state.options = null; state.connected = true; state.resuming = true; state.loading = false; });
+beforeEach(() => { state.options = null; state.connected = true; state.resuming = true; state.loading = false; state.reconnecting = false; });
 afterEach(() => { cleanup(); });
 
 function rtdbError(code: string, message: string): Error {
@@ -36,6 +37,25 @@ describe("admin live data initial load", () => {
     expect(screen.getAllByText("Loading live data...").length).toBeGreaterThan(0);
     expect(screen.queryByText("Live data unavailable")).toBeNull();
     expect(screen.queryByText("Offline / reconnecting to live data...")).toBeNull();
+  });
+
+  // NEW-6, 14 Dec 2026 ride: a hidden tab's reopened socket said "Live data unavailable".
+  it("says reconnecting, not unavailable, while a reconnect is inside its grace", () => {
+    state.connected = false;
+    state.reconnecting = true;
+    render(<DashboardPanel />);
+    expect(screen.getAllByText("Reconnecting to live data...").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Live data unavailable")).toBeNull();
+    expect(screen.queryByText("Offline / reconnecting to live data...")).toBeNull();
+    expect(screen.getByText("Reconnecting to live data...", { selector: "p" }).parentElement!.className).toContain("text-ui-quiet");
+  });
+
+  it("still reports a permission denial inside the reconnect grace", () => {
+    state.reconnecting = true;
+    render(<DashboardPanel />);
+    act(() => state.options?.onReadError?.(rtdbError("PERMISSION_DENIED", "permission_denied at /x")));
+    expect(screen.getAllByText("Live data access denied").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Reconnecting to live data...")).toBeNull();
   });
 
   it("shows the unavailable state after a real disconnect", () => {

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-017 | 2.0 | Current | 2026-12-15 |
+| EKI-OPS-017 | 2.0 | Current | 2026-12-16 |
 
 ## 1. Purpose
 
@@ -51,16 +51,16 @@ Bus mutations record batch and cursor progress in `_fleet_operations`, and the l
 | Item | Value | Source |
 |---|---|---|
 | Page size | 100 records | `backend/src/lib/reconciliationPages.ts:2` |
-| Abandoned scan and page executors | 1 active and 1 waiting scan; 1 active and 3 waiting pages; 5 s queue age | `backend/src/services/abandonedRideReconciler.ts:15`, `backend/src/services/abandonedRideReconciler.ts:16` |
-| Abandoned scan interval | 1 h | `backend/src/services/abandonedRideReconciler.ts:18` |
-| Abandoned session concurrency | 4 | `backend/src/services/abandonedRideReconciler.ts:94` |
+| Abandoned scan and page executors | 1 active and 1 waiting scan; 1 active and 3 waiting pages; 5 s queue age | `backend/src/services/abandonedRideReconciler.ts:21`, `backend/src/services/abandonedRideReconciler.ts:22` |
+| Abandoned scan interval | 1 h | `backend/src/services/abandonedRideReconciler.ts:24` |
+| Abandoned session concurrency | 4 | `backend/src/services/abandonedRideReconciler.ts:113` |
 | `ABANDONED_RIDE_THRESHOLD_HOURS` | Default 12 h; a value below 1 h, not a number, or too large to count in milliseconds uses the default | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciliationLogic.ts:16` |
 | `RIDE_NO_PROGRESS_HOURS` | Default 3 h; a value below 1 h, not a number, or too large to count in milliseconds uses the default. The same page completes an `active` session that has a stop record but no newer one for this long (`completionReason: "no_progress_timeout"`), before the abandoned-ride rule; dry runs list it in `stalledIds` | `backend/src/services/abandonedRideReconciliationLogic.ts`, `backend/src/services/abandonedRideReconciler.ts` |
-| Fleet Auth batch size | 10 drivers | `backend/src/routes/fleet.ts:188` |
-| Fleet page budget | 30 s | `backend/src/routes/fleet.ts:177`, `backend/src/services/workerCoordinator.ts:147` |
+| Fleet Auth batch size | 10 drivers | `backend/src/routes/fleet.ts:190` |
+| Fleet page budget | 30 s | `backend/src/routes/fleet.ts:179`, `backend/src/services/workerCoordinator.ts:147` |
 | Periodic fleet interval | 1 h (plus a 30 s debounced run after an administrator fleet change) | `backend/src/services/workerCoordinator.ts:171` |
-| Fleet mutation admission | 2 active, 8 waiting, 2 s queue age | `backend/src/routes/fleet.ts:222` |
-| Live record cleanup page and concurrency | 100 keys, 4 transactions | `backend/src/routes/fleet.ts:384`, `backend/src/routes/fleet.ts:388` |
+| Fleet mutation admission | 2 active, 8 waiting, 2 s queue age | `backend/src/routes/fleet.ts:224` |
+| Live record cleanup page and concurrency | 100 keys, 4 transactions | `backend/src/routes/fleet.ts:439`, `backend/src/routes/fleet.ts:443` |
 
 ## 5. Failure modes and recovery
 

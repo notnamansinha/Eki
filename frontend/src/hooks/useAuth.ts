@@ -21,6 +21,7 @@ import {
   prefersGoogleRedirect,
 } from "@/lib/googleSignInFlow";
 import { AUTH_INTENT_EVENTS, authLoadPolicy, hasStoredSessionHint } from "@/lib/authLoadPolicy";
+import { SIGNED_IN_HINT_KEY } from "@/lib/landingView";
 import { usePathname } from "next/navigation";
 
 const ROLE_VERIFICATION_TIMEOUT_MS = 10_000;
@@ -454,6 +455,9 @@ function useAuthState(pathname: string | null): AuthContextValue {
         unsubscribe = authModule.onAuthStateChanged(auth, firebaseUser => {
           authInitialized.current = true;
           retryAttempt = 0;
+          // Tells the landing page on the next cold start to wait for this
+          // account instead of showing sign-in (lib/landingView.ts).
+          if (firebaseUser) writeStorage(SIGNED_IN_HINT_KEY, "1"); else removeStorage(SIGNED_IN_HINT_KEY);
           return runVerification(firebaseUser);
         });
         // Without a Google redirect in progress there is nothing to complete,
@@ -762,6 +766,7 @@ function useAuthState(pathname: string | null): AuthContextValue {
       // Lazy cache cleanup must not block the next OAuth click after Firebase
       // has confirmed sign-out (those imports can be slow on mobile).
       signingOut.current = false;
+      removeStorage(SIGNED_IN_HINT_KEY);
       if (signedOutUid) {
         removeStorage(`eki:role:${signedOutUid}`);
       }

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 7.1 | Current | 2026-12-15 |
+| EKI-SEC-002 | 7.2 | Current | 2026-12-16 |
 
 ## 1. Introduction
 
@@ -122,7 +122,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 | STRIDE | Threat | Implemented mitigation | Residual risk |
 |---|---|---|---|
 | S | Connection downgrade or spoofed site | `Strict-Transport-Security: max-age=31536000; includeSubDomains` | The header has no `preload` directive, so a first visit relies on the browser default. |
-| T | Injected script in the app origin | CSP `script-src` allows `'self'`, SHA-256 hashes of the exported inline scripts and named Google origins; no `'unsafe-eval'`; React renders user text as text and `frontend/src` contains no `dangerouslySetInnerHTML` | `style-src` allows `'unsafe-inline'`; `connect-src` and `img-src` allow wildcard Google subdomains. |
+| T | Injected script in the app origin | CSP `script-src` allows `'self'`, SHA-256 hashes of the exported inline scripts and named Google origins; no `'unsafe-eval'`; React renders user text as text; `frontend/src` uses `dangerouslySetInnerHTML` once, for a constant script in the root layout's head that holds no page, account or user data (`SIGNED_IN_HINT_SCRIPT` in `frontend/src/lib/landingView.ts`), and the build hashes it with the other inline scripts | `style-src` allows `'unsafe-inline'`; `connect-src` and `img-src` allow wildcard Google subdomains. |
 | T | Clickjacking | `X-Frame-Options: DENY` and `frame-ancestors 'none'` | None identified. |
 | I | Cached account data shown to the next user of a shared browser | The service worker never caches API, Auth or RTDB responses (Section 6.3); HTML shells contain no user data | The Firebase session persists in browser storage until sign-out. |
 | E | Misuse of powerful browser features | `Permissions-Policy` disables camera, microphone, geolocation, payment and USB; the app never asks for the passenger's location | None identified. |

@@ -156,8 +156,9 @@ const catalogObservers = new Set<(snapshot: { val: () => unknown }) => void>();
 let routeBus: Record<string, unknown> | null = null;
 export function publishPreview() {
   const received = Date.now() - 30_000;
+  // A receipt pairs with a sample at most 10 s older (BX-12).
   routeBus = { busId: "qa-bus", routeId: "qa-route", deviceState: "online", status: "offline",
-    timestamp: received - 50_000, backendReceivedAt: received, lat: 23, lng: 72 };
+    timestamp: received - 10_000, backendReceivedAt: received, lat: 23, lng: 72 };
   routeChildren.forEach(callback => callback({ key: "node:qa-bus_qa-route", val: () => routeBus }));
   catalogObservers.forEach(callback => callback({ val: () => ({ "route:qa-route": { active: 0, available: 1, freshestAt: received, availableReceipts: [received] } }) }));
 }

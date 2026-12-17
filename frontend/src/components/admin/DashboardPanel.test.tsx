@@ -1,22 +1,26 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import DashboardPanel from "./DashboardPanel";
 import type { ActiveBusEntry } from "@/lib/activeBusEntries";
 import type { RouteData } from "@/hooks/useRoutes";
 import type { BusLocationData } from "@/hooks/useBusLocations";
+import type { UseActiveBusesOptions } from "@/hooks/useActiveBuses";
+import type { LiveBusChange } from "@/lib/liveBusStore";
 import { fixtureBus, route } from "../../../../e2e/fixtures/state";
 const QA_BUSES = [{ id: "qa-bus", name: "QA bus", assignedRoutes: ["qa-route"] }];
-const state = vi.hoisted(() => ({ sessionDocs: [] as unknown[], sessionQueries: [] as unknown[], sessionError: null as string | null, retrySessions: vi.fn(), entries: [] as ActiveBusEntry[], buses: [] as { id: string; name: string; assignedRoutes: string[] }[], routes: [] as RouteData[], resuming: false, driversLoading: false, busLocations: [] as BusLocationData[], busLocationsError: null as string | null, retryBusLocations: vi.fn(), map: null as null | { panTo: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; getZoom: () => number } }));
+const state = vi.hoisted(() => ({ sessionDocs: [] as unknown[], sessionQueries: [] as unknown[], sessionError: null as string | null, retrySessions: vi.fn(), entries: [] as ActiveBusEntry[], buses: [] as { id: string; name: string; assignedRoutes: string[] }[], busesLoading: false, busesError: null as string | null, routes: [] as RouteData[], resuming: false, driversLoading: false, busLocations: [] as BusLocationData[], busLocationsError: null as string | null, retryBusLocations: vi.fn(), realFleet: false, fleetListeners: [] as ((change: LiveBusChange) => void)[], map: null as null | { panTo: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; getZoom: () => number } }));
 vi.mock("@vis.gl/react-google-maps", () => ({ Map: ({children}: {children: ReactNode}) => <div>{children}</div>, AdvancedMarker: ({ children, position, anchorLeft, anchorTop, onClick }: { children: ReactNode; position: unknown; anchorLeft?: string; anchorTop?: string; onClick?: () => void }) => <div data-marker={JSON.stringify(position)} data-anchor={JSON.stringify([anchorLeft, anchorTop])} onClick={onClick}>{children}</div>, useMap: () => state.map }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ role: "admin", user: {uid: "qa-admin"} }) }));
 vi.mock("@/hooks/useCollection", () => ({ useCollection: (path: string, options: unknown) => { state.sessionQueries.push([path, options]); return { data: state.sessionDocs, loading: false, error: state.sessionError, retry: state.retrySessions }; } }));
-vi.mock("@/hooks/useActiveBuses", () => ({ useActiveBuses: () => state.entries }));
+// `realFleet` runs the real hook on a synthetic fleet store, for the reconnect hold (BX-02).
+vi.mock("@/hooks/useActiveBuses", async (importOriginal) => { const actual = await importOriginal<typeof import("@/hooks/useActiveBuses")>(); return { useActiveBuses: (options?: UseActiveBusesOptions) => state.realFleet ? actual.useActiveBuses(options) : state.entries }; });
+vi.mock("@/lib/liveBusStore", () => ({ subscribeLiveBusChanges: (next: (change: LiveBusChange) => void) => { state.fleetListeners.push(next); return () => { state.fleetListeners = state.fleetListeners.filter(listener => listener !== next); }; } }));
 vi.mock("@/hooks/useBusLocations", () => ({ useBusLocations: () => ({ busLocations: state.busLocations, error: state.busLocationsError, retry: state.retryBusLocations }) }));
 vi.mock("@/hooks/useRTDBResume", () => ({ useRTDBResume: () => ({ isResuming: state.resuming }) }));
-vi.mock("@/hooks/useBuses", () => ({ useBuses: () => ({ buses: state.buses }) }));
+vi.mock("@/hooks/useBuses", () => ({ useBuses: () => ({ buses: state.buses, loading: state.busesLoading, error: state.busesError, retry: vi.fn() }) }));
 vi.mock("@/hooks/useDrivers", () => ({ useDrivers: () => ({ drivers: state.driversLoading ? [] : [{id: "qa-driver", name: "QA driver", assignedBusId: "qa-bus"}], loading: state.driversLoading }) }));
 vi.mock("@/hooks/useRoutes", () => ({ useRoutes: () => ({ routes: state.routes }) }));
 // Live Ops must not draw route lines; this mock makes a regression visible.
@@ -24,7 +28,7 @@ vi.mock("@/components/maps/DirectionsRoute", () => ({ default: () => <div data-t
 vi.mock("@/components/shared/MessagingPanel", () => ({ default: ({ sessionId }: { sessionId: string }) => <p>Chat session {sessionId}</p> }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: {currentUser: {getIdToken: async () => "synthetic-token"}} }));
 vi.mock("@/components/ui/CustomSelect", () => ({default: ({ariaLabel, value, options, onChange, disabled}: {ariaLabel: string; value: string; options: {value: string; label: string}[]; onChange: (value: string) => void; disabled?: boolean}) => <select aria-label={ariaLabel} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>}));
-beforeEach(() => { state.sessionDocs = []; state.sessionQueries = []; state.sessionError = null; state.retrySessions.mockReset(); state.map = null; state.entries = []; state.buses = QA_BUSES.map(bus => ({ ...bus })); state.busLocations = []; state.busLocationsError = null; state.retryBusLocations.mockReset(); state.resuming = false; state.driversLoading = false; state.routes = [{ ...route, stops: [] }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://api.example.test"); });
+beforeEach(() => { state.sessionDocs = []; state.sessionQueries = []; state.sessionError = null; state.retrySessions.mockReset(); state.map = null; state.entries = []; state.buses = QA_BUSES.map(bus => ({ ...bus })); state.busesLoading = false; state.busesError = null; state.busLocations = []; state.busLocationsError = null; state.retryBusLocations.mockReset(); state.realFleet = false; state.fleetListeners = []; state.resuming = false; state.driversLoading = false; state.routes = [{ ...route, stops: [] }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://api.example.test"); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const cssColour = (hex: string) => { const probe = document.createElement("div"); probe.style.background = hex; return probe.style.background; };
 const markerColour = (label: string) => (screen.getByTitle(title => title.startsWith(`${label} —`)).firstElementChild as HTMLElement).style.background;
@@ -82,6 +86,26 @@ describe("admin service creation", () => {
     expect(screen.getByText("Last seen 3h ago")).toBeTruthy();
     expect(container.querySelector('[data-marker*="23.5"]')).toBeTruthy();
     expect(screen.getByText("0 devices online · 0 services")).toBeTruthy();
+  });
+  it("does not draw the last fix of a bus that is not registered", () => {
+    state.busLocations = [
+      { id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.5, lng: 72.5, sampledAt: Date.now() - 3 * 3_600_000 } },
+      { id: "TEST_X", routeId: "qa-route", lastKnownLocation: { lat: 23.6, lng: 72.6, sampledAt: Date.now() - 312 * 3_600_000 } },
+    ];
+    const { container } = render(<DashboardPanel />);
+    expect(container.querySelector('[data-marker*="23.5"]')).toBeTruthy();
+    expect(container.querySelector('[data-marker*="23.6"]')).toBeNull();
+    expect(screen.queryByText(/TEST_X/)).toBeNull();
+    expect(screen.queryByText("Last seen 312h ago")).toBeNull();
+  });
+  it("draws last fixes only once the fleet registry has loaded, and all of them if it cannot be read", () => {
+    state.busLocations = [{ id: "TEST_X", routeId: "qa-route", lastKnownLocation: { lat: 23.6, lng: 72.6, sampledAt: Date.now() - 3_600_000 } }];
+    state.busesLoading = true; state.buses = [];
+    const { container, rerender } = render(<DashboardPanel />);
+    expect(container.querySelector('[data-marker*="23.6"]')).toBeNull();
+    state.busesLoading = false; state.busesError = "Missing or insufficient permissions.";
+    rerender(<DashboardPanel />);
+    expect(container.querySelector('[data-marker*="23.6"]')).toBeTruthy();
   });
   it("reports unavailable last known locations instead of an empty fleet and retries them", async () => {
     state.busLocationsError = "Missing or insufficient permissions.";
@@ -508,6 +532,74 @@ describe("admin service creation", () => {
     state.entries = [{ ...state.entries[0], sessionId: "qa-next-session" }];
     view.rerender(<DashboardPanel />);
     expect(screen.queryByText(/Chat session/)).toBeNull();
+  });
+});
+
+// Field ride 14 Dec 2026: on every resume of a hidden Live Ops tab the bus jumped back
+// to its pre-ride bus_locations fix, labelled OFFLINE (BX-02). Synthetic positions.
+describe("Live Ops through an RTDB reconnect", () => {
+  const P1 = { lat: 23.061, lng: 72.561 };
+  const P0 = { lat: 23.011, lng: 72.511 };
+  // A moved marker settles on the next animation frame (useSmoothPosition).
+  const deliver = async (change: LiveBusChange) => {
+    act(() => state.fleetListeners.forEach(listener => listener(change)));
+    await act(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  };
+  const stat = (label: string) => screen.getByText(label, { selector: "span.leading-tight" }).previousElementSibling?.textContent;
+  // Reduced motion: a moved marker jumps to its new position instead of animating.
+  beforeEach(() => { vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })); });
+
+  it("does not redraw a live bus at its older bus_locations fix while resuming", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = Date.now();
+    state.realFleet = true;
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { ...P0, sampledAt: now - 42 * 60_000 } }];
+    const view = render(<DashboardPanel />);
+    await deliver({ type: "reset", source: "listener", snapshot: {
+      "node:qa-bus_qa-route": { ...fixtureBus("forward"), ...P1, timestamp: now - 1_000, backendReceivedAt: now - 1_000 },
+    } });
+    expect(view.container.querySelector(`[data-marker*="${P1.lat}"]`)).toBeTruthy();
+    expect(stat("In Service")).toBe("1");
+    expect(screen.getByText("Stopped")).toBeTruthy();
+    // The hidden tab closed its socket: the store is invalidated and the resume begins.
+    state.resuming = true;
+    await deliver({ type: "reset", snapshot: null, source: "invalidation" });
+    view.rerender(<DashboardPanel />);
+    expect(view.container.querySelector(`[data-marker*="${P1.lat}"]`)).toBeTruthy();
+    expect(view.container.querySelector(`[data-marker*="${P0.lat}"]`)).toBeNull();
+    expect(screen.queryByText("Offline")).toBeNull();
+    expect(screen.queryByText(/Last seen/)).toBeNull();
+    const card = screen.getByText("QA bus", { selector: "p" }).closest("[data-fleet-card]") as HTMLElement;
+    expect(within(card).getByText("Reconnecting")).toBeTruthy();
+    expect(within(card).getByText("Last update 1s ago")).toBeTruthy();
+    expect(within(card).queryByText("Stopped")).toBeNull();
+    // Counts are unknown until the next snapshot, not zero.
+    for (const label of ["In Service", "Awaiting Start", "Direction Pending", "Devices Online", "Offline / Unknown"]) expect(stat(label)).toBe("—");
+    // The next listener snapshot replaces the held fleet.
+    state.resuming = false;
+    await deliver({ type: "reset", source: "listener", snapshot: {
+      "node:qa-bus_qa-route": { ...fixtureBus("forward"), lat: 23.071, lng: 72.571, timestamp: Date.now(), backendReceivedAt: Date.now() },
+    } });
+    view.rerender(<DashboardPanel />);
+    expect(view.container.querySelector('[data-marker*="23.071"]')).toBeTruthy();
+    expect(within(card).queryByText("Reconnecting")).toBeNull();
+    expect(stat("In Service")).toBe("1");
+  });
+
+  it("falls back to the last known fix once a snapshot says the bus has left live data", async () => {
+    state.realFleet = true;
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { ...P0, sampledAt: Date.now() - 5_000 } }];
+    const view = render(<DashboardPanel />);
+    await deliver({ type: "reset", source: "listener", snapshot: { "node:qa-bus_qa-route": { ...fixtureBus("forward"), ...P1 } } });
+    state.resuming = true;
+    await deliver({ type: "reset", snapshot: null, source: "invalidation" });
+    view.rerender(<DashboardPanel />);
+    state.resuming = false;
+    await deliver({ type: "reset", snapshot: null, source: "listener" });
+    view.rerender(<DashboardPanel />);
+    expect(view.container.querySelector(`[data-marker*="${P0.lat}"]`)).toBeTruthy();
+    expect(screen.getByText("Offline")).toBeTruthy();
+    expect(screen.queryByText("Reconnecting")).toBeNull();
   });
 });
 

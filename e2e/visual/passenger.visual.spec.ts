@@ -34,8 +34,9 @@ test("live routes raised on touch screens", async ({ page }) => {
   await capture(page, "passenger-live-routes", { tree: workspace(page) });
 });
 
+// joined=1: the stubbed boarding card boards the passenger, so chat is offered (NEW-5).
 test("tracking a bus", async ({ page }) => {
-  await open(page, `${PASSENGER}/?scenario=forward`);
+  await open(page, `${PASSENGER}/?scenario=forward&joined=1`);
   await trackRoute(page);
   await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toBeVisible();
   await expect(page.getByText("Synthetic SDK adapter · actual map logic")).toBeVisible();
@@ -43,7 +44,7 @@ test("tracking a bus", async ({ page }) => {
 });
 
 test("tracking warning after a GPS signal loss", async ({ page }) => {
-  await open(page, `${PASSENGER}/?scenario=forward`);
+  await open(page, `${PASSENGER}/?scenario=forward&joined=1`);
   await trackRoute(page);
   await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toBeVisible();
   await scenario(page, "gnss-lost");
