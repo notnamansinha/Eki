@@ -118,6 +118,30 @@ describe("route matching", () => {
     });
   });
 
+  it("keeps ON_NEW_ROUTE after a one-fix ambiguous blip on a dynamic reroute", () => {
+    // Field test, 14 Dec 2026 (RR-7): junction blips relabelled a reroute line "On route" three times.
+    const onLine = matchRoutePosition(
+      { lat: 23.00002, lng: 72.0005 },
+      [{ lat: 23, lng: 72 }, { lat: 23, lng: 72.001 }],
+      90,
+    );
+    expect(onLine).toMatchObject({ isAmbiguous: false });
+    const blip = { ...onLine!, isAmbiguous: true, matchConfidence: 0.4 };
+    const during = evaluateRouteAdherence("ON_NEW_ROUTE", 0, blip, true, true);
+    expect(during).toMatchObject({ routeState: "POSSIBLE_OFF_ROUTE", shouldReroute: false });
+    expect(evaluateRouteAdherence(during.routeState, during.offRouteSampleCount, onLine, true, true)).toEqual({
+      routeState: "ON_NEW_ROUTE",
+      offRouteSampleCount: 0,
+      shouldReroute: false,
+    });
+    // Also after an off-route count, and from no earlier state (a restart).
+    expect(evaluateRouteAdherence("POSSIBLE_OFF_ROUTE", 1, onLine, true, true).routeState).toBe("ON_NEW_ROUTE");
+    expect(evaluateRouteAdherence(undefined, 0, onLine, false, true).routeState).toBe("ON_NEW_ROUTE");
+    // The configured line still reads ON_ROUTE after the same blip.
+    expect(evaluateRouteAdherence(during.routeState, 0, onLine, true, false).routeState).toBe("ON_ROUTE");
+    expect(evaluateRouteAdherence(during.routeState, 0, onLine, true).routeState).toBe("ON_ROUTE");
+  });
+
   it("does not snap a self-intersection when non-adjacent segments are equally plausible", () => {
     const intersection = matchRoutePosition(
       { lat: 23, lng: 72.001 },

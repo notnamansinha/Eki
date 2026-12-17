@@ -63,7 +63,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 9.3 | Current | 2026-12-15 |
+| EKI-REQ-001 | [Software Requirements Specification](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | 9.4 | Current | 2026-12-15 |
 
 ### 4.3 Architecture and design (ARC)
 
@@ -71,8 +71,8 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.11 | Current | 2026-12-10 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 4.1 | Current | 2026-12-15 |
-| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 5.1 | Current | 2026-12-15 |
-| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 5.3 | Current | 2026-12-16 |
+| EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 5.2 | Current | 2026-12-15 |
+| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 5.4 | Current | 2026-12-16 |
 
 ### 4.4 Architecture decision records (ADR)
 
@@ -105,7 +105,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 7.1 | Current | 2026-12-15 |
+| EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 7.2 | Current | 2026-12-15 |
 | EKI-DAT-002 | [Eki Storage Architecture](data/STORAGE_ARCHITECTURE.md) | 3.0 | Current | 2026-12-08 |
 
 ### 4.8 Security (SEC)
@@ -164,7 +164,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 3.0 | Current | 2026-12-13 |
+| EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 3.1 | Current | 2026-12-15 |
 | EKI-HW-002 | [Cold Power Recovery](hardware/COLD_POWER_RECOVERY.md) | 1.0 | Current | 2026-10-30 |
 | EKI-HW-003 | [DNS Cold Connect](hardware/DNS_COLD_CONNECT.md) | 1.1 | Current | 2026-11-07 |
 | EKI-HW-004 | [HTTPS Response Reuse](hardware/HTTPS_RESPONSE_REUSE.md) | 1.7 | Current | 2026-12-02 |
@@ -173,9 +173,9 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.6 | Current | 2026-12-02 |
+| EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.7 | Current | 2026-12-15 |
 | EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.4 | Current | 2026-12-10 |
-| EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.7 | Current | 2026-12-02 |
+| EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.8 | Current | 2026-12-15 |
 | EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.3 | Current | 2026-12-13 |
 | EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.3 | Current | 2026-12-13 |
 | EKI-PKG-006 | [Fleet Signing Keys](../hardware/keys/README.md) | 1.0 | Current | 2026-10-30 |

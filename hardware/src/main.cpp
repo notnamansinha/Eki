@@ -105,7 +105,8 @@ namespace {
 constexpr uint32_t GNSS_UTC_MAX_AGE_MS = 2000;
 constexpr uint32_t GNSS_EPOCH_REFERENCE_MAX_AGE_MS = 24UL * 60 * 60 * 1000;
 constexpr uint32_t NTP_CROSS_CHECK_INTERVAL_MS = 6UL * 60 * 60 * 1000;
-constexpr uint32_t HTTP_TIMEOUT_MS = eki::telemetry::HTTP_REQUEST_TIMEOUT_MS;
+// The longest telemetry read: the first request after boot or after a failure.
+constexpr uint32_t HTTP_TIMEOUT_MS = eki::telemetry::HTTP_COLD_REQUEST_TIMEOUT_MS;
 constexpr uint32_t WATCHDOG_TIMEOUT_MS = 25000;
 static_assert(eki::dns::RESPONSE_BUDGET_MS + eki::telemetry::HTTP_CONNECT_TIMEOUT_MS +
   eki::telemetry::TLS_HANDSHAKE_TIMEOUT_SECONDS * 1000 + HTTP_TIMEOUT_MS +
@@ -330,7 +331,7 @@ uint32_t reportedQueueOverflowDrops = 0;
 uint32_t reportedQueueStaleDrops = 0;
 uint32_t inFlightQueueOverflowDrops = 0;
 uint32_t inFlightQueueStaleDrops = 0;
-uint8_t consecutiveHttpsFailures = 0;
+eki::telemetry::DeliveryRetrySchedule httpsRetrySchedule;
 bool ntpCrossCheckStarted = false;
 bool gnssClockApplied = false;
 bool timeRangeWarningLogged = false;
@@ -755,24 +756,20 @@ bool parseEpochMillisecondsHeader(const String &value, int64_t &parsed) {
 void scheduleHttpsRetry(uint32_t minimumDelayMs = 0, bool transportFailure = false) {
   // Per-device jitter prevents a recovering hotspot/backend from receiving a
   // synchronized retry wave from the whole fleet.
-  httpsRetryDelayMs = max<uint32_t>(
-    eki::telemetry::deliveryRetryDelayMs(consecutiveHttpsFailures, esp_random(), transportFailure),
-    minimumDelayMs
-  );
+  httpsRetryDelayMs =
+    httpsRetrySchedule.schedule(minimumDelayMs, transportFailure, esp_random());
   lastHttpsFailureAt = millis();
-  consecutiveHttpsFailures =
-    min<uint8_t>(consecutiveHttpsFailures + 1, 6);
   recordHttpsRetry();
   Serial.printf(
     "[HTTPS] Retry %u scheduled in %lums (minimum %lums).\n",
-    static_cast<unsigned>(consecutiveHttpsFailures),
+    static_cast<unsigned>(httpsRetrySchedule.failures()),
     static_cast<unsigned long>(httpsRetryDelayMs),
     static_cast<unsigned long>(minimumDelayMs)
   );
 }
 
 void resetHttpsRetry() {
-  consecutiveHttpsFailures = 0;
+  httpsRetrySchedule.reset();
   httpsRetryDelayMs = 0;
 }
 
@@ -1492,7 +1489,6 @@ PublishResult publishFix(const TelemetryFix &fix) {
   static bool configured = false;
   if (!configured) {
     http.setConnectTimeout(eki::telemetry::HTTP_CONNECT_TIMEOUT_MS);
-    http.setTimeout(HTTP_TIMEOUT_MS);
     http.setReuse(true);
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     const char *responseHeaders[] = {
@@ -1519,6 +1515,9 @@ PublishResult publishFix(const TelemetryFix &fix) {
       eki::telemetry::TELEMETRY_FRESHNESS_MARGIN_MS
     ) ? PublishResult::RetryLatest : PublishResult::Dropped;
   }
+  // Short on a warm link, longer for a backend instance that may be starting.
+  http.setTimeout(static_cast<uint16_t>(eki::telemetry::httpRequestTimeoutMs(
+    lastTelemetryResponseCode, httpsRetrySchedule.failures())));
   http.addHeader("Authorization", authorizationHeader);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Cache-Control", "no-store");
@@ -1546,7 +1545,7 @@ PublishResult publishFix(const TelemetryFix &fix) {
     ) &&
     serverRespondedAt >= serverReceivedAt;
   const unsigned int attempt =
-    static_cast<unsigned int>(consecutiveHttpsFailures) + 1U;
+    static_cast<unsigned int>(httpsRetrySchedule.failures()) + 1U;
   if (hasServerTiming) {
     EKI_TRACE_PRINTF(
       "[TelemetryTrace] {\"version\":1,\"event\":\"device_http\",\"deviceId\":\"%s\",\"seq\":%lu,\"motionState\":\"%s\",\"sampledAtDeviceMs\":%lld,\"deviceSentAtDeviceMs\":%lld,\"deviceReceivedAtDeviceMs\":%lld,\"serverReceivedAtMs\":%lld,\"serverRespondedAtMs\":%lld,\"httpDurationMs\":%lu,\"httpStatus\":%d,\"attempt\":%u}\n",
@@ -1581,7 +1580,7 @@ PublishResult publishFix(const TelemetryFix &fix) {
   lastTelemetryResponseCode = responseCode;
   const eki::telemetry::HttpResponseAction action =
     eki::telemetry::httpResponseAction(policyResponseCode);
-  const uint32_t retryAfterMs = responseCode == 429
+  const uint32_t retryAfterMs = responseCode == 429 || responseCode == 503
     ? eki::telemetry::retryAfterDelayMs(http.header("Retry-After").c_str())
     : 0;
   const int64_t sampleAgeAtResponseMs = deviceReceivedAt - fix.timestamp;
