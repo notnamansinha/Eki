@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 7.1 | Current | 2026-12-15 |
+| EKI-DAT-001 | 7.2 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -106,7 +106,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `rawLocation` | object | `{lat, lng, speed, heading, gpsHdop, motionState, seq, sampledAt}` of the fix as received |
 | `plausibilityAnchor` | object | `{lat, lng, speed, gpsHdop, timestamp, provisionalSince?}` of the last physically accepted fix. `provisionalSince` is the sample time at which an anchor was accepted unchecked (a new node, or after more than 5 min). It is kept until an ordinary plausible fix more than 60 s later confirms the anchor |
 | `plausibilityReacquisition` | object, optional | `{count, startedAt}` while a reacquisition is being corroborated |
-| `deviceState` | `online`, `offline` | `offline` after the stale sweep or ride retirement |
+| `deviceState` | `online`, `offline` | `offline` after the stale sweep or when the device's assignment is retired; completing a ride leaves it to telemetry |
 | `signalState` | `connected`, `gnss_lost`, `lost` | Only the stale sweep sets `lost` |
 
 **Lifecycle fields**, written by ride start, the trip-state engine and the stop and delay endpoints:
@@ -119,7 +119,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `direction` | `forward`, `reverse`, null | Ride direction; null while pending |
 | `directionState` | `pending`, `resolved` | Direction resolution state |
 | `directionEndpointVersion` | string | Endpoint snapshot used for the direction |
-| `directionResolutionSource` | `endpoint_fix`, `departure_trajectory` | How a pending direction was resolved |
+| `directionResolutionSource` | `endpoint_fix`, `departure_trajectory` | How a pending direction was resolved; removed with the other ride fields when a completed node is returned to device presence |
 | `directionResolvedAt` | RTDB server time | Resolution time |
 | `directionFirestoreSynced` | boolean | `false` while a telemetry-resolved direction still has to be written to the session |
 | `pendingDeparture` | object or null | `{context, samples[]}` departure evidence, at most 8 samples |
@@ -140,7 +140,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `serviceSetupPending` | boolean | Automatic start is still writing its projections |
 | `automaticServicePaused` | boolean | Set by End ride early; released automatically when the bus reports from within 100 m of the first stop (`automaticPauseReason`, `automaticPauseDeparted`, `automaticPausedAt` track this) |
 | `automaticServiceState` | `assignment_required`, `paused`, `awaiting_return`, `setup_pending`, null | Why automatic start is blocked |
-| `lifecycleUpdatedAt` | RTDB server time | Last lifecycle change |
+| `lifecycleUpdatedAt` | epoch ms | Last lifecycle change. The trip-state engine writes the backend clock (completion cleanup, automatic return, return window passed); other writers use RTDB server time. A server-time placeholder in a node that telemetry transactions copy back can return as the SDK's earlier estimate |
 | `_workerGeneration` | integer | Lease generation of the last leader write; a lower generation cannot overwrite it |
 
 **Route context fields**, written by matching and rerouting and cleared together when the ride, direction or geometry changes (`backend/src/lib/liveRouteContext.ts:1`):
@@ -158,7 +158,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `routeMatchHistory` | array | Up to 4 `{lat, lng, seq, sampledAt}` for the trajectory heading |
 | `matchConfidence`, `distanceToActiveRoute` | number | Latest confidence (0 to 1) and distance to the path in metres |
 | `mapMatchSeq`, `mapMatchSampledAt`, `mapMatchUpdatedAt` | integer, epoch ms, RTDB server time | Fix identity of the last matching pass |
-| `rerouteRequestId`, `lastRerouteAttemptAt`, `rerouteError`, `rerouteCompletedAt`, `rerouteFailedAt` | string, epoch ms, string, server time, server time | Reroute request state |
+| `rerouteRequestId`, `lastRerouteAttemptAt`, `rerouteError`, `rerouteCompletedAt`, `rerouteFailedAt` | string, epoch ms, string, epoch ms (backend clock), server time | Reroute request state |
 | `rerouteRetry` | object or null | `{context, failures, nextAttemptAt}` backoff |
 | `rerouteGuard` | object | `{sessionId, sessionCount, leg, legCount, notBefore, terminusReachedAt?}` success rate guard: reroutes claimed this session and leg, the earliest epoch ms of the next reroute, and the epoch ms at which the bus first reached the terminus with only the final stop left (kept for that session and leg only; while set, every reroute in the leg is held, issue #659). Not a route-context field, so a direction reset or an on-route fix does not clear it; a new session replaces it |
 | `routeComputedAt`, `routeTrafficState` | epoch ms; `pending`, `current` or `fallback` | Provider route time and traffic data state |
@@ -322,7 +322,7 @@ The durable record of one ride.
 | `id`, `busId`, `routeId`, `driverId` | string | Identity and assignment |
 | `status` | `pending`, `armed`, `active`, `completed`, `interrupted`, `failed` | Durable status ([tracking algorithms](../design/TRACKING_ALGORITHMS.md#61-states)) |
 | `direction` | `forward`, `reverse`, null | Ride direction |
-| `directionState`, `directionEndpointVersion`, `directionResolvedAt`, `directionResolutionSource` | string, string, Timestamp, string | Direction resolution |
+| `directionState`, `directionEndpointVersion`, `directionResolvedAt`, `directionResolutionSource` | string, string, Timestamp, string | Direction resolution. `directionResolutionSource` is copied from the live node only by the write that gives a session its first direction, so a session started with a direction never gets a source |
 | `originStopId`, `destinationStopId` | string | Endpoints in travel order |
 | `armedAt`, `startTime`, `endTime` | epoch ms | Creation, service start and terminal time |
 | `activatedAt`, `updatedAt` | Timestamp | Activation and last update |
@@ -365,7 +365,7 @@ A per-bus lifecycle projection, written when lifecycle state changes rather than
 | Field | Type | Meaning |
 |---|---|---|
 | `sessionId`, `routeId`, `driverId` | string | Current or last ride |
-| `status`, `deviceState`, `tripState`, `direction`, `motionState` | string | Lifecycle snapshot |
+| `status`, `deviceState`, `tripState`, `direction`, `motionState` | string | Lifecycle snapshot. After a ride ends `status` is `offline`; `deviceState` is `offline` too, except that a completed ride keeps the live node's device presence, so a tracker still reporting reads `online` |
 | `lastSeen` | ISO string | Time of the projection write |
 | `lastKnownLocation` | `{lat, lng, sampledAt, seq, receivedAt}` | Last raw fix; keeps an offline bus on the admin map |
 | `automaticServicePaused` | boolean | Set by End ride early; cleared by a manual start |

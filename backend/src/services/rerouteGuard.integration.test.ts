@@ -323,3 +323,42 @@ describe("reroute success rate guard", () => {
     expect(state.compute.mock.calls.length).toBeGreaterThan(10);
   });
 });
+
+describe("reroute completion time", () => {
+  beforeEach(() => { wander = 0; vi.spyOn(console, "info").mockImplementation(() => {}); });
+
+  it("stamps a completed reroute with the backend clock instead of a server-time placeholder", async () => {
+    // Field test, 14 Dec 2026 (NEW-8): a placeholder came back from every
+    // telemetry transaction as the SDK's estimate, 81-602 ms earlier than the server's value.
+    state.compute.mockImplementation(fromBus);
+    for (let n = 0; n < 40; n++) {
+      await stormTick();
+      if (bus().routeState === "ON_NEW_ROUTE") break;
+      now += 5000;
+    }
+    expect(bus()).toMatchObject({ routeState: "ON_NEW_ROUTE", routeSource: "dynamic-reroute" });
+    expect(bus().rerouteCompletedAt).toBe(now);
+  });
+});
+
+describe("adherence on a reroute line", () => {
+  beforeEach(() => { wander = 0; vi.spyOn(console, "info").mockImplementation(() => {}); });
+
+  it("labels a bus back on its reroute line ON_NEW_ROUTE after a one-fix blip", async () => {
+    // Field test, 14 Dec 2026 (RR-7): after a junction blip the reroute line read "On route".
+    state.compute.mockImplementation(fromBus);
+    for (let n = 0; n < 40 && bus().routeState !== "ON_NEW_ROUTE"; n++) { await stormTick(); now += 5000; }
+    expect(bus()).toMatchObject({ routeState: "ON_NEW_ROUTE", routeSource: "dynamic-reroute" });
+    const [origin, destination] = state.compute.mock.calls.at(-1)! as [LatLng, LatLng];
+    // 40 m along the new line, heading along it.
+    const kmPerDegLat = 111.32;
+    const dy = (destination.lat - origin.lat) * kmPerDegLat;
+    const dx = (destination.lng - origin.lng) * kmPerDegLat * Math.cos(origin.lat * Math.PI / 180);
+    const fraction = 0.04 / Math.hypot(dx, dy);
+    const heading = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+    state.values.set(key(), { ...bus(), routeState: "POSSIBLE_OFF_ROUTE" });
+    await tick("bus", { lat: origin.lat + (destination.lat - origin.lat) * fraction,
+      lng: origin.lng + (destination.lng - origin.lng) * fraction }, heading);
+    expect(bus()).toMatchObject({ routeSource: "dynamic-reroute", routeState: "ON_NEW_ROUTE", offRouteSampleCount: 0 });
+  });
+});

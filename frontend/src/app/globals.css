@@ -233,18 +233,61 @@ body {
   }
 }
 
-/* #752: the developer credit sits in the footer's bottom padding, so it never
-   moves the sign-in form or the footer row. It shows on desktops only: windows
-   at least 64rem wide with a mouse or trackpad (the same test as the desktop
-   route schedules), and taller than 32rem. Shorter windows cut that padding to
-   0.75rem to fit sign-in, which leaves no room for the credit's 12px line. */
-.transit-landing-credit {
-  display: none;
+/* Landing footer. The install link and the developer credit (#752) sit on the
+   page's centre line, one under the other, on every screen: the owner asked on
+   15 Dec 2026 for the credit to be centred and shown on phones too. The credit
+   has its own row in normal flow, above the bottom padding and so clear of a
+   phone's home indicator. Narrow phones cannot fit the three footer items on
+   one row with equal side columns, so the copyright and the city share the
+   first row there and the centred pair follows. Every item may wrap, so a long
+   word or a translation never widens the page. */
+.transit-landing-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "copyright place"
+    "install install"
+    "credit credit";
+  align-items: center;
+  column-gap: 1rem;
+  row-gap: 0.375rem;
 }
 
-@media (min-width: 64rem) and (any-pointer: fine) and (not (max-height: 32rem)) {
-  .transit-landing-credit {
-    display: block;
+.transit-landing-footer > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.transit-landing-copyright {
+  grid-area: copyright;
+  justify-self: start;
+}
+
+.transit-landing-install {
+  grid-area: install;
+  justify-self: center;
+  display: flex;
+}
+
+.transit-landing-place {
+  grid-area: place;
+  justify-self: end;
+  text-align: end;
+}
+
+.transit-landing-credit {
+  grid-area: credit;
+  justify-self: center;
+}
+
+/* Wide enough for "AHMEDABAD, INDIA" in a side column as wide as the other. */
+@media (min-width: 26.5rem) {
+  .transit-landing-footer {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-areas:
+      "copyright install place"
+      ". credit .";
+    row-gap: 0.25rem;
   }
 }
 

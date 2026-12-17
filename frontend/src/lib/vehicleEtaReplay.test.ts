@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { busStopArrivalTimestamps } from "./busEta";
-import { EtaCarryForward, VehicleSpeedSmoother } from "./vehicleEtaSpeed";
+import { EtaCarryForward, plannedEtaSpeedKmh, VehicleSpeedSmoother } from "./vehicleEtaSpeed";
 
 // For #666. APPROXIMATION: the raw 1 Dec 2026 eta_snapshots.csv and fixes
 // are not in the repository. This drives a synthetic bus along a straight road
 // at the 10-43 km/h range the issue reports for the 18:24-18:30 stretch (with a
 // signal stop), through the same pipeline PassengerMap uses: a per-bus
-// VehicleSpeedSmoother, then busStopArrivalTimestamps. It checks the two
+// VehicleSpeedSmoother priced against the route's plan (none here, so the
+// 25 km/h floor), then busStopArrivalTimestamps and EtaCarryForward. It checks the two
 // acceptance criteria on that approximation, not on the real traces.
 const M_PER_DEG = 111_195;
 const point = (north: number) => ({ lat: 23 + north / M_PER_DEG, lng: 72 });
@@ -24,7 +25,8 @@ function speedAt(second: number): number {
 function ride(sampleEverySeconds: number, speed: (second: number) => number = speedAt, maxSeconds = 700) {
   const smoother = new VehicleSpeedSmoother();
   const carry = new EtaCarryForward();
-  const rows: { second: number; etaS: number | null; rawS: number | null; metresLeft: number; speed: number; moving: boolean }[] = [];
+  const planned = plannedEtaSpeedKmh({});
+  const rows: { second: number; etaS: number | null; rawS: number | null; metresLeft: number; speed: number; moving: boolean; stable: boolean }[] = [];
   let north = 0;
   const heading = 0;
   for (let second = 0; second <= maxSeconds && north < STOP_NORTH - 50; second++) {
@@ -32,17 +34,12 @@ function ride(sampleEverySeconds: number, speed: (second: number) => number = sp
     north += kmh / 3.6;
     if (second % sampleEverySeconds !== 0) continue;
     const now = second * 1000;
-    const smoothed = smoother.update(now, kmh, now);
-    let etaS: number | null = null;
-    let rawS: number | null = null;
-    if (smoothed === null) carry.reset();
-    else {
-      const arrivals = busStopArrivalTimestamps({ busPoint: point(north), heading, speedKmh: smoothed, path,
-        remainingStops: [stop], now });
-      rawS = (arrivals.thaltej - now) / 1000;
-      etaS = (carry.apply(arrivals, { now, fixAt: now, fixKmh: kmh, resetKey: "route-1" }).thaltej - now) / 1000;
-    }
-    rows.push({ second, etaS, rawS, metresLeft: STOP_NORTH - north, speed: kmh, moving: kmh >= 5 });
+    const stable = smoother.update(now, kmh, now) !== null;
+    const arrivals = busStopArrivalTimestamps({ busPoint: point(north), heading, speedKmh: smoother.priceKmh(planned), path,
+      remainingStops: [stop], now });
+    const rawS: number | null = (arrivals.thaltej - now) / 1000;
+    const etaS: number | null = (carry.apply(arrivals, { now, fixAt: now, fixKmh: kmh, resetKey: "route-1" }).thaltej - now) / 1000;
+    rows.push({ second, etaS, rawS, metresLeft: STOP_NORTH - north, speed: kmh, moving: kmh >= 5, stable });
   }
   return rows;
 }
@@ -51,9 +48,10 @@ describe("1 Dec 2026 ETA replay (approximated)", () => {
   const rows = ride(5);
   const shown = rows.filter(r => r.etaS !== null);
 
-  it("shows no ETA until the speed is stable, then shows one", () => {
-    expect(rows[0].etaS).toBeNull();
-    expect(shown.length).toBeGreaterThan(20);
+  it("shows an ETA from the first fix, at the plan until the speed is stable, then at that speed", () => {
+    expect(rows[0].etaS).not.toBeNull();
+    expect(rows[0].stable).toBe(false);
+    expect(rows.filter(r => r.stable).length).toBeGreaterThan(20);
   });
 
   it("ETA to a fixed stop never rises by more than the speed swing allows, and trends down", () => {

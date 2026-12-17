@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// The stop picker folds passed stops behind "N passed stops", as the approved concept does.
-const showPassed = (page: Page) => page.getByRole("button", { name: /^\d+ passed stops?$/ }).click();
+// The stop picker lists every stop; one the bus has passed is greyed in place (owner, 15 Dec 2026).
+const noPassedFold = (page: Page) => expect(page.getByRole("button", { name: /passed stops?$/ })).toHaveCount(0);
 
 test("ETA follows the later itinerary visit at identical coordinates and heading", async ({ page }, info) => {
   await page.goto("/?loop");
@@ -13,7 +13,7 @@ test("ETA follows the later itinerary visit at identical coordinates and heading
   await picker.press("Escape");
   await page.getByRole("button", { name: "Publish next stop", exact: true }).click();
   await picker.click();
-  await showPassed(page);
+  await noPassedFold(page);
   await expect(page.getByRole("option", { name: "First visit", exact: true })).toContainText("Passed");
   await expect(end).toContainText(/min/);
   const laterMinutes = Number(/(\d+)\s*min/.exec(await end.innerText())?.[1]);
@@ -35,26 +35,28 @@ test("live ETAs stay responsive and ignore the administrator's Live Ops delay", 
   await page.screenshot({ path: info.outputPath("eta-ignores-admin-delay.png"), fullPage: true });
 });
 
-test("a bus that has just appeared shows Calculating until 4 steady moving fixes span 45 s, then a vehicle-based ETA (#666)", async ({ page }) => {
+// On 14 Dec a passenger who opened the map saw "Calculating" for 45 s or more
+// while the bus drove (#666): until its own speed is stable, the ETA is priced at
+// the route's planned speed, here the 25 km/h floor as the route has no plan.
+test("a bus that has just appeared shows an ETA at once, before 4 steady moving fixes span 45 s (#666)", async ({ page }) => {
   await page.clock.install();
   await page.goto("/?cold");
   const picker = page.getByRole("combobox", { name: "Destination station" });
   const delta = page.getByRole("option", { name: "Delta", exact: true });
   await picker.click();
-  await expect(delta).toContainText("Calculating");
-  await expect(delta).not.toContainText(/\d+\s*min/);
+  await expect(delta).toContainText(/\d+\s*min/);
+  await expect(delta).not.toContainText("Calculating");
   await picker.press("Escape");
-  for (const fix of [1, 2, 3]) {
+  for (let fix = 0; fix < 3; fix++) {
     await page.clock.runFor(16_000);
     await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
     await picker.click();
-    if (fix < 3) await expect(delta).toContainText("Calculating");
-    else await expect(delta).toContainText(/\d+\s*min/);
+    await expect(delta).toContainText(/\d+\s*min/);
     await picker.press("Escape");
   }
 });
 
-test("a bus silent for over 150 s loses its ETA until enough moving fixes arrive again (#666)", async ({ page }) => {
+test("a bus silent for over 150 s shows an ETA again from its first fresh fix (#666)", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
   const picker = page.getByRole("combobox", { name: "Destination station" });
@@ -65,7 +67,8 @@ test("a bus silent for over 150 s loses its ETA until enough moving fixes arrive
   await page.clock.runFor(200_000);
   await page.getByRole("button", { name: "Publish fresh fix", exact: true }).click();
   await picker.click();
-  await expect(delta).toContainText("Calculating");
+  await expect(delta).toContainText(/\d+\s*min/);
+  await expect(delta).not.toContainText("Calculating");
   await picker.press("Escape");
   for (let fix = 0; fix < 3; fix++) {
     await page.clock.runFor(16_000);
@@ -100,7 +103,7 @@ for (const direction of ["forward", "reverse"]) {
     await picker.press("Escape");
     await page.getByRole("button", { name: "Fix inside arrival corridor", exact: true }).click();
     await picker.click();
-    await showPassed(page);
+    await noPassedFold(page);
     await expect(page.getByRole("option", { name: nextStop, exact: true })).toContainText("Passed");
     await expect(page.getByRole("option", { name: followingStop, exact: true })).toContainText(/min/);
     await expect(page.getByRole("button", { name: `Show stop ${nextStop} — passed`, exact: true })).toBeVisible();
@@ -118,7 +121,7 @@ test("destination ETA, passed stops, segmented road and one bus glyph stay consi
   await expect(page.locator("[data-position-marker]")).toHaveCount(5); // four stations and one bus
   const picker = page.getByRole("combobox", { name: "Destination station" });
   await picker.click();
-  await showPassed(page);
+  await noPassedFold(page);
   await expect(page.getByRole("option", { name: "Alpha" })).toContainText("Passed");
   await expect(page.getByRole("option", { name: "Beta" })).toContainText("Passed");
   await expect(page.getByRole("option", { name: "Gamma" })).toContainText(/min/);
@@ -140,7 +143,7 @@ test("destination ETA, passed stops, segmented road and one bus glyph stay consi
   await page.getByRole("button", { name: "Publish next stop", exact: true }).click();
   await expect(page.getByRole("button", { name: "Show stop Gamma — passed", exact: true })).toBeVisible();
   await picker.click();
-  await showPassed(page);
+  await noPassedFold(page);
   await expect(page.getByRole("option", { name: "Gamma" })).toContainText("Passed");
   // Lost after 30 s of silence (SIGNAL_LOST_MS), not 90-105 s.
   await page.clock.runFor(31_000);
@@ -205,7 +208,7 @@ test("field ride 29 Oct 2026: A marked at A, B at B, GNSS loss and silence shown
   const picker = page.getByRole("combobox", { name: "Destination station" });
   await picker.click();
   await expect(page.getByRole("option", { name: "Beta", exact: true })).toContainText("Bus is here");
-  await showPassed(page);
+  await noPassedFold(page);
   await expect(page.getByRole("option", { name: "Alpha", exact: true })).toContainText("Passed");
   await picker.press("Escape");
   await page.screenshot({ path: info.outputPath("at-beta.png"), fullPage: true });

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-003 | 1.7 | Current | 2026-12-02 |
+| EKI-PKG-003 | 1.8 | Current | 2026-12-15 |
 
 ## 1. Purpose
 
@@ -211,7 +211,8 @@ The [telemetry contract](../docs/hardware/HARDWARE_TELEMETRY.md) is authoritativ
 | Fix evaluation and capture | Every 1 s while the fix is valid, plausible and the clock is trusted, moving or stopped | [Capture](../docs/hardware/HARDWARE_TELEMETRY.md#43-capture-cadence-and-motion-state) |
 | GNSS loss | One `uncertain` sample at the last captured position, then nothing until the fix returns | [GNSS-loss packet](../docs/hardware/HARDWARE_TELEMETRY.md#32-gnss-loss-packet) |
 | Queue | 100 samples in RTC memory, newest sent first, oldest dropped when full, samples older than 55 s discarded | [Queue and expiry](../docs/hardware/HARDWARE_TELEMETRY.md#44-queue-ordering-and-expiry) |
-| Telemetry retry | 250 ms to 2 s after transport errors; 1 s doubling to 30 s after server errors; 60 s after 403, 404 or 429 without `Retry-After`; 30 s after other rejections | [Response handling](../docs/hardware/HARDWARE_TELEMETRY.md#24-response-handling) |
+| Telemetry retry | 250 ms to 2 s after transport errors; 1 s doubling to 30 s after repeated server errors, counting only failures that were not transport errors; at least `Retry-After` on 503 (at most 5 s); 60 s after 403, 404 or 429 without `Retry-After`; 30 s after other rejections | [Response handling](../docs/hardware/HARDWARE_TELEMETRY.md#24-response-handling) |
+| Telemetry read timeout | 1.5 s after an accepted request; 6 s for the first request after boot or after any failure | [Timing and limits](../docs/hardware/HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Wi-Fi retry | First attempt at once, then 5 s doubling to 60 s, indefinitely | [Timing and limits](../docs/hardware/HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Task watchdog | 25 s, panic and restart | [Timing and limits](../docs/hardware/HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Remote diagnostics | First at 30 s of uptime, then every 30 min while healthy and every 5 min while a fault is active | [Remote diagnostics](../docs/hardware/HARDWARE_TELEMETRY.md#33-remote-diagnostics) |
@@ -258,7 +259,7 @@ OTA never changes the bootloader, the partition table or eFuses. The application
 | `[HTTPS] Check BACKEND_URL; the telemetry endpoint was not found.` (HTTP 404) | `BACKEND_URL` points at the wrong host | The URL in `secrets.h` | Correct and reflash |
 | `[HTTPS] Rate limited; server retry delay=<n>s.` (HTTP 429) | Backend ingress or per-device limit reached, or too many failed credential checks from this public IP or for this device ID (`Retry-After: 10`) | `HTTPS_INGRESS_DEVICES_PER_IP` (3 on staging), `HTTPS_DEVICE_RATE_PER_MINUTE`, `DEVICE_CREDENTIAL_FAILURES_PER_IP` and `DEVICE_CREDENTIAL_FAILURES_PER_DEVICE` in [configuration](../docs/CONFIGURATION.md) | Raise the limit for the fleet size, or find the extra sender or the board with a wrong secret on the same network |
 | `[HTTPS] Backend dependency is unavailable; retaining the latest fix.` (HTTP 5xx) | Backend or Firebase outage | Backend `GET /health` | Restore the backend; the device keeps retrying |
-| `[HTTPS] Transport failure <code> (read timeout)` on the first requests after the backend has been idle, then accepted telemetry | The Cloud Run service has no running instance and is starting one | The service's minimum instances ([staging runtime configuration](../docs/operations/STAGING_RUNTIME_CONFIG.md#2-project-facts)) | None. The firmware retries after 250 ms to 2 s and keeps the newest fresh sample. On 2026-11-03 a client with the tracker's timeouts got its first answer about 5.7 s after its first request ([cold start measurement](../docs/operations/STAGING_RUNTIME_CONFIG.md#8-verification)). |
+| `[HTTPS] Transport failure <code> (read timeout)` on the first requests after the backend has been idle, then accepted telemetry | The Cloud Run service has no running instance and is starting one | The service's minimum instances ([staging runtime configuration](../docs/operations/STAGING_RUNTIME_CONFIG.md#2-project-facts)) | None. The firmware retries after 250 ms to 2 s, waits up to 6 s for the answer to that retry, and keeps the newest fresh sample. On 2026-11-03 a client with the tracker's timeouts got its first answer about 5.7 s after its first request ([cold start measurement](../docs/operations/STAGING_RUNTIME_CONFIG.md#8-verification)). |
 | `[Boot] Recovered from task-wdt reset` repeatedly | A task stalled for more than 25 s | Serial log before the reset; `resetTotal` in diagnostics | Capture the log and report it with the firmware version |
 | `[PowerCheckpoint] ready=false` | Board flashed with an older partition table without `gps_log` | `slots=` value and the board's partition table | Follow [cold power recovery](../docs/hardware/COLD_POWER_RECOVERY.md) |
 

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 5.1 | Current | 2026-12-15 |
+| EKI-ARC-004 | 5.4 | Current | 2026-12-16 |
 
 ## 1. Introduction
 
@@ -115,7 +115,7 @@ When GNSS is lost, the firmware sends one packet at the last position with HDOP 
 | Field | Rule | Source |
 |---|---|---|
 | `signalState` | `gnss_lost` when the accepted fix is `uncertain`, else `connected`. The stale sweep sets `lost`. | `deviceTelemetryService.ts:786`, `backend/src/services/staleBusSweeper.ts:58` |
-| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or ride retirement | `deviceTelemetryService.ts:785` |
+| `deviceState` | `online` on every accepted fix; `offline` from the stale sweep or when the device's assignment is retired. Completing a ride does not change it: a tracker that keeps reporting after the last stop stays `online` | `deviceTelemetryService.ts:785` |
 | `backendReceivedAt` | Request receipt time on the server, used by browsers for freshness | `deviceTelemetryService.ts:790` |
 
 ## 4. Map matching
@@ -217,6 +217,7 @@ stateDiagram-v2
   [*] --> ON_ROUTE: confident match
   ON_ROUTE --> POSSIBLE_OFF_ROUTE: weak, ambiguous or missing match
   POSSIBLE_OFF_ROUTE --> ON_ROUTE: confident match
+  POSSIBLE_OFF_ROUTE --> ON_NEW_ROUTE: confident match on a reroute line
   POSSIBLE_OFF_ROUTE --> OFF_ROUTE: second reliable moving deviation
   ON_ROUTE --> OFF_ROUTE: reliable moving fix 120 m or more away
   OFF_ROUTE --> ON_ROUTE: confident match
@@ -234,7 +235,7 @@ Figure 2. Route adherence states of a live node.
 
 | Condition, checked in order | Resulting state | Sample count | Source |
 |---|---|---|---|
-| Match not ambiguous, distance <= 45 m, confidence >= 0.45 | `ON_ROUTE`, or stays `ON_NEW_ROUTE` | 0 | `routeMatching.ts:353` |
+| Match not ambiguous, distance <= 45 m, confidence >= 0.45 | `ON_NEW_ROUTE` while the node is matched against a reroute line (`routeSource` `dynamic-reroute`), so a one-fix ambiguous blip at a junction does not relabel it; otherwise `ON_ROUTE`, or stays `ON_NEW_ROUTE` | 0 | `routeMatching.ts`, `evaluateRouteAdherence` |
 | Match ambiguous | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:370` |
 | Fix not reliably moving | `POSSIBLE_OFF_ROUTE`, or stays `REROUTING` | unchanged | `routeMatching.ts:379` |
 | Reliably moving, match distance >= 120 m | `OFF_ROUTE` (or stays `REROUTING`) | 2 | `routeMatching.ts:390` |
@@ -364,7 +365,7 @@ After completion (Section 7.7) the engine arms the opposite direction (the same 
 | Cross-replica claim | `turnaroundClaimId` on the node; a claim older than 60 s is ignored | `tripStateEngine.ts:116` |
 | Durable checks | No bus lock, completed predecessor with `terminalArrivalConfirmedAt`, unconsumed `terminalJourney` for the same endpoints, driver and bus still assigned | `tripStateEngine.ts:267` |
 | Loop route | First and last stop within 30 m (`LOOP_ENDPOINT_M`): the next lap keeps the completed direction instead of driving the loop backwards | `automaticRideDirection.ts`, `automaticTurnaroundDirection` |
-| Return window | `AUTOMATIC_RETURN_WINDOW_MS`, a code constant (not an environment setting) of 30 min after the dwell ends. Past it the return still arms while the bus is within 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) of the completed destination (for example after a night parked there); otherwise the completed node is returned to device presence (`lastCompleted*` kept), the durable restore no longer recreates it, and the next qualified fix goes through automatic start (Section 6.3) | `durableRideRecoveryPolicy.ts`, `returnIntentHolds`; `tripStateEngine.ts`, `retireExpiredCompletion` |
+| Return window | `AUTOMATIC_RETURN_WINDOW_MS`, a code constant (not an environment setting) of 30 min after the dwell ends. Past it the return still arms while the bus is within 120 m (`TURNAROUND_ARRIVAL_RADIUS_M`) of the completed destination (for example after a night parked there); otherwise the completed node is returned to device presence (`lastCompleted*` kept; the ride fields go, including how its direction was resolved, `directionResolutionSource` and `directionResolvedAt`, so the next session cannot inherit them), the durable restore no longer recreates it, and the next qualified fix goes through automatic start (Section 6.3) | `durableRideRecoveryPolicy.ts`, `returnIntentHolds`; `tripStateEngine.ts`, `retireExpiredCompletion` |
 | Return no longer possible | The node is retired the same way, inside the window or at the destination: at once when its `directionEndpointVersion` differs from the route's current stops, and when the durable checks above refuse for another driver, bus or route assignment or another endpoint version while no bus lock is held. A node without a session releases the intent through admission (Section 6.3) | `tripStateEngine.ts`, `maybeArmAutomaticTurnaround`, `retireExpiredCompletion` |
 | Loop limit | A loop bus that completes a lap and drives on without the dwell keeps the completed node for the window, and again while it passes within 120 m of the depot inside it, so that lap is not tracked | `tripStateEngine.ts`, `retireExpiredCompletion` |
 
@@ -536,43 +537,47 @@ reduce(fix, previous, ride):
 
 ## 8. Arrival time estimates
 
-The passenger map computes estimates in the browser (`frontend/src/components/maps/PassengerMap.tsx:566`, `frontend/src/lib/busEta.ts:145`). For each bus whose health is `live` or `delayed` (Section 9), and for each stop from `currentStopIndex` onward. For a bus on a dynamic reroute whose `firstStopIndex` is ahead of `currentStopIndex` (stops it had passed were left out, Section 5.3), the stops start at `firstStopIndex` instead: the stops before it are behind the bus and get no estimate, and the dwell counts from the first planned stop (`etaItineraryStartIndex`, issue #659).
+The passenger map computes estimates in the browser (`frontend/src/components/maps/PassengerMap.tsx:562`, `frontend/src/lib/busEta.ts:145`). For each bus whose health is `live` or `delayed` (Section 9), and for each stop from `currentStopIndex` onward. For a bus on a dynamic reroute whose `firstStopIndex` is ahead of `currentStopIndex` (stops it had passed were left out, Section 5.3), the stops start at `firstStopIndex` instead: the stops before it are behind the bus and get no estimate, and the dwell counts from the first planned stop (`etaItineraryStartIndex`, issue #659).
 
 ```text
 distance = max(0, stop position - bus position) along the bus's own path
-speed    = max(mean of the bus's moving speed over the last 150 s, 25 km/h)
+speed    = the bus's price speed (below), never under 25 km/h
 eta      = now + distance / speed + 45 s * (stops before it)
 eta      = max(eta, previous published stop's eta + 45 s)
 ```
 
 Stop positions come from the same ordered itinerary as the route line. When the path cannot be cut into one leg per stop (a stop more than 100 m off the road, or two stops on one point), each stop is still placed at or after the previous stop, so a loop or return road never prices a later stop on an earlier visit. A stop behind or beside the bus is 0 m away, never the size of the gap behind it, and the estimates never fall along the stop list. The bus is placed on the leg to its next stop; when it has run past that stop before `currentStopIndex` moves on, it is placed on the rest of the path, never before that leg. There is no straight-line fallback: when the bus cannot be placed on its path every stop shows "Calculating", and a stop that cannot be placed shows "Calculating" on its own (#667).
 
-The speed is smoothed per bus (`frontend/src/lib/vehicleEtaSpeed.ts`). Fixes under 5 km/h are ignored, so no walking-pace or standstill value is ever used. Until the bus has at least 4 moving fixes spanning at least 45 s, and the last 3 smoothed speeds are within a ratio of 1.2 of each other, the bus publishes no estimate and every stop shows "Calculating" (#666). The mean is taken over the samples kept in the window, and a mean that changes only because an old sample expired is checked against the same ratio before it is used.
+The speed is smoothed per bus (`frontend/src/lib/vehicleEtaSpeed.ts`). Fixes under 5 km/h are ignored, so no walking-pace or standstill value is ever used. The smoothed speed is the mean of the bus's moving speeds, at least 25 km/h. It is stable once the bus has at least 4 moving fixes spanning at least 45 s and the last 3 smoothed speeds are within a ratio of 1.2 of each other (#666); until then it is not used. The window is the last 150 s of moving time, not of clock time: the time after a moving fix counts in full, so a tracking gap while the bus moves ages the samples, but the time after a fix under 5 km/h does not, so a bus waiting at a light, in a queue or at a stop keeps the speed it last moved at. No fix older than 10 minutes is used (`ETA_SPEED_MAX_AGE_MS`). The mean is taken over the samples kept in the window, and a mean that changes only because an old sample expired is checked against the same ratio before it is used. On the ride of 2026-12-14 a clock-time window emptied during a 167 s queue, so the next stop showed "Calculating" for 113 s after the bus moved again, and samples expiring while the bus stood still counted a stop's estimate down by 5 minutes with the bus not moving.
 
-The smoothed speed is kept per map view (`frontend/src/components/maps/PassengerMap.tsx:353`). Opening the tracking view, or a change of the selected bus (including the first live snapshot choosing one) or of the ride direction, starts it again, so the first estimate appears about 45 s after the map opens, however long the bus has been moving. A route edit during a ride does not reset it.
+Until the smoothed speed is stable, the estimate is priced at the route's planned speed: its saved road distance over its saved drive time in the ride's direction (`distanceMeters` and `duration`, or `reverseDistanceMeters` and `reverseDuration`), at least 25 km/h and at most 50 km/h (`plannedEtaSpeedKmh`, `vehicleEtaSpeed.ts:27`, `PassengerMap.tsx:341`). A route without a usable plan is priced at 25 km/h. So a live bus shows an estimate as soon as the map opens, never "Calculating" for want of a speed. Once the smoothed speed is stable, a faster one is used at once. A slower one is blended in by the share of the 150 s window its samples cover, so it is used in full only when the window is full, and a passenger who has just opened the map does not see every minute rise together (`VehicleSpeedSmoother.priceKmh`, `vehicleEtaSpeed.ts:74`). When the smoothed speed stops being stable the estimate is priced at the plan again, and the carried times below keep a displayed minute from rising. On the ride of 2026-12-14 waiting for a stable speed showed "Calculating" for 45 s or more after every opening of the map. Replayed, an opening at the start of each screen-recorded clip showed it for 62% and 97% of the clip, as the bus had just stood still after Guest house and in a 164 s queue.
 
-While a live bus moves at normal speed (its latest fix at 15 km/h or more), a one-minute wobble in the estimate does not raise a stop's displayed minute (`EtaCarryForward`, `vehicleEtaSpeed.ts:90`). Each stop keeps a ceiling, the end of the whole minute it last showed, that only lowers, so a dip in the smoothed speed cannot turn 8 minutes into 9 and the label counts down on its own through the wobble. The shown time never sits more than one minute before the estimate, and neither does the stored ceiling. A bus slower than the 25 km/h price speed falls behind every estimate: its label follows the estimate one minute early rather than counting down at clock speed, and a rise of more than a minute shows, less that minute. In a stop's last minute (an estimate 60 s or less away) the estimate shows as is, so a stop shows 1 or 0 minutes only when its estimate does.
+The smoothed speed is kept per route, bus and session for as long as the passenger screen is open (`VehicleSpeedHistory`, `vehicleEtaSpeed.ts:126`, `frontend/src/components/passenger/PassengerWorkspace.tsx:274`), not per map view (`frontend/src/components/maps/PassengerMap.tsx:338`). Leaving the tracking view and opening it again keeps it, as does the map starting again when the first live snapshot chooses the bus, and a stable speed prices estimates at once. The history is fed only while the map is open: after more than about 150 s away from a moving bus its samples have left the window, and the estimates are priced at the plan until 4 new moving fixes over 45 s arrive, as on a first open. A new session starts a new history. A bus that leaves the map's bus list is forgotten, including when the passenger chooses another bus or direction, and at most 32 bus rides are kept. A route edit during a ride does not reset it.
 
-The carried times are dropped, and the estimate shows as is, when the latest fix is under 15 km/h (a red light, a jam); after a tracking gap, that is when the latest fix is more than 12 s old (`LIVE_DELAYED_MS`) or came more than 12 s after the previous one; while the bus's health is not `live`; whenever the map skips the bus or it publishes no estimate; and when the route version, session or direction changes. Boarding signals use the estimate itself, never the carried time.
+While a live bus moves at normal speed (its latest fix at 15 km/h or more), a one-minute wobble in the estimate does not raise a stop's displayed minute (`EtaCarryForward`, `vehicleEtaSpeed.ts:179`). Each stop keeps a ceiling, the end of the whole minute it last showed, that only lowers, so a dip in the smoothed speed cannot turn 8 minutes into 9 and the label counts down on its own through the wobble. The shown time never sits more than one minute before the estimate, and neither does the stored ceiling. A bus slower than its price speed falls behind every estimate: its label follows the estimate one minute early rather than counting down at clock speed, and a rise of more than a minute shows, less that minute. In a stop's last minute (an estimate 60 s or less away) the estimate shows as is, so a stop shows 1 or 0 minutes only when its estimate does.
 
-Boarding does not wait for that gate. The map still prices each stop from the bus position, at the smoothed speed once it is stable and otherwise at the bus's latest speed with the same 25 km/h floor, and tells the From → To bar, never the passenger, which stops are a minute or less away (`withinMinuteStopIds`) and which the bus has reached on the road (`arrivingStopIds`), both rounded up as the published minutes are. The bar's one-minute boarding attempt and its second try at the stop's point fire on these exactly as on a published 1 or 0 minutes. Neither is sent while estimates are unavailable.
+The carried times are dropped, and the estimate shows as is, when the latest fix is under 15 km/h (a red light, a jam); after a tracking gap, that is when the latest fix is more than 12 s old (`LIVE_DELAYED_MS`) or came more than 12 s after the previous one; while the bus's health is not `live`; whenever the map skips the bus; and when the route version, session or direction changes. Boarding signals use the estimate itself, never the carried time.
+
+Boarding reads the same estimate before any time is carried, at the price speed above. The map tells the From → To bar, never the passenger, which stops are a minute or less away (`withinMinuteStopIds`) and which the bus has reached on the road (`arrivingStopIds`), both rounded up as the published minutes are. The bar's one-minute boarding attempt and its second try at the stop's point fire on these exactly as on a published 1 or 0 minutes. Neither is sent while estimates are unavailable.
 
 The estimate is responsive only. The delay an administrator sets in Live Ops is not added to it. No admin-set stop time feeds it: individual stop times appear only in the Routes tab's published schedule, and a Live routes card may show only the timetable's span as the route's duration.
 
 | Rule | Value | Source |
 |---|---|---|
 | Speed floor | 25 km/h | `frontend/src/lib/etaConstants.ts:1` |
-| Speed smoothing | 150 s window; moving means 5 km/h or more; 4 fixes over 45 s; last 3 speeds within 1.2x | `vehicleEtaSpeed.ts` |
-| No rise from a one-minute wobble | Live bus, latest fix 15 km/h or more; ceiling per stop, never more than 60 s before the estimate; the estimate as is in its last minute | `vehicleEtaSpeed.ts:61`, `vehicleEtaSpeed.ts:108`, `PassengerMap.tsx:643` |
-| Carried times dropped | Fix under 15 km/h; fix more than 12 s old or 12 s after the previous; health not `live`; bus skipped or no estimate; new route version, session or direction | `vehicleEtaSpeed.ts:100`, `PassengerMap.tsx:663` |
-| Boarding signals | From the estimate, never the carried time | `PassengerMap.tsx:634` |
+| Speed smoothing | Last 150 s of moving time (a gap after a moving fix counts, standing still does not); no fix older than 10 min; moving means 5 km/h or more; stable after 4 fixes over 45 s with the last 3 speeds within 1.2x | `vehicleEtaSpeed.ts:5`, `vehicleEtaSpeed.ts:7`, `vehicleEtaSpeed.ts:50` |
+| Price speed | Route's planned speed (25 to 50 km/h; 25 km/h with no plan) until the smoothed speed is stable; then a faster smoothed speed at once, a slower one blended in by its share of the 150 s window | `vehicleEtaSpeed.ts:27`, `vehicleEtaSpeed.ts:74`, `PassengerMap.tsx:341` |
+| Speed history | Per route, bus and session while the passenger screen is open; at most 32 | `vehicleEtaSpeed.ts:126`, `PassengerWorkspace.tsx:274` |
+| No rise from a one-minute wobble | Live bus, latest fix 15 km/h or more; ceiling per stop, never more than 60 s before the estimate; the estimate as is in its last minute | `vehicleEtaSpeed.ts:150`, `vehicleEtaSpeed.ts:197`, `PassengerMap.tsx:585` |
+| Carried times dropped | Fix under 15 km/h; fix more than 12 s old or 12 s after the previous; health not `live`; bus skipped; new route version, session or direction | `vehicleEtaSpeed.ts:189`, `PassengerMap.tsx:602` |
+| Boarding signals | From the estimate, never the carried time | `PassengerMap.tsx:574` |
 | Dwell per intermediate stop | 45 s | `busEta.ts:165` |
-| Several buses | Earliest estimate per stop | `PassengerMap.tsx:655` |
-| Display | Whole minutes, rounded up | `PassengerMap.tsx:671` |
-| Recalculation | On each new snapshot, every 15 s, and when a bus becomes or stops being trackable | `PassengerMap.tsx:473`, `PassengerMap.tsx:692`, `PassengerMap.tsx:532` |
-| Rerouted bus | Skipped until its reroute geometry has loaded | `PassengerMap.tsx:581` |
+| Several buses | Earliest estimate per stop | `PassengerMap.tsx:591` |
+| Display | Whole minutes, rounded up | `PassengerMap.tsx:610` |
+| Recalculation | On each new snapshot, every 15 s, and when a bus becomes or stops being trackable | `PassengerMap.tsx:616`, `PassengerMap.tsx:633`, `PassengerMap.tsx:471` |
+| Rerouted bus | Skipped until its reroute geometry has loaded | `PassengerMap.tsx:521` |
 
-Estimates are heuristic. They use no traffic data and no historical speeds.
+Estimates are heuristic. They use no live traffic data and no historical speeds; the planned speed comes from the drive time saved with the route.
 
 ## 9. Live bus health
 
@@ -625,13 +630,13 @@ Age is measured on the server timeline: `serverNow()` is the device clock correc
 
 | Item | `live` | `delayed` | `gnss_lost` | `lost` or `offline` | Source |
 |---|---|---|---|---|---|
-| Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:584-585`, `liveBusHealth.ts:93` |
-| "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:727-728` |
-| Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:889-892` |
+| Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:589-590`, `liveBusHealth.ts:93` |
+| "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:731-732` |
+| Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:893-896` |
 | New boarding (bus selectable) | Allowed | Allowed | Withheld | Withheld | `frontend/src/lib/passengerAvailability.ts:10` |
-| Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:452` |
+| Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:455` |
 
-Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:170`), and after a live read error (`PassengerWorkspace.tsx:435`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:722-725`). Stop progress from `currentStopIndex` stays visible in every state.
+Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:170`), and after a live read error (`PassengerWorkspace.tsx:438`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:726-729`). Stop progress from `currentStopIndex` stays visible in every state.
 
 ### 9.4 What the administrator interface withholds
 
@@ -652,6 +657,8 @@ When the stale sweep marks a ride's node offline, or a ride's node is removed, t
 | A GNSS gap labels as skipped only the stops its outage could have hidden | One untrusted fix (HDOP 6) far from any stop opened a gap, and stops missed minutes later with continuous 1 Hz telemetry were labelled `skipped_gnss_gap` (synthetic case). In a variant of the rebuilt 2026-12-01 field ride with a 15 s implausible hold injected near Sidharth Icon, the gap stayed open for 15 min and labelled 9 stops `skipped_gnss_gap`; the field ride itself recorded no `skipped_gnss_gap`. A time limit on the gap would mislabel a stop that a real outage hid whenever the next stop is reached more than that time later, so the label follows the outage's reach instead. |
 | Unobserved credits never count as arrivals | A passenger or report must be able to tell an observed arrival from an inference. |
 | Speed-plausibility penalty limited to shortcut candidates and fresh anchors | A global penalty pulled a braking bus backward after a gap and caused a false reroute; on ordinary roads along-route and straight-line progress agree. |
+| Arrival speed window counts moving time and outlives the map view | The ride of 2026-12-14 was replayed fix by fix through the passenger map's code. With a clock-time window a passenger who kept the map open saw "Calculating" for 7.7% of the ride (one 113 s spell after a queue), and every opening of the map showed it for 45 s or more (median 45 s, worst 256 s). Counting moving time cut the first to 2.5% with no spell after the departure, and the mean absolute error of the estimates from 174 s to 167 s; estimates 20 minutes or more ahead that the bus beat by more than 2 minutes rose from 15% to 19%, nearer ones did not. Keeping the history across openings shows estimates at once to a passenger who comes back within about 2 minutes. A mean that includes standing time would cut the early bias further (103 s to 66 s on average) but let the bus beat more estimates by over 2 minutes (12% to 18%), so it was not adopted. |
+| Arrival estimates priced at the route's planned speed until the measured speed is stable | On the ride of 2026-12-14, replayed fix by fix with the map opened afresh every 30 s (138 openings), waiting for a stable speed showed the first estimate a median 45 s after opening (90th percentile 106 s, worst 210 s), and 99.3% of openings showed "Calculating" for more than 10 s while the bus was live. The code before the stable speed (#738) showed one at once from the latest fix, but raised displayed minutes 1,153 times at normal speed with the map kept open, against 5. Pricing at the planned speed (26.9 km/h on that route) shows the first estimate within 1 s of opening while the bus is live; the only longer waits were during signal loss. The mean absolute error stays about the same (162 s against 157 s over the first 10 minutes after opening, 170 s against 167 s with the map kept open), as does the share of estimates the bus beat by more than 2 minutes (13.7% against 14.8%, 13.8% against 14.0%), and displayed minutes rose at normal speed 5 times with the map kept open, as before. Pricing at the 25 km/h floor instead let the bus beat 22.8% of the first estimates a passenger saw by more than 2 minutes, against 11.3%. Switching straight to a slower measured speed raised displayed minutes by 2 or more at once 7 times; blending it in did not. |
 | Only `OFF_ROUTE` and `REROUTING` are announced | Ambiguous junction matches produced flapping notices. |
 | Browser-side deadline clock for health | Silence carries no event. A server-side signal cannot reach the browser when the backend or network is the failed part. |
 | Pure reducer with persisted evidence | `terminalArrival`, `gnssGapSince` and the stop index survive restarts and leadership changes because the caller persists them. |
@@ -664,7 +671,7 @@ When the stale sweep marks a ride's node offline, or a ride's node is removed, t
 - On side-road spurs where both directions share one road and identical pins, a stop can still be credited early.
 - Straight legs between stops stand in for road geometry in the direction tests of Sections 7.5 and 7.6, so a strongly curved road between two stops weakens them.
 - Fixes without HDOP (older firmware schemas) never confirm a deviation and never complete a ride.
-- Arrival estimates ignore traffic and assume a 25 km/h floor.
+- Arrival estimates ignore live traffic and assume a 25 km/h floor. Until a bus's speed is stable they use the route's saved drive time, a car's time for the traffic when the route was saved, so they can run early on a slow bus or in heavy traffic until the measured speed has been blended in, over about 2.5 minutes of moving. Where the plan is well above the bus's speed, displayed minutes rise meanwhile: in a synthetic case a 50 km/h plan for a bus at 15 km/h took a stop from 10 to 15 minutes in 90 s, one minute at a time. On the route of the 2026-12-14 ride the plan is 26.9 km/h. A route saved without a distance or drive time is priced at 25 km/h.
 
 ## 12. References
 

@@ -71,6 +71,10 @@ const NEGATIVE_CACHE_MS = 5_000;
 const MAX_CREDENTIAL_CACHE_ENTRIES = 1_000;
 const DEVICE_RATE_LIMIT_PATH = "_deviceRateLimits";
 const DEVICE_CREDENTIAL_VERSION_PATH = "_deviceCredentialVersions";
+// RTDB raises one child_added per listed device when the version listener's
+// initial snapshot arrives. A fill running then is invalidated by them, so the
+// first checks wait for that snapshot, but never longer than this.
+const CREDENTIAL_VERSIONS_READY_TIMEOUT_MS = 2_000;
 
 export interface DeviceAssignment {
   busId: string;
@@ -172,6 +176,9 @@ const durableRideRestores = new Map<string, Promise<void>>();
 const durableRideRestoreLatest = new Map<string, { assignment: DeviceAssignment; sample: TelemetryPayload; allowAdmission: boolean }>();
 const credentialGuard = new DeviceCredentialGuard();
 let credentialInvalidationListenerStarted = false;
+// The wait for the invalidation listener's initial snapshot while it loads;
+// null once it has loaded, been given up, or the listener failed.
+let credentialVersionsLoading: Promise<void> | null = null;
 // Last `.info/connected` value seen by the invalidation listener. Starts false:
 // until the connection is confirmed, a missed invalidation is possible.
 let credentialInvalidationConnected = false;
@@ -353,9 +360,51 @@ function shortenCredentialLifetimesAfterDisconnect(): void {
   credentialGuard.forgetNotFound();
 }
 
-function ensureDeviceCredentialInvalidationListener(): void {
-  if (credentialInvalidationListenerStarted) return;
+/**
+ * Resolves once RTDB has delivered the version listener's initial snapshot,
+ * whose value event comes after the child_added events of every device already
+ * listed. Never rejects and never waits longer than the cap: a failed or slow
+ * read leaves a fill exposed to those events, which is the retryable 503.
+ */
+function waitForInitialCredentialVersions(versions: { once(event: "value"): Promise<unknown> }): Promise<void> {
+  return new Promise<void>(resolve => {
+    let settled = false;
+    const settle = (warning?: string, error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (warning) {
+        if (error === undefined) console.warn(warning);
+        else console.warn(warning, error);
+      }
+      resolve();
+    };
+    const timer = setTimeout(() => settle(
+      `[Devices] Credential version snapshot did not load within ${CREDENTIAL_VERSIONS_READY_TIMEOUT_MS} ms; verifying without it.`,
+    ), CREDENTIAL_VERSIONS_READY_TIMEOUT_MS);
+    timer.unref?.();
+    let snapshot: Promise<unknown>;
+    try { snapshot = versions.once("value"); } catch (error) { snapshot = Promise.reject(error); }
+    snapshot.then(() => settle(), (error: unknown) => settle(
+      "[Devices] Credential version snapshot failed; verifying without it:", error,
+    ));
+  });
+}
+
+/**
+ * Starts the credential invalidation listener if it is not running. Returns
+ * the wait for its initial snapshot while that is still loading, else null.
+ */
+function ensureDeviceCredentialInvalidationListener(): Promise<void> | null {
+  if (credentialInvalidationListenerStarted) return credentialVersionsLoading;
   credentialInvalidationListenerStarted = true;
+  let releaseWaiters!: () => void;
+  const loading = new Promise<void>(resolve => { releaseWaiters = resolve; });
+  const finishLoading = () => {
+    releaseWaiters();
+    if (credentialVersionsLoading === loading) credentialVersionsLoading = null;
+  };
+  credentialVersionsLoading = loading;
   const connection = rtdb.ref(".info/connected");
   const trackConnection = (snapshot: { val(): unknown }) => {
     const connected = snapshot.val() === true;
@@ -380,10 +429,14 @@ function ensureDeviceCredentialInvalidationListener(): void {
     verifiedCredentialFills.invalidate();
     versions.off("child_added", invalidate);
     versions.off("child_changed", invalidate);
+    // Checks waiting for the snapshot go on at once; the next check attaches again.
+    finishLoading();
     console.error("[Devices] Credential invalidation listener failed:", error);
   };
   versions.on("child_added", invalidate, handleError);
   versions.on("child_changed", invalidate, handleError);
+  void waitForInitialCredentialVersions(versions).then(finishLoading);
+  return credentialVersionsLoading;
 }
 
 function assignmentFromDevice(
@@ -467,7 +520,10 @@ export async function checkDeviceCredentials(
   context: DeviceCredentialContext = {},
 ): Promise<DeviceCredentialResult> {
   if (RESERVED_DOCUMENT_ID.test(deviceId)) return { status: "invalid" };
-  ensureDeviceCredentialInvalidationListener();
+  const versionsLoading = ensureDeviceCredentialInvalidationListener();
+  // Start no fill while the listener's initial child_added events may still
+  // arrive: they would invalidate it and answer a valid device with a 503.
+  if (versionsLoading) await versionsLoading;
   const suppliedDigest = digestSecret(secret);
   const cacheKey = credentialCacheKey(deviceId, suppliedDigest);
   const cached = credentialCache.get(cacheKey) ?? rejectedCredentialCache.get(cacheKey);

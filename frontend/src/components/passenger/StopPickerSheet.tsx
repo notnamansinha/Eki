@@ -1,7 +1,7 @@
 "use client";
 
 import type { MouseEvent } from "react";
-import { ChevronDown, X } from "lucide-react";
+import { X } from "lucide-react";
 import type { RouteStop } from "@/hooks/useRoutes";
 import type { StopVisitState } from "@/lib/stopProgress";
 
@@ -32,9 +32,6 @@ interface Props {
   boardingIndex: number;
   /** False while the ride's direction is unknown: the stops are in configured order, not ride order. */
   rideOrderKnown?: boolean;
-  showPassed: boolean;
-  /** Shows or folds away the stops behind the bus. */
-  onTogglePassed: () => void;
   onChoose: (stopId: string) => void;
   onClose: () => void;
 }
@@ -57,11 +54,8 @@ function EtaLabel({ id, detail }: { id?: string; detail: string }) {
  * active option (aria-activedescendant).
  */
 export default function StopPickerSheet({
-  field, listId, optionId, stops, activeIndex, showActive = false, value, boardingStop, boardingIndex, rideOrderKnown = true, showPassed, onTogglePassed, onChoose, onClose,
+  field, listId, optionId, stops, activeIndex, showActive = false, value, boardingStop, boardingIndex, rideOrderKnown = true, onChoose, onClose,
 }: Props) {
-  const passed = stops.filter(entry => entry.visit === "passed" || entry.visit === "unobserved");
-  const collapsed = !showPassed && passed.length > 0;
-  const visible = collapsed ? stops.filter(entry => !passed.includes(entry)) : stops;
   const title = field === "boarding" ? "Where are you boarding?" : "Where are you going?";
   const subtitle = !rideOrderKnown ? "Stops in route order"
     : field === "destination" && boardingStop ? `Stops after ${boardingStop.name}` : "Upcoming stops · live ETAs";
@@ -83,16 +77,10 @@ export default function StopPickerSheet({
           </button>
         </div>
         <div className="pp-picker-scroll">
-          {/* A disclosure: it stays to fold the passed stops away again. */}
-          {passed.length > 0 && (
-            <button type="button" className="pp-picker-row pp-picker-passed" aria-expanded={showPassed} aria-controls={listId} onClick={onTogglePassed}>
-              <span className="pp-picker-dot" data-state="passed" aria-hidden="true" />
-              <span className="pp-picker-name">{passed.length} passed {passed.length === 1 ? "stop" : "stops"}</span>
-              <ChevronDown className="pp-picker-fold" aria-hidden="true" />
-            </button>
-          )}
+          {/* Every stop is listed in route order; a stop the bus has passed is
+              greyed in place (owner, 15 Dec 2026: no "N passed stops" fold). */}
           <ul id={listId} role="listbox" aria-label={label} aria-describedby={`${listId}-title`} className="pp-picker-list">
-            {visible.map(entry => {
+            {stops.map(entry => {
               const { stop, index, visit, detail, selectable } = entry;
               const isBoarding = index === boardingIndex;
               const chosen = stop.id === value;
