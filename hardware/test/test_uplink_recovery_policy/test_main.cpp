@@ -137,6 +137,31 @@ void test_a_hotspot_that_just_came_back_is_given_time() {
   TEST_ASSERT_UINT32_WITHIN(2 * SECOND, REJOIN_AFTER_MS, restartAt - linkUpAt);
 }
 
+// A failure, 20 min without a GNSS fix, then one more failure: nothing was sent
+// in between, so the second failure starts a new outage.
+void test_a_failure_from_before_a_gnss_gap_does_not_date_the_next_one() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  uint32_t now = 0;
+  step(uplink, stats, now, true, Send::Answer);
+  now += SECOND;
+  step(uplink, stats, now, true, Send::Fail);
+  for (uint32_t s = 0; s < 20 * 60; ++s) {
+    now += SECOND;
+    TEST_ASSERT_TRUE(step(uplink, stats, now, true, Send::None) == Action::None);
+  }
+  const uint32_t failingAgainAt = now;
+  uint32_t firstActionAt = 0;
+  Action first = Action::None;
+  while (first == Action::None && now < failingAgainAt + 30 * MINUTE) {
+    now += SECOND;
+    first = step(uplink, stats, now, true, Send::Fail);
+    firstActionAt = now;
+  }
+  TEST_ASSERT_TRUE(first == Action::RejoinWifi);
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, REJOIN_AFTER_MS, firstActionAt - failingAgainAt);
+}
+
 void test_restarts_back_off_and_reset_after_delivery() {
   UplinkStats stats = freshStats();
   uint32_t previous = 0;
@@ -224,6 +249,7 @@ int main(int, char **) {
   RUN_TEST(test_no_gnss_fix_means_no_evidence_and_no_action);
   RUN_TEST(test_wifi_down_is_counted_apart_and_does_not_rejoin);
   RUN_TEST(test_a_hotspot_that_just_came_back_is_given_time);
+  RUN_TEST(test_a_failure_from_before_a_gnss_gap_does_not_date_the_next_one);
   RUN_TEST(test_restarts_back_off_and_reset_after_delivery);
   RUN_TEST(test_millis_rollover_does_not_trigger_or_hide_an_action);
   RUN_TEST(test_a_long_gap_between_observations_is_not_booked_as_outage);

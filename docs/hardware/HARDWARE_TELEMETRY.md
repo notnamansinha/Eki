@@ -269,10 +269,10 @@ These checks establish consistency between sources, not cryptographic authentici
 
 A hotspot can keep its Wi-Fi up while it has no mobile data. The Wi-Fi retry then sees a healthy link and does nothing, as on 18 and 21 December 2026 when the tracker stayed on Wi-Fi without internet for more than an hour. The publisher therefore also watches whether requests are answered (`uplink_recovery_policy.h`):
 
-- An outage starts when the Wi-Fi link drops or a telemetry request gets no HTTP status. Any HTTP status ends it, because even a `503` proves that the path works.
+- An outage starts when the Wi-Fi link drops or a telemetry request gets no HTTP status. Any HTTP status, also one for a health report, ends it, because even a `503` proves that the path works.
 - With the link up and a failed request in the last 60 s, the firmware rejoins Wi-Fi after 2 min and then every 3 min. This renews the DHCP lease and closes every socket.
 - After 12 min without backend contact it restarts the board, but not within 2 min of the link coming back. The delay doubles with each restart, up to 60 min, until a request is answered. The queue and the totals survive in RTC memory. A fleet image that still awaits validation is not restarted, because that would roll it back.
-- Without a GNSS fix nothing is sent, so an old failure alone never causes an action.
+- Without a GNSS fix nothing is sent, so an old failure alone never causes an action. A failure after such a gap starts a new outage.
 
 The firmware cannot restart the hotspot. If the hotspot's own data session is stuck, only switching the hotspot off and on, or a new data pack, restores it.
 
