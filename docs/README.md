@@ -54,7 +54,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.9 | Current | 2026-12-02 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 4.1 | Current | 2026-12-15 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 5.3 | Current | 2026-12-15 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 5.4 | Current | 2026-12-22 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 5.1 | Current | 2026-12-15 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
@@ -144,7 +144,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-014 | [Matching and Stale Presence Scans](operations/MATCHING_AND_LIFECYCLE_SCANS.md) | 1.3 | Current | 2026-12-16 |
 | EKI-OPS-015 | [Passenger Account Deletion](operations/PRIVACY_DELETION.md) | 1.6 | Current | 2026-12-08 |
 | EKI-OPS-016 | [Realtime Transport Measurements](operations/REALTIME_TRANSPORT_MEASUREMENTS.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-017 | [Bounded Reconciliation](operations/RECONCILIATION.md) | 2.0 | Current | 2026-12-16 |
+| EKI-OPS-017 | [Bounded Reconciliation](operations/RECONCILIATION.md) | 2.1 | Current | 2026-12-22 |
 | EKI-OPS-018 | [Live Reroute Retry Policy](operations/REROUTE_RETRY_POLICY.md) | 3.1 | Current | 2026-12-16 |
 | EKI-OPS-019 | [Telemetry Route Catalog](operations/ROUTE_CATALOG.md) | 1.5 | Current | 2026-12-16 |
 | EKI-OPS-020 | [Route Geometry Reads and Repair](operations/ROUTE_GEOMETRY_READS.md) | 1.1 | Current | 2026-11-07 |

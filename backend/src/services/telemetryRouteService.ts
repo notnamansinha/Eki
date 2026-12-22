@@ -1311,8 +1311,8 @@ async function processTelemetryRoute(
   const initialLive = snapshot.val() as Record<string, unknown> | null;
   if (!telemetryIsCurrent(initialLive, sample)) return;
   if (initialLive?.tripState === "completed") return;
-  // A ride waking from a silence beyond the abandoned-ride threshold is not
-  // matched, rerouted or given a direction until the leader settles it.
+  // A ride waking from a silence that ingest marked is not matched,
+  // rerouted or given a direction until the leader settles it.
   if (rideSilenceSince(initialLive) !== null) return;
   // Pending and resolved directions share the watcher-versioned catalog.
   const route = await loadStoredRoute(assignment.routeId);

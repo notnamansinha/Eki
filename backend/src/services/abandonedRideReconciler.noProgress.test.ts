@@ -197,6 +197,44 @@ describe("completing a ride that stopped reaching stops", () => {
     expect(docs.ride_sessions.s1.status).toBe("completed");
   });
 
+  /** The leader's decision on a waking fix after `silenceMin` minutes of silence. */
+  async function settle(silenceMin: number, session: Record<string, any>) {
+    const { docs, live } = stuckRide({ session });
+    live.Bus01_route_02.rideSilence = { sessionId: "s1", since: now - silenceMin * 60_000 };
+    const before = structuredClone({ docs, live });
+    return { outcome: await reconcileSilentRide("s1", { ...store(docs, live), now }), docs, live, before };
+  }
+
+  it("decides a ride that was silent for minutes by its last stop: three hours ago ends it, a moment less does not", async () => {
+    for (const [ageMs, expected] of [[3 * HOUR - 1, "protected"], [3 * HOUR, "completed"], [3 * HOUR + 1, "completed"]] as const) {
+      const { outcome, docs } = await settle(20, { stopsReached: stops(9, ageMs / HOUR) });
+      expect(outcome).toBe(expected);
+      expect(docs.ride_sessions.s1.status).toBe(expected === "completed" ? "completed" : "active");
+    }
+  });
+
+  it("writes nothing for a progressing ride whose tracker was silent for 16 to 170 minutes", async () => {
+    for (const silenceMin of [16, 20, 45, 80, 170]) {
+      const { outcome, docs, live, before } = await settle(silenceMin, { startTime: now - 3 * HOUR, activatedAt: now - 3 * HOUR,
+        stopsReached: stops(3, (silenceMin + 5) / 60) });
+      expect(outcome).toBe("protected");
+      expect({ docs, live }).toEqual(before);
+    }
+  });
+
+  it("keeps a ride whose last progress is unreadable, missing or dated ahead of the server clock", async () => {
+    const undated = { startTime: undefined, activatedAt: undefined };
+    for (const session of [
+      { ...undated, stopsReached: { 0: { stopIndex: 0, timestamp: "2026-12-21" }, 1: { stopIndex: 1 }, 2: null } },
+      { ...undated, stopsReached: {} }, { ...undated, stopsReached: null },
+      { stopsReached: stops(9, -10 / 3600) },
+    ]) {
+      const { outcome, docs } = await settle(20, session);
+      expect(outcome).toBe("protected");
+      expect(docs.ride_sessions.s1.status).toBe("active");
+    }
+  });
+
   it("still interrupts an abandoned ride that never reached a stop", async () => {
     const { docs, live } = stuckRide({ session: { stopsReached: {}, updatedAt: now - 13 * HOUR } });
     docs.active_rides.Bus01_route_02.updatedAt = now - 13 * HOUR;

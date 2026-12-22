@@ -358,7 +358,7 @@ async function completeStalledRide(
 
 /**
  * Runs the abandoned-ride decision for one session now. The leader calls it
- * when a ride's tracker comes back after a silence beyond the threshold
+ * when a ride's tracker comes back after a silence that ingest marked
  * (`rideSilence`), before that fix can move or checkpoint the ride. It is the
  * sweep's own decision and writes, so the ride ends exactly when a sweep just
  * before the waking fix would have ended it, and is otherwise left alone.
