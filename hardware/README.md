@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-003 | 1.8 | Current | 2026-12-15 |
+| EKI-PKG-003 | 1.9 | Current | 2026-12-22 |
 
 ## 1. Purpose
 
@@ -253,6 +253,8 @@ OTA never changes the bootloader, the partition table or eFuses. The application
 | Repeated `[WiFi] Station retry` lines | Wrong SSID or passphrase, 5 GHz-only network, or no coverage | Network settings against `secrets.h` | Correct and reflash, or move into 2.4 GHz coverage |
 | Wi-Fi and GNSS connected, but nothing reaches the backend; `[Clock] GNSS correction rejected` or `[Clock] NTP correction rejected` | GNSS and NTP time disagree by more than 1.5 s | Receiver UTC; UDP access to `pool.ntp.org` and `time.google.com` | Restore a consistent time source. The firmware retries NTP every 60 s while the disagreement lasts. |
 | `[HTTPS] Transport failure <code> (<reason>)` | Backend unreachable, `localhost` URL, wrong root CA, ECDSA server certificate, or wrong clock | Reach the backend `GET /health` from the same network; check the certificate key type and issuer | Fix the network, URL, CA or certificate. Never disable certificate validation. |
+| `[WiFi] Connected.`, then `[HTTPS] Transport failure` for minutes and `[Uplink]` lines; in diagnostics `noInternetMs` grows and `wifiDownMs` does not | The hotspot keeps its Wi-Fi up without mobile data: no data pack, no signal, or a stuck session after a recharge | Join the hotspot with a phone and open a web page | Recharge, then switch the hotspot off and on. The firmware rejoins Wi-Fi after 2 min and restarts itself after 12 min, but it cannot restart the hotspot. |
+| The tracker drops out and returns about a minute later with a new public IP; diagnostics show a small `uptimeMs` and `resetReason` `power-on` or `brownout` | Tracker and hotspot lost the same 5 V supply | Measure 5 V at the hotspot while the engine is cranked | Give both a supply that holds 5 V through cranking and is rated for the hotspot's peak current |
 | `[HTTPS] Telemetry rejected (HTTP 400)` | Timestamp outside the backend window or schema mismatch | Clock lines in the serial log; deployed backend version | Restore clock agreement; deploy a backend that accepts the nine-field schema |
 | Three LED pulses; HTTP 401 | Wrong `DEVICE_ID` or `DEVICE_SECRET`, or the device is disabled | Device record in the registry | Reprovision and reflash, or re-enable the device; then restart the board |
 | `[HTTPS] Device assignment unavailable; retrying without disabling Wi-Fi.` (HTTP 403) | Device has no usable bus and route assignment, or Cloud Run refuses the request because `allUsers` lacks the `roles/run.invoker` role on the service | Device record and the bus's `assignedRoutes`; the service's IAM policy ([staging runtime configuration](../docs/operations/STAGING_RUNTIME_CONFIG.md#2-project-facts)) | Repair the assignment, or restore the invoker binding that `deploy-backend-staging` grants. The device retries every 60 s without a reflash. |
