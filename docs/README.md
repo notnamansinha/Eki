@@ -72,7 +72,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.11 | Current | 2026-12-10 |
 | EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 4.1 | Current | 2026-12-15 |
 | EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 5.4 | Current | 2026-12-16 |
-| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 5.5 | Current | 2026-12-16 |
+| EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 5.6 | Current | 2026-12-22 |
 
 ### 4.4 Architecture decision records (ADR)
 
@@ -97,7 +97,7 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-API-001 | [Eki Backend HTTP API](../backend/API.md) | 8.3 | Current | 2026-12-15 |
 | EKI-API-002 | [HTTP Contract](api/HTTP_CONTRACT.md) | 2.3 | Current | 2026-11-07 |
-| EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 4.1 | Current | 2026-12-15 |
+| EKI-API-003 | [Ride Session Contract](api/RIDE_SESSION_CONTRACT.md) | 4.2 | Current | 2026-12-22 |
 | EKI-API-004 | [Operation Resources](api/OPERATION_RESOURCES.md) | 1.0 | Current | 2026-10-30 |
 | EKI-API-005 | [HTTP Resource Migration](../backend/API_RESOURCE_MIGRATION.md) | 2.1 | Current | 2026-11-06 |
 
@@ -136,7 +136,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-006 | [University Deployment Checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) | 1.8 | Current | 2026-12-02 |
 | EKI-OPS-007 | [Firestore Index Deployment](operations/FIRESTORE_INDEX_DEPLOYMENT.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-008 | [Field Capture](operations/FIELD_CAPTURE.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 5.1 | Current | 2026-12-16 |
+| EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 5.2 | Current | 2026-12-22 |
 | EKI-OPS-010 | [Architecture Risk Register](operations/ARCHITECTURE_RISK_REGISTER.md) | 6.1 | Current | 2026-12-16 |
 | EKI-OPS-011 | [Production Readiness Audit](operations/PRODUCTION_READINESS_AUDIT.md) | 1.1 | Historical | 2026-11-30 |
 | EKI-OPS-012 | [API Read Caching and Compatibility Retirement](operations/API_READS_AND_RETIREMENT.md) | 1.3 | Current | 2026-11-07 |

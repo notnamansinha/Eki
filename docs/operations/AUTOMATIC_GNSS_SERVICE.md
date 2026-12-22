@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 5.1 | Current | 2026-12-16 |
+| EKI-OPS-009 | 5.2 | Current | 2026-12-22 |
 
 ## 1. Purpose
 
@@ -65,7 +65,7 @@ A bus with two or more assigned routes can carry a route schedule (Fleet & Peopl
 | Situation at the start of a window | Result |
 |---|---|
 | No ride holds the bus | The device moves at once, with the checks of an administrator's device reassignment: new assignment revision, old live record tombstoned, cached credentials dropped. |
-| A ride on the old route is `pending` or `armed` and has not left its first stop (a bus idling between services arms one) | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, its lock and ride record are released without a pause, and the device moves. |
+| A ride on the old route is `pending` or `armed` and has not left its first stop (a bus idling between services arms one) | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, its lock, its ride record and the return journey it was armed for are released without a pause, and the device moves. Without that release, admission on the new route would wait for a return on the old one. |
 | A ride has left its first stop, or another ride holds the bus or the target route | The device stays on its route. The fix is stored there, and the move is tried again 60 s later, so it happens after the ride completes or is closed. |
 | The registry, bus, schedule or target changed since the credential was read (for example another backend instance moved the device first) | Nothing is written. The credential is read again, so this fix is stored on the current registry, and the move is tried again 60 s later. |
 | The move takes longer than 2 s (a contended transaction or a cold connection) | The fix is stored on the current route and answered as usual, never 503; the move finishes in the background, and the fixes after it run on the scheduled route. |

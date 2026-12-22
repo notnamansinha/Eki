@@ -118,6 +118,61 @@ describe("scheduled route switch", () => {
     expect(live.Bus01_route_02).toMatchObject({ status: "offline", retiredAssignmentRevision: 4 });
   });
 
+  /** An armed return on the old route, with whatever return intent the bus holds. */
+  const armedReturn = (location?: Record<string, any>) => morning({ docs: {
+    ride_sessions: { s_idle: { busId: "Bus01", routeId: "route_02", status: "armed", startTime: null } },
+    _active_bus_locks: { Bus01: { sessionId: "s_idle" } },
+    ...(location ? { bus_locations: { Bus01: location } } : {}),
+  } });
+
+  it("releases the return intent the ended ride consumed, and only that field", async () => {
+    const { docs, live } = armedReturn({ automaticServiceEpoch: 4, busId: "Bus01", terminalJourney: { sessionId: "s_done", consumedBy: "s_idle" } });
+    expect(await switchToScheduledRoute(request(), dependencies(store(docs, live)))).toMatchObject({ result: "switched", endedSessionId: "s_idle" });
+    expect(docs.bus_locations.Bus01).toEqual({ automaticServiceEpoch: 4, busId: "Bus01" });
+  });
+
+  it("leaves any other return intent as it found it", async () => {
+    for (const terminalJourney of [
+      { sessionId: "s_done", consumedBy: "s_other" }, { sessionId: "s_done", consumedBy: null }, { sessionId: "s_done" },
+      { sessionId: "s_idle", consumedBy: null }, { consumedBy: "" }, { consumedBy: 7 }, { consumedBy: ["s_idle"] }, { consumedBy: { id: "s_idle" } },
+      null, "s_idle", 0, [], ["s_idle"],
+    ]) {
+      const { docs, live } = armedReturn({ automaticServiceEpoch: 4, terminalJourney });
+      expect(await switchToScheduledRoute(request(), dependencies(store(docs, live)))).toMatchObject({ result: "switched", endedSessionId: "s_idle" });
+      expect(docs.bus_locations.Bus01).toEqual({ automaticServiceEpoch: 4, terminalJourney });
+    }
+  });
+
+  it("writes no bus location when the bus has none, or when no ride was ended", async () => {
+    const without = armedReturn();
+    expect(await switchToScheduledRoute(request(), dependencies(store(without.docs, without.live)))).toMatchObject({ endedSessionId: "s_idle" });
+    expect(without.docs.bus_locations).toBeUndefined();
+    const location = { terminalJourney: { sessionId: "s_done", consumedBy: "s_idle" } };
+    const idle = morning({ docs: { bus_locations: { Bus01: structuredClone(location) } } });
+    expect(await switchToScheduledRoute(request(), dependencies(store(idle.docs, idle.live)))).toMatchObject({ endedSessionId: null });
+    expect(idle.docs.bus_locations.Bus01).toEqual(location);
+  });
+
+  it("does not touch a later return intent when the same switch is retried", async () => {
+    const { docs, live } = armedReturn({ terminalJourney: { sessionId: "s_done", consumedBy: "s_idle" } });
+    const deps = dependencies(store(docs, live));
+    expect(await switchToScheduledRoute(request(), deps)).toMatchObject({ result: "switched" });
+    const later = { sessionId: "s_next", consumedBy: "s_idle" };
+    docs.bus_locations.Bus01.terminalJourney = later;
+    const before = structuredClone(docs);
+    expect(await switchToScheduledRoute(request(), deps)).toEqual({ result: "stale" });
+    expect(await switchToScheduledRoute(request(), deps)).toEqual({ result: "stale" });
+    expect(docs).toEqual(before);
+  });
+
+  it("keeps a departed ride's return intent, because the ride keeps the bus", async () => {
+    const { docs, live } = armedReturn({ terminalJourney: { sessionId: "s_done", consumedBy: "s_idle" } });
+    docs.ride_sessions.s_idle = { ...docs.ride_sessions.s_idle, status: "active", startTime: ist("05:40") };
+    const before = structuredClone(docs);
+    expect(await switchToScheduledRoute(request(), dependencies(store(docs, live)))).toEqual({ result: "ride_in_progress" });
+    expect(docs).toEqual(before);
+  });
+
   it("waits for a ride that has left its first stop, and writes nothing", async () => {
     for (const [ride, durable, node] of [
       [{ status: "active", startTime: ist("05:40") }, { tripState: "in_service", hasDepartedOrigin: true }, { tripState: "in_service" }],
