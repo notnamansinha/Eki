@@ -23,7 +23,16 @@ const DIAGNOSTIC_KEYS = [
   "secureBoot",
   "timestamp",
 ] as const;
-const EXTENDED_KEYS = ["gnssFixAvailable", "gnssNoFixMs", "lastTelemetryResponseCode"] as const;
+const CONNECTION_KEYS = ["gnssFixAvailable", "gnssNoFixMs", "lastTelemetryResponseCode"] as const;
+// Totals since power-on. They tell lost Wi-Fi, lost internet and lost power
+// apart after an outage, when the tracker could not report anything.
+const OUTAGE_KEYS = ["resetReason", "wifiDownMs", "noInternetMs", "wifiRejoins", "uplinkRestarts"] as const;
+// Firmware releases add fields as whole groups, so only these sets are valid.
+const REPORT_SHAPES: readonly ReadonlySet<string>[] = [
+  new Set(DIAGNOSTIC_KEYS),
+  new Set([...DIAGNOSTIC_KEYS, ...CONNECTION_KEYS]),
+  new Set([...DIAGNOSTIC_KEYS, ...CONNECTION_KEYS, ...OUTAGE_KEYS]),
+];
 const SAFE_DEVICE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 export interface DeviceDiagnosticsPayload {
@@ -48,6 +57,11 @@ export interface DeviceDiagnosticsPayload {
   gnssFixAvailable?: boolean;
   gnssNoFixMs?: number;
   lastTelemetryResponseCode?: number;
+  resetReason?: string;
+  wifiDownMs?: number;
+  noInternetMs?: number;
+  wifiRejoins?: number;
+  uplinkRestarts?: number;
 }
 
 type ParseResult =
@@ -70,15 +84,19 @@ export function parseDeviceDiagnosticsValue(value: unknown): ParseResult {
   }
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
-  const extended = keys.length === DIAGNOSTIC_KEYS.length + EXTENDED_KEYS.length;
+  const shape = REPORT_SHAPES.find((fields) => fields.size === keys.length);
   if (
-    (!extended && keys.length !== DIAGNOSTIC_KEYS.length) ||
-    keys.some((key) => !(DIAGNOSTIC_KEYS as readonly string[]).includes(key) &&
-      !(extended && (EXTENDED_KEYS as readonly string[]).includes(key))) ||
-    (extended && (typeof record.gnssFixAvailable !== "boolean" ||
+    !shape || keys.some((key) => !shape.has(key)) ||
+    (shape.has("gnssFixAvailable") && (typeof record.gnssFixAvailable !== "boolean" ||
       !isBoundedInteger(record.gnssNoFixMs, 0, 0xFFFFFFFF) ||
       !isBoundedInteger(record.lastTelemetryResponseCode, -1000, 599) ||
-      (record.gnssFixAvailable && record.gnssNoFixMs !== 0)))
+      (record.gnssFixAvailable && record.gnssNoFixMs !== 0))) ||
+    (shape.has("resetReason") && (typeof record.resetReason !== "string" ||
+      !/^[a-z/-]{1,32}$/.test(record.resetReason) ||
+      !isBoundedInteger(record.wifiDownMs, 0, 0xFFFFFFFF) ||
+      !isBoundedInteger(record.noInternetMs, 0, 0xFFFFFFFF) ||
+      !isBoundedInteger(record.wifiRejoins, 0, 0xFFFF) ||
+      !isBoundedInteger(record.uplinkRestarts, 0, 0xFFFF)))
   ) return { ok: false };
 
   const firmwareVersion = record.firmwareVersion;
@@ -132,5 +150,18 @@ export async function ingestDeviceDiagnostics(
     routeId: assignment.routeId,
     receivedAt: FieldValue.serverTimestamp(),
   });
+  // The document keeps only the latest report; the log keeps the history.
+  if (diagnostics.resetReason !== undefined) {
+    console.info("[Devices] Tracker health", {
+      deviceId,
+      uptimeMs: diagnostics.uptimeMs,
+      resetReason: diagnostics.resetReason,
+      wifiDownMs: diagnostics.wifiDownMs,
+      noInternetMs: diagnostics.noInternetMs,
+      wifiRejoins: diagnostics.wifiRejoins,
+      uplinkRestarts: diagnostics.uplinkRestarts,
+      rssiDbm: diagnostics.rssiDbm,
+    });
+  }
   return "accepted";
 }

@@ -2993,7 +2993,7 @@
           "Routes"
         ],
         "summary": "Save a versioned route with durable operation reconciliation",
-        "description": "create requires expectedVersion=0; edit requires current configVersion. Unique ordered stop IDs and active-ride/session bus-lock checks rechecked at commit. Firestore-reserved __\u2026__ route or save IDs return 400. Route saves use a 64 KiB JSON body limit (other operations keep 16 KiB) so 100 maximum-length stops fit. Metadata-only edits reuse valid geometry; configVersion advances every edit and geometryVersion only for geometry changes. 202 is processing, never confirmed success. Optional returnTripPassengerVisible (boolean, #662): omitted keeps the stored value.",
+        "description": "create requires expectedVersion=0; edit requires current configVersion. Unique ordered stop IDs and active-ride/session bus-lock checks rechecked at commit. Firestore-reserved __…__ route or save IDs return 400. Route saves use a 64 KiB JSON body limit (other operations keep 16 KiB) so 100 maximum-length stops fit. Metadata-only edits reuse valid geometry; configVersion advances every edit and geometryVersion only for geometry changes. 202 is processing, never confirmed success. Optional returnTripPassengerVisible (boolean, #662): omitted keeps the stored value.",
         "security": [
           {
             "FirebaseBearer": []
@@ -8844,7 +8844,7 @@
           "Routes"
         ],
         "summary": "Save a versioned route with durable operation reconciliation",
-        "description": "create requires expectedVersion=0; edit requires current configVersion. Unique ordered stop IDs and active-ride/session bus-lock checks rechecked at commit. Firestore-reserved __\u2026__ route or save IDs return 400. Route saves use a 64 KiB JSON body limit (other operations keep 16 KiB) so 100 maximum-length stops fit. Metadata-only edits reuse valid geometry; configVersion advances every edit and geometryVersion only for geometry changes. 202 is processing, never confirmed success. Optional returnTripPassengerVisible (boolean, #662): omitted keeps the stored value.",
+        "description": "create requires expectedVersion=0; edit requires current configVersion. Unique ordered stop IDs and active-ride/session bus-lock checks rechecked at commit. Firestore-reserved __…__ route or save IDs return 400. Route saves use a 64 KiB JSON body limit (other operations keep 16 KiB) so 100 maximum-length stops fit. Metadata-only edits reuse valid geometry; configVersion advances every edit and geometryVersion only for geometry changes. 202 is processing, never confirmed success. Optional returnTripPassengerVisible (boolean, #662): omitted keeps the stored value.",
         "security": [
           {
             "FirebaseBearer": []
@@ -13733,6 +13733,30 @@
             "type": "integer",
             "minimum": -1000,
             "maximum": 599
+          },
+          "resetReason": {
+            "type": "string",
+            "pattern": "^[a-z/-]{1,32}$"
+          },
+          "wifiDownMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "noInternetMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "wifiRejoins": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "uplinkRestarts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
           }
         },
         "required": [
@@ -13807,6 +13831,51 @@
                       0
                     ]
                   }
+                }
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "gnssFixAvailable",
+                  "resetReason",
+                  "wifiDownMs",
+                  "noInternetMs",
+                  "wifiRejoins",
+                  "uplinkRestarts"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "resetReason"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "wifiDownMs"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "noInternetMs"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "wifiRejoins"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "uplinkRestarts"
+                      ]
+                    }
+                  ]
                 }
               }
             ]
@@ -13961,6 +14030,30 @@
             "type": "integer",
             "minimum": -1000,
             "maximum": 599
+          },
+          "resetReason": {
+            "type": "string",
+            "pattern": "^[a-z/-]{1,32}$"
+          },
+          "wifiDownMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "noInternetMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "wifiRejoins": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "uplinkRestarts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
           }
         },
         "required": [
