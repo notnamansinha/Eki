@@ -83,6 +83,7 @@ import { resetLockCheckNegativeCacheForTests } from "../lib/lockCheckNegativeCac
 const plain = (value: unknown): value is Doc => !!value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
 fake.apply = (target: Doc, data: Doc): Doc => {
   for (const [field, value] of Object.entries(data)) {
+    if (field === "__proto__" || field === "constructor" || field === "prototype") continue;
     if (value instanceof FieldValue) {
       if (value.isEqual(FieldValue.delete())) delete target[field];
       else if (value.isEqual(FieldValue.increment(1))) target[field] = Number(target[field] ?? 0) + 1;
