@@ -447,7 +447,7 @@ A gap opens at the time of the previous fix when this fix or the previous fix is
 While a gap is open and the next stop is not reached, the reducer looks at later stops in order and credits the stops before the first one that is (`tripStateReducer.ts:692`):
 
 1. **Feasible**: route distance to it, minus 40 m, is coverable at 25 m/s (90 km/h) within the gap (`tripStateReducer.ts:636`). The search stops at the first infeasible stop.
-2. **Strongly observed**: reached and either travelled through or within 8 m (`tripStateReducer.ts:609`).
+2. **Strongly observed**: reached and either travelled through or within 8 m (`tripStateReducer.ts:609`). The terminal also counts when the bus stands within the 120 m completion radius (Section 7.7), if no other stop and no leg still to be driven, other than the last one, lies within 240 m of it. Without this, a bus whose last bend does not follow the line between the last two stops stood at the terminal while its ride stayed open.
 3. **Not a revisit too soon**: a stop sharing a passed stop's location (within 80 m) needs a gap at least as long as max(10 s, route distance from the last passed stop / 25 m/s) (`tripStateReducer.ts:669`).
 4. **Shared locations resolved**: if a later copy of the stop lies within 80 m (out-and-back), the copy is chosen by gap length, by a fix within 8 m of exactly one pin, or by the direction of travel; a terminal copy defaults to the later one. If none decides, nothing is credited and the gap stays open (`tripStateReducer.ts:638`).
 
