@@ -23,7 +23,7 @@ import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONA
 import { restoreDurableRide } from "./durableRideRecovery";
 import { scheduledRouteAt, serviceTimeZone, storedRouteSchedule, type RouteWindow } from "../lib/busRouteSchedule";
 import { switchToScheduledRoute, type ScheduledSwitchOutcome, type ScheduledSwitchRequest } from "./scheduledRouteSwitch";
-import { abandonedRideThresholdMs, rideNoProgressThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
+import { abandonedRideThresholdMs, RIDE_SILENCE_CHECK_MS, rideSilenceSince } from "./abandonedRideReconciliationLogic";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -800,9 +800,9 @@ export function previousTelemetryGpsHdop(
  * abandoned-ride threshold with the last fix before that silence. The marker
  * is sticky for the session, so the leader decides whether the ride was
  * abandoned from the time the silence began rather than from the waking fix.
- * A ride under way is marked after the no-progress threshold already: it can
- * reach no stop while silent, so the leader completes it before the waking fix
- * can credit a stop and keep it running.
+ * A ride under way is marked after RIDE_SILENCE_CHECK_MS already: when its last
+ * stop is past the no-progress threshold the leader completes it before the
+ * waking fix can credit a stop and keep it running; else it drops the marker.
  */
 function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: number): Record<string, unknown> | null {
   const sessionId = current?.sessionId;
@@ -810,7 +810,7 @@ function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: 
   if (rideSilenceSince(current) !== null) return current!.rideSilence as Record<string, unknown>;
   const last = Number(current!.timestamp);
   const threshold = current!.tripState === "in_service"
-    ? Math.min(abandonedRideThresholdMs(), rideNoProgressThresholdMs())
+    ? RIDE_SILENCE_CHECK_MS
     : abandonedRideThresholdMs();
   return (current!.tripState === "pre_departure" || current!.tripState === "in_service") &&
     Number.isFinite(last) && receivedAt - last > threshold
@@ -999,8 +999,8 @@ async function persistTelemetry(
     hasSession:
       value?.status === "active" && typeof value.sessionId === "string" && value.sessionId.length > 0 &&
       (value.tripState === "pre_departure" || value.tripState === "in_service"),
-    // A ride waking from a silence beyond the abandoned-ride threshold is the
-    // leader's to settle: no restore, map matching, direction or reroute first.
+    // A ride whose waking fix is marked is the leader's to settle: no restore,
+    // map matching, direction or reroute first.
     silenced: rideSilenceSince(value) !== null,
     claimId: typeof value?.turnaroundClaimId === "string" ? value.turnaroundClaimId : null,
     recoverTerminal: typeof value?.sessionId !== "string" || !value.sessionId,

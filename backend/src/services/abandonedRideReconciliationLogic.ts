@@ -18,8 +18,8 @@ export function abandonedRideThresholdMs(value = process.env.ABANDONED_RIDE_THRE
 }
 
 /**
- * The last fix before a silence longer than the abandoned-ride threshold, as
- * ingest recorded it on the first fix after that silence (`rideSilence`). With
+ * The last fix before a silence long enough for ingest to mark the first fix
+ * after it (`rideSilence`; see `rideSilenceMarker` for how long that is). With
  * wake-on-traffic the tracker's own waking fix reaches the ride before the
  * reconciler does; that fix is the device returning, not ride activity.
  */
@@ -138,6 +138,15 @@ export interface ReconciliationDecision {
  */
 export const DEFAULT_RIDE_NO_PROGRESS_MS = 3 * 60 * 60 * 1000;
 export const NO_PROGRESS_COMPLETION_REASON = "no_progress_timeout";
+/**
+ * A ride under way whose tracker was silent for longer than this has its
+ * waking fix marked (`rideSilence`), so the leader decides on the ride before
+ * that fix can credit a stop and restart the no-progress clock. It is only the
+ * trigger: a ride that reached a stop within the threshold loses the mark and
+ * carries on. Trackers often drop out for 5 to 80 min, so it stays above the
+ * short dropouts and well below the threshold, which is at least one hour.
+ */
+export const RIDE_SILENCE_CHECK_MS = 15 * 60 * 1000;
 
 /** RIDE_NO_PROGRESS_HOURS (at least one hour), else the 3 h default. */
 export function rideNoProgressThresholdMs(value = process.env.RIDE_NO_PROGRESS_HOURS): number {
