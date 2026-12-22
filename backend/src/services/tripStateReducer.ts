@@ -554,6 +554,12 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
       safeCurrentIndex = Math.max(1, safeCurrentIndex);
     }
 
+    const standingReliably = hasDepartedOrigin && motionState === "stopped" &&
+      typeof input.gpsHdop === "number" && Number.isFinite(input.gpsHdop) &&
+      input.gpsHdop >= 0 && input.gpsHdop <= GNSS_HDOP_MAX &&
+      typeof input.speed === "number" && input.speed >= 0 && input.speed <= GNSS_STATIONARY_SPEED_KMH &&
+      Number.isSafeInteger(input.timestamp);
+
     // Only the next expected stop may advance the trip. The bounded segment
     // check still catches a fast crossing between two fixes, but it never
     // permits a downstream stop to skip one or more configured stops, except
@@ -635,6 +641,19 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     // A gap can only have hidden as much route as a bus could drive in it.
     const reachableInGap = (index: number) =>
       Math.max(0, pathMeters(nextIndex, index) - STOP_GEOFENCE_M) <= gapElapsedMs / 1000 * MAX_REVISIT_SPEED_MPS;
+    // A bus standing at the terminal after an outage has finished the route even
+    // when the road's last bend does not follow the line between the last two
+    // stops and it parks off the pin. The usual completion radius then applies,
+    // unless another stop or a leg not driven yet is near enough that the bus
+    // could be standing there instead.
+    const parkedAtTerminal = () => {
+      const terminal = stops[lastIndex];
+      if (!standingReliably || haversineMeters(position, terminal) > TERMINAL_COMPLETION_RADIUS_M) return false;
+      return stops.every((stop, index) => index === lastIndex ||
+        (haversineMeters(stop, terminal) > 2 * TERMINAL_COMPLETION_RADIUS_M &&
+          (index < nextIndex - 1 || index >= lastIndex - 1 ||
+            distanceToSegmentMeters(terminal, stop, stops[index + 1]) > 2 * TERMINAL_COMPLETION_RADIUS_M)));
+    };
     const resolveSharedStop = (index: number): number | undefined => {
       for (let copy = index + 2; copy <= lastSkippable; copy += 1) {
         const apartM = haversineMeters(stops[copy], stops[index]);
@@ -692,7 +711,7 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
     if (gnssGap !== undefined && nextIndex > 0 && !reachedStop(nextIndex)) {
       for (let index = nextIndex + 1; index <= lastSkippable; index += 1) {
         if (!reachableInGap(index)) break;
-        if (!observedLaterStop(index)) continue;
+        if (!observedLaterStop(index) && !(index === lastIndex && parkedAtTerminal())) continue;
         if (atPassedStopLocation(stops[index]) && gapElapsedMs < revisitMinimumMs(index)) continue;
         if (onUndrivenLeg(index)) continue;
         creditThrough(resolveSharedStop(index));
@@ -800,13 +819,8 @@ export function reduceTripState(input: TripStateInput): TripStateResult {
       const passedAt = priorPassedAt ?? (passedNow && Number.isSafeInteger(input.timestamp) ? input.timestamp : undefined);
       const withinCompletionRadius = distinguishable(lastIndex) && closerThanPrevious &&
         haversineMeters(position, terminal) <= TERMINAL_COMPLETION_RADIUS_M;
-      const reliableStop = hasDepartedOrigin && motionState === "stopped" &&
-        typeof input.gpsHdop === "number" && Number.isFinite(input.gpsHdop) &&
-        input.gpsHdop >= 0 && input.gpsHdop <= GNSS_HDOP_MAX &&
-        typeof input.speed === "number" && input.speed >= 0 && input.speed <= GNSS_STATIONARY_SPEED_KMH &&
-        Number.isSafeInteger(input.timestamp);
       const carried = passedAt !== undefined ? { startedAt: passedAt, lastSampledAt: passedAt, passedAt } : undefined;
-      if (!reliableStop || !(withinCompletionRadius || (passedAt !== undefined && passedAt < input.timestamp!))) {
+      if (!standingReliably || !(withinCompletionRadius || (passedAt !== undefined && passedAt < input.timestamp!))) {
         return { tripState: "in_service", currentStopIndex: nextIndex, hasDepartedOrigin,
           ...(carried ? { terminalArrival: carried } : {}), ...skipped };
       }

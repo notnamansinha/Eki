@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 5.5 | Current | 2026-12-22 |
+| EKI-ARC-003 | 5.7 | Current | 2026-12-23 |
 
 ## 1. Introduction
 
@@ -335,12 +335,12 @@ The firmware runs on an ESP32 with a u-blox GNSS receiver on UART. Behaviour and
 
 | Task | Core | Responsibility | Source |
 |---|---|---|---|
-| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2457`, `main.cpp:527`, `main.cpp:110` |
-| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2442` |
-| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2437`, `main.cpp:122`, `telemetry_policy.h:589-590` |
-| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2428` |
+| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2518`, `main.cpp:540`, `main.cpp:111` |
+| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2503` |
+| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2498`, `main.cpp:123`, `telemetry_policy.h:589-590` |
+| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2489` |
 
-The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:121`, `main.cpp:267`).
+The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:122`, `main.cpp:268`).
 
 ### 6.2 Modules
 
@@ -401,7 +401,7 @@ Native tests are described in the [hardware test guide](../../hardware/test/READ
 |---|---|---|
 | Telemetry retry | Fix ordering by time and sequence; a repeat returns `200 duplicate` | `backend/src/services/deviceTelemetryService.ts:277` |
 | Ride start | `Idempotency-Key` header (16 to 128 characters) bound in `_ride_session_creation_keys`; the bus lock admits one non-terminal ride per bus; the RTDB claim admits one live session per node | `backend/src/routes/shifts.ts:476`, `backend/src/services/rideSessionStart.ts:138` |
-| Automatic start | Key `automatic-service-v1` scoped to device, assignment revision and `automaticServiceEpoch` | `backend/src/services/automaticServiceAdmission.ts:112` |
+| Automatic start | Key `automatic-service-v1` scoped to device, assignment revision and `automaticServiceEpoch` | `backend/src/services/automaticServiceAdmission.ts:113` |
 | Boarding | Firestore transaction updates only the caller's manifest entry | `backend/src/routes/sessions.ts:282` |
 | Chat message | Document ID from UID and client `requestId`; message and rate record in one transaction | `sessions.ts:395` |
 | Feedback | Document ID from UID and client `requestId`; cooldown in the same transaction | `frontend/src/lib/feedbackStore.ts:76` |
@@ -439,8 +439,8 @@ Environment variables and their defaults are listed in [configuration](../CONFIG
 | Navigation network budget in the service worker | 2.5 s | `frontend/src/sw.js:77` |
 | Passenger Live routes sheet on touch screens | 450 ms rise guard; used only when at least 56 px of the panel would be hidden | `frontend/src/components/passenger/PassengerWorkspace.tsx:124` |
 | Browser live retry | 1 s to 30 s, equal jitter | `frontend/src/lib/liveBusRetry.ts:1` |
-| Firmware fix queue | 100 fixes | `hardware/src/main.cpp:121` |
-| Firmware watchdog | 25 s | `hardware/src/main.cpp:110` |
+| Firmware fix queue | 100 fixes | `hardware/src/main.cpp:122` |
+| Firmware watchdog | 25 s | `hardware/src/main.cpp:111` |
 
 ## 10. Design rationale
 

@@ -246,13 +246,45 @@ describe("open ride waking after a silence beyond the abandoned-ride threshold",
     expect(wake(woken, last + 13 * hour + 1000).rideSilence).toEqual({ sessionId: "evening", since: last });
   });
 
-  // The 14-15 Dec phantom: its tracker was off 10.6 h, under the abandoned
-  // threshold, and its last stop was older than RIDE_NO_PROGRESS_HOURS (3 h).
-  it("marks a ride under way after a silence longer than the no-progress threshold", () => {
-    const last = 1_800_000_000_000;
-    expect(wake(ride(last), last + 10 * hour).rideSilence).toEqual({ sessionId: "evening", since: last });
-    expect(wake(ride(last), last + 3 * hour + 1000).rideSilence).toEqual({ sessionId: "evening", since: last });
-    expect(wake(ride(last), last + 3 * hour)).not.toHaveProperty("rideSilence");
+  // The 14-15 Dec phantom woke after 10.6 h with its last stop hours old. A ride can
+  // be as stalled after a short dropout, so the silence need not reach 3 h itself.
+  it("marks a ride under way after a silence longer than 15 min", () => {
+    const last = 1_800_000_000_000, check = 15 * 60_000;
+    for (const silence of [check + 1, 20 * 60_000, 80 * 60_000, 3 * hour, 10 * hour]) {
+      expect(wake(ride(last), last + silence).rideSilence).toEqual({ sessionId: "evening", since: last });
+    }
+    for (const silence of [1_000, 5 * 60_000, check - 1, check]) {
+      expect(wake(ride(last), last + silence)).not.toHaveProperty("rideSilence");
+    }
+  });
+
+  it("measures the silence to the server's receipt of the fix, not to a skewed device time", () => {
+    const last = 1_800_000_000_000, received = last + 15 * 60_000 + 1;
+    const late = nextTelemetryValue(ride(last), assignment, fix(received - 60_000, 72, 99, { speed: 0 }), received)!;
+    expect(late).toMatchObject({ timestamp: received - 60_000, rideSilence: { sessionId: "evening", since: last } });
+    // A server clock behind the stored fix is not a silence.
+    expect(nextTelemetryValue(ride(last), assignment, fix(last + 1, 72, 99), last - 20 * 60_000)).not.toHaveProperty("rideSilence");
+  });
+
+  it("ignores a malformed mark and an unreadable last fix time", () => {
+    const last = 1_800_000_000_000, minute = 60_000;
+    for (const rideSilence of [null, "evening", 7, [], {}, { sessionId: "evening" }, { since: last }, { sessionId: "evening", since: "x" },
+      { sessionId: "evening", since: NaN }, { sessionId: 1, since: last }]) {
+      expect(wake(ride(last, { rideSilence }), last + 1_000)).not.toHaveProperty("rideSilence");
+      expect(wake(ride(last, { rideSilence }), last + 20 * minute).rideSilence).toEqual({ sessionId: "evening", since: last });
+    }
+    for (const timestamp of [undefined, "x", NaN]) {
+      expect(wake(ride(last, { timestamp }), last + 20 * minute)).not.toHaveProperty("rideSilence");
+    }
+  });
+
+  it("dates each later silence of the same ride from its own last fix, and ignores a repeated waking fix", () => {
+    const last = 1_800_000_000_000, minute = 60_000;
+    const woken = wake(ride(last), last + 20 * minute);
+    expect(nextTelemetryValue(woken, assignment, fix(last + 20 * minute, 72, 99, { speed: 0 }), last + 20 * minute + 500)).toBeUndefined();
+    const settled = { ...woken }; delete settled.rideSilence;
+    expect(wake(settled, last + 20 * minute + 1_000)).not.toHaveProperty("rideSilence");
+    expect(wake(settled, last + 60 * minute).rideSilence).toEqual({ sessionId: "evening", since: last + 20 * minute });
   });
 
   it("does not mark an overnight gap under the threshold, a ride-less node or a completed ride", () => {

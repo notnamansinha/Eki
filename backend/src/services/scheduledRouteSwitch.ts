@@ -60,8 +60,9 @@ function pendingRetirement(value: unknown): PendingRetirement | null {
  * is a ride on the old route that is still `pending` or `armed` and has not
  * left its first stop (a bus idling between services arms one): it is ended
  * as `interrupted` with `interruptionReason: "route_schedule_switch"`, and its
- * lock and ride record are released, so the bus can start its scheduled
- * route. Firestore is written first, guarded by the revision and session ID.
+ * lock, its ride record and the return intent it consumed are released, so the
+ * bus can start its scheduled route. Firestore is written first, guarded by
+ * the revision and session ID.
  */
 export async function switchToScheduledRoute(
   request: ScheduledSwitchRequest,
@@ -119,7 +120,8 @@ export async function switchToScheduledRoute(
       if (typeof lockSessionId !== "string" || !SAFE_ID.test(lockSessionId)) return { result: "ride_in_progress" as const };
       if (oldRide.exists && oldRide.data()?.sessionId !== lockSessionId) return { result: "ride_in_progress" as const };
       const sessionRef = firestore.collection("ride_sessions").doc(lockSessionId);
-      const session = await transaction.get(sessionRef);
+      const busLocationRef = firestore.collection("bus_locations").doc(busId);
+      const [session, busLocation] = await Promise.all([transaction.get(sessionRef), transaction.get(busLocationRef)]);
       const ride = session.data();
       const durable = oldRide.data();
       const live = liveBefore?.sessionId === lockSessionId ? liveBefore : null;
@@ -137,6 +139,12 @@ export async function switchToScheduledRoute(
       }, { merge: true });
       if (oldRide.exists) transaction.delete(oldRideRef);
       transaction.delete(lockRef);
+      // Admission releases a return intent only for a ride on the bus's current
+      // route, so one this ride consumed would hold the new route at "awaiting return".
+      const journey = busLocation.data()?.terminalJourney as { consumedBy?: unknown } | null | undefined;
+      if (journey?.consumedBy === lockSessionId) {
+        transaction.set(busLocationRef, { terminalJourney: FieldValue.delete() }, { merge: true });
+      }
     }
     const nextRevision = revision + 1;
     transaction.set(deviceRef, {

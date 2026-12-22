@@ -515,8 +515,8 @@ async function retireExpiredCompletion(
 }
 
 /**
- * Settles a ride whose tracker came back after a silence beyond the
- * abandoned-ride threshold (ingest marks that fix with `rideSilence`). Under
+ * Settles a ride whose tracker came back after a silence that ingest marked
+ * with `rideSilence` (over 15 min for a ride under way). Under
  * wake-on-traffic the waking fix reaches the ride before any reconciler pass,
  * and would otherwise refresh its activity so it is never closed. The
  * reconciler decides from the time the silence began: an abandoned ride is
@@ -529,7 +529,7 @@ async function settleSilentRide(data: Record<string, unknown>, nodeRef: Referenc
   const since = rideSilenceSince(data);
   const outcome = await reconcileSilentRide(sessionId);
   if (outcome === "interrupted" || outcome === "completed") {
-    console.info("[TripState] Ride silent beyond the abandoned-ride threshold closed on its tracker's return", {
+    console.info("[TripState] Silent ride closed on its tracker's return", {
       busId: data.busId, routeId: data.routeId, sessionId, outcome,
     });
     return;
@@ -1087,8 +1087,8 @@ export function startTripStateEngine(): () => Promise<void> {
       }
       return;
     }
-    // Decide whether a ride waking from a long silence was abandoned before
-    // this fix can move it or refresh its activity.
+    // Decide whether a ride waking from a silence was abandoned or stalled
+    // before this fix can move it or refresh its activity.
     if (rideSilenceSince(data) !== null) {
       try {
         await settleSilentRide(data, snapshot.ref);

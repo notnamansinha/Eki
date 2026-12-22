@@ -128,7 +128,7 @@ Figure 1. Billable paths in Eki. Edge labels name the billed quantity.
 
 ### 3.2 Telemetry ingestion
 
-The firmware evaluates and publishes one fix per second while moving and one every 3 s once stopped, after a 3 s settle window of 1 Hz fixes (`hardware/include/telemetry_policy.h:48-59`). Each fix is one HTTPS `POST /api/devices/{deviceId}/telemetry` with nine JSON fields (`hardware/src/main.cpp:1463-1471`); the backend rejects bodies over 512 bytes (`backend/src/routes/devices.ts:107-109`). The tracker also sends a diagnostic report every 30 min while it is healthy and every 5 min while a fault is active (`hardware/include/telemetry_policy.h:589-590`, `hardware/src/main.cpp:1702-1713`), and fleet builds check for firmware every 6 hours (`hardware/include/firmware_update_policy.h:13-14`). The backend accepts at most `HTTPS_DEVICE_RATE_PER_MINUTE=90` requests per device per minute (`backend/.env.example`).
+The firmware evaluates and publishes one fix per second while moving and one every 3 s once stopped, after a 3 s settle window of 1 Hz fixes (`hardware/include/telemetry_policy.h:48-59`). Each fix is one HTTPS `POST /api/devices/{deviceId}/telemetry` with nine JSON fields (`hardware/src/main.cpp:1507-1515`); the backend rejects bodies over 512 bytes (`backend/src/routes/devices.ts:107-109`). The tracker also sends a diagnostic report every 30 min while it is healthy and every 5 min while a fault is active (`hardware/include/telemetry_policy.h:589-590`, `hardware/src/main.cpp:1748-1759`), and fleet builds check for firmware every 6 hours (`hardware/include/firmware_update_policy.h:13-14`). The backend accepts at most `HTTPS_DEVICE_RATE_PER_MINUTE=90` requests per device per minute (`backend/.env.example`).
 
 | Quantity | Formula (estimate) |
 |---|---|
@@ -202,7 +202,7 @@ Usage that scales with the fleet and with passengers:
 |---|---|---|
 | Device credential cache fills: 3 reads per device per 60 s while sending | `180 * H * B` reads per day | `backend/src/services/deviceTelemetryService.ts:49,462,480-483` |
 | Telemetry route cache: 1 read per route in use per 5 min while fixes arrive and the shared route listener is not current; none while it is ([issue #596](https://github.com/notnamansinha/Eki/issues/596)) | Up to `12 * H * R` reads per day (upper bound: the listener down all day) | `backend/src/services/telemetryRouteService.ts:67,186-208` |
-| Tracker diagnostics: the latest report replaces one `_device_diagnostics` document every 30 min while the tracker is healthy and every 5 min while a fault is active | `2 * H * B` writes per day when healthy; up to `12 * H * B` (the upper bound used below) | `backend/src/services/deviceDiagnostics.ts:120` |
+| Tracker diagnostics: the latest report replaces one `_device_diagnostics` document every 30 min while the tracker is healthy and every 5 min while a fault is active | `2 * H * B` writes per day when healthy; up to `12 * H * B` (the upper bound used below) | `backend/src/services/deviceDiagnostics.ts:138` |
 | Tracker powered without a ride: restore attempt (a blocked setup waits 30 s; an error waits 2 s, doubling to 60 s, and resets on success) | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
 | Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1320-1364` |
 | Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:465-478,710-762` |

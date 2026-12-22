@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 3.1 | Current | 2026-12-15 |
+| EKI-HW-001 | 3.2 | Current | 2026-12-22 |
 
 ## 1. Introduction
 
@@ -23,6 +23,7 @@ The contract covers the telemetry sample, the GNSS-loss packet and remote diagno
 | Queue ordering, acknowledgement and expiry | [`hardware/include/telemetry_queue.h`](../../hardware/include/telemetry_queue.h) |
 | UTC conversion and clock discipline | [`hardware/include/clock_policy.h`](../../hardware/include/clock_policy.h) |
 | Wi-Fi retry and LED patterns | [`hardware/include/connectivity_policy.h`](../../hardware/include/connectivity_policy.h) |
+| Uplink outage detection and repair | [`hardware/include/uplink_recovery_policy.h`](../../hardware/include/uplink_recovery_policy.h) |
 | Boot warm-up | [`hardware/include/boot_warmup_policy.h`](../../hardware/include/boot_warmup_policy.h) |
 | TLS cipher suites and prepared keys | [`hardware/src/tls_profile.cpp`](../../hardware/src/tls_profile.cpp) |
 
@@ -138,7 +139,7 @@ The backend stores the packet with `signalState` `gnss_lost` so that clients can
 
 ### 3.3 Remote diagnostics
 
-`POST <BACKEND_URL>/api/devices/<DEVICE_ID>/diagnostics` with a closed JSON object of 21 fields that fits the firmware's 1,024-byte buffer. The first report is due 30 s after boot. After that a report is due 30 min after the last accepted one while the tracker is healthy, and 5 min after it while a fault is active (issue #589 D4), so a fault that starts more than 5 min after the last report is reported at once. A fault is any of: the last telemetry attempt was not accepted (any status other than `200` or `202`, or a transport failure; no attempt yet is not a fault), a credential fault is latched, `queueOverflowDrops` or `queueStaleDrops` changed since the last accepted report, no valid fix for more than 60 s, or, in fleet builds, the latest release check or signed-image install failed (a release whose install is deferred until the bus is idle is not a fault). The fault test is `diagnosticFaultActive` in `telemetry_policy.h`. The publisher sends a report only when Wi-Fi is up, the clock is trusted, no credential fault is latched, no earlier report is in flight and no fresh telemetry sample is waiting. A separate `diagnostic-http` task opens a new TLS connection for each report and closes it afterwards, so a diagnostics failure never delays or removes a telemetry sample.
+`POST <BACKEND_URL>/api/devices/<DEVICE_ID>/diagnostics` with a closed JSON object of 26 fields that fits the firmware's 1,024-byte buffer. The first report is due 30 s after boot. After that a report is due 30 min after the last accepted one while the tracker is healthy, and 5 min after it while a fault is active (issue #589 D4), so a fault that starts more than 5 min after the last report is reported at once. A fault is any of: the last telemetry attempt was not accepted (any status other than `200` or `202`, or a transport failure; no attempt yet is not a fault), a credential fault is latched, `queueOverflowDrops` or `queueStaleDrops` changed since the last accepted report, no valid fix for more than 60 s, or, in fleet builds, the latest release check or signed-image install failed (a release whose install is deferred until the bus is idle is not a fault). The fault test is `diagnosticFaultActive` in `telemetry_policy.h`. The publisher sends a report only when Wi-Fi is up, the clock is trusted, no credential fault is latched, no earlier report is in flight and no fresh telemetry sample is waiting. A separate `diagnostic-http` task opens a new TLS connection for each report and closes it afterwards, so a diagnostics failure never delays or removes a telemetry sample.
 
 | Field | Meaning |
 |---|---|
@@ -158,8 +159,12 @@ The backend stores the packet with `signalState` `gnss_lost` so that clients can
 | `gnssFixAvailable` | Whether the latest evaluated fix is valid |
 | `gnssNoFixMs` | Milliseconds without a valid fix (since boot if no fix yet); 0 while a fix is available |
 | `lastTelemetryResponseCode` | Status of the last telemetry attempt, a negative transport code, or 0 before the first attempt |
+| `resetReason` | Why the board last started, for example `power-on`, `brownout` or `software` |
+| `wifiDownMs` | Milliseconds without a Wi-Fi link since the last power loss |
+| `noInternetMs` | Milliseconds since the last power loss with Wi-Fi up while telemetry requests got no HTTP status |
+| `wifiRejoins`, `uplinkRestarts` | Repairs made by the uplink supervisor since the last power loss (Section 4.6) |
 
-Connect and read timeouts are 1.5 s each. A `2xx` response counts as success and confirms a pending OTA image. `401` latches the credential fault. `403` schedules the next report in 60 s. Any other result retries after 5 s, doubled per consecutive failure, plus 0 to 5 s jitter, capped at 60 s. The backend keeps only the latest report; an administrator reads it with `GET /api/devices/<DEVICE_ID>/diagnostics`.
+Connect and read timeouts are 1.5 s each. A `2xx` response counts as success and confirms a pending OTA image. `401` latches the credential fault. `403` schedules the next report in 60 s. `400` makes the firmware leave out the last five fields until the next boot, so it still reports to a backend that predates them. Any other result, `400` included, retries after 5 s, doubled per consecutive failure, plus 0 to 5 s jitter, capped at 60 s. The backend keeps only the latest report, and logs the outage fields of each one as `[Devices] Tracker health`; an administrator reads it with `GET /api/devices/<DEVICE_ID>/diagnostics`.
 
 ### 3.4 Boot warm-up
 
@@ -259,6 +264,17 @@ The firmware sends telemetry only while its clock is trusted: no unresolved disa
 5. Sample times come from the GNSS reference projected with the monotonic clock while that reference is less than 24 h old, and otherwise from the system clock. Each RMC carries 0 to about 30 ms of output and parsing latency, so the firmware replaces the reference only when a corroborated RMC differs from the projection by more than 50 ms, or the reference is 1 h old. Sample times therefore do not step back on every sentence.
 
 These checks establish consistency between sources, not cryptographic authenticity of GNSS or NTP time.
+
+### 4.6 Uplink supervision
+
+A hotspot can keep its Wi-Fi up while it has no mobile data. The Wi-Fi retry then sees a healthy link and does nothing, as on 18 and 21 December 2026 when the tracker stayed on Wi-Fi without internet for more than an hour. The publisher therefore also watches whether requests are answered (`uplink_recovery_policy.h`):
+
+- An outage starts when the Wi-Fi link drops or a telemetry request gets no HTTP status. Any HTTP status, also one for a health report, ends it, because even a `503` proves that the path works.
+- With the link up and a failed request in the last 60 s, the firmware rejoins Wi-Fi after 2 min and then every 3 min. This renews the DHCP lease and closes every socket.
+- After 12 min without backend contact it restarts the board, but not within 2 min of the link coming back. The delay doubles with each restart, up to 60 min, until a request is answered. The queue and the totals survive in RTC memory. A fleet image that still awaits validation is not restarted, because that would roll it back.
+- Without a GNSS fix nothing is sent, so an old failure alone never causes an action. A failure after such a gap starts a new outage.
+
+The firmware cannot restart the hotspot. If the hotspot's own data session is stuck, only switching the hotspot off and on, or a new data pack, restores it.
 
 ## 5. Timing and limits
 
