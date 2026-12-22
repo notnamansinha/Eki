@@ -111,6 +111,25 @@ test("an offline ride stays listed and open, labelled as not live, and returns o
   await fullMap(page);
 });
 
+test("a boarded passenger keeps the bus and live chat while its tracker is offline", async ({ page }, info) => {
+  await page.goto("/?joined=1&rideStatus=active");
+  await scenario(page, "forward");
+  await trackRoute(page);
+  const chat = page.getByRole("button", { name: "Open live chat", exact: true });
+  await expect(chat).toBeVisible();
+  await scenario(page, "offline");
+  const header = page.getByRole("button", { name: "Back to home", exact: true }).locator("..").locator("..");
+  await expect(header.getByText("Tracker offline", { exact: true })).toBeVisible();
+  // Longer than the first status check may wait (0 to 5 s): the open ride must not be ended by it.
+  await page.waitForTimeout(6_000);
+  await expect(header.getByText("Tracker offline", { exact: true })).toBeVisible();
+  await expect(chat).toBeVisible();
+  await fullMap(page);
+  await page.screenshot({ path: info.outputPath("offline-joined.png") });
+  await chat.click();
+  await expect(chat).toHaveCount(0);
+});
+
 test("one stale bus neither hides another fresh bus nor becomes a picker option", async ({ page }) => {
   await page.goto("/");
   await trackRoute(page);
