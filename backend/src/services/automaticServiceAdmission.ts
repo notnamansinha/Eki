@@ -107,7 +107,8 @@ async function admit(assignment:DeviceAssignment,sample:TelemetryPayload,rearms=
     const release={consumedBy,sessionId:journey.sessionId};
     if (typeof consumedBy==="string" && safeId.test(consumedBy)) {
       const consumed=(await db.collection("ride_sessions").doc(consumedBy).get()).data();
-      if (consumed?.busId===assignment.busId && consumed?.routeId===assignment.routeId && ["failed","interrupted"].includes(consumed.status)) {
+      // On whichever route: its schedule may have moved the bus since, and an ended ride never comes back for the intent.
+      if (consumed?.busId===assignment.busId && ["failed","interrupted"].includes(consumed.status)) {
         if (rearms>0 && await rearmAfterEarlyEnd(assignment.busId,Number(locationData.automaticServiceEpoch??0),release)!=="refused")
           return admit(assignment,sample,rearms-1);
         throw new AdmissionBlocked("paused");

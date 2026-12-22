@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 5.4 | Current | 2026-12-16 |
+| EKI-ARC-003 | 5.5 | Current | 2026-12-23 |
 
 ## 1. Introduction
 
@@ -401,7 +401,7 @@ Native tests are described in the [hardware test guide](../../hardware/test/READ
 |---|---|---|
 | Telemetry retry | Fix ordering by time and sequence; a repeat returns `200 duplicate` | `backend/src/services/deviceTelemetryService.ts:277` |
 | Ride start | `Idempotency-Key` header (16 to 128 characters) bound in `_ride_session_creation_keys`; the bus lock admits one non-terminal ride per bus; the RTDB claim admits one live session per node | `backend/src/routes/shifts.ts:476`, `backend/src/services/rideSessionStart.ts:138` |
-| Automatic start | Key `automatic-service-v1` scoped to device, assignment revision and `automaticServiceEpoch` | `backend/src/services/automaticServiceAdmission.ts:112` |
+| Automatic start | Key `automatic-service-v1` scoped to device, assignment revision and `automaticServiceEpoch` | `backend/src/services/automaticServiceAdmission.ts:113` |
 | Boarding | Firestore transaction updates only the caller's manifest entry | `backend/src/routes/sessions.ts:282` |
 | Chat message | Document ID from UID and client `requestId`; message and rate record in one transaction | `sessions.ts:395` |
 | Feedback | Document ID from UID and client `requestId`; cooldown in the same transaction | `frontend/src/lib/feedbackStore.ts:76` |

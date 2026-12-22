@@ -184,6 +184,34 @@ describe("the first ride after a scheduled route switch", () => {
     expect(openRides()).toEqual([[expect.any(String), expect.objectContaining({ routeId: EVENING })]]);
   });
 
+  it.each([
+    ["the abandoned-ride timeout", { status: "interrupted", interruptionReason: "abandoned_ride_timeout" }],
+    ["an administrator", { status: "interrupted", interruptionReason: "manual_end_early" }],
+    ["a failed start", { status: "failed" }],
+  ])("starts on the new route when the old route's return was ended by %s before the switch", async (_name, ended) => {
+    vi.setSystemTime(ist("06:00") + 5_000);
+    returnArmedOn(EVENING, Date.now());
+    Object.assign(docs.ride_sessions.return_ride, ended);
+    delete docs.active_rides.Bus01_route_02; delete docs._active_bus_locks.Bus01;
+    live.Bus01_route_02 = { busId: "Bus01", routeId: EVENING, deviceId: "device_01", assignmentRevision: 3, status: "offline", deviceState: "offline", timestamp: Date.now() - 60_000 };
+    expect(await move(EVENING, MORNING)).toEqual({ result: "switched", revision: 4, endedSessionId: null });
+    await admit(MORNING, 4);
+    expect(live.Bus01_route_01.automaticServiceState).toBeUndefined();
+    expect(openRides()).toEqual([[expect.any(String), expect.objectContaining({ busId: "Bus01", routeId: MORNING, status: "armed" })]]);
+    expect(docs.bus_locations.Bus01).not.toHaveProperty("terminalJourney");
+  });
+
+  it("keeps the bus waiting when the ended ride that holds the return intent was another bus's", async () => {
+    vi.setSystemTime(ist("06:00") + 5_000);
+    returnArmedOn(EVENING, Date.now());
+    docs.ride_sessions.foreign = { status: "interrupted", busId: "Bus02", routeId: EVENING };
+    docs.bus_locations.Bus01.terminalJourney.consumedBy = "foreign";
+    await move(EVENING, MORNING);
+    await admit(MORNING, 4);
+    expect(live.Bus01_route_01.automaticServiceState).toBe("awaiting_return");
+    expect(docs.bus_locations.Bus01.terminalJourney.consumedBy).toBe("foreign");
+  });
+
   it("keeps the bus waiting while another ride owns the return intent", async () => {
     vi.setSystemTime(ist("17:00") + 5_000);
     returnArmedOn(MORNING, Date.now());
