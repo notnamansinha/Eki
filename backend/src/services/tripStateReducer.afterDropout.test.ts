@@ -35,7 +35,6 @@ function drive(stops: Point[], currentStopIndex: number, previous: Fix, fixes: F
 
 // The straight line from the third stop to the last runs west; the road's last kilometre runs north.
 const ROUTE = [at(0), at(4000), at(5000, 4000), at(5000)];
-const LAST = ROUTE.length - 1;
 const T0 = 1_000_000;
 /** Last fix before the outage: between the first and second stop. */
 const LOST: Fix = { p: at(2000), t: T0, motion: "moving" };

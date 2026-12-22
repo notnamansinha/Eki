@@ -10,7 +10,7 @@ type Doc = Record<string, any>;
 const fake = vi.hoisted(() => ({
   nodes: new Map<string, any>(), docs: new Map<string, any>(), handlers: new Map<string, (snapshot: any) => void>(),
   sessionReads: { fail: 0, gate: null as Promise<void> | null, count: 0 },
-  apply: (target: any, _data: any): any => target,
+  apply: ((target: any) => target) as (target: any, data: any) => any,
 }));
 
 vi.mock("../lib/firebaseAdmin", () => {
@@ -92,7 +92,7 @@ fake.apply = (target: Doc, data: Doc): Doc => {
   return target;
 };
 
-const MIN = 60_000, HOUR = 60 * MIN;
+const MIN = 60_000;
 const BUS = "Bus01", ROUTE = "route_01", SESSION = "morning", KEY = `${BUS}_${ROUTE}`;
 const T0 = Date.UTC(2026, 11, 21, 2, 30);
 const SPACING_M = 600, LAST = 10;
