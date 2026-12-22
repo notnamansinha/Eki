@@ -12,6 +12,14 @@ export const BUS_EXPIRY_MS =
   readPositiveMs(process.env.NEXT_PUBLIC_BUS_EXPIRY_MS) ??
   DEFAULT_BUS_EXPIRY_MS;
 
+/**
+ * How long passengers keep a ride in service at its last known position after
+ * its last fix. Tracker outages on the live bus last 5 to 80 minutes (18 Dec
+ * 2026). `SILENT_RIDE_RETENTION_MS` in the backend's liveBusProjection.ts is the
+ * same rule for the route catalog.
+ */
+export const SILENT_RIDE_RETENTION_MS = 90 * 60_000;
+
 // Buses publish at 1 Hz while moving and every 3 s once stopped. In the 29 Oct 2026 field ride a
 // 90 s budget kept a silent bus "in service" for a minute and a half after its
 // GNSS and then the backend were stopped. Updates count as delayed after about
@@ -49,13 +57,14 @@ export function liveBusFreshnessTimestamp(bus: {
 export function isLiveBusTimestamp(
   timestamp?: number,
   now = serverNow(),
+  maxAgeMs = BUS_EXPIRY_MS,
 ): boolean {
   if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return false;
   const age = now - timestamp;
   // Reject future timestamps beyond 10 s (server-offset estimate error and
   // legacy entries that only carry a device sample time), and reject stale
-  // timestamps older than BUS_EXPIRY_MS.
-  return age >= -10_000 && age < BUS_EXPIRY_MS;
+  // timestamps older than maxAgeMs.
+  return age >= -10_000 && age < maxAgeMs;
 }
 
 export function isLiveBusSignalLost(

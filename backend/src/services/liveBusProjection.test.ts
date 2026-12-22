@@ -116,7 +116,7 @@ describe("public live projection", () => {
     }
   });
   it("counts active rides separately from fresh sessionless previews", () => {
-    expect(routeAvailability({ active: { ...live(), timestamp: 600_001 }, stale: { deviceState: "online", timestamp: 1 }, fresh: { deviceState: "online", timestamp: 600_001 }, done: { ...live(), tripState: "completed" } }, 600_001)).toEqual({ active: 1, available: 1, freshestAt: 600_000, activeReceipts: [600_000], availableReceipts: [600_000] });
+    expect(routeAvailability({ active: { ...live(), timestamp: 600_001 }, stale: { deviceState: "online", timestamp: 1 }, fresh: { deviceState: "online", timestamp: 600_001 }, done: { ...live(), tripState: "completed" } }, 600_001)).toEqual({ active: 1, available: 1, freshestAt: 600_000, activeReceipts: [600_000], availableReceipts: [600_000], inServiceReceipts: [] });
   });
   it.each([
     { deviceState: "offline" }, { automaticServicePaused: true }, { automaticServiceState: "paused" },
@@ -137,12 +137,64 @@ describe("public live projection", () => {
   it("keeps a fresh bus selectable when another bus on its route goes silent", () => {
     expect(routeAvailability({ stale: { ...live(), timestamp: 500_000 }, fresh: { ...live("s2"), timestamp: 600_000 } }, 600_000)).toMatchObject({ active: 1, activeReceipts: [600_000] });
   });
+  describe("in-service receipts: when each running ride was last seen, tracker silent or not", () => {
+    const now = 100 * 60_000;
+    const ride = (change: Record<string, unknown> = {}) => ({ ...live(), direction: "forward", timestamp: now, ...change });
+    const receipts = (...buses: Record<string, unknown>[]) =>
+      routeAvailability(Object.fromEntries(buses.map((bus, index) => [`bus${index}`, bus])), now).inServiceReceipts;
+    it("keeps a silent ride's last fix without advertising it as active or available", () => {
+      const lastFix = now - 45 * 60_000;
+      expect(routeAvailability({ bus: ride({ deviceState: "offline", signalState: "lost", timestamp: lastFix }) }, now))
+        .toEqual({ active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [], inServiceReceipts: [lastFix] });
+      // Before the stale sweep has marked it offline, too.
+      expect(routeAvailability({ bus: ride({ timestamp: now - 2 * 60_000 }) }, now)).toMatchObject({ active: 0, inServiceReceipts: [now - 2 * 60_000] });
+    });
+    // Home reads the lease already published by the last fix, so a bus that stops
+    // reporting needs no further write (none may come for BUS_STALE_MS).
+    it("carries the same 30s lease as the active receipt while the ride reports", () => {
+      const at = (sample: number) => routeAvailability({ bus: ride({ timestamp: sample }) }, sample);
+      expect(at(600_001)).toMatchObject({ active: 1, activeReceipts: [600_000], inServiceReceipts: [600_000] });
+      expect(at(600_001)).toEqual(at(629_999));
+    });
+    it("holds two buses on one route apart, one reporting and one silent", () => {
+      expect(routeAvailability({ silent: ride({ deviceState: "offline", timestamp: now - 600_000 }), fresh: ride({ sessionId: "s2" }) }, now))
+        .toEqual({ active: 1, available: 0, freshestAt: now, activeReceipts: [now], availableReceipts: [], inServiceReceipts: [now - 600_000, now] });
+    });
+    it.each([
+      ["completed", { tripState: "completed" }], ["ended or interrupted", { status: "offline" }], ["awaiting departure", { tripState: "pre_departure" }],
+      ["without a session", { sessionId: undefined }], ["with an empty session", { sessionId: "" }],
+      ["with its direction pending", { directionState: "pending" }], ["without a direction", { direction: undefined }],
+      ["paused", { automaticServicePaused: true }], ["paused by state", { automaticServiceState: "paused" }],
+      ["without a timestamp", { timestamp: undefined }], ["with a bad timestamp", { timestamp: NaN }], ["stamped in the future", { timestamp: now + 10_001 }],
+    ])("does not list a ride %s", (_case, change) => {
+      expect(receipts(ride({ deviceState: "offline", timestamp: now - 600_000, ...change }))).toEqual([]);
+    });
+    it("stops 90 minutes after the last fix", () => {
+      expect(receipts(ride({ deviceState: "offline", timestamp: now - 89 * 60_000 }))).toEqual([now - 89 * 60_000]);
+      expect(receipts(ride({ deviceState: "offline", timestamp: now - 90 * 60_000 }))).toEqual([]);
+    });
+  });
   it("does not rewrite catalog leases on every fix, but renews them across 30s buckets", () => {
     const availability = (at: number) => routeAvailability({ bus: { ...live(), timestamp: at } }, at);
     expect(availability(600_001)).toEqual(availability(629_999));
     expect(availability(630_000)).not.toEqual(availability(629_999));
     // Quantization never extends availability beyond the actual 90s deadline.
     expect(routeAvailability({ bus: { ...live(), timestamp: 629_999 } }, 690_001).active).toBe(0);
+  });
+  it("keeps a ride's last-seen lease through its outage and drops it in the write that ends or replaces the ride", async () => {
+    const ride = { ...live(), direction: "forward" }, lease = Math.floor(ride.timestamp / 30_000) * 30_000;
+    const entry = () => fixture.data.liveRouteCatalog.values["route:route1"];
+    start(1, 3_600_000); await publish(ride);
+    expect(entry()).toMatchObject({ active: 1, inServiceReceipts: [lease] });
+    await vi.advanceTimersByTimeAsync(301_000);
+    const silent = { ...ride, deviceState: "offline", signalState: "lost" };
+    await publish(silent);
+    expect(entry()).toMatchObject({ active: 0, available: 0, inServiceReceipts: [lease] });
+    await publish({ ...silent, tripState: "completed", status: "offline" });
+    expect(entry().inServiceReceipts ?? []).toEqual([]);
+    await publish(silent); expect(entry().inServiceReceipts).toEqual([lease]);
+    await publish({ ...silent, sessionId: "s2", tripState: "pre_departure" });
+    expect(entry().inServiceReceipts ?? []).toEqual([]);
   });
   it("re-reads authority instead of publishing a queued stale session and suppresses internal-only events", async () => {
     const old = live(); fixture.data.activeBuses = { bus1_route1: live("s2") }; start(); emit("child_changed", old); await settle();
@@ -566,7 +618,7 @@ describe("inline publication of a committed fix", () => {
   });
 });
 describe("route catalog prune (issue #577, D6)", () => {
-  const empty = { active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [] };
+  const empty = { active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [], inServiceReceipts: [] };
   const bus = (busId: string, routeId: string, change: Record<string, unknown> = {}) => ({ ...live(), busId, routeId, ...change });
   const emitBus = (event: string, key: string, value: any) => fixture.listeners.get(event)?.({ key, val: () => value });
   it("prunes a deleted route five minutes after start and then hourly, keeping routes that exist or still run a bus", async () => {
@@ -674,6 +726,11 @@ describe("admin-only return projection (#662)", () => {
     expect(route().adminBuses[node]).toEqual(adminRecord(adminOnly()));
     expect(route().buses?.[node]).toBeUndefined();
     expect(fixture.data.liveRouteCatalog.values["route:route1"]).toMatchObject({ active: 0, available: 0 });
+  });
+  it("keeps a silent admin-only return out of the catalog's in-service receipts", async () => {
+    start(); await publish(adminOnly({ deviceState: "offline", timestamp: Date.now() - 600_000 }));
+    expect(fixture.data.liveRouteCatalog.values["route:route1"]).toMatchObject({ active: 0, available: 0 });
+    expect(fixture.data.liveRouteCatalog.values["route:route1"].inServiceReceipts ?? []).toEqual([]);
   });
   it("moves the bus between buses and adminBuses in one write as rides change, and keeps the catalog to passenger rides", async () => {
     start(); await publish(live("s1"));

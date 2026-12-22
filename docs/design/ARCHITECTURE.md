@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-001 | 2.11 | Current | 2026-12-10 |
+| EKI-ARC-001 | 2.12 | Current | 2026-12-22 |
 
 ## 1. Introduction
 
@@ -265,7 +265,7 @@ The repository defines no end-to-end service level. The [test strategy](../testi
 | Live position latency | Moving sample to first marker paint: p95 at most 2 s, p99 at most 5 s | [Realtime transport decision](REALTIME_TRANSPORT_DECISION.md) | Preregistered experiment target; not yet measured on a moving bus |
 | Reconnect | Connected and fresh painted sample, each within 5 s of network restoration | Same | Not yet measured |
 | Chat delivery | Send to listener: p95 at most 1 s, p99 at most 3 s | Same | Not yet measured |
-| Liveness | "GPS signal lost" on the firmware loss packet; "Updates delayed" after 12 s; "Live tracking lost" after 30 s; last known point dropped after 300 s by default (`NEXT_PUBLIC_BUS_EXPIRY_MS`) | [Tracking algorithms](TRACKING_ALGORITHMS.md#9-live-bus-health) | Implemented; evaluated in the browser on the server timeline |
+| Liveness | "GPS signal lost" on the firmware loss packet; "Updates delayed" after 12 s; "Live tracking lost" after 30 s; last known point dropped after 300 s by default (`NEXT_PUBLIC_BUS_EXPIRY_MS`), or 90 min for a ride in service | [Tracking algorithms](TRACKING_ALGORITHMS.md#9-live-bus-health) | Implemented; evaluated in the browser on the server timeline |
 | Device timing | 1 s evaluation and heartbeat; 1 s connect, 1.5 s request and 10 s TLS handshake timeouts; retries from 1 to 30 s with jitter | `hardware/include/telemetry_policy.h` | Implemented; see [telemetry deadlines](../operations/TELEMETRY_DEADLINES.md) |
 | Ingestion bounds | 512 B telemetry body; 8 s response budget; 5 s per dependency | `backend/src/server.ts`, `backend/src/lib/executionDeadline.ts` | Implemented |
 | Worker failover | Lease of 45 s renewed every 15 s; graceful shutdown within 10 s | `backend/src/services/workerCoordinator.ts`, `backend/src/server.ts` | Implemented; see [worker leadership](../operations/WORKER_LEADERSHIP.md) |

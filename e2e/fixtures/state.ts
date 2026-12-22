@@ -1,5 +1,6 @@
 import { useSyncExternalStore, useState, useEffect } from "react";
 import { isPassengerBusSelectable } from "../../frontend/src/lib/passengerAvailability";
+import { outlivesTrackerOutage } from "../../frontend/src/lib/liveBusSnapshot";
 const subscribers = new Set<() => void>();
 // `?qaLabel=<text>` names the route, its stops and the signed-in user with administrator- or
 // account-entered text in another script (e2e/passenger-layout/non-latin-reflow.spec.ts).
@@ -121,8 +122,13 @@ export function useLiveRouteCatalog() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
   const buses = Object.values(snapshot) as Record<string, unknown>[];
+  // A running ride keeps its route listed while its tracker is silent, as the real catalog does.
+  const lastSeen = (routeId: string) => {
+    const at = buses.filter(bus => bus.routeId === routeId && outlivesTrackerOutage(bus)).map(bus => bus.timestamp as number);
+    return at.length ? { lastSeenAt: Math.max(...at) } : {};
+  };
   return { catalog: Object.fromEntries([route.id, ...extraRoutes.map(({ id }) => id)].map(routeId => [routeId, { active: buses.filter(bus => bus.routeId === routeId && bus.sessionId && bus.tripState !== "completed" && isPassengerBusSelectable(bus, now)).length,
-    available: buses.filter(bus => bus.routeId === routeId && !bus.sessionId && isPassengerBusSelectable(bus, now)).length, freshestAt: Date.now() }])), projectionReady: scenario !== "projection-unready", catalogReady: scenario !== "catalog-denied", error: scenario === "catalog-denied" ? "QA synthetic route catalog PERMISSION_DENIED. Retry after checking permissions." : scenario === "projection-unready" ? "QA synthetic projection unavailable: worker backfill/schema is not ready." : null, retry: () => setScenario("two-routes") };
+    available: buses.filter(bus => bus.routeId === routeId && !bus.sessionId && isPassengerBusSelectable(bus, now)).length, freshestAt: Date.now(), ...lastSeen(routeId) }])), projectionReady: scenario !== "projection-unready", catalogReady: scenario !== "catalog-denied", error: scenario === "catalog-denied" ? "QA synthetic route catalog PERMISSION_DENIED. Retry after checking permissions." : scenario === "projection-unready" ? "QA synthetic projection unavailable: worker backfill/schema is not ready." : null, retry: () => setScenario("two-routes") };
 }
 export function getJoinedRideStatus(sessionId: string) { return Promise.resolve({ sessionId, busId: "qa-bus", routeId: route.id, status: "completed" }); }
 // The synthetic account is already verified, so the auth gate is always open.

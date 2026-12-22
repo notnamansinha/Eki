@@ -1,4 +1,4 @@
-import { BUS_EXPIRY_MS, liveBusFreshnessTimestamp } from "./liveBusFreshness";
+import { BUS_EXPIRY_MS, SILENT_RIDE_RETENTION_MS, liveBusFreshnessTimestamp } from "./liveBusFreshness";
 import { serverNow } from "./serverClock";
 
 export type LiveBusSnapshot = Record<string, Record<string, unknown>>;
@@ -17,17 +17,33 @@ export function isActiveRideSnapshot(
   );
 }
 
+/**
+ * A ride in service (not armed, waiting for its direction, or paused) goes on
+ * while its tracker is silent, so passengers keep it at its last known position.
+ */
+export function outlivesTrackerOutage(bus: Record<string, unknown>): boolean {
+  return isActiveRideSnapshot(bus) && bus.tripState === "in_service" &&
+    bus.directionState !== "pending" && (bus.direction === "forward" || bus.direction === "reverse") &&
+    bus.automaticServicePaused !== true && bus.automaticServiceState !== "paused";
+}
+
+/** The one age limit for the store's timer and the passenger normalizer, so they never disagree. */
+export function passengerRetentionMs(bus: Record<string, unknown>): number {
+  return outlivesTrackerOutage(bus) ? SILENT_RIDE_RETENTION_MS : BUS_EXPIRY_MS;
+}
+
 function hasExpired(bus: Record<string, unknown>, now: number): boolean {
   if (bus.tripState === "completed") return true;
   const timestamp = liveBusFreshnessTimestamp(bus);
   return typeof timestamp !== "number" || !Number.isFinite(timestamp) ||
-    now - timestamp >= BUS_EXPIRY_MS;
+    now - timestamp >= passengerRetentionMs(bus);
 }
 
 /**
- * Passenger-scope expiry. An offline ride is hidden exactly like an offline
- * device, so every entry leaves with its telemetry; the server still retains
- * the ride for recovery. The admin fleet store does not prune at all.
+ * Passenger-scope expiry. A ride in service stays through a tracker outage, up
+ * to SILENT_RIDE_RETENTION_MS after its last fix; every other entry leaves with
+ * its telemetry, and a completed ride at once. The server still retains the
+ * ride for recovery. The admin fleet store does not prune at all.
  * An entry that looks future-stamped is kept: the viewer clock may lag the
  * server, and the passenger normalizers already hide it until it is in range.
  */
@@ -52,7 +68,7 @@ export function millisecondsUntilNextPrune(
   for (const bus of Object.values(snapshot)) {
     if (hasExpired(bus, now)) return 0;
     const timestamp = liveBusFreshnessTimestamp(bus) as number;
-    nextDelay = Math.min(nextDelay, timestamp + BUS_EXPIRY_MS - now);
+    nextDelay = Math.min(nextDelay, timestamp + passengerRetentionMs(bus) - now);
   }
   // A far-future entry would overflow setTimeout, which then fires at once
   // and re-arms forever; re-checking it a timer's span later is enough.

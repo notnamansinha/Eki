@@ -13,8 +13,8 @@ const fixture = vi.hoisted(() => ({
   user: { uid: "passenger", role: "passenger" } as { uid: string; role: string } | null,
   route: { id: "A", name: "A route", waypoints: [], stops: [{ id: "a", name: "Alpha", lat: 23, lng: 72 }, { id: "b", name: "Beta", lat: 23.01, lng: 72.01 }] },
   catalogError: null as string | null, projectionReady: true, catalogReady: true,
-  activeB: 1, availableB: 0,
-  carousel: null as null | { getDirectionState: (id: string) => unknown; getActiveBusesCount: (id: string) => number; getAvailableBusesCount: (id: string) => number },
+  activeB: 1, availableB: 0, lastSeenB: undefined as number | undefined,
+  carousel: null as null | { getDirectionState: (id: string) => unknown; getActiveBusesCount: (id: string) => number; getAvailableBusesCount: (id: string) => number; getLastSeenAt?: (id: string) => number | undefined },
   visibility: "visible" as "visible" | "hidden", online: true,
   // NEW-6: drive the real useRTDBResume through a mocked .info/connected, with a
   // catalog that is empty until the test delivers it for the current recovery key.
@@ -54,7 +54,7 @@ vi.mock("@/hooks/useLiveRouteCatalog", () => ({ useLiveRouteCatalog: (recoveryKe
   useFixtureRevision();
   fixture.requestedCatalogKey = recoveryKey;
   const delivered = fixture.catalogKey === null || fixture.catalogKey === recoveryKey;
-  return { catalog: !delivered || fixture.catalogEmpty ? {} : { A: { active: 1, available: 0, freshestAt: 0 }, B: { active: fixture.activeB, available: fixture.availableB, freshestAt: 0 } },
+  return { catalog: !delivered || fixture.catalogEmpty ? {} : { A: { active: 1, available: 0, freshestAt: 0 }, B: { active: fixture.activeB, available: fixture.availableB, freshestAt: 0, lastSeenAt: fixture.lastSeenB } },
     error: delivered ? fixture.catalogError : null, projectionReady: delivered && fixture.projectionReady, catalogReady: delivered && fixture.catalogReady, retry: fixture.retryCatalog,
     source: "listener", revision: fixture.revision };
 } }));
@@ -118,7 +118,7 @@ beforeEach(() => {
   fixture.listeners = []; fixture.generation = 1; fixture.connectionGeneration = 0; fixture.resumeGeneration = 0;
   fixture.user = { uid: "passenger", role: "passenger" };
   fixture.catalogError = null; fixture.projectionReady = true; fixture.catalogReady = true; fixture.revision = 0;
-  fixture.activeB = 1; fixture.availableB = 0; fixture.carousel = null;
+  fixture.activeB = 1; fixture.availableB = 0; fixture.lastSeenB = undefined; fixture.carousel = null;
   fixture.visibility = "visible"; fixture.online = true;
   fixture.realResume = false; fixture.connected = null; fixture.catalogKey = null; fixture.requestedCatalogKey = ""; fixture.catalogEmpty = false;
   vi.spyOn(Math, "random").mockReturnValue(0);
@@ -580,14 +580,20 @@ describe("scoped passenger acceptance", () => {
   const completedRecord = (at = Date.now()) => ({ ...bus(), tripState: "completed", timestamp: at, backendReceivedAt: at,
     lastCompletedSessionId: "old", lastCompletedAt: at, lastCompletedRouteId: "A" });
 
-  // #716 review: a ride that only dropped out of the live list is not over. Passengers stop seeing a bus
-  // that is offline or silent for 5 minutes while its ride is still active, so a tracker outage read as
-  // "Service ended" and opened the light feedback prompt.
-  async function expectOutageIsNotAnEnd(outage: () => Record<string, unknown>) {
+  const silent = (ageMs = 45 * 60_000, change: Record<string, unknown> = {}) => ({ ...bus(), deviceState: "offline", signalState: "lost",
+    timestamp: Date.now() - ageMs, backendReceivedAt: Date.now() - ageMs, ...change });
+
+  // #716 review: a ride whose tracker went silent is not over, though an outage once read as "Service
+  // ended" and opened the light feedback prompt. The bus stays at its last known position, held for
+  // boarding, until 90 minutes after its last fix; then the page waits for live data.
+  async function expectOutageIsNotAnEnd(outage: () => Record<string, unknown>, shown: string) {
     await followRide();
     vi.useFakeTimers();
     await act(async () => { emit("A", { bus_A: outage() }); await flush(); });
-    expect(screen.getByText("Waiting for live bus data…")).toBeTruthy();
+    expect(screen.getByText(shown)).toBeTruthy();
+    if (shown === "Waiting for live bus data…") expect(screen.queryByText(/^Held for/)).toBeNull();
+    else expect(screen.getByText("Held for old: Boarding resumes when live tracking returns.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Join old" })).toBeNull();
     expect(screen.queryByText(/^Service ended/)).toBeNull();
     expect(screen.queryByText("Route ended")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
@@ -596,10 +602,112 @@ describe("scoped passenger acceptance", () => {
     expect(screen.queryByText(/^Service ended/)).toBeNull();
   }
   it("does not end a followed ride or the service when the stale sweep marks its tracker offline", async () => {
-    await expectOutageIsNotAnEnd(() => ({ ...bus(), deviceState: "offline", signalState: "lost" }));
+    await expectOutageIsNotAnEnd(() => silent(6 * 60_000), "Tracker offline");
   });
   it("does not end a followed ride or the service when its last fix passes the 5-minute expiry", async () => {
-    await expectOutageIsNotAnEnd(() => ({ ...bus(), timestamp: Date.now() - 301_000, backendReceivedAt: Date.now() - 301_000 }));
+    await expectOutageIsNotAnEnd(() => ({ ...bus(), timestamp: Date.now() - 301_000, backendReceivedAt: Date.now() - 301_000 }), "Live tracking lost");
+  });
+  it("does not end a followed ride or the service when its bus leaves the map 90 minutes after its last fix", async () => {
+    await expectOutageIsNotAnEnd(() => silent(90 * 60_000), "Waiting for live bus data…");
+  });
+
+  it("shows the bus at its last known position when the page is opened mid-outage, and offers no boarding", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 11, 18, 13, 16)); // 18:46 in India
+    render(<PassengerWorkspace />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Track A" }));
+    act(() => emit("A", { bus_A: silent(44.5 * 60_000) }));
+    expect(screen.getByText("Tracker offline")).toBeTruthy();
+    expect(screen.getByText("Last seen 6:01 pm. The bus is shown where it was last seen; it is not live.")).toBeTruthy();
+    expect(screen.getByText("Held for old: Boarding resumes when live tracking returns.")).toBeTruthy();
+    // The tracker returns, at any point of the outage.
+    act(() => emit("A", { bus_A: bus() }));
+    expect(screen.queryByText("Tracker offline")).toBeNull();
+    expect(screen.getByRole("button", { name: "Join old" })).toBeTruthy();
+  });
+
+  it.each([
+    ["completes", () => ({ bus_A: silent(45 * 60_000, { tripState: "completed" }) })],
+    ["is ended early", () => ({ bus_A: silent(45 * 60_000, { sessionId: undefined, tripState: undefined, status: "offline", automaticServicePaused: true }) })],
+    ["is replaced by a return that waits to depart", () => ({ bus_A: silent(45 * 60_000, { sessionId: "next", tripState: "pre_departure" }) })],
+    ["leaves the live data", () => null],
+  ])("drops a silent bus at once when its ride %s", async (_case, after) => {
+    await followRide();
+    await act(async () => { emit("A", { bus_A: silent() }); await flush(); });
+    expect(screen.getByText("Tracker offline")).toBeTruthy();
+    await act(async () => { emit("A", after()); await flush(); });
+    expect(screen.queryByText("Tracker offline")).toBeNull();
+    expect(screen.queryByText(/^Held for/)).toBeNull();
+  });
+
+  it("opens the reporting bus when another on the route is silent, and keeps the silent one out of its way", async () => {
+    render(<PassengerWorkspace />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Track A" }));
+    act(() => emit("A", { bus_A: silent(), bus2_A: { ...bus("live"), busId: "bus2" } }));
+    expect(screen.getByRole("button", { name: "Join live" })).toBeTruthy();
+    expect(screen.queryByText("Tracker offline")).toBeNull();
+  });
+
+  // The bus stays on the map now, so its presence no longer says the ride is still running.
+  it.each([["completed", "The bus has reached the terminus."], ["interrupted", "The ride ended before the terminus."]])("asks the oracle about a joined ride while its bus is silent, and ends it when the answer is %s", async (status, message) => {
+    await mountJoined();
+    let answer!: (value: { sessionId: string; busId: string; routeId: string; status: string }) => void;
+    fixture.status.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    await act(async () => { emit("A", { bus_A: silent() }); await flush(); }); await act(flush);
+    expect(screen.getByText("Tracker offline")).toBeTruthy();
+    expect(fixture.status).toHaveBeenCalledOnce();
+    vi.useFakeTimers();
+    await act(async () => { answer({ sessionId: "old", busId: "bus", routeId: "A", status }); await flush(); });
+    expect(screen.getByText("Route ended")).toBeTruthy();
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.queryByText("Tracker offline")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.getByText("Feedback old")).toBeTruthy();
+  });
+
+  it("stops asking the oracle once the joined ride's tracker reports again", async () => {
+    await mountJoined();
+    await act(async () => { emit("A", { bus_A: silent() }); await flush(); }); await act(flush);
+    const asked = fixture.status.mock.calls.length;
+    expect(asked).toBe(1);
+    vi.useFakeTimers();
+    await act(async () => { emit("A", { bus_A: bus() }); await flush(); });
+    // Within the live window: the joined bus is present, so nothing is polled.
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(fixture.status).toHaveBeenCalledTimes(asked);
+  });
+
+  it("keeps chat for a joined passenger through the outage, and closes it with the ride", async () => {
+    await mountJoined();
+    expect(screen.getByRole("button", { name: "Open live chat" })).toBeTruthy();
+    await act(async () => { emit("A", { bus_A: silent() }); await flush(); });
+    expect(screen.getByRole("button", { name: "Open live chat" })).toBeTruthy();
+    await act(async () => { emit("A", { bus_A: silent(45 * 60_000, { sessionId: "next" }) }); await flush(); });
+    expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
+  });
+
+  it("does not keep a replaced ride's bus when its record had already aged out in a throttled tab", async () => {
+    render(<PassengerWorkspace />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Track A" }));
+    const upsert = (value: Record<string, unknown>) => act(() => fixture.listeners.filter(listener => listener.active).forEach(listener =>
+      (listener.next as unknown as (change: Record<string, unknown>) => void)({ type: "upsert", key: "bus_A", value, source: "listener" })));
+    upsert({ ...bus(), tripState: "pre_departure" });
+    expect(screen.getByRole("button", { name: "Join old" })).toBeTruthy();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    upsert(bus("next"));
+    expect(screen.getByRole("button", { name: "Join next" })).toBeTruthy();
+    expect(screen.queryByText(/^Held for old/)).toBeNull();
+  });
+
+  it("lists on Home a route whose running bus is silent, with its last-seen time", () => {
+    fixture.activeB = 0; fixture.lastSeenB = Date.now() - 45 * 60_000;
+    render(<PassengerWorkspace />);
+    expect(screen.getByTestId("fixture-carousel").dataset.routes).toBe("A,B");
+    expect(fixture.carousel!.getLastSeenAt?.("B")).toBe(fixture.lastSeenB);
+    expect(fixture.carousel!.getActiveBusesCount("B")).toBe(0);
+    act(() => { fixture.lastSeenB = undefined; refresh(); });
+    expect(screen.getByTestId("fixture-carousel").dataset.routes).toBe("A");
   });
 
   it("ends a followed ride the operator ended early, says service ended and asks lightly for feedback", async () => {
@@ -731,6 +839,16 @@ describe("passenger home through a reconnect (NEW-6)", () => {
     await advance(1);
     expect(screen.getByText("Unable to reach live data. Check your connection.")).toBeTruthy();
     expect(screen.getByText("0 routes")).toBeTruthy();
+  });
+
+  it("keeps a silent bus's last-seen time under 'Reconnecting' too", async () => {
+    fixture.activeB = 0; fixture.lastSeenB = Date.now() - 45 * 60_000;
+    await liveHome();
+    await returnToHiddenTab();
+    await advance(FIRST_LOAD_GRACE_MS - 1);
+    expect(shownRoutes()).toBe("A,B");
+    expect(fixture.carousel!.getLastSeenAt?.("B")).toBe(fixture.lastSeenB);
+    expectNoFalseOutage();
   });
 
   it("holds the routes while the reopened socket waits for the catalog, then shows what it delivers", async () => {

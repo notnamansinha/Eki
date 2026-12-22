@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUS_EXPIRY_MS } from "./liveBusFreshness";
+import { BUS_EXPIRY_MS, SILENT_RIDE_RETENTION_MS } from "./liveBusFreshness";
 import { filterActiveBusEntries } from "./activeBusEntries";
 import {
   millisecondsUntilNextPrune,
@@ -43,7 +43,55 @@ describe("live bus snapshot expiry", () => {
     expect(pruneExpiredLiveBuses(snapshot, now + 15_000 + BUS_EXPIRY_MS)).toEqual({});
   });
 
-  it("expires a stale active ride with its telemetry, like an offline device", () => {
+  const silentRide = (ageMs: number, extra: Record<string, unknown> = {}) => ({
+    timestamp: now - ageMs, status: "active", sessionId: "session_1", tripState: "in_service", direction: "forward",
+    deviceState: "offline", ...extra,
+  });
+
+  it("keeps a ride in service through a tracker outage and drops it 90 minutes after its last fix", () => {
+    expect(SILENT_RIDE_RETENTION_MS).toBe(90 * 60_000);
+    const minute = (age: number) => ({ ride: silentRide(age * 60_000) });
+    for (const age of [5, 45, 89]) {
+      expect(pruneExpiredLiveBuses(minute(age), now)).toEqual(minute(age));
+      expect(millisecondsUntilNextPrune(minute(age), now)).toBe((90 - age) * 60_000);
+    }
+    expect(pruneExpiredLiveBuses(minute(90), now)).toEqual({});
+    expect(millisecondsUntilNextPrune(minute(90), now)).toBe(0);
+  });
+
+  it.each([
+    ["awaiting departure", { tripState: "pre_departure" }],
+    ["with its direction pending", { directionState: "pending" }],
+    ["without a direction", { direction: undefined }],
+    ["paused", { automaticServicePaused: true }],
+    ["without a session", { sessionId: undefined }],
+    ["that ended", { status: "offline" }],
+  ])("still expires a silent ride %s with its telemetry", (_case, change) => {
+    expect(pruneExpiredLiveBuses({ bus: silentRide(BUS_EXPIRY_MS, change) }, now)).toEqual({});
+    expect(millisecondsUntilNextPrune({ bus: silentRide(BUS_EXPIRY_MS, change) }, now)).toBe(0);
+    expect(millisecondsUntilNextPrune({ bus: silentRide(BUS_EXPIRY_MS - 1, change) }, now)).toBe(1);
+  });
+
+  it("drops a completed ride at once, however recent its last fix", () => {
+    expect(pruneExpiredLiveBuses({ bus: silentRide(0, { tripState: "completed" }) }, now)).toEqual({});
+  });
+
+  // The store re-arms a timer from millisecondsUntilNextPrune: if it said "now"
+  // for an entry pruning keeps, that timer would fire every millisecond.
+  it("never asks for an immediate prune that removes nothing", () => {
+    const changes: Record<string, unknown>[] = [{}, { tripState: "pre_departure" }, { directionState: "pending" },
+      { deviceState: "online" }, { timestamp: undefined }, { timestamp: NaN }, { status: "offline" }, { tripState: "completed" }];
+    for (const change of changes) {
+      for (const age of [-15_000, 0, BUS_EXPIRY_MS - 1, BUS_EXPIRY_MS, BUS_EXPIRY_MS + 1,
+        SILENT_RIDE_RETENTION_MS - 1, SILENT_RIDE_RETENTION_MS, SILENT_RIDE_RETENTION_MS + 1]) {
+        const snapshot = { bus: silentRide(age, change) };
+        const removed = pruneExpiredLiveBuses(snapshot, now) !== snapshot;
+        expect([change, age, millisecondsUntilNextPrune(snapshot, now) === 0]).toEqual([change, age, removed]);
+      }
+    }
+  });
+
+  it("expires a stale device and a stale ride that never got a direction, like an offline device", () => {
     const snapshot: LiveBusSnapshot = {
       active: {
         timestamp: now - BUS_EXPIRY_MS,

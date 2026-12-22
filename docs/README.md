@@ -54,7 +54,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.9 | Current | 2026-12-02 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 4.1 | Current | 2026-12-15 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 5.3 | Current | 2026-12-15 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 5.4 | Current | 2026-12-22 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 5.1 | Current | 2026-12-15 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
@@ -69,8 +69,8 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.11 | Current | 2026-12-10 |
-| EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 4.1 | Current | 2026-12-15 |
+| EKI-ARC-001 | [Eki Architecture](design/ARCHITECTURE.md) | 2.12 | Current | 2026-12-22 |
+| EKI-ARC-002 | [Eki High-Level Design](design/HIGH_LEVEL_DESIGN.md) | 4.2 | Current | 2026-12-22 |
 | EKI-ARC-003 | [Low-Level Design](design/LOW_LEVEL_DESIGN.md) | 5.5 | Current | 2026-12-22 |
 | EKI-ARC-004 | [Tracking Algorithms](design/TRACKING_ALGORITHMS.md) | 5.6 | Current | 2026-12-22 |
 
@@ -105,7 +105,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 7.2 | Current | 2026-12-16 |
+| EKI-DAT-001 | [Firebase Data Model](data/FIREBASE_DATA_MODEL.md) | 7.3 | Current | 2026-12-22 |
 | EKI-DAT-002 | [Eki Storage Architecture](data/STORAGE_ARCHITECTURE.md) | 3.0 | Current | 2026-12-08 |
 
 ### 4.8 Security (SEC)
@@ -136,11 +136,11 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-006 | [University Deployment Checklist](operations/UNIVERSITY_DEPLOYMENT_CHECKLIST.md) | 1.8 | Current | 2026-12-02 |
 | EKI-OPS-007 | [Firestore Index Deployment](operations/FIRESTORE_INDEX_DEPLOYMENT.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-008 | [Field Capture](operations/FIELD_CAPTURE.md) | 1.1 | Current | 2026-11-07 |
-| EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 5.1 | Current | 2026-12-16 |
+| EKI-OPS-009 | [Automatic GNSS Service](operations/AUTOMATIC_GNSS_SERVICE.md) | 5.2 | Current | 2026-12-22 |
 | EKI-OPS-010 | [Architecture Risk Register](operations/ARCHITECTURE_RISK_REGISTER.md) | 6.1 | Current | 2026-12-16 |
 | EKI-OPS-011 | [Production Readiness Audit](operations/PRODUCTION_READINESS_AUDIT.md) | 1.1 | Historical | 2026-11-30 |
 | EKI-OPS-012 | [API Read Caching and Compatibility Retirement](operations/API_READS_AND_RETIREMENT.md) | 1.3 | Current | 2026-11-07 |
-| EKI-OPS-013 | [Browser Telemetry Trace](operations/BROWSER_TELEMETRY_TRACE.md) | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-013 | [Browser Telemetry Trace](operations/BROWSER_TELEMETRY_TRACE.md) | 1.2 | Current | 2026-12-22 |
 | EKI-OPS-014 | [Matching and Stale Presence Scans](operations/MATCHING_AND_LIFECYCLE_SCANS.md) | 1.3 | Current | 2026-12-16 |
 | EKI-OPS-015 | [Passenger Account Deletion](operations/PRIVACY_DELETION.md) | 1.6 | Current | 2026-12-08 |
 | EKI-OPS-016 | [Realtime Transport Measurements](operations/REALTIME_TRANSPORT_MEASUREMENTS.md) | 1.1 | Current | 2026-11-07 |
@@ -154,7 +154,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-OPS-024 | [Telemetry Ingestion Load Test](operations/TELEMETRY_INGESTION_LOAD_TEST.md) | 1.3 | Current | 2026-12-02 |
 | EKI-OPS-025 | [Telemetry Latency Baseline](operations/TELEMETRY_LATENCY_BASELINE.md) | 1.0 | Current | 2026-10-30 |
 | EKI-OPS-026 | [Worker Leadership and Fencing](operations/WORKER_LEADERSHIP.md) | 2.7 | Current | 2026-12-16 |
-| EKI-OPS-027 | [Bounded Work Admission](operations/WORK_ADMISSION.md) | 1.4 | Current | 2026-12-16 |
+| EKI-OPS-027 | [Bounded Work Admission](operations/WORK_ADMISSION.md) | 1.5 | Current | 2026-12-22 |
 | EKI-OPS-028 | [ngrok Removal and Managed Firebase Backend Migration](operations/NGROK_REMOVAL_AND_FIREBASE_BACKEND_MIGRATION.md) | 1.7 | Proposed | 2026-12-16 |
 | EKI-OPS-029 | [Staging Runtime Configuration](operations/STAGING_RUNTIME_CONFIG.md) | 1.14 | Current | 2026-12-13 |
 | EKI-OPS-030 | [Running the Backend on a VPS (Backup Path)](../deploy/vps/README.md) | 1.1 | Current | 2026-11-07 |

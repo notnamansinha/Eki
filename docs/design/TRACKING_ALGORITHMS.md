@@ -583,7 +583,7 @@ Estimates are heuristic. They use no live traffic data and no historical speeds;
 
 ### 9.1 States
 
-`liveBusHealth` (`frontend/src/lib/liveBusHealth.ts:42`) gives one answer, shared by the header, map notice, marker, estimates and boarding, to the question of whether the shown location is live. Transport freshness and GNSS validity are separate inputs; ride lifecycle is not one.
+`liveBusHealth` (`frontend/src/lib/liveBusHealth.ts:43`) gives one answer, shared by the header, map notice, marker, estimates and boarding, to the question of whether the shown location is live. Transport freshness and GNSS validity are separate inputs; ride lifecycle is not one.
 
 ```mermaid
 stateDiagram-v2
@@ -604,39 +604,40 @@ Figure 4. Live health of one bus as seen by a browser.
 
 | State, checked in order | Condition | Title shown | Source |
 |---|---|---|---|
-| `offline` | `deviceState` is `offline` | Bus offline | `liveBusHealth.ts:48` |
-| `gnss_lost` | `signalState` is `gnss_lost` or `motionState` is `uncertain` | GPS signal lost | `liveBusHealth.ts:38` |
-| `lost` | No valid receipt time, or age more than `SIGNAL_LOST_MS` | Live tracking lost | `liveBusHealth.ts:51` |
-| `delayed` | Age more than `LIVE_DELAYED_MS` | Updates delayed | `liveBusHealth.ts:54` |
-| `live` | Otherwise | Live | `liveBusHealth.ts:54` |
+| `offline` | `deviceState` is `offline` | Tracker offline | `liveBusHealth.ts:50` |
+| `gnss_lost` | `signalState` is `gnss_lost` or `motionState` is `uncertain` | GPS signal lost | `liveBusHealth.ts:39` |
+| `lost` | No valid receipt time, or age more than `SIGNAL_LOST_MS` | Live tracking lost | `liveBusHealth.ts:53` |
+| `delayed` | Age more than `LIVE_DELAYED_MS` | Updates delayed | `liveBusHealth.ts:56` |
+| `live` | Otherwise | Live | `liveBusHealth.ts:56` |
 
 `gnss_lost` holds through the silence after a loss packet, because the cause is known.
 
 | Constant | Value | Source |
 |---|---|---|
-| `BUS_EXPIRY_MS` | `NEXT_PUBLIC_BUS_EXPIRY_MS`, default 300 s: retention of a last known point | `frontend/src/lib/liveBusFreshness.ts:11` |
-| `SIGNAL_LOST_MS` | min(30 s, half of `BUS_EXPIRY_MS`) | `liveBusFreshness.ts:21` |
-| `LIVE_DELAYED_MS` | min(12 s, `SIGNAL_LOST_MS`) | `liveBusFreshness.ts:22` |
-| Accepted receipt skew | `backendReceivedAt` is used when it lies from 10 s before to 10 s after the fix time, else the fix time, so a fix that arrived late is aged from its sample (BX-12) | `liveBusFreshness.ts:27-43` |
-| Future tolerance | A receipt more than 10 s ahead of the server clock is invalid | `liveBusFreshness.ts:49` |
+| `BUS_EXPIRY_MS` | `NEXT_PUBLIC_BUS_EXPIRY_MS`, default 300 s: retention of a last known point, except a ride in service | `frontend/src/lib/liveBusFreshness.ts:11` |
+| `SILENT_RIDE_RETENTION_MS` | 90 min: how long passengers keep an unpaused ride in service after its last fix. The backend uses the same value for the catalog's `inServiceReceipts` | `liveBusFreshness.ts:21`, `frontend/src/lib/liveBusSnapshot.ts:31` |
+| `SIGNAL_LOST_MS` | min(30 s, half of `BUS_EXPIRY_MS`) | `liveBusFreshness.ts:29` |
+| `LIVE_DELAYED_MS` | min(12 s, `SIGNAL_LOST_MS`) | `liveBusFreshness.ts:30` |
+| Accepted receipt skew | `backendReceivedAt` is used when it lies from 10 s before to 10 s after the fix time, else the fix time, so a fix that arrived late is aged from its sample (BX-12) | `liveBusFreshness.ts:35-51` |
+| Future tolerance | A receipt more than 10 s ahead of the server clock is invalid | `liveBusFreshness.ts:57` |
 
 Age is measured on the server timeline: `serverNow()` is the device clock corrected by the RTDB `.info/serverTimeOffset` estimate (`frontend/src/lib/serverClock.ts:16`).
 
 ### 9.2 Deadline clock
 
-`useLiveHealthClock` (`frontend/src/hooks/useLiveHealthClock.ts:16`) sets one timer to the next instant at which any watched bus can change state without new data: receipt plus 12 s, plus 30 s, or plus `BUS_EXPIRY_MS` (`liveBusHealth.ts:61`). While a bus is degraded it also refreshes every 5 s so that the age text keeps counting. It re-evaluates on tab focus, visibility and network return. The browser therefore degrades a silent bus on time even when the backend has stopped and no snapshot arrives.
+`useLiveHealthClock` (`frontend/src/hooks/useLiveHealthClock.ts:16`) sets one timer to the next instant at which any watched bus can change state without new data: receipt plus 12 s, plus 30 s, or plus `BUS_EXPIRY_MS` (`liveBusHealth.ts:63`). While a bus is degraded it also refreshes every 5 s so that the age text keeps counting; from 5 minutes on, the text gives the clock time of the last fix instead. It re-evaluates on tab focus, visibility and network return. The browser therefore degrades a silent bus on time even when the backend has stopped and no snapshot arrives.
 
 ### 9.3 What the passenger interface withholds
 
 | Item | `live` | `delayed` | `gnss_lost` | `lost` or `offline` | Source |
 |---|---|---|---|---|---|
-| Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:512-513`, `liveBusHealth.ts:93` |
+| Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:512-513`, `liveBusHealth.ts:107` |
 | "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:657-658` |
 | Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:795-798` |
 | New boarding (bus selectable) | Allowed | Allowed | Withheld | Withheld | `frontend/src/lib/passengerAvailability.ts:10` |
-| Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:708` |
+| Ride chat | Available | Available | Available | Available: it follows the open ride the passenger joined | `frontend/src/components/passenger/PassengerWorkspace.tsx:722` |
 
-Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:190`), and after a live read error (`PassengerWorkspace.tsx:682`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:652-655`). Stop progress from `currentStopIndex` stays visible in every state.
+Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:190`), and after a live read error (`PassengerWorkspace.tsx:696`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:652-655`). Stop progress from `currentStopIndex` stays visible in every state.
 
 ### 9.4 What the administrator interface withholds
 

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 7.2 | Current | 2026-12-16 |
+| EKI-DAT-001 | 7.3 | Current | 2026-12-22 |
 
 ## 1. Purpose
 
@@ -190,7 +190,7 @@ Configured geometry is never stored here; it comes from `routes/{routeId}`.
 
 ### 3.3 `publicRouteBuses/route:{routeId}`
 
-The browser-readable projection of live nodes, materialized by the leader (`backend/src/services/liveBusProjection.ts:108`, writes in `backend/src/services/liveBusProjectionWriter.ts:68`). The leader claims a route once with a transaction on the whole node, then publishes each change to one bus as a multi-path update of only the changed fields, with `null` for a removed field or bus. The security rules accept that update only from the leader's rules-bound writer identity, with the stored `_workerGeneration` and the next `revision` ([live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md)).
+The browser-readable projection of live nodes, materialized by the leader (`backend/src/services/liveBusProjection.ts:117`, writes in `backend/src/services/liveBusProjectionWriter.ts:68`). The leader claims a route once with a transaction on the whole node, then publishes each change to one bus as a multi-path update of only the changed fields, with `null` for a removed field or bus. The security rules accept that update only from the leader's rules-bound writer identity, with the stored `_workerGeneration` and the next `revision` ([live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md)).
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -224,17 +224,17 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 
 | Field | Type | Meaning |
 |---|---|---|
-| `values/route:{routeId}` | object | `{active, available, freshestAt, activeReceipts[], availableReceipts[]}`. Receipts are floored to 30 s; an online bus counts while its receipt is at most 90 s old (`liveBusProjection.ts:81-104`, `routeAvailability`). A paused bus, carrying `automaticServicePaused` or `automaticServiceState: "paused"`, is not counted |
+| `values/route:{routeId}` | object | `{active, available, freshestAt, activeReceipts[], availableReceipts[], inServiceReceipts[]}`. Receipts are floored to 30 s; an online bus counts while its receipt is at most 90 s old (`liveBusProjection.ts:114-148`, `routeAvailability`). A paused bus, carrying `automaticServicePaused` or `automaticServiceState: "paused"`, is not counted. `inServiceReceipts` holds the last fix of each unpaused ride in service, reporting or silent, for up to 90 min, so the app can say when a silent bus was last seen; it does not affect the counts |
 | `revisions/route:{routeId}`, `generations/route:{routeId}` | integer | Private publication lineage |
 | `_workerGeneration` | integer | Publisher generation |
 
-Writer: leader. Reader: the passenger route list (`frontend/src/hooks/useLiveRouteCatalog.ts:42`). Client rule: `values` read, signed in (`database.rules.json:24`).
+Writer: leader. Reader: the passenger route list (`frontend/src/hooks/useLiveRouteCatalog.ts:49`). Client rule: `values` read, signed in (`database.rules.json:24`).
 
 Retention: the leader prunes routes deleted in Firestore, 5 minutes after it starts and then hourly (`backend/src/services/routeCatalogPrune.ts`). A `route:{routeId}` key in `values`, `revisions` or `generations` whose `routes/{routeId}` document no longer exists, with no `activeBuses` node naming the route and no bus in `publicRouteBuses/route:{routeId}/buses`, loses its three entries and its `publicRouteBuses` node. Both writes are fenced worker transactions, and each route is pruned in the same queue as its publications. A recovery pass never works on a route while that route is being pruned, and the leader remembers the routes it pruned: a pass that listed one before the prune skips it, rather than restoring its node and catalog entry, until a bus on that route registers it again. Recovery does not wait for publications, so a bus that keeps updating does not hold up readiness. A run costs one catalog read and one Firestore read per catalog route; a deleted route adds one indexed `activeBuses` query and two transactions.
 
 ### 3.5 `clientProjectionStatus/public`
 
-`{schemaVersion: 1 or 2, ready: boolean}`. Version 1 is the full bus record; version 2 is published only when `LIVE_PROJECTION_PUBLIC_FORMAT=packed` and means every bus carries its fast fields in the packed leaf `f` (Section 3.3). The browser accepts both. The leader sets `ready` once the startup backfill of the public projection has settled. Browsers treat a missing, incompatible or not-ready status as "live updates unavailable", not as an empty fleet (`frontend/src/hooks/useLiveRouteCatalog.ts:34`). Client rule: `public` read, signed in (`database.rules.json:28`).
+`{schemaVersion: 1 or 2, ready: boolean}`. Version 1 is the full bus record; version 2 is published only when `LIVE_PROJECTION_PUBLIC_FORMAT=packed` and means every bus carries its fast fields in the packed leaf `f` (Section 3.3). The browser accepts both. The leader sets `ready` once the startup backfill of the public projection has settled. Browsers treat a missing, incompatible or not-ready status as "live updates unavailable", not as an empty fleet (`frontend/src/hooks/useLiveRouteCatalog.ts:41`). Client rule: `public` read, signed in (`database.rules.json:28`).
 
 ### 3.6 Backend-only paths
 

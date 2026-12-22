@@ -140,10 +140,22 @@ describe("one untrusted packet must not reset the passenger's boarding card or c
     expect(chat.mounts).toBe(mountsBefore);
   }, 20_000);
 
-  it("hides chat when live tracking is lost and the Back button then really goes back", async () => {
+  it.each([["stale", "Live tracking lost"], ["offline", "Tracker offline"]])("keeps an open live chat while the tracker is silent (%s): the ride goes on without it", async (scenario, title) => {
+    const user = await openChatOnBoard();
+    const mountsBefore = chat.mounts;
+    act(() => setScenario(scenario));
+    await screen.findByText(title);
+    expect(screen.getByText("QA chat")).toBeTruthy();
+    expect(chat.mounts).toBe(mountsBefore);
+    await user.click(screen.getByRole("button", { name: "Close live chat" }));
+    expect(screen.queryByText("QA chat")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Open live chat" })).toBeTruthy();
+  }, 20_000);
+
+  it("hides chat when the bus leaves the live data and the Back button then really goes back", async () => {
     await openChatOnBoard();
-    act(() => setScenario("stale"));
-    await screen.findByText("Live tracking lost");
+    act(() => setScenario("empty"));
+    await screen.findByText("Waiting for live bus data…");
     expect(screen.queryByText("QA chat")).toBeNull();
     expect(screen.queryByRole("button", { name: "Close live chat" })).toBeNull();
     expect(screen.getByRole("button", { name: "Back to home" })).toBeTruthy();

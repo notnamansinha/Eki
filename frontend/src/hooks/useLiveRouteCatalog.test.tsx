@@ -11,7 +11,7 @@ vi.mock("@/lib/firebaseDatabase", () => ({ rtdb: {} }));
 vi.mock("@/lib/authState", () => ({ waitForAuth: async () => {}, getAuthVerificationGeneration: () => state.generation }));
 vi.mock("./useAuth", () => ({ useAuth: () => ({ user: state.user, loading: false, roleError: null }) }));
 import { useLiveRouteCatalog } from "./useLiveRouteCatalog";
-import { CATALOG_RECEIPT_BUCKET_MS, SIGNAL_LOST_MS as LIVE_SIGNAL_LOST_MS } from "@/lib/liveBusFreshness";
+import { CATALOG_RECEIPT_BUCKET_MS, SIGNAL_LOST_MS as LIVE_SIGNAL_LOST_MS, SILENT_RIDE_RETENTION_MS } from "@/lib/liveBusFreshness";
 // Catalog receipts are 30 s leases: one bucket of allowance beyond live signal loss.
 const SIGNAL_LOST_MS = LIVE_SIGNAL_LOST_MS + CATALOG_RECEIPT_BUCKET_MS;
 import { setServerTimeOffset } from "@/lib/serverClock";
@@ -88,6 +88,43 @@ describe("route catalog freshness and access", () => {
     act(() => { ready(); emit(catalogPath, { "route:legacy": { active: 8 }, "route:bad": { active: 1, activeReceipts: [NaN] } }); });
     expect(result.current.catalog.legacy.active).toBe(0);
     expect(result.current.catalog.bad).toBeUndefined();
+  });
+  it("says when a ride whose tracker is silent was last seen, without counting it as live, for 90 minutes", async () => {
+    const lastFix = Date.now() - 45 * 60_000; const { result } = renderHook(() => useLiveRouteCatalog()); await act(flush);
+    act(() => { ready(); emit(catalogPath, { "route:A": { active: 0, available: 0, freshestAt: 0, inServiceReceipts: [lastFix - 600_000, lastFix] } }); });
+    expect(result.current.catalog.A).toMatchObject({ active: 0, available: 0, lastSeenAt: lastFix });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SILENT_RIDE_RETENTION_MS - 45 * 60_000 - 1_000); });
+    expect(result.current.catalog.A.lastSeenAt).toBe(lastFix);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(result.current.catalog.A.lastSeenAt).toBeUndefined();
+  });
+  it("hands over from live to last seen when the tracker goes silent, with no further write", async () => {
+    const at = Date.now(); const { result } = renderHook(() => useLiveRouteCatalog()); await act(flush);
+    act(() => { ready(); emit(catalogPath, { "route:A": { active: 1, available: 0, freshestAt: at, activeReceipts: [at], inServiceReceipts: [at] } }); });
+    for (let second = 0; second <= 120; second++) {
+      const { active, available, lastSeenAt } = result.current.catalog.A;
+      expect([second, active + available > 0 || lastSeenAt === at]).toEqual([second, true]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    }
+    expect(result.current.catalog.A).toMatchObject({ active: 0, lastSeenAt: at });
+    // The ride ended: gone with that delivery.
+    act(() => emit(catalogPath, { "route:A": { active: 0, available: 0, freshestAt: 0 } }));
+    expect(result.current.catalog.A.lastSeenAt).toBeUndefined();
+  });
+  it("judges the last-seen time on the server timeline and ignores a far future one", async () => {
+    const serverTime = 1_800_000_000_000; vi.setSystemTime(serverTime + 2 * 60 * 60_000);
+    const { result } = renderHook(() => useLiveRouteCatalog()); await act(flush);
+    act(() => { emit(".info/serverTimeOffset", -2 * 60 * 60_000); ready(); emit(catalogPath, {
+      "route:A": { active: 0, available: 0, freshestAt: 0, inServiceReceipts: [serverTime - 600_000] },
+      "route:B": { active: 0, available: 0, freshestAt: 0, inServiceReceipts: [serverTime + 10_001] } }); });
+    expect(result.current.catalog.A.lastSeenAt).toBe(serverTime - 600_000);
+    expect(result.current.catalog.B.lastSeenAt).toBeUndefined();
+  });
+  it.each([undefined, null, "soon", [NaN], ["1"], { at: 1 }])("keeps a route whose in-service receipts are missing or malformed (%j), as from an older backend", async inServiceReceipts => {
+    const at = Date.now(); const { result } = renderHook(() => useLiveRouteCatalog()); await act(flush);
+    act(() => { ready(); emit(catalogPath, { "route:A": { active: 1, available: 0, freshestAt: at, activeReceipts: [at], inServiceReceipts } }); });
+    expect(result.current.catalog.A).toMatchObject({ active: 1, available: 0 });
+    expect(result.current.catalog.A.lastSeenAt).toBeUndefined();
   });
   it("accepts projection schemaVersion 1 and 2 and rejects any other version", async () => {
     const { result } = renderHook(() => useLiveRouteCatalog()); await act(flush);

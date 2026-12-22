@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 5.3 | Current | 2026-12-15 |
+| EKI-GEN-005 | 5.4 | Current | 2026-12-22 |
 
 ## 1. Purpose
 
@@ -168,10 +168,10 @@ All frontend variables are `NEXT_PUBLIC_*` values: Next.js compiles them into th
 | `NEXT_PUBLIC_BACKEND_URL` | Yes | None | Backend origin for all HTTP commands, without a path or query. HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]`. The build writes this origin into the Hosting CSP `connect-src`. | `src/lib/apiClient.ts` and callers, `scripts/update-csp.mjs` |
 | `NEXT_PUBLIC_SITE_URL` | No | `https://bustrack-be165.web.app` | Canonical origin for metadata, `robots.txt` and the sitemap. Must be an origin without path, query, fragment or credentials. HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]` outside production builds. | `src/lib/siteMetadata.ts` |
 | `NEXT_PUBLIC_SITE_INDEXING` | No | Enabled | `false` disables search indexing and sitemap discovery; any other value enables them. Use `false` for every non-production build except the staging host, which stays indexable as the public pilot until the production project exists ([OPS-04](operations/ARCHITECTURE_RISK_REGISTER.md#311-ops-04-the-staging-host-is-indexable-without-access-control)). | `src/lib/siteMetadata.ts` |
-| `NEXT_PUBLIC_SERVICE_TIME_ZONE` | No | `Asia/Kolkata` | IANA time zone for ride history timestamps, and the zone Fleet & People names for vehicle route times. Keep it equal to the backend's `SERVICE_TIME_ZONE`. | `src/components/admin/RideHistoryPanel.tsx`, `src/components/admin/FleetManagementPanel.tsx` |
+| `NEXT_PUBLIC_SERVICE_TIME_ZONE` | No | `Asia/Kolkata` | IANA time zone for ride history timestamps and passengers' last-seen times, and the zone Fleet & People names for vehicle route times. Keep it equal to the backend's `SERVICE_TIME_ZONE`. | `src/components/admin/RideHistoryPanel.tsx`, `src/components/admin/FleetManagementPanel.tsx`, `src/lib/liveBusHealth.ts` |
 | `NEXT_PUBLIC_PASSENGER_BUS_START_TIME` | No | `8:00 am` | Service start time shown to passengers when no bus is running and the admin setting is empty. | `src/config/passenger.ts` |
 | `NEXT_PUBLIC_DEMO_RIDE` | No | Disabled | `true` lists the demo ride in Live routes; unset or any other value hides it. Leave it unset for deployed builds: it is for recordings and the [demo ride fixture](e2e/demo-ride/README.md), and the app tour has its own ride. The demo ride is a scripted bus simulated in the browser, marked "Not a real bus", that never contacts Firebase or the backend ([SRS FR-PAS-059](requirements/SOFTWARE_REQUIREMENTS_SPECIFICATION.md#325-boarding)). | `src/lib/demoRide.ts` |
-| `NEXT_PUBLIC_BUS_EXPIRY_MS` | No | `300000` | How long a silent bus stays on the passenger map and route list; Live Ops never removes it. The passenger "Live tracking lost" threshold is the smaller of 30 s and half this value; "Updates delayed" is the smaller of 12 s and that threshold. | `src/lib/liveBusFreshness.ts` |
+| `NEXT_PUBLIC_BUS_EXPIRY_MS` | No | `300000` | How long a silent bus stays on the passenger map; Live Ops never removes it. A ride in service stays for 90 minutes instead (a constant), labelled as not live. The passenger "Live tracking lost" threshold is the smaller of 30 s and half this value; "Updates delayed" is the smaller of 12 s and that threshold. | `src/lib/liveBusFreshness.ts` |
 | `NEXT_PUBLIC_BUILD_VERSION` | No | Empty | Build label that the passenger **Profile** footer shows as `build <value>`; the footer omits it when empty. No workflow sets it. | `src/config/university.ts`, `src/components/passenger/AccountTab.tsx` |
 | `NEXT_PUBLIC_BUILD_DATE` | No | Empty | Build date that the same footer shows after the build label; omitted when empty. No workflow sets it. | `src/config/university.ts`, `src/components/passenger/AccountTab.tsx` |
 

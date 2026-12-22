@@ -6,6 +6,7 @@ import {
   isLiveBusTimestamp,
   liveBusFreshnessTimestamp,
 } from "./liveBusFreshness";
+import { formatStopTime } from "./passengerRouteSchedule";
 
 /**
  * One passenger-facing answer to "is this location live?", shared by the
@@ -42,8 +43,9 @@ export function liveBusGnssLost(bus: LiveBusHealthInput): boolean {
 export function liveBusHealth(bus: LiveBusHealthInput, now = serverNow()): LiveBusHealth {
   const lastUpdateAt = liveBusFreshnessTimestamp(bus);
   // A receipt beyond the accepted clock skew has no meaningful age; never
-  // render it as "just now" next to "lost".
-  const ageMs = lastUpdateAt === undefined || !isLiveBusTimestamp(lastUpdateAt, now) ? undefined : Math.max(0, now - lastUpdateAt);
+  // render it as "just now" next to "lost". An old one does: a silent ride
+  // stays on the map, so it must be able to say when it was last seen.
+  const ageMs = lastUpdateAt === undefined || !isLiveBusTimestamp(lastUpdateAt, now, Infinity) ? undefined : Math.max(0, now - lastUpdateAt);
   const timing = { ...(lastUpdateAt !== undefined ? { lastUpdateAt } : {}), ...(ageMs !== undefined ? { ageMs } : {}) };
   if (bus.deviceState === "offline") return { state: "offline", ...timing };
   // The silence after a loss packet has a known cause: keep saying so.
@@ -74,6 +76,16 @@ export function formatUpdateAge(ageMs: number | undefined): string {
   return "over an hour ago";
 }
 
+const lastSeenClock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  timeZone: process.env.NEXT_PUBLIC_SERVICE_TIME_ZONE || "Asia/Kolkata",
+});
+
+/** The clock time of a last fix where the bus runs, written like the published stop times. */
+export function formatLastSeen(at: number): string {
+  return formatStopTime(lastSeenClock.format(at));
+}
+
 export interface LiveBusHealthDescription {
   tone: "live" | "warning" | "danger";
   title: string;
@@ -85,7 +97,9 @@ export interface LiveBusHealthDescription {
 
 /** Plain-language status. Silence alone cannot say which component failed. */
 export function describeLiveBusHealth(health: LiveBusHealth): LiveBusHealthDescription {
-  const age = formatUpdateAge(health.ageMs);
+  // Past the live window a clock time says more than a growing count of minutes.
+  const lastSeen = health.ageMs !== undefined && health.lastUpdateAt !== undefined ? formatLastSeen(health.lastUpdateAt) : undefined;
+  const age = lastSeen && health.ageMs! >= BUS_EXPIRY_MS ? `at ${lastSeen}` : formatUpdateAge(health.ageMs);
   switch (health.state) {
     case "live":
       return { tone: "live", title: "Live", detail: `Location updated ${age}.`, summary: `Updated ${age}` };
@@ -101,7 +115,10 @@ export function describeLiveBusHealth(health: LiveBusHealth): LiveBusHealthDescr
         detail: `Last location update ${age}. The bus is shown where it was last seen; it is not live.`,
         summary: `Last update ${age} · not live` };
     case "offline":
-      return { tone: "danger", title: "Bus offline", detail: "This bus is not reporting. The last known location is not live.",
-        summary: "Not reporting · not live" };
+      return lastSeen
+        ? { tone: "danger", title: "Tracker offline", detail: `Last seen ${lastSeen}. The bus is shown where it was last seen; it is not live.`,
+          summary: `Last seen ${lastSeen} · not live` }
+        : { tone: "danger", title: "Tracker offline", detail: "This tracker is not reporting. The last known location is not live.",
+          summary: "Not reporting · not live" };
   }
 }
