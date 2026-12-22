@@ -59,7 +59,8 @@ describe("device diagnostics payload", () => {
     });
 
     it("rejects outage fields without the connection fields", () => {
-      const { gnssFixAvailable: _fix, gnssNoFixMs: _age, lastTelemetryResponseCode: _code, ...rest } = outage();
+      const rest: Record<string, unknown> = outage();
+      for (const field of ["gnssFixAvailable", "gnssNoFixMs", "lastTelemetryResponseCode"]) delete rest[field];
       expect(parseDeviceDiagnosticsValue(rest)).toEqual({ ok: false });
     });
 
