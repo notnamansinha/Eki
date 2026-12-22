@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 8.3 | Current | 2026-12-15 |
+| EKI-API-001 | 8.4 | Current | 2026-12-22 |
 
 ## 1. Introduction
 
@@ -255,8 +255,8 @@ These operations use the device credential, bypass the browser limiters and are 
 `POST /api/devices/:deviceId/diagnostics`
 
 - Caller: device.
-- Request: a closed object of at most 1 KiB with `firmwareVersion`, `uptimeMs`, `freeHeapBytes`, `rssiDbm`, `queueDepth`, `queueHighWater`, `queueOverflowDrops`, `queueStaleDrops`, `acceptedFixes`, `rejectedFixes`, `nmeaChecksumFailures`, `uartBufferOverflows`, `uartFifoOverflows`, `resetTotal`, `fault` (`none` or `credential-rejected`), `flashEncryption`, `secureBoot` and `timestamp`. The fields `gnssFixAvailable`, `gnssNoFixMs` and `lastTelemetryResponseCode` are optional but must be sent together.
-- Success: 202 `{"accepted":true}`. The report replaces `_device_diagnostics/{deviceId}`, with the registry `busId` and `routeId` and a server `receivedAt`.
+- Request: a closed object of at most 1 KiB with `firmwareVersion`, `uptimeMs`, `freeHeapBytes`, `rssiDbm`, `queueDepth`, `queueHighWater`, `queueOverflowDrops`, `queueStaleDrops`, `acceptedFixes`, `rejectedFixes`, `nmeaChecksumFailures`, `uartBufferOverflows`, `uartFifoOverflows`, `resetTotal`, `fault` (`none` or `credential-rejected`), `flashEncryption`, `secureBoot` and `timestamp`. The fields `gnssFixAvailable`, `gnssNoFixMs` and `lastTelemetryResponseCode` are optional but must be sent together. With them the device may also send `resetReason`, `wifiDownMs`, `noInternetMs`, `wifiRejoins` and `uplinkRestarts`, again all together.
+- Success: 202 `{"accepted":true}`. The report replaces `_device_diagnostics/{deviceId}`, with the registry `busId` and `routeId` and a server `receivedAt`. A report with the outage fields is also logged as `[Devices] Tracker health`.
 - Errors: 400 invalid ID or payload; 401; 403 device without a usable assignment; 429 failed credential budget or ingress limit, with `Retry-After`; 503.
 
 #### 3.2.3 Check for a firmware release

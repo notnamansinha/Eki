@@ -9,6 +9,7 @@
 #include "secrets.h"
 #include "telemetry_policy.h"
 #include "telemetry_queue.h"
+#include "uplink_recovery_policy.h"
 #include "encrypted_checkpoint.h"
 #include "reset_stats.h"
 #include <Arduino.h>
@@ -283,8 +284,15 @@ static_assert(
   std::is_trivial<eki::reset::ResetStats>::value,
   "RTC no-init reset stats must not be rewritten by a global constructor."
 );
+// Outage totals survive resets the same way, so the first health report after
+// an outage can say what was missing: Wi-Fi, internet or power.
+RTC_NOINIT_ATTR eki::uplink::UplinkStats uplinkStats;
 static_assert(
-  sizeof(TelemetryQueue) + sizeof(eki::reset::ResetStats) <= 6 * 1024,
+  std::is_trivial<eki::uplink::UplinkStats>::value,
+  "RTC no-init uplink stats must not be rewritten by a global constructor."
+);
+static_assert(
+  sizeof(TelemetryQueue) + sizeof(eki::reset::ResetStats) + sizeof(eki::uplink::UplinkStats) <= 6 * 1024,
   "RTC telemetry state must retain at least 2 KiB of slow-memory headroom."
 );
 portMUX_TYPE telemetryQueueMux = portMUX_INITIALIZER_UNLOCKED;
@@ -382,6 +390,11 @@ void guardNetworkClientReuse() {
   tlsClient.guardNextRequest();
 }
 eki::connectivity::WifiRetrySupervisor wifiRetrySupervisor;
+// Publisher-task owned, like the retry schedule.
+eki::uplink::UplinkSupervisor uplinkSupervisor;
+eki::reset::ResetReason bootResetReason = eki::reset::ResetReason::Unknown;
+// A backend older than the outage fields answers 400 to them.
+bool diagnosticsOutageFieldsRejected = false;
 portMUX_TYPE deviceFaultMux = portMUX_INITIALIZER_UNLOCKED;
 eki::connectivity::FaultCode deviceFault = eki::connectivity::FaultCode::None;
 uint32_t uartBufferOverflowCount = 0;
@@ -970,6 +983,37 @@ void serviceConnectivity() {
     wifiRetrySupervisor.recordAttempt(now);
   }
   updateConnectivityFault();
+}
+
+// Repairs what the tracker can repair while the hotspot has no internet.
+void serviceUplink() {
+  const uint32_t now = millis();
+  const bool linkUp = stationLinkPresent();
+  uplinkSupervisor.observeLink(linkUp, now, uplinkStats);
+  if (credentialFaultActive) return;
+  switch (uplinkSupervisor.dueAction(linkUp, now, uplinkStats)) {
+    case eki::uplink::Action::RejoinWifi:
+      uplinkSupervisor.recordRejoin(now, uplinkStats);
+      Serial.printf("[Uplink] Wi-Fi is up but the backend is unreachable; rejoining Wi-Fi (rejoin %u).\n",
+        static_cast<unsigned>(uplinkStats.wifiRejoins));
+      attemptWifiConnection();
+      break;
+    case eki::uplink::Action::RestartDevice:
+#if EKI_FLEET_BUILD
+      // A reset before validation would roll a good candidate image back.
+      if (otaValidationPending) return;
+#endif
+      uplinkStats.recordRestart();
+      Serial.printf("[Uplink] No backend contact for %lu min; restarting (restart %u).\n",
+        static_cast<unsigned long>(
+          eki::uplink::restartDelayMs(uplinkStats.restartsSinceDelivery - 1) / 60000UL),
+        static_cast<unsigned>(uplinkStats.uplinkRestarts));
+      Serial.flush();
+      ESP.restart();
+      break;
+    case eki::uplink::Action::None:
+      break;
+  }
 }
 
 void configureWatchdog() {
@@ -1578,6 +1622,8 @@ PublishResult publishFix(const TelemetryFix &fix) {
   const int policyResponseCode = eki::telemetry::classifyIngressResponse(
     responseCode, http.header("Ngrok-Error-Code").c_str());
   lastTelemetryResponseCode = responseCode;
+  if (responseCode > 0) uplinkSupervisor.recordBackendAnswer(uplinkStats);
+  else uplinkSupervisor.recordTransportFailure(millis());
   const eki::telemetry::HttpResponseAction action =
     eki::telemetry::httpResponseAction(policyResponseCode);
   const uint32_t retryAfterMs = responseCode == 429 || responseCode == 503
@@ -1790,9 +1836,17 @@ void publishRemoteDiagnostic() {
   document["gnssFixAvailable"] = gnssAvailable;
   document["gnssNoFixMs"] = gnssAvailable ? 0 : elapsed(noFixStartedAt);
   document["lastTelemetryResponseCode"] = lastTelemetryResponseCode;
+  if (!diagnosticsOutageFieldsRejected) {
+    document["resetReason"] = eki::reset::resetReasonName(bootResetReason);
+    document["wifiDownMs"] = uplinkStats.wifiDownMs;
+    document["noInternetMs"] = uplinkStats.noInternetMs;
+    document["wifiRejoins"] = uplinkStats.wifiRejoins;
+    document["uplinkRestarts"] = uplinkStats.uplinkRestarts;
+  }
 
   char payload[1024]{};
-  const size_t payloadLength = eki::json::serializeCompletePayload(document, 21, payload, sizeof(payload));
+  const size_t payloadLength = eki::json::serializeCompletePayload(
+    document, diagnosticsOutageFieldsRejected ? 21 : 26, payload, sizeof(payload));
   if (payloadLength == 0 || payloadLength >= sizeof(payload)) {
     Serial.println("[Diagnostics] Refusing incomplete or oversized health payload.");
     scheduleRemoteDiagnosticRetry();
@@ -1842,6 +1896,9 @@ void collectDiagnosticResult() {
     consecutiveRemoteDiagnosticFailures = 0;
     remoteDiagnosticRetryDelayMs = 0;
   } else {
+    // Keep health reports working against a backend deployed before the outage
+    // fields; the next boot tries them again.
+    if (responseCode == 400) diagnosticsOutageFieldsRejected = true;
     Serial.printf(
       "[Diagnostics] Remote health failed (HTTP %d, %lums).\n",
       responseCode,
@@ -2243,6 +2300,7 @@ void publisherTask(void *) {
   for (;;) {
     esp_task_wdt_reset();
     serviceConnectivity();
+    serviceUplink();
     if (firmwareCredentialRejected.exchange(false)) latchCredentialFault();
     collectDiagnosticResult();
     reportNtpCrossCheck();
@@ -2356,6 +2414,8 @@ void setup() {
   const eki::reset::ResetReason bootReason = resetReasonFromEsp(espBootReason);
   resetStats.initializeOrRecover(configurationTag);
   resetStats.record(bootReason);
+  bootResetReason = bootReason;
+  uplinkStats.initializeOrRecover(configurationTag);
   const size_t gpsRxBuffer = gpsSerial.setRxBufferSize(GPS_RX_BUFFER_BYTES);
   gpsSerial.begin(9600, SERIAL_8N1, 16, 17);
   gpsSerial.onReceiveError(onGpsSerialError);
