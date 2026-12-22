@@ -335,10 +335,10 @@ The firmware runs on an ESP32 with a u-blox GNSS receiver on UART. Behaviour and
 
 | Task | Core | Responsibility | Source |
 |---|---|---|---|
-| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2517`, `main.cpp:540`, `main.cpp:111` |
-| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2502` |
-| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2497`, `main.cpp:123`, `telemetry_policy.h:589-590` |
-| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2488` |
+| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2518`, `main.cpp:540`, `main.cpp:111` |
+| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2503` |
+| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2498`, `main.cpp:123`, `telemetry_policy.h:589-590` |
+| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2489` |
 
 The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:122`, `main.cpp:268`).
 

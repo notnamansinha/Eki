@@ -116,6 +116,8 @@ class UplinkSupervisor {
   }
 
   void recordTransportFailure(uint32_t nowMs) {
+    // Nothing was sent since a stale failure, so it cannot date this outage.
+    if (failing_ && !failureIsFresh(nowMs)) outage_ = failing_ = false;
     openOutage(nowMs);
     if (!failing_) {
       failing_ = true;

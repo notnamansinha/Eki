@@ -1874,6 +1874,7 @@ void collectDiagnosticResult() {
   if (xQueueReceive(diagnosticResults, &result, 0) != pdTRUE) return;
   diagnosticInFlight = false;
   const int responseCode = result.status;
+  if (responseCode > 0) uplinkSupervisor.recordBackendAnswer(uplinkStats);
   if (responseCode == 401) {
     latchCredentialFault();
     Serial.println("[Diagnostics] Credential fault latched; repair registry or secrets.h, then restart. Changed secrets.h requires reflashing.");
@@ -2300,9 +2301,9 @@ void publisherTask(void *) {
   for (;;) {
     esp_task_wdt_reset();
     serviceConnectivity();
-    serviceUplink();
     if (firmwareCredentialRejected.exchange(false)) latchCredentialFault();
     collectDiagnosticResult();
+    serviceUplink();
     reportNtpCrossCheck();
 #if EKI_FLEET_BUILD
     enforceOtaValidationDeadline();
