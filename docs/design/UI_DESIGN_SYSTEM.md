@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 7.3 | Current | 2026-12-16 |
+| EKI-UIX-001 | 7.4 | Current | 2026-12-22 |
 
 ## 1. Purpose
 
@@ -122,7 +122,7 @@ Live Ops uses the original Eki warm blacks so that the panel separates clearly f
 
 | Part | Hook | Dark when |
 |---|---|---|
-| Live Ops panel: map overlays, side column, fleet cards, bus markers, live details drawer and chat overlay | `.admin-live-ops` on the root of `components/admin/DashboardPanel.tsx` (`DashboardPanel.tsx:903`) | Always |
+| Live Ops panel: map overlays, side column, fleet cards, bus markers, live details drawer and chat overlay | `.admin-live-ops` on the root of `components/admin/DashboardPanel.tsx` (`DashboardPanel.tsx:910`) | Always |
 | Admin tab panel frame, including its loading and error states | `[role="tabpanel"][data-tone="dark"]` (`app/admin/page.tsx:130`) | Live Ops is the active tab |
 | Admin tab bar | `.admin-navigation[data-tone="dark"]` (`app/admin/page.tsx:76`), a solid `#0f0f12` with no backdrop blur | Live Ops is the active tab |
 

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 5.5 | Current | 2026-12-16 |
+| EKI-ARC-004 | 5.6 | Current | 2026-12-22 |
 
 ## 1. Introduction
 
@@ -640,7 +640,7 @@ Boarding and ride chat are also withheld while `automaticServicePaused` is `true
 
 ### 9.4 What the administrator interface withholds
 
-The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:746`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:75-78,101-103`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:751`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:406`), and the delay buttons are disabled until the receiver reports again. **End ride early** stays available for such a ride. The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:914`).
+The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:749`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:76-79,102-104`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:754`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:407`), and the delay buttons are disabled until the receiver reports again. **End ride early** and live chat stay available for such a ride: chat follows the open session, not the tracker (`DashboardPanel.tsx:569`). The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:921`).
 
 ### 9.5 Backend staleness
 

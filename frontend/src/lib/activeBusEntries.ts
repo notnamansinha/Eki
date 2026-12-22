@@ -164,7 +164,19 @@ export const RIDE_SERVICE_LABELS: Record<RideServiceState, string> = {
   completed: "Completed",
 };
 
-/** Chat discoverability follows trusted device presence, never trip motion/status. */
+/**
+ * The session of a ride that is armed, waiting for its direction or in service.
+ * It says nothing about the tracker: the ride, and its chat, outlive an outage.
+ */
+export function openRideSessionId(
+  entry: Parameters<typeof rideServiceState>[0],
+): string | undefined {
+  const state = rideServiceState(entry);
+  return state === "direction_pending" || state === "pre_departure" || state === "in_service"
+    ? entry?.sessionId : undefined;
+}
+
+/** Without an open ride, chat is discoverable (locked) on a reporting device only. */
 export function isLiveChatDeviceOnline(
   entry: Pick<ActiveBusEntry, "deviceState" | "timestamp" | "backendReceivedAt"> | null | undefined,
   now = serverNow(),
