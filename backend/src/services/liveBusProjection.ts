@@ -104,12 +104,15 @@ function contractLiveBus(value: unknown): Record<string, unknown> | null {
 
 /** How long a silent in-service ride stays listed after its last fix. `SILENT_RIDE_RETENTION_MS` in the app's liveBusFreshness.ts is the same rule. */
 const SILENT_RIDE_RETENTION_MS = 90 * 60_000;
+/** A receipt dates a fix only within this much of its sample. `RECEIPT_LATENESS_MS` in the same app file is the same rule. */
+const RECEIPT_LATENESS_MS = 10_000;
 
 /**
  * `active` and `available` count only buses a passenger can follow live now.
  * `inServiceReceipts` is separate: the last fix of every running ride, reporting
  * or silent, so Home can say when a bus whose tracker dropped out was last seen.
- * It shares the active receipts' leases, so it adds no catalog write.
+ * It has the active receipts' 30 s leases, dated as the app's map dates the
+ * bus, so Home and the map drop a silent bus together.
  */
 export function routeAvailability(buses: Record<string, Record<string, unknown>>, now = Date.now()) {
   let active = 0; let available = 0; let freshestAt = 0;
@@ -128,10 +131,11 @@ export function routeAvailability(buses: Record<string, Record<string, unknown>>
     // the stale sweep carries the pause only as automaticServiceState.
     const paused = bus.automaticServicePaused === true || bus.automaticServiceState === "paused";
     if (paused || !Number.isFinite(at) || at > now + 10_000) continue;
+    const seenAt = at - sample > RECEIPT_LATENESS_MS ? sample : at;
     // In service exactly as the app reads it: a pending direction is not yet a run.
     if (isRide && bus.sessionId !== "" && bus.tripState === "in_service" && bus.directionState !== "pending" &&
-        (bus.direction === "forward" || bus.direction === "reverse") && now - at < SILENT_RIDE_RETENTION_MS) {
-      inServiceReceipts.push(Math.floor(at / 30_000) * 30_000);
+        (bus.direction === "forward" || bus.direction === "reverse") && now - seenAt < SILENT_RIDE_RETENTION_MS) {
+      inServiceReceipts.push(Math.floor(seenAt / 30_000) * 30_000);
     }
     if (bus.deviceState !== "online" || now - at > 90_000) continue;
     // Conservative 30s leases expire 60–90s after the last fix. Unlike a raw

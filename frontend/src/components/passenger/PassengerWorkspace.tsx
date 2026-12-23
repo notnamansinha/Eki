@@ -29,6 +29,7 @@ import {
   type PassengerLiveBus,
 } from "@/lib/passengerLiveBus";
 import { serverNow } from "@/lib/serverClock";
+import { isLiveBusTimestamp, SILENT_RIDE_RETENTION_MS } from "@/lib/liveBusFreshness";
 import { useRTDBResume } from "@/hooks/useRTDBResume";
 import { useRideChatUnread } from "@/hooks/useRideChatUnread";
 import { isAutomaticServicePaused, isPassengerBusSelectable } from "@/lib/passengerAvailability";
@@ -329,6 +330,9 @@ export default function PassengerWorkspace() {
   // resubscribe clears the records, and an empty route is not evidence that its service ended.
   const rawRecordsReadyRef = useRef(new Set<string>());
   const activeLiveBusesRef = useRef(new Map<string, ActiveBusData>());
+  // Rides the status check found ended. Their bus stays in the live data until the backend retires it,
+  // and every cache replay or new subscription delivers it again.
+  const endedSessionsRef = useRef(new Set<string>());
   const boardingRevisionRef = useRef(0);
   useEffect(() => {
     if (!user || user.role !== "passenger" || trackedRideRef.current?.hasJoined) return;
@@ -396,7 +400,10 @@ export default function PassengerWorkspace() {
   const reconnecting = isReconnecting && !liveDataError;
   const heldCatalog = reconnecting && !liveDataLoaded
     ? new Map((JSON.parse(heldRouteCounts) as [string, number, number, number | null][])
-      .map(([id, active, available, lastSeenAt]) => [id, { active, available, lastSeenAt: lastSeenAt ?? undefined }]))
+      .map(([id, active, available, lastSeenAt]) => [id, { active, available,
+        lastSeenAt: isLiveBusTimestamp(lastSeenAt ?? undefined, availabilityNow, SILENT_RIDE_RETENTION_MS) ? lastSeenAt! : undefined }] as const)
+      // A route held only for its silent bus leaves when that bus does.
+      .filter(([, held]) => held.active + held.available > 0 || held.lastSeenAt !== undefined))
     : null;
   const routeCounts = (routeId: string) => heldCatalog?.get(routeId) ?? routeCatalog[routeId];
   const routeReports = (routeId: string) => {
@@ -456,6 +463,8 @@ export default function PassengerWorkspace() {
         return kept.size === errors.size ? errors : kept;
       });
     });
+    const runningBuses = (records: Record<string, unknown>, now: number) =>
+      passengerLiveBuses(records, now).filter(bus => !bus.sessionId || !endedSessionsRef.current.has(bus.sessionId));
     const markRouteDenied = (routeId: string, denied: boolean) => setDetailDeniedRoutes(previous => {
       if (previous.has(routeId) === denied) return previous;
       const next = new Set(previous);
@@ -480,7 +489,7 @@ export default function PassengerWorkspace() {
           Object.entries(rawSnapshot ?? {}).forEach(([key, value]) => rawLiveBusesRef.current.set(key, value));
           const merged = Object.fromEntries(rawLiveBusesRef.current);
           activeLiveBusesRef.current = new Map(
-            passengerLiveBuses(merged, now).map((bus) => [
+            runningBuses(merged, now).map((bus) => [
               passengerLiveBusSelectionKey(bus),
               bus,
             ]),
@@ -501,7 +510,7 @@ export default function PassengerWorkspace() {
             rawLiveBusesRef.current.delete(change.key);
           } else {
             rawLiveBusesRef.current.set(change.key, change.value);
-            const nextBus = passengerLiveBuses({ [change.key]: change.value }, now)[0];
+            const nextBus = runningBuses({ [change.key]: change.value }, now)[0];
             if (nextBus) {
               activeLiveBusesRef.current.set(passengerLiveBusSelectionKey(nextBus), nextBus);
             }
@@ -591,6 +600,7 @@ export default function PassengerWorkspace() {
     const sameRide = () => authGeneration === getAuthVerificationGeneration() && trackedRideRef.current?.sessionId === trackedSessionId;
     // The ride is over even if its silent bus is still in the live data.
     const dropSilentBus = () => {
+      endedSessionsRef.current.add(trackedSessionId);
       activeLiveBusesRef.current.delete(`session:${trackedSessionId}`);
       setActiveBuses(buses => buses.filter(bus => bus.sessionId !== trackedSessionId));
     };

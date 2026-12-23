@@ -22,7 +22,8 @@ vi.mock("@/hooks/useSettings", async () => import("../../../../e2e/fixtures/stat
 vi.mock("@/hooks/useRTDBResume", async () => import("../../../../e2e/fixtures/state"));
 vi.mock("@/hooks/useRideChatUnread", async () => import("../../../../e2e/fixtures/state"));
 vi.mock("@/lib/liveBusStore", async () => import("../../../../e2e/fixtures/state"));
-vi.mock("@/lib/joinedRideStatus", async () => import("../../../../e2e/fixtures/state"));
+// The ride goes on: the fixture's default answer, "completed", would end it whenever the 0-5 s status check fires.
+vi.mock("@/lib/joinedRideStatus", () => ({ getJoinedRideStatus: async (sessionId: string) => ({ sessionId, busId: "qa-bus", routeId: "qa-route", status: "active" }) }));
 vi.mock("@/lib/authState", async () => import("../../../../e2e/fixtures/state"));
 vi.mock("next/dynamic", () => ({ default: (loader: () => Promise<{ default: ComponentType<Record<string, unknown>> }>) => {
   const Loaded = lazy(loader);

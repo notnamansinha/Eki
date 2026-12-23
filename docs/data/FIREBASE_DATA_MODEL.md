@@ -190,7 +190,7 @@ Configured geometry is never stored here; it comes from `routes/{routeId}`.
 
 ### 3.3 `publicRouteBuses/route:{routeId}`
 
-The browser-readable projection of live nodes, materialized by the leader (`backend/src/services/liveBusProjection.ts:117`, writes in `backend/src/services/liveBusProjectionWriter.ts:68`). The leader claims a route once with a transaction on the whole node, then publishes each change to one bus as a multi-path update of only the changed fields, with `null` for a removed field or bus. The security rules accept that update only from the leader's rules-bound writer identity, with the stored `_workerGeneration` and the next `revision` ([live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md)).
+The browser-readable projection of live nodes, materialized by the leader (`backend/src/services/liveBusProjection.ts:120`, writes in `backend/src/services/liveBusProjectionWriter.ts:68`). The leader claims a route once with a transaction on the whole node, then publishes each change to one bus as a multi-path update of only the changed fields, with `null` for a removed field or bus. The security rules accept that update only from the leader's rules-bound writer identity, with the stored `_workerGeneration` and the next `revision` ([live projection leaf writes](../testing/LIVE_PROJECTION_LEAF_WRITES_2026_11_21.md)).
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -224,7 +224,7 @@ A node with `retiredAssignmentRevision`, or with an invalid `busId` or `routeId`
 
 | Field | Type | Meaning |
 |---|---|---|
-| `values/route:{routeId}` | object | `{active, available, freshestAt, activeReceipts[], availableReceipts[], inServiceReceipts[]}`. Receipts are floored to 30 s; an online bus counts while its receipt is at most 90 s old (`liveBusProjection.ts:114-148`, `routeAvailability`). A paused bus, carrying `automaticServicePaused` or `automaticServiceState: "paused"`, is not counted. `inServiceReceipts` holds the last fix of each unpaused ride in service, reporting or silent, for up to 90 min, so the app can say when a silent bus was last seen; it does not affect the counts |
+| `values/route:{routeId}` | object | `{active, available, freshestAt, activeReceipts[], availableReceipts[], inServiceReceipts[]}`. Receipts are floored to 30 s; an online bus counts while its receipt is at most 90 s old (`liveBusProjection.ts:117-152`, `routeAvailability`). A paused bus, carrying `automaticServicePaused` or `automaticServiceState: "paused"`, is not counted. `inServiceReceipts` holds the last fix of each unpaused ride in service, reporting or silent, for up to 90 min, so the app can say when a silent bus was last seen; it does not affect the counts. A fix received more than 10 s after its sample is dated by the sample, as on the app's map |
 | `revisions/route:{routeId}`, `generations/route:{routeId}` | integer | Private publication lineage |
 | `_workerGeneration` | integer | Publisher generation |
 

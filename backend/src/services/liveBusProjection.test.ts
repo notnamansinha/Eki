@@ -156,6 +156,17 @@ describe("public live projection", () => {
       expect(at(600_001)).toMatchObject({ active: 1, activeReceipts: [600_000], inServiceReceipts: [600_000] });
       expect(at(600_001)).toEqual(at(629_999));
     });
+    // The map expires the bus by the same time; a later one here would offer "View status" for a bus already gone.
+    it("dates a fix that arrived more than 10 s late by its sample, as the map does", () => {
+      const late = (sampleAgo: number, delay: number) => receipts(ride({ deviceState: "offline", timestamp: now - sampleAgo, backendReceivedAt: now - sampleAgo + delay }));
+      expect(late(601_000, 50_000)).toEqual([now - 630_000]);
+      expect(late(601_000, 10_001)).toEqual([now - 630_000]);
+      expect(late(601_000, 10_000)).toEqual([now - 600_000]);
+      expect(late(90 * 60_000, 50_000)).toEqual([]);
+      // Live counts keep their own, wider rule.
+      expect(routeAvailability({ bus: ride({ timestamp: now - 50_000, backendReceivedAt: now }) }, now))
+        .toMatchObject({ active: 1, activeReceipts: [now], inServiceReceipts: [now - 60_000] });
+    });
     it("holds two buses on one route apart, one reporting and one silent", () => {
       expect(routeAvailability({ silent: ride({ deviceState: "offline", timestamp: now - 600_000 }), fresh: ride({ sessionId: "s2" }) }, now))
         .toEqual({ active: 1, available: 0, freshestAt: now, activeReceipts: [now], availableReceipts: [], inServiceReceipts: [now - 600_000, now] });

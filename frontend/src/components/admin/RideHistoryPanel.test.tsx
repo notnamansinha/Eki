@@ -108,7 +108,7 @@ describe("ride-history controls", () => {
   it.each([
     ["manual_end_early", "Manually ended before the final stop."],
     ["abandoned_session_timeout", "Closed after the ride's inactivity limit was reached."],
-    ["route_schedule_switch", "Closed when the vehicle's next route time window began."],
+    ["route_schedule_switch", "Ended by the vehicle's route schedule."],
     [undefined, "The interruption reason was not recorded."],
     ["unrecognized_future_reason", "The interruption reason is unavailable."],
   ])("shows recorded interruption provenance without inferring a hardware cause: %s", (reason, message) => {

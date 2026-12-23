@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Delivery = "listener" | "cache" | "expiry" | "invalidation";
 type BusSnapshot = Record<string, Record<string, unknown>> | null;
-type RouteListener = { routeId: string; next: (change: { type: "reset"; snapshot: BusSnapshot; source: Delivery }) => void; fail: (error: Error) => void; active: boolean };
+type RouteChange = { type: "reset"; snapshot: BusSnapshot; source: Delivery } | { type: "upsert"; key: string; value: Record<string, unknown>; source: Delivery };
+type RouteListener = { routeId: string; next: (change: RouteChange) => void; fail: (error: Error) => void; active: boolean };
 const fixture = vi.hoisted(() => ({
   mark: vi.fn(), retryCatalog: vi.fn(), retryDetails: vi.fn(), generation: 1, connectionGeneration: 0, resumeGeneration: 0,
   revision: 0, observers: new Set<() => void>(), listeners: [] as RouteListener[],
@@ -640,6 +641,34 @@ describe("scoped passenger acceptance", () => {
     expect(screen.queryByText(/^Held for/)).toBeNull();
   });
 
+  // The backend may not have retired the bus yet, and a clock change, another bus's expiry or a new
+  // subscription replays the live data. The ride the oracle ended must stay ended.
+  it.each(["completed", "interrupted"])("keeps a ride the oracle ended (%s) off the map when its bus is delivered again, then shows the next ride", async status => {
+    const user = await mountJoined();
+    let answer!: (value: { sessionId: string; busId: string; routeId: string; status: string }) => void;
+    fixture.status.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    await act(async () => { emit("A", { bus_A: silent() }); await flush(); }); await act(flush);
+    expect(fixture.status).toHaveBeenCalledOnce();
+    vi.useFakeTimers();
+    await act(async () => { answer({ sessionId: "old", busId: "bus", routeId: "A", status }); await flush(); });
+    const again: RouteChange[] = [...(["cache", "expiry", "listener"] as const).map(source => ({ type: "reset" as const, snapshot: { bus_A: silent() }, source })),
+      { type: "upsert", key: "bus_A", value: silent(), source: "listener" }];
+    for (const change of again) {
+      await act(async () => { fixture.listeners.filter(listener => listener.active && listener.routeId === "A").forEach(listener => listener.next(change)); await flush(); });
+      expect(screen.queryByText("Tracker offline")).toBeNull();
+      expect(screen.queryByText(/^Held for old/)).toBeNull();
+    }
+    // The replays do not lose how the ride ended.
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+    expect(screen.getByText("Feedback old")).toBeTruthy();
+    vi.useRealTimers();
+    await user.click(screen.getByRole("button", { name: "Track A" }));
+    await act(async () => { emit("A", { bus_A: silent() }); await flush(); });
+    expect(screen.queryByText("Tracker offline")).toBeNull();
+    await act(async () => { emit("A", { bus_A: bus("next") }); await flush(); });
+    expect(screen.getByRole("button", { name: "Join next" })).toBeTruthy();
+  });
+
   it("opens the reporting bus when another on the route is silent, and keeps the silent one out of its way", async () => {
     render(<PassengerWorkspace />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Track A" }));
@@ -849,6 +878,16 @@ describe("passenger home through a reconnect (NEW-6)", () => {
     expect(shownRoutes()).toBe("A,B");
     expect(fixture.carousel!.getLastSeenAt?.("B")).toBe(fixture.lastSeenB);
     expectNoFalseOutage();
+  });
+
+  it("drops a held route once its silent bus was last seen 90 minutes ago, and keeps the live one", async () => {
+    fixture.activeB = 0; fixture.lastSeenB = Date.now() - 90 * 60_000 + 34_000;
+    await liveHome();
+    await returnToHiddenTab();
+    expect(shownRoutes()).toBe("A,B");
+    await advance(FIRST_LOAD_GRACE_MS - 1);
+    expect(shownRoutes()).toBe("A");
+    expect(screen.getByText("Reconnecting to live bus data…")).toBeTruthy();
   });
 
   it("holds the routes while the reopened socket waits for the catalog, then shows what it delivers", async () => {
