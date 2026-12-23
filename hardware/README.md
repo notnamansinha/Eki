@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-003 | 1.9 | Current | 2026-12-22 |
+| EKI-PKG-003 | 2.0 | Current | 2026-12-23 |
 
 ## 1. Purpose
 
@@ -55,6 +55,7 @@ The repository evidences the components below. Prices are in the [cost model](..
 | `5V/VIN` | Receiver `VCC` | Connect only if the receiver module accepts 5 V; otherwise use the supply voltage its specification allows |
 | `GND` | Receiver `GND` and supply ground | Common reference |
 | GPIO2 | Status LED | `STATUS_LED_PIN = 2`, high means on |
+| `DONGLE_POWER_PIN` (optional) | Relay input `IN` | `-1` by default; high cuts the dongle's power (Section 3.1) |
 | USB (UART0) | Host computer | Serial log at 115,200 baud |
 
 ```mermaid
@@ -68,6 +69,19 @@ flowchart LR
 ```
 
 Figure 2. Power and signal connections. All grounds are common.
+
+### 3.1 Dongle power switch (optional)
+
+A USB 4G dongle can reach a state where only unplugging it helps. With a relay in its supply the tracker does that itself. This wiring has not been tried on a board.
+
+| Part or wire | Connection |
+|---|---|
+| 5 V one-channel relay module, set to trigger on a high level and accepting a 3.3 V input | `VCC` to the 5 V supply, `GND` to common ground |
+| Relay `IN` | The ESP32 pin named by `DONGLE_POWER_PIN`, for example GPIO26 |
+| Short USB extension cable between the 5 V supply and the dongle | Cut only the 5 V wire, usually red. Check it with a meter. |
+| Cut ends of the 5 V wire | Relay `COM` and `NC` (normally closed) |
+
+`NC` keeps the dongle powered while the relay is idle, so a tracker that is off, booting or crashed changes nothing. Do not use `NO`. Before fitting, check that the dongle's Wi-Fi network appears by itself when it is plugged into a charger. On the bench, confirm that the ESP32 does not reset when the relay switches the dongle back on.
 
 At boot the firmware sends volatile UBX `CFG-MSG` commands [1] that enable GGA and RMC and disable GLL, GSA, GSV and VTG on the receiver's current port. The serial log prints `[GNSS] CFG-MSG ACK` for each acknowledged command, which confirms both UART directions. The firmware does not change the receiver's baud rate, so the receiver must already output NMEA at 9,600 baud.
 
@@ -253,7 +267,8 @@ OTA never changes the bootloader, the partition table or eFuses. The application
 | Repeated `[WiFi] Station retry` lines | Wrong SSID or passphrase, 5 GHz-only network, or no coverage | Network settings against `secrets.h` | Correct and reflash, or move into 2.4 GHz coverage |
 | Wi-Fi and GNSS connected, but nothing reaches the backend; `[Clock] GNSS correction rejected` or `[Clock] NTP correction rejected` | GNSS and NTP time disagree by more than 1.5 s | Receiver UTC; UDP access to `pool.ntp.org` and `time.google.com` | Restore a consistent time source. The firmware retries NTP every 60 s while the disagreement lasts. |
 | `[HTTPS] Transport failure <code> (<reason>)` | Backend unreachable, `localhost` URL, wrong root CA, ECDSA server certificate, or wrong clock | Reach the backend `GET /health` from the same network; check the certificate key type and issuer | Fix the network, URL, CA or certificate. Never disable certificate validation. |
-| `[WiFi] Connected.`, then `[HTTPS] Transport failure` for minutes and `[Uplink]` lines; in diagnostics `noInternetMs` grows and `wifiDownMs` does not | The hotspot keeps its Wi-Fi up without mobile data: no data pack, no signal, or a stuck session after a recharge | Join the hotspot with a phone and open a web page | Recharge, then switch the hotspot off and on. The firmware rejoins Wi-Fi after 2 min and restarts itself after 12 min, but it cannot restart the hotspot. |
+| `[WiFi] Connected.`, then `[HTTPS] Transport failure` for minutes and `[Uplink]` lines; in diagnostics `noInternetMs` grows and `wifiDownMs` does not | The hotspot keeps its Wi-Fi up without mobile data: no data pack, no signal, or a stuck session after a recharge | Join the hotspot with a phone and open a web page | Recharge, then switch the hotspot off and on. The firmware rejoins Wi-Fi after 2 min and restarts itself after 12 min. It can restart a USB dongle only with the switch in Section 3.1, and never a phone hotspot. |
+| A phone can use the dongle, but the tracker prints `[WiFi] Station retry` until the dongle is replugged | Not known. The firmware does not record why the join fails. | Restart only the tracker and see whether it joins; look for it in the dongle's list of connected devices | Replug the dongle, or fit the switch in Section 3.1 |
 | The tracker drops out and returns about a minute later with a new public IP; diagnostics show a small `uptimeMs` and `resetReason` `power-on` or `brownout` | Tracker and hotspot lost the same 5 V supply | Measure 5 V at the hotspot while the engine is cranked | Give both a supply that holds 5 V through cranking and is rated for the hotspot's peak current |
 | `[HTTPS] Telemetry rejected (HTTP 400)` | Timestamp outside the backend window or schema mismatch | Clock lines in the serial log; deployed backend version | Restore clock agreement; deploy a backend that accepts the nine-field schema |
 | Three LED pulses; HTTP 401 | Wrong `DEVICE_ID` or `DEVICE_SECRET`, or the device is disabled | Device record in the registry | Reprovision and reflash, or re-enable the device; then restart the board |

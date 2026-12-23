@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-004 | 1.4 | Current | 2026-12-22 |
+| EKI-PKG-004 | 2.0 | Current | 2026-12-23 |
 
 ## 1. Purpose
 
@@ -12,7 +12,7 @@ This folder holds the firmware's configuration template and its header-only poli
 
 | File | Contents |
 |---|---|
-| `secrets.example.h` | Tracked template that defines `WIFI_SSID`, `WIFI_PASS`, `DEVICE_ID` and `DEVICE_SECRET` with placeholder values, and `BACKEND_URL` and `BACKEND_ROOT_CA` with the Cloud Run staging origin and its root CA, GTS Root R1. The `native` suite `test_telemetry_policy` includes it to prove that an unedited copy fails boot validation. |
+| `secrets.example.h` | Tracked template that defines `WIFI_SSID`, `WIFI_PASS`, `DEVICE_ID` and `DEVICE_SECRET` with placeholder values, and `BACKEND_URL` and `BACKEND_ROOT_CA` with the Cloud Run staging origin and its root CA, GTS Root R1. It also sets the optional `DONGLE_POWER_PIN` to `-1`. The `native` suite `test_telemetry_policy` includes it to prove that an unedited copy fails boot validation. |
 | `secrets.h` | Ignored copy of the template with the device's real values. The firmware's only configuration source. |
 | `firmware_config.h` | Boot validation of the six definitions, the length limits (`DEVICE_ID` 128, `DEVICE_SECRET` 20 to 128, `BACKEND_URL` 256, `BACKEND_ROOT_CA` 3,072 bytes) and the name of the first invalid definition |
 
@@ -32,7 +32,7 @@ The value rules and the procedure that fills `secrets.h` are in the [hardware gu
 | `checkpoint_journal.h` | Append-only ring of 128-byte authenticated checkpoint records | `test_checkpoint_journal` |
 | `reset_stats.h` | Reset-reason counters kept in RTC memory | `test_reset_stats` |
 | `dns_resolution_policy.h` | Single-slot DNS state with the 1 s caller budget and network epochs | `test_dns_resolution_policy` |
-| `uplink_recovery_policy.h` | Detects Wi-Fi that is up without internet, decides when to rejoin Wi-Fi or restart, and keeps the outage totals in RTC memory | `test_uplink_recovery_policy` |
+| `uplink_recovery_policy.h` | Detects Wi-Fi that is up without internet, decides when to rejoin Wi-Fi, cut a USB dongle's power or restart, and keeps the outage totals in RTC memory | `test_uplink_recovery_policy` |
 | `boot_warmup_policy.h` | One unauthenticated `GET /live` per boot once the station link is up (#591 D4): the path, the 1 s connect and 6 s response limits, and the once-per-boot latch | `test_boot_warmup_policy` |
 
 ## 4. Platform adapters

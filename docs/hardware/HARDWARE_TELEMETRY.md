@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 3.2 | Current | 2026-12-22 |
+| EKI-HW-001 | 4.0 | Current | 2026-12-23 |
 
 ## 1. Introduction
 
@@ -274,7 +274,14 @@ A hotspot can keep its Wi-Fi up while it has no mobile data. The Wi-Fi retry the
 - After 12 min without backend contact it restarts the board, but not within 2 min of the link coming back. The delay doubles with each restart, up to 60 min, until a request is answered. The queue and the totals survive in RTC memory. A fleet image that still awaits validation is not restarted, because that would roll it back.
 - Without a GNSS fix nothing is sent, so an old failure alone never causes an action. A failure after such a gap starts a new outage.
 
-The firmware cannot restart the hotspot. If the hotspot's own data session is stuck, only switching the hotspot off and on, or a new data pack, restores it.
+A relay on a USB dongle's supply, named by `DONGLE_POWER_PIN`, lets the firmware also restart the dongle. This covers a tracker that cannot join the dongle at all, which was reported on 23 December 2026 while a phone could still use it.
+
+- The supply is cut for 10 s after 3 min without backend contact. A link that is down must also have been down for 60 s, and a link that is up follows the 2 min rule above.
+- The next cut waits 6, 12, 24 and then 30 min after the power returns, until a request is answered. These counts survive a board restart in RTC memory; the wait itself starts again.
+- The idle level keeps the dongle powered. A tracker that is off, booting or reset leaves it on.
+- Power cuts are printed on the serial log. The health report does not carry them.
+
+Without the relay the firmware cannot restart the hotspot. A missing data pack or missing coverage is not repaired by either.
 
 ## 5. Timing and limits
 

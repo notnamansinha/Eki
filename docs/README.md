@@ -54,7 +54,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-002 | [Eki Documentation Index](README.md) | 1.9 | Current | 2026-12-02 |
 | EKI-GEN-003 | [Eki Documentation Standard](DOCUMENTATION_STANDARD.md) | 1.3 | Current | 2026-11-09 |
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 4.1 | Current | 2026-12-15 |
-| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 5.4 | Current | 2026-12-22 |
+| EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 6.0 | Current | 2026-12-23 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 5.1 | Current | 2026-12-15 |
 | EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
@@ -164,7 +164,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 3.2 | Current | 2026-12-22 |
+| EKI-HW-001 | [Hardware Telemetry Contract](hardware/HARDWARE_TELEMETRY.md) | 4.0 | Current | 2026-12-23 |
 | EKI-HW-002 | [Cold Power Recovery](hardware/COLD_POWER_RECOVERY.md) | 1.0 | Current | 2026-10-30 |
 | EKI-HW-003 | [DNS Cold Connect](hardware/DNS_COLD_CONNECT.md) | 1.1 | Current | 2026-11-07 |
 | EKI-HW-004 | [HTTPS Response Reuse](hardware/HTTPS_RESPONSE_REUSE.md) | 1.7 | Current | 2026-12-02 |
@@ -175,9 +175,9 @@ The register lists every controlled document by its source path. A mirror carrie
 |---|---|---|---|---|
 | EKI-PKG-001 | [Eki Backend](../backend/README.md) | 1.7 | Current | 2026-12-15 |
 | EKI-PKG-002 | [Eki Frontend](../frontend/README.md) | 5.4 | Current | 2026-12-10 |
-| EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 1.9 | Current | 2026-12-22 |
-| EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 1.4 | Current | 2026-12-22 |
-| EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.4 | Current | 2026-12-22 |
+| EKI-PKG-003 | [ESP32 GNSS Tracker](../hardware/README.md) | 2.0 | Current | 2026-12-23 |
+| EKI-PKG-004 | [Firmware Headers](../hardware/include/README.md) | 2.0 | Current | 2026-12-23 |
+| EKI-PKG-005 | [Firmware Tests](../hardware/test/README.md) | 1.5 | Current | 2026-12-23 |
 | EKI-PKG-006 | [Fleet Signing Keys](../hardware/keys/README.md) | 1.0 | Current | 2026-10-30 |
 | EKI-PKG-007 | [Admin Access Browser Checks](../e2e/admin-access/README.md) | 2.2 | Current | 2026-11-11 |
 | EKI-PKG-008 | [Passenger UI Fixture](../e2e/fixtures/README.md) | 2.5 | Current | 2026-12-08 |

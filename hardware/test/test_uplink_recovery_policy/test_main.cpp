@@ -29,6 +29,8 @@ Action step(UplinkSupervisor &uplink, UplinkStats &stats, uint32_t now, bool lin
   if (send == Send::Answer) uplink.recordBackendAnswer(stats);
   const Action action = uplink.dueAction(link, now, stats);
   if (action == Action::RejoinWifi) uplink.recordRejoin(now, stats);
+  if (action == Action::CutPower) uplink.recordPowerCut(now, stats);
+  if (action == Action::RestorePower) uplink.recordPowerRestored(now);
   return action;
 }
 }  // namespace
@@ -240,6 +242,91 @@ void test_stats_saturate() {
   TEST_ASSERT_EQUAL_UINT16(0xFFFFu, stats.wifiRejoins);
 }
 
+void test_without_a_switch_the_power_is_never_cut() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  for (uint32_t s = 0; s < 3600; ++s) {
+    TEST_ASSERT_TRUE(step(uplink, stats, s * SECOND, false, Send::None) != Action::CutPower);
+  }
+  TEST_ASSERT_EQUAL_UINT16(0, stats.powerCycles);
+}
+
+// 23 Dec 2026 report: the dongle serves a phone but the tracker cannot join.
+void test_a_lost_dongle_is_power_cycled_with_back_off() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  uplink.usePowerSwitch();
+  uint32_t cuts[4]{}, restores[4]{};
+  int cut = 0, restore = 0;
+  for (uint32_t s = 0; s < 50 * 60; ++s) {
+    const Action action = step(uplink, stats, s * SECOND, false, Send::None);
+    if (action == Action::CutPower && cut < 4) cuts[cut++] = s * SECOND;
+    if (action == Action::RestorePower && restore < 4) restores[restore++] = s * SECOND;
+  }
+  TEST_ASSERT_EQUAL_INT(4, cut);
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, POWER_CYCLE_AFTER_MS, cuts[0]);
+  for (int i = 0; i < 4; ++i) {
+    TEST_ASSERT_UINT32_WITHIN(SECOND, POWER_OFF_MS, restores[i] - cuts[i]);
+  }
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, 6 * MINUTE, cuts[1] - restores[0]);
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, 12 * MINUTE, cuts[2] - restores[1]);
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, 24 * MINUTE, cuts[3] - restores[2]);
+  TEST_ASSERT_EQUAL_UINT32(POWER_CYCLE_MAX_MS, powerCycleDelayMs(40));
+}
+
+void test_wifi_without_internet_cycles_the_dongle_after_a_rejoin() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  uplink.usePowerSwitch();
+  step(uplink, stats, 0, true, Send::Answer);
+  uint32_t cutAt = 0, rejoins = 0;
+  for (uint32_t s = 1; s <= 10 * 60 && cutAt == 0; ++s) {
+    const Action action = step(uplink, stats, s * SECOND, true, Send::Fail);
+    if (action == Action::RejoinWifi) ++rejoins;
+    if (action == Action::CutPower) cutAt = s * SECOND;
+  }
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, POWER_CYCLE_AFTER_MS, cutAt);
+  TEST_ASSERT_EQUAL_UINT32(1, rejoins);
+}
+
+void test_a_brief_drop_during_a_quiet_spell_does_not_cut_power() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  uplink.usePowerSwitch();
+  uint32_t now = 0;
+  // Boot opens an outage, then the link is up with nothing to send.
+  step(uplink, stats, now, false, Send::None);
+  for (int s = 0; s < 10 * 60; ++s) {
+    now += SECOND;
+    TEST_ASSERT_TRUE(step(uplink, stats, now, true, Send::None) == Action::None);
+  }
+  for (int s = 0; s < 30; ++s) {
+    now += SECOND;
+    TEST_ASSERT_TRUE(step(uplink, stats, now, false, Send::None) != Action::CutPower);
+  }
+  step(uplink, stats, now += SECOND, true, Send::Answer);
+  TEST_ASSERT_EQUAL_UINT16(0, stats.powerCycles);
+}
+
+void test_power_comes_back_even_if_the_backend_answers_meanwhile() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  uplink.usePowerSwitch();
+  uint32_t now = 0;
+  while (step(uplink, stats, now, false, Send::None) != Action::CutPower) now += SECOND;
+  step(uplink, stats, now += SECOND, false, Send::Answer);
+  TEST_ASSERT_EQUAL_UINT16(0, stats.powerCyclesSinceDelivery);
+  TEST_ASSERT_EQUAL_UINT16(1, stats.powerCycles);
+  TEST_ASSERT_TRUE(step(uplink, stats, now + POWER_OFF_MS, false, Send::None) == Action::RestorePower);
+}
+
+void test_only_safe_pins_can_switch_the_dongle() {
+  TEST_ASSERT_TRUE(powerSwitchPinAllowed(-1));
+  TEST_ASSERT_TRUE(powerSwitchPinAllowed(26));
+  const int refused[] = {0, 2, 5, 12, 14, 15, 16, 17, 34, 40};
+  for (int pin : refused) TEST_ASSERT_FALSE(powerSwitchPinAllowed(pin));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_healthy_delivery_never_acts);
@@ -255,5 +342,11 @@ int main(int, char **) {
   RUN_TEST(test_a_long_gap_between_observations_is_not_booked_as_outage);
   RUN_TEST(test_stats_survive_a_reset_but_not_a_power_cut_or_new_config);
   RUN_TEST(test_stats_saturate);
+  RUN_TEST(test_without_a_switch_the_power_is_never_cut);
+  RUN_TEST(test_a_lost_dongle_is_power_cycled_with_back_off);
+  RUN_TEST(test_wifi_without_internet_cycles_the_dongle_after_a_rejoin);
+  RUN_TEST(test_a_brief_drop_during_a_quiet_spell_does_not_cut_power);
+  RUN_TEST(test_power_comes_back_even_if_the_backend_answers_meanwhile);
+  RUN_TEST(test_only_safe_pins_can_switch_the_dongle);
   return UNITY_END();
 }

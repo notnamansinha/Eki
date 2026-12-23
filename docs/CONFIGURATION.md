@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-005 | 5.4 | Current | 2026-12-22 |
+| EKI-GEN-005 | 6.0 | Current | 2026-12-23 |
 
 ## 1. Purpose
 
@@ -189,6 +189,8 @@ All frontend variables are `NEXT_PUBLIC_*` values: Next.js compiles them into th
 | `DEVICE_SECRET` | Printed once by the provisioning command | Credential sent as `Authorization: Device <secret>` | Yes; update the registry first |
 | `BACKEND_URL` | Deployed backend HTTPS origin | Telemetry destination. Fleet builds require HTTPS. | Yes |
 | `BACKEND_ROOT_CA` | Issuing root certificate of the backend hostname | TLS trust anchor | Yes, when the certificate chain changes |
+
+One more definition is optional. `DONGLE_POWER_PIN` names the GPIO that drives a relay on the 4G dongle's 5 V supply ([wiring](../hardware/README.md#31-dongle-power-switch-optional)). The default, `-1`, means no relay is fitted. The build accepts only `-1`, 13, 18, 19, 21, 22, 23, 25, 26, 27, 32 and 33. Changing it needs a reflash.
 
 ## 6. QA, test and tooling variables
 

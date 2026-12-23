@@ -43,6 +43,11 @@
 #ifndef EKI_FLEET_BUILD
 #define EKI_FLEET_BUILD 0
 #endif
+// GPIO that opens the dongle's 5 V supply through a relay or load switch.
+// High cuts the power; -1 means none is fitted.
+#ifndef DONGLE_POWER_PIN
+#define DONGLE_POWER_PIN -1
+#endif
 #ifndef EKI_ENABLE_FLEET_TRACES
 #define EKI_ENABLE_FLEET_TRACES (!EKI_FLEET_BUILD)
 #endif
@@ -146,6 +151,11 @@ constexpr UBaseType_t PUBLISHER_TASK_PRIORITY = 1;
 // jitter and diagnostic output without risking NMEA loss.
 constexpr size_t GPS_RX_BUFFER_BYTES = 8192;
 constexpr uint8_t STATUS_LED_PIN = 2;
+constexpr int DONGLE_POWER_SWITCH_PIN = DONGLE_POWER_PIN;
+static_assert(
+  eki::uplink::powerSwitchPinAllowed(DONGLE_POWER_SWITCH_PIN),
+  "DONGLE_POWER_PIN must be -1, 13, 18, 19, 21, 22, 23, 25, 26, 27, 32 or 33."
+);
 
 struct HttpClock {
   static uint32_t now() { return millis(); }
@@ -985,12 +995,22 @@ void serviceConnectivity() {
   updateConnectivityFault();
 }
 
-// Repairs what the tracker can repair while the hotspot has no internet.
+// Low is the resting level, so a tracker that is off, booting or crashed leaves
+// the dongle powered.
+void setDonglePower(bool on) {
+  if (DONGLE_POWER_SWITCH_PIN < 0) return;
+  digitalWrite(static_cast<uint8_t>(DONGLE_POWER_SWITCH_PIN), on ? LOW : HIGH);
+}
+
+// Repairs what the tracker can repair while the backend is out of reach.
 void serviceUplink() {
   const uint32_t now = millis();
   const bool linkUp = stationLinkPresent();
   uplinkSupervisor.observeLink(linkUp, now, uplinkStats);
-  if (credentialFaultActive) return;
+  if (credentialFaultActive) {
+    setDonglePower(true);
+    return;
+  }
   switch (uplinkSupervisor.dueAction(linkUp, now, uplinkStats)) {
     case eki::uplink::Action::RejoinWifi:
       uplinkSupervisor.recordRejoin(now, uplinkStats);
@@ -1010,6 +1030,18 @@ void serviceUplink() {
         static_cast<unsigned>(uplinkStats.uplinkRestarts));
       Serial.flush();
       ESP.restart();
+      break;
+    case eki::uplink::Action::CutPower:
+      uplinkSupervisor.recordPowerCut(now, uplinkStats);
+      setDonglePower(false);
+      Serial.printf("[Uplink] No backend contact; cutting dongle power for %lu s (cut %u).\n",
+        static_cast<unsigned long>(eki::uplink::POWER_OFF_MS / 1000UL),
+        static_cast<unsigned>(uplinkStats.powerCycles));
+      break;
+    case eki::uplink::Action::RestorePower:
+      uplinkSupervisor.recordPowerRestored(now);
+      setDonglePower(true);
+      Serial.println("[Uplink] Dongle power restored.");
       break;
     case eki::uplink::Action::None:
       break;
@@ -2374,6 +2406,12 @@ void setup() {
   Serial.begin(115200);
   pinMode(STATUS_LED_PIN, OUTPUT);
   digitalWrite(STATUS_LED_PIN, LOW);
+  if (DONGLE_POWER_SWITCH_PIN >= 0) {
+    pinMode(static_cast<uint8_t>(DONGLE_POWER_SWITCH_PIN), OUTPUT);
+    setDonglePower(true);
+    uplinkSupervisor.usePowerSwitch();
+    Serial.printf("[Boot] Dongle power switch on GPIO%d.\n", DONGLE_POWER_SWITCH_PIN);
+  }
   const eki::config::ValidationError configurationError = eki::config::validate(
     WIFI_SSID,
     std::strlen(WIFI_SSID),

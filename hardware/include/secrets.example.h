@@ -4,6 +4,9 @@
 // ignored by Git. Configuration changes require rebuilding and reflashing.
 #define WIFI_SSID "replace-with-wifi-name"
 #define WIFI_PASS "replace-with-wifi-password"
+// GPIO driving a relay that can cut the 4G dongle's 5 V supply; high cuts it.
+// Keep -1 when no relay is wired.
+#define DONGLE_POWER_PIN -1
 #define DEVICE_ID "replace-with-device-id"
 #define DEVICE_SECRET "replace-me"
 // Use a stable hostname. Trust its issuing root CA rather than its renewable
