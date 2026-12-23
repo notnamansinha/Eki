@@ -84,6 +84,26 @@ integration("scheduled route switch against actual Firebase emulators", () => {
     expect((await seeder.ref("activeBuses/Bus01_route_02").get()).val()).toMatchObject({ retiredAssignmentRevision: 4, deviceState: "offline" });
   });
 
+  it("ends last evening's admin-only return, left open when the bus parked, and moves its tracker to the morning route", async () => {
+    await firestore.collection("ride_sessions").doc("s_back").set({ busId: "Bus01", routeId: "route_02", driverId: "driver", status: "active",
+      startTime: ist("00:10"), adminOnlyReturn: true });
+    await firestore.collection("active_rides").doc("Bus01_route_02").set({ sessionId: "s_back", tripState: "in_service", hasDepartedOrigin: true });
+    await firestore.collection("_active_bus_locks").doc("Bus01").set({ sessionId: "s_back" });
+    await seeder.ref("activeBuses/Bus01_route_02").set({ busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3,
+      status: "active", sessionId: "s_back", tripState: "in_service", hasDepartedOrigin: true, adminOnlyReturn: true, timestamp: ist("00:25") });
+
+    expect(await run()).toEqual({ result: "switched", revision: 4, endedSessionId: "s_back" });
+    expect((await firestore.collection("ride_sessions").doc("s_back").get()).data())
+      .toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch", endTime: ist("00:25") });
+    expect((await firestore.collection("_active_bus_locks").doc("Bus01").get()).exists).toBe(false);
+    expect((await firestore.collection("active_rides").doc("Bus01_route_02").get()).exists).toBe(false);
+    expect((await firestore.collection("devices").doc("device_01").get()).data()).toMatchObject({ routeId: "route_01", assignmentRevision: 4 });
+    const old = (await seeder.ref("activeBuses/Bus01_route_02").get()).val();
+    expect(old).toMatchObject({ status: "offline", retiredAssignmentRevision: 4 });
+    expect(old).not.toHaveProperty("sessionId");
+    expect(old).not.toHaveProperty("adminOnlyReturn");
+  });
+
   it("leaves a departed evening ride and its tracker alone", async () => {
     await firestore.collection("ride_sessions").doc("s_late").set({ busId: "Bus01", routeId: "route_02", driverId: "driver", status: "active", startTime: ist("05:30") });
     await firestore.collection("active_rides").doc("Bus01_route_02").set({ sessionId: "s_late", tripState: "in_service", hasDepartedOrigin: true });

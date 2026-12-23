@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 7.3 | Current | 2026-12-22 |
+| EKI-DAT-001 | 7.3 | Current | 2026-12-23 |
 
 ## 1. Purpose
 
@@ -333,7 +333,7 @@ The durable record of one ride.
 | `firstTelemetryAt`, `lastSignalLostAt` | epoch ms | First fix time and last signal loss |
 | `connectionEvents.lost_{sampledAt}_{seq}` | `{type: signal_lost, observedAt, location}` | Signal loss events, one per fix. A replay of a recorded fix (engine restart, node removal) keeps its `observedAt` and `lastSignalLostAt` |
 | `terminalArrivalConfirmedAt` | epoch ms | Completion confirmation |
-| `interruptionReason`, `interruptedBy`, `reconciledAt` | string, UID, Timestamp | `manual_end_early`, `abandoned_session_timeout` or `route_schedule_switch` (a `pending` or `armed` ride that had not left its first stop, ended when its bus's next route window began) |
+| `interruptionReason`, `interruptedBy`, `reconciledAt` | string, UID, Timestamp | `manual_end_early`, `abandoned_session_timeout` or `route_schedule_switch` (a `pending` or `armed` ride that had not left its first stop, or an open admin-only return, ended when its bus's next route window began) |
 | `completionReason`, `lastProgressAt`, `noProgressHours` | string, epoch ms, number | Set only when the worker completed an `active` ride that reached no stop for `RIDE_NO_PROGRESS_HOURS`: `no_progress_timeout`, the time of its last stop record (also its `endTime`) and the threshold in hours. The bus did not reach its terminus; History says so (`backend/src/services/abandonedRideReconciler.ts`) |
 | `failureReason` | string | `shift_conflict` |
 | `automaticTurnaround`, `previousSessionId`, `directionFirestoreSynced` | boolean, string, boolean | Automatic return ride |

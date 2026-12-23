@@ -174,6 +174,24 @@ describe("the first ride after a scheduled route switch", () => {
     expect(docs.ride_sessions.return_ride).toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch" });
   });
 
+  it.each([
+    ["the morning after the evening ride", EVENING, MORNING, "06:00"],
+    ["in the evening after the morning ride", MORNING, EVENING, "17:00"],
+  ])("starts %s when the bus drove off on its admin-only return and was parked with it open", async (_name, from, to, at) => {
+    vi.setSystemTime(ist(at) + 5_000);
+    returnArmedOn(from, Date.now());
+    Object.assign(docs.ride_sessions.return_ride, { status: "active", adminOnlyReturn: true, startTime: Date.now() - 7 * 3_600_000 });
+    Object.assign(docs.active_rides[`Bus01_${from}`], { tripState: "in_service", hasDepartedOrigin: true });
+    Object.assign(live[`Bus01_${from}`], { tripState: "in_service", hasDepartedOrigin: true, adminOnlyReturn: true });
+    // The first fix of the window: no 60 s on the old route, where a new ride could start and hold the bus.
+    expect(await move(from, to)).toEqual({ result: "switched", revision: 4, endedSessionId: "return_ride" });
+    await admit(to, 4);
+    expect(openRides()).toEqual([[expect.any(String), expect.objectContaining({ busId: "Bus01", routeId: to, status: "armed", direction: "forward" })]]);
+    expect(openRides()[0][1].adminOnlyReturn).not.toBe(true);
+    expect(live[`Bus01_${to}`]).toMatchObject({ status: "active", tripState: "pre_departure", sessionId: openRides()[0][0] });
+    expect(live[`Bus01_${to}`]).not.toHaveProperty("adminOnlyReturn", true);
+  });
+
   it("starts on the new route when the old route's return was still waiting to arm (control)", async () => {
     vi.setSystemTime(ist("17:00") + 5_000);
     returnArmedOn(MORNING, Date.now());

@@ -98,7 +98,7 @@ const STATUS_CONFIG: Record<
 function interruptionMessage(reason: RideSession["interruptionReason"]): string {
   if (reason === "manual_end_early") return "Manually ended before the final stop.";
   if (reason === "abandoned_session_timeout") return "Closed after the ride's inactivity limit was reached.";
-  if (reason === "route_schedule_switch") return "Closed before departure when the vehicle's next route time window began.";
+  if (reason === "route_schedule_switch") return "Closed when the vehicle's next route time window began.";
   return reason
     ? "The interruption reason is unavailable."
     : "The interruption reason was not recorded.";
