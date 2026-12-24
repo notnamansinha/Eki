@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
 import {
   Map as GoogleMap, AdvancedMarker, useMap,
 } from "@vis.gl/react-google-maps";
@@ -32,6 +32,7 @@ import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { apiRequest, isApiRecord, acknowledgedField, type ApiRequestOptions } from "@/lib/apiClient";
 import BoardedPassengers from "@/components/admin/BoardedPassengers";
 import MessagingPanel from "@/components/shared/MessagingPanel";
+import { useRideChatUnread } from "@/hooks/useRideChatUnread";
 import TrafficLayer from "@/components/maps/TrafficLayer";
 import { normalizeHeading, unwrapHeading } from "@/lib/markerHeading";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
@@ -463,7 +464,7 @@ function BusMarker({
 function FleetCard({
   entry, buses, routes, drivers,
   onSelect, selected, onChangeDelay, delayPending,
-  onOpenChat, canChat,
+  onOpenChat, onCloseChat, canChat, chatPanel, userId,
   onEndRide, reconnecting,
 }: {
   entry: ActiveBusEntry;
@@ -475,7 +476,12 @@ function FleetCard({
   onChangeDelay: (entry: ActiveBusEntry, delta: number) => void;
   delayPending: boolean;
   onOpenChat: (entry: ActiveBusEntry) => void;
+  onCloseChat: () => void;
   canChat: boolean;
+  /** This bus's chat, while it is the open one; shown inside the card. */
+  chatPanel: ReactNode;
+  /** The admin reading the chat; their own messages are never unread. */
+  userId: string;
   onEndRide: (entry: ActiveBusEntry) => void;
   reconnecting: boolean;
 }) {
@@ -495,6 +501,11 @@ function FleetCard({
   const followingStop = nextStopIndex !== undefined ? directedRoute?.stops[nextStopIndex + 1] : undefined;
   const serviceState = rideServiceState(entry);
   const chatSessionId = openRideSessionId(entry);
+  const chatOpenHere = Boolean(chatPanel);
+  // Passenger messages since the admin last had this chat open. A bus with no
+  // open ride has no session, so nothing is watched.
+  const chatUnread = useRideChatUnread(chatSessionId ?? "", userId, chatOpenHere);
+  const chatUnreadText = chatUnread > 9 ? "9+" : String(chatUnread);
   const locationDelayed = reconnecting || entry.deviceState === "offline" || isLiveBusSignalLost(liveBusFreshnessTimestamp(entry));
   // An offline bus keeps its last reported location; its last motion is not live,
   // and neither is a held bus's while live data reconnects.
@@ -567,20 +578,35 @@ function FleetCard({
             <Eye className="w-3.5 h-3.5 text-ui-muted" />
           </button>
           {/* Chat follows the open ride: a silent tracker is when the admin needs it. */}
-          {(chatSessionId || isLiveChatDeviceOnline(entry)) && (
+          {(chatSessionId || isLiveChatDeviceOnline(entry) || chatOpenHere) && (
             <button
               type="button"
               disabled={!canChat}
-              onClick={() => onOpenChat(entry)}
-              className="flex h-11 shrink-0 items-center gap-1.5 rounded-lg bg-ui-soft px-2.5 text-xs font-bold text-ui-ink transition-colors hover:bg-brand-accent/20 hover:text-brand-accent disabled:opacity-40"
-              title={chatSessionId ? "Open live chat" : "Device online; chat will unlock when a ride is armed"}
-              aria-label={`Open live chat for ${label.full}`}
+              onClick={() => chatOpenHere ? onCloseChat() : onOpenChat(entry)}
+              // Its name says Open or Close; no aria-expanded, which names the card's own toggle.
+              aria-controls={chatOpenHere ? `fleet-chat-${entry.busId}-${entry.routeId ?? "route"}` : undefined}
+              className={`flex h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors disabled:opacity-40 ${
+                chatOpenHere ? "bg-brand-accent text-ui-on-accent" : "bg-ui-soft text-ui-ink hover:bg-brand-accent/20 hover:text-brand-accent"
+              }`}
+              title={chatOpenHere ? "Close live chat" : chatSessionId ? "Open live chat" : "Device online; chat will unlock when a ride is armed"}
+              aria-label={`${chatOpenHere ? "Close" : "Open"} live chat for ${label.full}${chatUnread > 0 ? `, ${chatUnreadText} unread` : ""}`}
             >
-              <MessageCircle className="size-3.5" />
+              <MessageCircle className="size-3.5" aria-hidden="true" />
               Chat
+              {chatUnread > 0 && (
+                <span data-chat-unread className="min-w-5 rounded-full bg-brand-accent px-1.5 py-0.5 text-center text-xs font-bold tabular-nums leading-none text-ui-on-accent">
+                  {chatUnreadText}
+                </span>
+              )}
             </button>
           )}
         </div>
+
+        {chatPanel && (
+          <div id={`fleet-chat-${entry.busId}-${entry.routeId ?? "route"}`} data-fleet-chat className="h-80 border-t border-ui-line">
+            {chatPanel}
+          </div>
+        )}
 
         {expanded && (
           <div id={`fleet-details-${entry.busId}-${entry.routeId ?? "route"}`} className="border-t border-ui-line p-3 flex flex-col gap-3">
@@ -902,6 +928,18 @@ export default function DashboardPanel() {
   const chatBoundSessionId = openRideSessionId(chatEntry);
   const chatOpen = Boolean(chatReceiver && (liveDataUnavailable || (chatBoundSessionId
     ? chatSessionId === chatBoundSessionId : chatSessionId || isLiveChatDeviceOnline(chatReceiver))));
+  const openChatKey = chatEntry && chatOpen ? fleetEntryKey(chatEntry) : null;
+  // The open chat sits inside its bus's card, not over the page.
+  const chatPanel = chatReceiver && chatOpen && user?.uid ? (
+    <MessagingPanel
+      sessionId={chatSessionId ?? ""}
+      currentUserRole="admin"
+      currentUserId={user.uid}
+      unavailableMessage={chatSessionId ? undefined : "Waiting for automatic service setup for this assigned receiver."}
+    />
+  ) : null;
+  // While live data is out the card can be missing; the chat stays on screen.
+  const chatCardShown = Boolean(openChatKey && activeEntries.some(entry => fleetEntryKey(entry) === openChatKey));
   if (chatEntry && !chatOpen) setChatEntry(null);
   // A chat opened before a ride belongs to the first ride armed after it.
   else if (chatEntry && !chatBoundSessionId && chatSessionId && liveChatEntry) setChatEntry(liveChatEntry);
@@ -1016,6 +1054,17 @@ export default function DashboardPanel() {
         {/* Fleet list */}
         <div className="flex shrink-0 flex-col gap-2 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
           <p className="text-xs font-bold uppercase tracking-[0.25em] text-ui-quiet px-1">Live Fleet</p>
+          {chatPanel && !chatCardShown && chatEntry && (
+            <div data-fleet-chat className="flex h-80 shrink-0 flex-col overflow-hidden rounded-xl border border-ui-line">
+              <div className="flex items-center justify-between gap-2 border-b border-ui-line px-3 py-1">
+                <p className="truncate text-xs font-semibold text-ui-ink">{busLabel(chatEntry.busId, buses).full}</p>
+                <button type="button" onClick={() => setChatEntry(null)} className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ui-muted hover:bg-ui-soft" aria-label={`Close live chat for ${busLabel(chatEntry.busId, buses).full}`}>
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1">{chatPanel}</div>
+            </div>
+          )}
           {activeEntries.length === 0 ? (
             <div className={`flex flex-col items-center justify-center py-16 text-center gap-2 ${liveUnavailableLabel && !liveLoading ? "text-ui-warning" : "text-ui-quiet"}`}>
               {liveAccessDenied ? <AlertTriangle className="w-8 h-8" aria-hidden="true" /> : liveLoading ? <Wifi className="w-8 h-8" aria-hidden="true" /> : isResuming ? <WifiOff className="w-8 h-8" /> : <Wifi className="w-8 h-8" />}
@@ -1036,7 +1085,10 @@ export default function DashboardPanel() {
                 onChangeDelay={(ride, delta) => void changeDelay(ride, delta)}
                 delayPending={delayPending.has(`${entry.busId}_${entry.routeId}`)}
                 onOpenChat={setChatEntry}
+                onCloseChat={() => setChatEntry(null)}
                 canChat={Boolean(user?.uid)}
+                chatPanel={openChatKey === fleetEntryKey(entry) ? chatPanel : null}
+                userId={user?.uid ?? ""}
                 onEndRide={setEndRideEntry}
                 reconnecting={heldKeys.has(fleetEntryKey(entry))}
               />
@@ -1044,20 +1096,6 @@ export default function DashboardPanel() {
           )}
         </div>
       </div>
-      {chatReceiver && chatOpen && user?.uid && (
-        <div className="fixed inset-0 z-[250] bg-black/70 pt-10 sm:p-10">
-          <div className="mx-auto h-full max-w-2xl">
-            <MessagingPanel
-              sessionId={chatSessionId ?? ""}
-              currentUserRole="admin"
-              currentUserId={user.uid}
-              isOverlay
-              onClose={() => setChatEntry(null)}
-              unavailableMessage={chatSessionId ? undefined : "Waiting for automatic service setup for this assigned receiver."}
-            />
-          </div>
-        </div>
-      )}
       <ConfirmModal
         isOpen={Boolean(endRideEntry)}
         title="End ride early?"
