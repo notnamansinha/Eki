@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-005 | 1.4 | Current | 2026-12-22 |
+| EKI-PKG-005 | 1.5 | Current | 2026-12-24 |
 
 ## 1. Purpose
 
@@ -40,7 +40,8 @@ Each suite is a folder with a `test_main.cpp` that includes production headers f
 | `test_reset_stats` | Reset counters: fresh boot, configuration change, corruption, out-of-range reasons, saturation and readable reason names |
 | `test_dns_resolution_policy` | DNS slot sharing, deadlines, owner retention, stale completions, network epochs, invalid hostnames and rollover |
 | `test_boot_warmup_policy` | The boot warm-up waits for the station link, is sent once per boot even when the link drops and returns, is armed again after a new boot, and keeps its time limits |
-| `test_uplink_recovery_policy` | Wi-Fi up without internet is repaired by a rejoin and then a restart; short stalls, backend errors and a missing GNSS fix cause no action; a hotspot that just came back is given 2 min; a failure from before a GNSS gap does not date the next one; restarts back off and reset after delivery; lost Wi-Fi and lost internet are counted apart; rollover, saturation, corruption and configuration change |
+| `test_uplink_recovery_policy` | Wi-Fi up without internet is repaired by a rejoin and then a restart; short stalls, backend errors and a missing GNSS fix cause no action; a hotspot that just came back is given 2 min; a failure from before a GNSS gap does not date the next one; the hotspot is rebooted before the board, only with its password, and with growing delays; restarts back off and reset after delivery; lost Wi-Fi and lost internet are counted apart; rollover, saturation, corruption and configuration change |
+| `test_hotspot_admin` | The login and reboot messages match the hotspot page; refused, malformed or unsafe login answers give no session; only the configured hotspot gets the password |
 | `test_bounded_dns_resolver` | The production resolver with the stubs in `test_bounded_dns_resolver/stubs/`: cache hits, stalled DNS and TCP/IP queues, queue rejection, DNS failure, offline admission, and disconnect and reconnect |
 
 Use the runner output for the number of cases at a given commit.

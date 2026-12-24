@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 5.7 | Current | 2026-12-23 |
+| EKI-ARC-003 | 5.8 | Current | 2026-12-25 |
 
 ## 1. Introduction
 
@@ -335,12 +335,12 @@ The firmware runs on an ESP32 with a u-blox GNSS receiver on UART. Behaviour and
 
 | Task | Core | Responsibility | Source |
 |---|---|---|---|
-| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2518`, `main.cpp:540`, `main.cpp:111` |
-| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2503` |
-| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2498`, `main.cpp:123`, `telemetry_policy.h:589-590` |
-| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2489` |
+| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2573`, `main.cpp:548`, `main.cpp:119` |
+| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2558` |
+| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2553`, `main.cpp:131`, `telemetry_policy.h:589-590` |
+| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2544` |
 
-The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:122`, `main.cpp:268`).
+The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:130`, `main.cpp:276`).
 
 ### 6.2 Modules
 
@@ -439,8 +439,8 @@ Environment variables and their defaults are listed in [configuration](../CONFIG
 | Navigation network budget in the service worker | 2.5 s | `frontend/src/sw.js:77` |
 | Passenger Live routes sheet on touch screens | 450 ms rise guard; used only when at least 56 px of the panel would be hidden | `frontend/src/components/passenger/PassengerWorkspace.tsx:125` |
 | Browser live retry | 1 s to 30 s, equal jitter | `frontend/src/lib/liveBusRetry.ts:1` |
-| Firmware fix queue | 100 fixes | `hardware/src/main.cpp:122` |
-| Firmware watchdog | 25 s | `hardware/src/main.cpp:111` |
+| Firmware fix queue | 100 fixes | `hardware/src/main.cpp:130` |
+| Firmware watchdog | 25 s | `hardware/src/main.cpp:119` |
 
 ## 10. Design rationale
 

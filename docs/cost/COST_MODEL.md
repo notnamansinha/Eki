@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 4.2 | Current | 2026-12-22 |
+| EKI-CST-001 | 4.3 | Current | 2026-12-24 |
 
 ## 1. Purpose and scope
 
@@ -128,7 +128,7 @@ Figure 1. Billable paths in Eki. Edge labels name the billed quantity.
 
 ### 3.2 Telemetry ingestion
 
-The firmware evaluates and publishes one fix per second while moving and one every 3 s once stopped, after a 3 s settle window of 1 Hz fixes (`hardware/include/telemetry_policy.h:48-59`). Each fix is one HTTPS `POST /api/devices/{deviceId}/telemetry` with nine JSON fields (`hardware/src/main.cpp:1507-1515`); the backend rejects bodies over 512 bytes (`backend/src/routes/devices.ts:107-109`). The tracker also sends a diagnostic report every 30 min while it is healthy and every 5 min while a fault is active (`hardware/include/telemetry_policy.h:589-590`, `hardware/src/main.cpp:1748-1759`), and fleet builds check for firmware every 6 hours (`hardware/include/firmware_update_policy.h:13-14`). The backend accepts at most `HTTPS_DEVICE_RATE_PER_MINUTE=90` requests per device per minute (`backend/.env.example`).
+The firmware evaluates and publishes one fix per second while moving and one every 3 s once stopped, after a 3 s settle window of 1 Hz fixes (`hardware/include/telemetry_policy.h:48-59`). Each fix is one HTTPS `POST /api/devices/{deviceId}/telemetry` with nine JSON fields (`hardware/src/main.cpp:1562-1570`); the backend rejects bodies over 512 bytes (`backend/src/routes/devices.ts:107-109`). The tracker also sends a diagnostic report every 30 min while it is healthy and every 5 min while a fault is active (`hardware/include/telemetry_policy.h:589-590`, `hardware/src/main.cpp:1803-1814`), and fleet builds check for firmware every 6 hours (`hardware/include/firmware_update_policy.h:13-14`). The backend accepts at most `HTTPS_DEVICE_RATE_PER_MINUTE=90` requests per device per minute (`backend/.env.example`).
 
 | Quantity | Formula (estimate) |
 |---|---|
