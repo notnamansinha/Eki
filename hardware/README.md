@@ -214,7 +214,7 @@ The [telemetry contract](../docs/hardware/HARDWARE_TELEMETRY.md) is authoritativ
 | Queue | 100 samples in RTC memory, newest sent first, oldest dropped when full, samples older than 55 s discarded | [Queue and expiry](../docs/hardware/HARDWARE_TELEMETRY.md#44-queue-ordering-and-expiry) |
 | Telemetry retry | 250 ms to 2 s after transport errors; 1 s doubling to 30 s after repeated server errors, counting only failures that were not transport errors; at least `Retry-After` on 503 (at most 5 s); 60 s after 403, 404 or 429 without `Retry-After`; 30 s after other rejections | [Response handling](../docs/hardware/HARDWARE_TELEMETRY.md#24-response-handling) |
 | Telemetry read timeout | 1.5 s after an accepted request; 6 s for the first request after boot or after any failure | [Timing and limits](../docs/hardware/HARDWARE_TELEMETRY.md#5-timing-and-limits) |
-| Wi-Fi retry | First attempt at once, then 5 s doubling to 60 s, indefinitely | [Timing and limits](../docs/hardware/HARDWARE_TELEMETRY.md#5-timing-and-limits) |
+| Wi-Fi retry | First attempt at once, then after 5 and 10 s and every 15 s; up to 60 s apart while joined without an address | [Timing and limits](../docs/hardware/HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Task watchdog | 25 s, panic and restart | [Timing and limits](../docs/hardware/HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Remote diagnostics | First at 30 s of uptime, then every 30 min while healthy and every 5 min while a fault is active | [Remote diagnostics](../docs/hardware/HARDWARE_TELEMETRY.md#33-remote-diagnostics) |
 | Flash checkpoint | First captured fix after boot, then at most every 10 s | [Cold power recovery](../docs/hardware/COLD_POWER_RECOVERY.md) |

@@ -909,14 +909,15 @@ void configureStationRadio() {
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 }
 
+bool stationAssociated() {
+  wifi_ap_record_t accessPoint{};
+  return esp_wifi_sta_get_ap_info(&accessPoint) == ESP_OK;
+}
+
 bool stationLinkPresent() {
   // Arduino-ESP32's WL_CONNECTED is event-backed and can remain stale after
   // an AP disappears. The driver must still know the associated access point.
-  wifi_ap_record_t accessPoint{};
-  return eki::connectivity::wifiLinkUsable(
-    WiFi.status() == WL_CONNECTED,
-    esp_wifi_sta_get_ap_info(&accessPoint) == ESP_OK
-  );
+  return eki::connectivity::wifiLinkUsable(WiFi.status() == WL_CONNECTED, stationAssociated());
 }
 
 void attemptWifiConnection() {
@@ -986,7 +987,8 @@ void serviceConnectivity() {
     );
   }
   wifiRetrySupervisor.observe(connected, now);
-  if (!connected && !credentialFaultActive && wifiRetrySupervisor.attemptDue(now)) {
+  if (!connected && !credentialFaultActive &&
+      wifiRetrySupervisor.attemptDue(now, stationAssociated())) {
     attemptWifiConnection();
     wifiRetrySupervisor.recordAttempt(now);
   }

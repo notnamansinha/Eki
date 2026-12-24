@@ -302,7 +302,7 @@ On 24 December 2026 this reboot command brought the bus hotspot back online in 4
 | Diagnostics connect and read | 1.5 s each |
 | Boot warm-up | Once per boot; connect 1 s, response 6 s (Section 3.4) |
 | Telemetry retry | Section 2.4 |
-| Wi-Fi retry | First attempt at once, then 5, 10, 20, 40 and 60 s, repeating at 60 s |
+| Wi-Fi retry | First attempt at once, then 5 and 10 s, repeating at 15 s. While joined but still without an address: 5, 10, 20, 40 and 60 s, repeating at 60 s, because a retry drops the join |
 | Task watchdog | 25 s, panic and restart |
 | Diagnostics | First at 30 s, then every 30 min while healthy and every 5 min while a fault is active (Section 3.3) |
 | NTP cross-check | At Wi-Fi connection, then every 6 h; every 60 s while sources disagree |

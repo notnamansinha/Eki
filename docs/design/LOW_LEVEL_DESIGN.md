@@ -335,10 +335,10 @@ The firmware runs on an ESP32 with a u-blox GNSS receiver on UART. Behaviour and
 
 | Task | Core | Responsibility | Source |
 |---|---|---|---|
-| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2573`, `main.cpp:548`, `main.cpp:119` |
-| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2558` |
-| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2553`, `main.cpp:131`, `telemetry_policy.h:589-590` |
-| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2544` |
+| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2575`, `main.cpp:548`, `main.cpp:119` |
+| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2560` |
+| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2555`, `main.cpp:131`, `telemetry_policy.h:589-590` |
+| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2546` |
 
 The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:130`, `main.cpp:276`).
 
@@ -351,7 +351,7 @@ The fix queue holds 100 entries in RTC memory that survives warm resets (`main.c
 | `include/telemetry_policy.h` | Capture thresholds, motion hysteresis, HTTP timeouts and retry policy | 1 s evaluation and heartbeats, 3-reading motion confirmation, 1 s connect, 1.5 s request timeout (6 s for the first request after boot or after a failure), 10 s TLS handshake, retry 1 to 30 s, 55 s freshness margin (`hardware/include/telemetry_policy.h:48`) |
 | `include/telemetry_queue.h` | Fixed-capacity ordered ring with newest-first delivery and acknowledgement compaction | Capacity set in `main.cpp` |
 | `include/clock_policy.h` | GNSS and NTP clock discipline | 60 s GNSS refresh, 1.5 s correction threshold |
-| `include/connectivity_policy.h` | Wi-Fi retry and fault codes | Retry 5 to 60 s |
+| `include/connectivity_policy.h` | Wi-Fi retry and fault codes | Retry 5 to 15 s, or to 60 s while joined without an address |
 | `include/dns_resolution_policy.h`, `include/bounded_dns_resolver.h` | One-slot DNS with a 1 s caller wait ([DNS cold connect](../hardware/DNS_COLD_CONNECT.md)) | 1 s budget |
 | `include/http_response.h` | Bounded response draining for connection reuse ([HTTPS response reuse](../hardware/HTTPS_RESPONSE_REUSE.md)) | 1024-byte body, 1 s drain |
 | `include/json_payload.h` | Complete-payload check before send | None |
