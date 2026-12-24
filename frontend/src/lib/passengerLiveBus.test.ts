@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUS_EXPIRY_MS } from "./liveBusFreshness";
+import { BUS_EXPIRY_MS, SILENT_RIDE_RETENTION_MS } from "./liveBusFreshness";
 import {
   normalizePassengerLiveBus,
   normalizePassengerMapBus,
@@ -100,11 +100,27 @@ describe("passenger live-bus normalization", () => {
     },
   );
 
-  it("shows a fresh ride and hides it like an offline device once its receiver is offline", () => {
+  it("keeps a ride in service at its last known position, marked offline, until 90 minutes after its last fix", () => {
+    const ride = telemetry({ status: "active", sessionId: "session_1", tripState: "in_service", direction: "forward" });
+    const silent = (ageMs: number, extra: Record<string, unknown> = {}) => ({ ...ride, deviceState: "offline", signalState: "lost", timestamp: now - ageMs, ...extra });
+    for (const bus of [silent(60_000), silent(45 * 60_000), silent(89 * 60_000), { ...silent(6 * 60_000), deviceState: "online" }]) {
+      expect(normalizePassengerLiveBus("Bus01_route_1", bus, now))
+        .toMatchObject({ sessionId: "session_1", tripState: "in_service", lat: ride.lat, lng: ride.lng, timestamp: bus.timestamp, deviceState: bus.deviceState });
+      expect(normalizePassengerMapBus("Bus01_route_1", bus, now)?.sessionId).toBe("session_1");
+    }
+    for (const age of [SILENT_RIDE_RETENTION_MS, 91 * 60_000, -10_001]) expect(normalizePassengerLiveBus("Bus01_route_1", silent(age), now)).toBeNull();
+    expect(normalizePassengerLiveBus("Bus01_route_1", { ...silent(0), timestamp: undefined }, now)).toBeNull();
+    // Over, or nowhere to show it.
+    for (const change of [{ tripState: "completed" }, { status: "offline" }, { sessionId: undefined }, { lat: undefined }, { automaticServicePaused: true }]) {
+      expect(normalizePassengerLiveBus("Bus01_route_1", silent(60_000, change), now)).toBeNull();
+    }
+  });
+
+  it("shows a fresh ride awaiting departure and hides it like an offline device once its receiver is offline", () => {
     const fresh = telemetry({
       status: "active",
       sessionId: "session_1",
-      tripState: "in_service",
+      tripState: "pre_departure",
       direction: "forward",
     });
     const stale = { ...fresh, timestamp: now - BUS_EXPIRY_MS };

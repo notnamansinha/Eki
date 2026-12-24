@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 7.3 | Current | 2026-12-16 |
+| EKI-UIX-001 | 7.4 | Current | 2026-12-22 |
 
 ## 1. Purpose
 
@@ -69,7 +69,7 @@ All tokens are defined in `app/globals.css`; Sections 2.1 to 2.6 list those defa
 | `--status-live-bg` | `rgba(52, 211, 153, 0.10)` | "Waiting for the next bus" pill, live chips. |
 | `--status-warning` | `#FBBF24` | Delayed and GPS-lost states (`ui-warning`), reroute notice, boarding check in progress, feedback word limit reached. |
 | `--status-warning-bg` | `rgba(251, 191, 36, 0.10)` | Warning banners, chat-unavailable notice. |
-| `--status-danger` | `#F87171` | Tracking lost, bus offline, errors (`ui-danger`), **Sign out** and **Delete account**. |
+| `--status-danger` | `#F87171` | Tracking lost, tracker offline, errors (`ui-danger`), **Sign out** and **Delete account**. |
 | `--status-danger-bg` | `rgba(248, 113, 113, 0.10)` | Danger banners, the icon tile of the unauthorized screen. |
 
 ### 2.6 Other properties
@@ -122,7 +122,7 @@ Live Ops uses the original Eki warm blacks so that the panel separates clearly f
 
 | Part | Hook | Dark when |
 |---|---|---|
-| Live Ops panel: map overlays, side column, fleet cards, bus markers, live details drawer and chat overlay | `.admin-live-ops` on the root of `components/admin/DashboardPanel.tsx` (`DashboardPanel.tsx:903`) | Always |
+| Live Ops panel: map overlays, side column, fleet cards, bus markers, live details drawer and chat overlay | `.admin-live-ops` on the root of `components/admin/DashboardPanel.tsx` (`DashboardPanel.tsx:910`) | Always |
 | Admin tab panel frame, including its loading and error states | `[role="tabpanel"][data-tone="dark"]` (`app/admin/page.tsx:130`) | Live Ops is the active tab |
 | Admin tab bar | `.admin-navigation[data-tone="dark"]` (`app/admin/page.tsx:76`), a solid `#0f0f12` with no backdrop blur | Live Ops is the active tab |
 
@@ -213,7 +213,7 @@ Values in this section are those of the Passenger and Admin workspaces, which us
 
 | State | Condition, checked in this order | Title | Tone | Map notice | Passenger bus marker |
 |---|---|---|---|---|---|
-| `offline` | `deviceState` is `offline`. | Bus offline | danger | Title and icon `--status-danger`, border `--status-danger` at 35 % | `#8c5a0b`, no heading pointer, grey edge `#626666` |
+| `offline` | `deviceState` is `offline`. | Tracker offline | danger | Title and icon `--status-danger`, border `--status-danger` at 35 % | `#8c5a0b`, no heading pointer, grey edge `#626666` |
 | `gnss_lost` | `signalState` is `gnss_lost` or `motionState` is `uncertain`. | GPS signal lost | warning | Title and icon `--status-warning`, border `--status-warning` at 35 % | Same as `offline` |
 | `lost` | No valid receipt, or the last receipt is more than 30 s old. | Live tracking lost | danger | As `offline` | Same as `offline` |
 | `delayed` | The last receipt is more than 12 s old. | Updates delayed | warning | As `gnss_lost` | `#8c5a0b` with heading pointer |
@@ -232,7 +232,7 @@ The route timeline's 56 px peek says where the bus is: `Next · <stop>` or `At <
 | Status line, in service and `live` | `Ride in service · Live` | `--status-live` |
 | Status line, `delayed` | `Ride in service · Updates delayed · 14 s ago` | `--status-warning` |
 | Status line, `gnss_lost` | `Ride in service · GPS signal lost` | `--status-warning` |
-| Status line, `lost` or `offline` | `Ride in service · Live tracking lost` or `· Bus offline` | `--status-danger` |
+| Status line, `lost` or `offline` | `Ride in service · Live tracking lost` or `· Tracker offline` | `--status-danger` |
 | Status line, armed before stop 1 | `Ride armed · awaiting stop 1 · <title>` | `--status-warning`, or `--status-danger` for `lost` and `offline` |
 | Progress line | `At <stop> · Next: <stop>`; a part is left out when unknown | |
 | Joined | `On board` | |
@@ -602,7 +602,7 @@ Layout follows the input device. On pointer-equipped `(any-pointer: fine)` windo
 
 | View | Structure |
 |---|---|
-| Live (home) | Artwork above a panel headed by today's date (`components/passenger/ui/PassengerDate.tsx`, for example "Saturday, 7 November"), the title "Live routes", the route count and "Select a route to view the live bus location."; pointer windows at least 44 rem tall add a short gold rule. The panel scrolls the announcement (when active) and one card per route with an active or available bus: route name, first and last stop joined by an arrow (or a direction or vehicle-available message), stop count and duration ("<n> min scheduled", the published timetable span from the first to the last timed stop, when at least two stops are timed and their times run forward in the direction the card shows (`lib/passengerRouteSchedule.ts` `publishedTimetableMinutes`); otherwise the road estimate "<n> min route", or "Duration pending"; the card never shows an individual stop time), and an `--accent` action ("Track route", "View status" or "<n> available"); the selected route carries a "Selected" chip. Pointer windows at least 44 rem tall add the route's line code (`lib/routeLineLabel.ts`). On pointer devices the action ends in a circled arrow that fills AU Red on hover, and the selected card carries a 3 px AU Red inset bar. Touch screens group the cards into one inset white list with hairline separators. Without routes the panel shows the configured no-buses message and service start time, or a connection message. |
+| Live (home) | Artwork above a panel headed by today's date (`components/passenger/ui/PassengerDate.tsx`, for example "Saturday, 7 November"), the title "Live routes", the route count and "Select a route to view the live bus location."; pointer windows at least 44 rem tall add a short gold rule. The panel scrolls the announcement (when active) and one card per route with an active or available bus, or with a running bus whose tracker is silent: route name, first and last stop joined by an arrow (or a direction, vehicle-available or "Tracker offline · last seen 6:01 pm" message), stop count and duration ("<n> min scheduled", the published timetable span from the first to the last timed stop, when at least two stops are timed and their times run forward in the direction the card shows (`lib/passengerRouteSchedule.ts` `publishedTimetableMinutes`); otherwise the road estimate "<n> min route", or "Duration pending"; the card never shows an individual stop time), and an `--accent` action ("Track route", "View status" or "<n> available"); the selected route carries a "Selected" chip. Pointer windows at least 44 rem tall add the route's line code (`lib/routeLineLabel.ts`). On pointer devices the action ends in a circled arrow that fills AU Red on hover, and the selected card carries a 3 px AU Red inset bar. Touch screens group the cards into one inset white list with hairline separators. Without routes the panel shows the configured no-buses message and service start time, or a connection message. |
 | Tracking | Full-bleed map on `--pp-page`. Over it, at the top: a 44 px round back button and, at the right, the 48 px chat button with an AU Red unread badge ("9+" above nine); a status card sits between them only when needed (Section 3.2). Map notices sit at the top left and the **Center on bus** and **Show route overview** buttons (48 px) continue the chat column. In the thumb zone, the From → To bar or, once both stops are set, the trip drawer (Section 3.2). The route timeline sheet is collapsed to a 56 px peek above the navigation. The chat button shows only on the ride the passenger has joined. Chat opens as an overlay between the header and the navigation. |
 | Route ended | Replaces the tracking view when the passenger's boarded or followed ride ends: a flag on a 64 px `--accent-subtle` tile, "Route ended" (Playfair Display, 28 px), "The bus has reached the terminus." ("The ride ended before the terminus." for a ride that ended early), a pill in `--status-live` on `--status-live-bg` and **Return to live routes**. The pill says "Waiting for the next bus" while a bus on the route can still continue the service, such as the automatic return arming about 30 s after the ride completed, and otherwise "Service ended · next departure {time}". After 10 s an eligible passenger sees the feedback modal and the view returns to the live route list. A joined demo ride ends with "Demo ride complete" and "The demo bus has reached the terminus. A real ride works the same way.", without the pill or feedback. |
 | Demo ride | `lib/demoRide.ts`, only when `NEXT_PUBLIC_DEMO_RIDE` is `true`; deployed builds leave it off. Listed once live data has loaded, after the live routes (or below "No buses running") under a 12 px uppercase "Practice" label: a card with the "Demo" code, "Demo ride" and a "Not a real bus" chip in `--accent`, "SBI Branch → Ahmedabad University", "8 stops · Practice choosing stops and boarding", the action "Try it" and a faint diagonal hatch; its name is "Try the demo ride". Below the card, 12 px `--text-secondary` `.pp-attribution` reads "Demo route data © OpenStreetMap contributors", the last words an underlined link to openstreetmap.org/copyright. It never counts as a live route. A scripted bus runs in the browser along Thaltej Road, Drive-in Road and University Road with three stops already passed. Its tracking view has no chat, and boarding is simulated: when the demo bus reaches the boarding stop, "The demo bus has reached your stop. Marking you on board…" and **On board** after 1.2 s; a stop it has already left gets "The demo bus has already left <stop>. Choose a stop ahead of it." |

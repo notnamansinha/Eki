@@ -4,12 +4,19 @@ import { onValue, ref } from "firebase/database";
 import { rtdb } from "@/lib/firebaseDatabase";
 import { getAuthVerificationGeneration, waitForAuth } from "@/lib/authState";
 import { liveBusRetryDelayMs } from "@/lib/liveBusRetry";
-import { isCatalogReceiptLost } from "@/lib/liveBusFreshness";
+import { isCatalogReceiptLost, isLiveBusTimestamp, SILENT_RIDE_RETENTION_MS } from "@/lib/liveBusFreshness";
 import { serverNow } from "@/lib/serverClock";
 import { attachServerClock } from "@/lib/serverClockSync";
 import { useAuth } from "./useAuth";
 import { isPermissionDeniedError } from "@/lib/liveDataErrors";
-export interface LiveRouteAvailability { active: number; available: number; freshestAt: number; activeReceipts?: number[]; availableReceipts?: number[] }
+export interface LiveRouteAvailability {
+  active: number; available: number; freshestAt: number; activeReceipts?: number[]; availableReceipts?: number[];
+  /** Last fix of each running ride, reporting or silent. Missing from an older backend. */
+  inServiceReceipts?: number[];
+  /** The newest of those within the outage retention: when the route's running bus was last seen. */
+  lastSeenAt?: number;
+}
+const isReceiptList = (items: unknown): items is number[] => Array.isArray(items) && items.every(at => typeof at === "number" && Number.isFinite(at));
 export function useLiveRouteCatalog(recoveryKey = "") {
   const { user, loading, roleError } = useAuth();
   const generation = getAuthVerificationGeneration();
@@ -53,10 +60,12 @@ export function useLiveRouteCatalog(recoveryKey = "") {
             const receipts = value?.availableReceipts ?? [];
             const activeReceipts = value?.activeReceipts ?? [];
             if (!/^[A-Za-z0-9_-]{1,128}$/.test(routeId) || !value || !Number.isSafeInteger(value.active) || value.active < 0 ||
-              ![receipts, activeReceipts].every(items => Array.isArray(items) && items.every(at => typeof at === "number" && Number.isFinite(at)))) return [];
+              ![receipts, activeReceipts].every(isReceiptList)) return [];
+            // Only a label: a missing or malformed list never drops a live route.
+            const inServiceReceipts = isReceiptList(value.inServiceReceipts) ? value.inServiceReceipts : [];
             // Old publishers lack an active freshness lease: fail closed until
             // backfill rather than resurrecting a cached, disconnected ride.
-            return [[routeId, { active: value.active, available: 0, freshestAt: value.freshestAt ?? 0, activeReceipts, availableReceipts: receipts }] as const];
+            return [[routeId, { active: value.active, available: 0, freshestAt: value.freshestAt ?? 0, activeReceipts, availableReceipts: receipts, inServiceReceipts }] as const];
           });
           catalog = Object.fromEntries(entries); catalogReady = true; catalogError = null; catalogDenied = false;
           if (projectionReady && !markerError) attempt = 0;
@@ -81,8 +90,12 @@ export function useLiveRouteCatalog(recoveryKey = "") {
   }, [generation, user, loading, roleError, revision, recoveryKey]);
   const compatible = state.generation === generation && state.recoveryKey === recoveryKey;
   const catalog = compatible && state.projectionReady && state.catalogReady
-    ? Object.fromEntries(Object.entries(state.catalog).map(([routeId, value]) => [routeId, { ...value,
-      active: Math.min(value.active, (value.activeReceipts ?? []).filter(at => !isCatalogReceiptLost(at, now)).length),
-      available: (value.availableReceipts ?? []).filter(at => !isCatalogReceiptLost(at, now)).length }])) : {};
+    ? Object.fromEntries(Object.entries(state.catalog).map(([routeId, value]) => {
+      const seen = (value.inServiceReceipts ?? []).filter(at => isLiveBusTimestamp(at, now, SILENT_RIDE_RETENTION_MS));
+      return [routeId, { ...value,
+        active: Math.min(value.active, (value.activeReceipts ?? []).filter(at => !isCatalogReceiptLost(at, now)).length),
+        available: (value.availableReceipts ?? []).filter(at => !isCatalogReceiptLost(at, now)).length,
+        ...(seen.length ? { lastSeenAt: Math.max(...seen) } : {}) }];
+    })) : {};
   return { catalog, projectionReady: compatible && state.projectionReady, catalogReady: compatible && state.catalogReady, error: compatible ? state.error : null, accessDenied: compatible && state.accessDenied, retry: () => setRevision(value => value + 1) };
 }

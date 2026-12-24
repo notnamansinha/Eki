@@ -180,23 +180,41 @@ describe("live bus listener recovery", () => {
     disposeOne();
     disposeTwo();
   });
-  it("keeps an offline bus in the admin fleet but expires it for passengers", async () => {
-    const { BUS_EXPIRY_MS } = await import("./liveBusFreshness");
+  it("keeps an offline bus in the admin fleet; passengers keep a ride in service 90 minutes and an idle device 5", async () => {
+    const { BUS_EXPIRY_MS, SILENT_RIDE_RETENTION_MS } = await import("./liveBusFreshness");
     const { subscribeLiveBusChanges, subscribeLiveBusesByRoute } = await import("./liveBusStore");
     const fleet = vi.fn();
     const passenger = vi.fn();
     const disposeFleet = subscribeLiveBusChanges(fleet);
     const disposePassenger = subscribeLiveBusesByRoute("route_1", passenger);
     await flushPromises();
-    const ride = { busId: "bus_1", routeId: "route_1", status: "active", sessionId: "s1", tripState: "in_service",
+    const ride = { busId: "bus_1", routeId: "route_1", status: "active", sessionId: "s1", tripState: "in_service", direction: "forward",
       deviceState: "online", lat: 23, lng: 72, timestamp: Date.now() };
-    listenerState.success?.({ val: () => ({ "route:route_1": { buses: { "node:bus_1": ride } } }) });
-    listenerState.routes.get("publicRouteBuses/route:route_1/buses")?.success?.({ val: () => ({ "node:bus_1": ride }) });
+    const idle = { busId: "bus_2", routeId: "route_1", deviceState: "online", lat: 23, lng: 72, timestamp: Date.now() };
+    const buses = { "node:bus_1": ride, "node:bus_2": idle };
+    listenerState.success?.({ val: () => ({ "route:route_1": { buses } }) });
+    listenerState.routes.get("publicRouteBuses/route:route_1/buses")?.success?.({ val: () => buses });
     fleet.mockClear(); passenger.mockClear();
 
     await vi.advanceTimersByTimeAsync(BUS_EXPIRY_MS + 1);
-
+    expect(passenger).toHaveBeenLastCalledWith({ "node:bus_1": ride }, "expiry");
+    await vi.advanceTimersByTimeAsync(SILENT_RIDE_RETENTION_MS - BUS_EXPIRY_MS - 2);
+    // One delivery for the idle device; the silent ride arms one long timer, not a loop.
+    expect(passenger).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2);
     expect(passenger).toHaveBeenLastCalledWith(null, "expiry");
+    expect(passenger).toHaveBeenCalledTimes(2);
+
+    // The tracker returns at 91 minutes, goes silent, and returns again at 89: the second return renews the 90.
+    const route = listenerState.routes.get("publicRouteBuses/route:route_1/buses")!;
+    const report = () => { const value = { ...ride, timestamp: Date.now() }; route.changed?.({ key: "node:bus_1", val: () => value }); return value; };
+    await vi.advanceTimersByTimeAsync(60_000);
+    let latest = report();
+    expect(passenger.mock.lastCall![0]).toEqual({ "node:bus_1": latest });
+    await vi.advanceTimersByTimeAsync(SILENT_RIDE_RETENTION_MS - 60_000);
+    latest = report();
+    await vi.advanceTimersByTimeAsync(SILENT_RIDE_RETENTION_MS - 1);
+    expect(passenger.mock.lastCall![0]).toEqual({ "node:bus_1": latest });
     expect(fleet).not.toHaveBeenCalled();
     disposeFleet();
     disposePassenger();

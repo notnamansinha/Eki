@@ -102,9 +102,21 @@ function contractLiveBus(value: unknown): Record<string, unknown> | null {
   return output;
 }
 
+/** How long a silent in-service ride stays listed after its last fix. `SILENT_RIDE_RETENTION_MS` in the app's liveBusFreshness.ts is the same rule. */
+const SILENT_RIDE_RETENTION_MS = 90 * 60_000;
+/** A receipt dates a fix only within this much of its sample. `RECEIPT_LATENESS_MS` in the same app file is the same rule. */
+const RECEIPT_LATENESS_MS = 10_000;
+
+/**
+ * `active` and `available` count only buses a passenger can follow live now.
+ * `inServiceReceipts` is separate: the last fix of every running ride, reporting
+ * or silent, so Home can say when a bus whose tracker dropped out was last seen.
+ * It has the active receipts' 30 s leases, dated as the app's map dates the
+ * bus, so Home and the map drop a silent bus together.
+ */
 export function routeAvailability(buses: Record<string, Record<string, unknown>>, now = Date.now()) {
   let active = 0; let available = 0; let freshestAt = 0;
-  const activeReceipts: number[] = [], availableReceipts: number[] = [];
+  const activeReceipts: number[] = [], availableReceipts: number[] = [], inServiceReceipts: number[] = [];
   for (const stored of Object.values(buses)) {
     // A packed record keeps its timestamps inside `f`.
     const bus = expandPublicBus(stored);
@@ -118,7 +130,14 @@ export function routeAvailability(buses: Record<string, Record<string, unknown>>
     // Paused either way passengers read it (FR-PAS-015): a node recreated after
     // the stale sweep carries the pause only as automaticServiceState.
     const paused = bus.automaticServicePaused === true || bus.automaticServiceState === "paused";
-    if (bus.deviceState !== "online" || paused || !Number.isFinite(at) || at > now + 10_000 || now - at > 90_000) continue;
+    if (paused || !Number.isFinite(at) || at > now + 10_000) continue;
+    const seenAt = at - sample > RECEIPT_LATENESS_MS ? sample : at;
+    // In service exactly as the app reads it: a pending direction is not yet a run.
+    if (isRide && bus.sessionId !== "" && bus.tripState === "in_service" && bus.directionState !== "pending" &&
+        (bus.direction === "forward" || bus.direction === "reverse") && now - seenAt < SILENT_RIDE_RETENTION_MS) {
+      inServiceReceipts.push(Math.floor(seenAt / 30_000) * 30_000);
+    }
+    if (bus.deviceState !== "online" || now - at > 90_000) continue;
     // Conservative 30s leases expire 60–90s after the last fix. Unlike a raw
     // receipt on every fix, this bounds catalog heartbeat writes to 2/min/bus.
     // A durable ride/session alone must never advertise live availability.
@@ -128,7 +147,8 @@ export function routeAvailability(buses: Record<string, Record<string, unknown>>
     else { available++; availableReceipts.push(receipt); }
     freshestAt = Math.max(freshestAt, receipt);
   }
-  return { active, available, freshestAt, activeReceipts: activeReceipts.sort((a, b) => a - b), availableReceipts: availableReceipts.sort((a, b) => a - b) };
+  const ascending = (receipts: number[]) => receipts.sort((a, b) => a - b);
+  return { active, available, freshestAt, activeReceipts: ascending(activeReceipts), availableReceipts: ascending(availableReceipts), inServiceReceipts: ascending(inServiceReceipts) };
 }
 
 export type PublicFormat = "full" | "dual" | "packed";

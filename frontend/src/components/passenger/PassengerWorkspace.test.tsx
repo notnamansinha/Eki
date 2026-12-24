@@ -77,7 +77,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); localStorage.clear(); });
 describe("passenger workspace navigation", () => {
-  it("retains an open stale ride as paused while removing it from new route choices, then recovers", async () => {
+  it("keeps a silent ride open and listed on Home as offline, never as live, then recovers", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Track QA route" }));
     await screen.findByText("Boarding qa-session");
@@ -87,9 +87,17 @@ describe("passenger workspace navigation", () => {
     expect(screen.queryByRole("button", { name: "Open live chat" })).toBeNull();
     expect(screen.queryByText("QA feedback")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Back to home" }));
-    expect(screen.queryByRole("button", { name: "Track QA route" })).toBeNull();
+    const card = await screen.findByRole("button", { name: "Track QA route" });
+    expect(within(card).getByText(/^Tracker offline · last seen \d{1,2}:\d{2} [ap]m$/)).toBeTruthy();
+    expect(card.textContent).not.toMatch(/Open for live status|Track route/);
+    expect(screen.queryByText("No buses running")).toBeNull();
     act(() => setScenario("pending"));
+    await waitFor(() => expect(screen.queryByText(/Tracker offline/)).toBeNull());
     expect(await screen.findByRole("button", { name: "Track QA route" })).toBeTruthy();
+    // The ride ended: its route leaves Home at once.
+    act(() => setScenario("completed"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Track QA route" })).toBeNull());
+    expect(screen.getByText("No buses running")).toBeTruthy();
   });
   it("says GPS is lost the moment a GNSS-loss packet arrives, keeping the ride card and chat (field ride, 29 Oct 2026)", async () => {
     render(<PassengerWorkspace />); const user = userEvent.setup();
@@ -657,10 +665,20 @@ describe("phone Live routes sheet", () => {
 
   it("opens by itself when no route can be chosen, so the reason shows", async () => {
     useTouchScreen(true);
-    setScenario("offline");
+    setScenario("empty");
     render(<PassengerWorkspace />);
     const reason = await screen.findByText("No buses running");
     expect(reason.closest("[inert]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Hide live routes" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("opens by itself when the only running bus is silent, so its last-seen time shows", async () => {
+    useTouchScreen(true);
+    setScenario("offline");
+    render(<PassengerWorkspace />);
+    const status = await screen.findByText(/^Tracker offline · last seen/);
+    expect(status.closest("[inert]")).toBeNull();
+    expect(screen.queryByText("No buses running")).toBeNull();
     expect(screen.getByRole("button", { name: "Hide live routes" }).getAttribute("aria-expanded")).toBe("true");
   });
 

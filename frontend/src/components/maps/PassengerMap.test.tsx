@@ -941,6 +941,18 @@ describe("passenger map device and ride contexts", () => {
     expect(screen.getByRole("alert").textContent).toContain("Live bus updates are unavailable");
     expect(state.arrivals).not.toHaveBeenCalled();
   });
+  it("keeps a silent ride's bus where it was last seen, says when, and gives no ETA (18 Dec 2026 outage)", () => {
+    const changed = vi.fn(), lastFix = Date.now() - 45 * 60_000;
+    state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 1, deviceState: "offline", signalState: "lost", lat: 23.004, lng: 72.004, timestamp: lastFix, backendReceivedAt: lastFix } };
+    render(<PassengerMap route={routeInRideDirection(route, "forward")} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+    expect(document.querySelector(`[data-marker='${JSON.stringify({ lat: 23.004, lng: 72.004 })}']`)).toBeTruthy();
+    expect(screen.getByText("Tracker offline")).toBeTruthy();
+    expect(screen.getByText(/^Last seen \d{1,2}:\d{2} [ap]m · not live$/)).toBeTruthy();
+    expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ minutes: {}, unavailable: "Live tracking lost" }));
+    act(() => state.listener?.({ bus: { ...fixtureBus("forward"), tripState: "completed" } }));
+    expect(screen.queryByText("Tracker offline")).toBeNull();
+    expect(document.querySelector(`[data-marker='${JSON.stringify({ lat: 23.004, lng: 72.004 })}']`)).toBeNull();
+  });
   it("announces delayed then lost location without diagnosing GNSS loss when an armed bus goes silent", async () => {
     vi.useFakeTimers(); state.snapshot = { bus: fixtureBus("forward") };
     await act(async () => { render(<PassengerMap route={directed} targetStop={route.stops[1]} />); });

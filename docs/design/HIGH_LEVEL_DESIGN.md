@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-002 | 4.1 | Current | 2026-12-15 |
+| EKI-ARC-002 | 4.2 | Current | 2026-12-23 |
 
 ## 1. Introduction
 
@@ -53,7 +53,7 @@ A ride session has a durable status in Firestore (`ride_sessions/{sessionId}.sta
 | `armed` | `pre_departure` | The session is created with a known direction and waits at the origin: automatic start, Resume tracking after a pause, or the automatic return trip |
 | `active` | `in_service` | A reliable moving fix leaves the origin departure radius, or an operator starts the ride at an endpoint of a bus that is not paused |
 | `completed` | `completed` | The worker confirms a stopped arrival at the final stop |
-| `interrupted` | None; an early end removes the ride fields, an abandoned ride has no recent live record | An administrator or the assigned operator ends the ride early (`interruptionReason: manual_end_early`), the reconciler finds no activity for 12 h (`abandoned_session_timeout`, configurable with `ABANDONED_RIDE_THRESHOLD_HOURS`), or the bus's route schedule moves its tracker to another route before a `pending` or `armed` ride left its first stop (`route_schedule_switch`) |
+| `interrupted` | None; an early end removes the ride fields, an abandoned ride has no recent live record | An administrator or the assigned operator ends the ride early (`interruptionReason: manual_end_early`), the reconciler finds no activity for 12 h (`abandoned_session_timeout`, configurable with `ABANDONED_RIDE_THRESHOLD_HOURS`), or the bus's route schedule moves its tracker to another route before a `pending` or `armed` ride left its first stop, or while an admin-only return is open (`route_schedule_switch`) |
 | `failed` | Not claimed | The RTDB claim at creation loses to another session (`failureReason: shift_conflict`) |
 
 Rules that hold in every state:
@@ -83,7 +83,7 @@ Both databases deny by default. No client can write RTDB, ride lifecycle, fleet 
 | Failure | Detection | Response |
 |---|---|---|
 | GNSS fix lost or degraded | Firmware sends a fix with `motionState: uncertain`; the reducer rejects unreliable fixes | The ride keeps its state; passengers see "GPS signal lost". After the gap, a reliably reached later stop credits the stops in between as `skipped_gnss_gap` |
-| Tracker loses network, or the backend is unreachable | Missing fixes; HTTP errors or timeouts on the tracker | The tracker keeps up to 100 samples in RTC memory and retries with jittered backoff from 1 to 30 s, replaying only fresh samples. Passengers see "Updates delayed" after 12 s and "Live tracking lost" after 30 s, timed in the browser on the server timeline. The stale sweep marks the bus offline after `BUS_STALE_MS` (300 s by default) without ending the ride |
+| Tracker loses network, or the backend is unreachable | Missing fixes; HTTP errors or timeouts on the tracker | The tracker keeps up to 100 samples in RTC memory and retries with jittered backoff from 1 to 30 s, replaying only fresh samples. Passengers see "Updates delayed" after 12 s and "Live tracking lost" after 30 s, timed in the browser on the server timeline. The stale sweep marks the bus offline after `BUS_STALE_MS` (300 s by default) without ending the ride; passengers keep a ride in service at its last known position, marked "Tracker offline", for up to 90 min |
 | Tracker loses power | Boot after a cold start | A flash checkpoint written every 10 s restores the last committed fix; samples not yet sent can be lost ([cold power recovery](../hardware/COLD_POWER_RECOVERY.md)) |
 | Backend process stops or crashes | Lease not renewed within 45 s | Another process acquires the lease with a higher generation; fencing rejects writes from the old leader. The new leader replays `activeBuses` and fleet state. Telemetry restores missing live lifecycle fields from `active_rides` ([worker leadership](../operations/WORKER_LEADERSHIP.md)) |
 | Backend scaled to zero (Cloud Run staging without a minimum instance) | The first request after an idle period starts an instance; a cold start took about 4.5 s on 2026-11-03 | The tracker's 1.5 s request timeout expires and it retries until the instance answers. `/health` returns 503 until the first Firestore and RTDB probes succeed. With no other lease holder, the new instance becomes the worker leader once an authenticated trigger starts the workers (tracker telemetry, an administrator request, a deletion request or the daily tick), and then replays live state as above ([staging runtime configuration](../operations/STAGING_RUNTIME_CONFIG.md#8-verification)) |

@@ -7,6 +7,7 @@ import {
 } from '@/lib/rideDirection';
 import { routeLineLabel } from '@/lib/routeLineLabel';
 import { isDemoRouteId } from '@/lib/demoRide';
+import { formatLastSeen } from '@/lib/liveBusHealth';
 import { publishedTimetableMinutes, type PassengerRouteConfig } from '@/lib/passengerRouteSchedule';
 
 interface RouteCarouselProps {
@@ -15,15 +16,17 @@ interface RouteCarouselProps {
   onClick: (id: string) => void;
   getActiveBusesCount: (routeId: string) => number;
   getAvailableBusesCount: (routeId: string) => number;
+  /** Last fix of the route's running bus; the card shows it only while no bus on the route reports. */
+  getLastSeenAt?: (routeId: string) => number | undefined;
   getDirectionState: (routeId: string) => RideDirectionState | "unknown";
   /** Published timetable; when a route has timed stops its card shows that span, not the road estimate. */
   passengerRouteConfig?: PassengerRouteConfig;
 }
 
-export default function RouteCarousel({ routes, selectedRouteId, onClick, getActiveBusesCount, getAvailableBusesCount, getDirectionState, passengerRouteConfig }: RouteCarouselProps) {
+export default function RouteCarousel({ routes, selectedRouteId, onClick, getActiveBusesCount, getAvailableBusesCount, getLastSeenAt, getDirectionState, passengerRouteConfig }: RouteCarouselProps) {
   const idBase = useId();
   const liveRoutes = routes.filter((route) =>
-    getActiveBusesCount(route.id) > 0 || getAvailableBusesCount(route.id) > 0
+    getActiveBusesCount(route.id) > 0 || getAvailableBusesCount(route.id) > 0 || getLastSeenAt?.(route.id) !== undefined
   );
 
   if (liveRoutes.length === 0) {
@@ -40,6 +43,8 @@ export default function RouteCarousel({ routes, selectedRouteId, onClick, getAct
     const activeCount = getActiveBusesCount(route.id);
     const availableCount = getAvailableBusesCount(route.id);
     const hasService = activeCount > 0;
+    // A running ride whose tracker is silent: listed, but never as live.
+    const lastSeenAt = hasService || availableCount > 0 ? undefined : getLastSeenAt?.(route.id);
     const directionState = getDirectionState(route.id);
     const directedRoute = hasService && directionState !== "unknown"
       ? routeInRideDirectionState(route, directionState)
@@ -65,7 +70,7 @@ export default function RouteCarousel({ routes, selectedRouteId, onClick, getAct
         className="w-full min-w-0 flex items-stretch text-left disabled:cursor-default"
         onClick={() => onClick(route.id)}
         aria-label={demo ? "Try the demo ride" : `Track ${route.name}`}
-        aria-describedby={selected ? `${idBase}-selected` : undefined}
+        aria-describedby={[lastSeenAt !== undefined && `${idBase}-${route.id}-silent`, selected && `${idBase}-selected`].filter(Boolean).join(" ") || undefined}
       >
         <div
           className="passenger-live-route-card relative w-full min-w-0 overflow-hidden flex flex-col min-h-[140px] p-4 text-left"
@@ -83,6 +88,8 @@ export default function RouteCarousel({ routes, selectedRouteId, onClick, getAct
                 <p className="pp-route-endpoints">
                   {stops[0].name.split(',')[0]} <span className="pp-arrow">→</span> {stops[stops.length - 1].name.split(',')[0]}
                 </p>
+              ) : lastSeenAt !== undefined ? (
+                <p id={`${idBase}-${route.id}-silent`} className="pp-route-endpoints">Tracker offline · last seen {formatLastSeen(lastSeenAt)}</p>
               ) : (
                 <p className="pp-route-endpoints">
                   {hasService ? directionState === "unknown" ? "Open for live status" : "Direction pending" : "Vehicle available — service not started"}
@@ -106,7 +113,7 @@ export default function RouteCarousel({ routes, selectedRouteId, onClick, getAct
               </div>
 
               <div className="passenger-live-route-action pp-route-cta shrink-0">
-                {demo ? "Try it" : directedRoute ? "Track route" : hasService ? "View status" : `${availableCount} available`}
+                {demo ? "Try it" : directedRoute ? "Track route" : hasService || lastSeenAt !== undefined ? "View status" : `${availableCount} available`}
                 <span className="pp-cta-icon" aria-hidden="true"><ArrowRight size={16} /></span>
               </div>
             </div>

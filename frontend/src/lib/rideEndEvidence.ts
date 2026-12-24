@@ -22,7 +22,7 @@ function routeRecords(records: PublicLiveRecords, routeId: string): Record<strin
 /**
  * Positive evidence, in the public live records, that a ride is over (#664,
  * #665). A ride that only dropped out of the passenger's live list proves
- * nothing: passengers stop seeing a bus that is offline or silent for 5 minutes
+ * nothing: passengers stop seeing a bus 90 minutes after its last fix
  * (FR-PAS-017), while the stale sweep keeps the ride on its record and the ride
  * stays active. So:
  * - `completed`: a record shows this session completed (its `tripState`,
