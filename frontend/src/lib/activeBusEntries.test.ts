@@ -8,6 +8,7 @@ import {
   isActiveBusEntry,
   isFleetBusEntry,
   isLiveChatDeviceOnline,
+  openRideSessionId,
   rideServiceState,
   withLastKnownLocations,
 } from "./activeBusEntries";
@@ -19,6 +20,24 @@ describe("isLiveChatDeviceOnline", () => {
     expect(isLiveChatDeviceOnline({ deviceState: "online", timestamp: now - BUS_EXPIRY_MS }, now)).toBe(false);
     expect(isLiveChatDeviceOnline({ deviceState: "offline", timestamp: now - 1_000 }, now)).toBe(false);
     expect(isLiveChatDeviceOnline(undefined, now)).toBe(false);
+  });
+});
+
+describe("openRideSessionId", () => {
+  const ride = { status: "active", sessionId: "s1", direction: "forward", directionState: "resolved" } as const;
+  it("names the session while the ride is open, whatever its tracker does", () => {
+    expect(openRideSessionId({ ...ride, tripState: "in_service" })).toBe("s1");
+    expect(openRideSessionId({ ...ride, tripState: "pre_departure" })).toBe("s1");
+    expect(openRideSessionId({ ...ride, tripState: "pre_departure", direction: null, directionState: "pending" })).toBe("s1");
+    const silent = { ...ride, tripState: "in_service", deviceState: "offline", timestamp: 1 } as const;
+    expect(openRideSessionId(silent)).toBe("s1");
+  });
+  it("is undefined once the ride has ended or never started", () => {
+    expect(openRideSessionId({ ...ride, tripState: "completed" })).toBeUndefined();
+    expect(openRideSessionId({ ...ride, status: "offline", tripState: "in_service" })).toBeUndefined();
+    expect(openRideSessionId({ ...ride, sessionId: "", tripState: "in_service" })).toBeUndefined();
+    expect(openRideSessionId({ status: "active", tripState: "in_service", direction: "forward" })).toBeUndefined();
+    expect(openRideSessionId(undefined)).toBeUndefined();
   });
 });
 

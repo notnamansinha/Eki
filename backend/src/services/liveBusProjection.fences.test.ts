@@ -291,7 +291,7 @@ describe("independent public projection fencing and lifecycle regressions", () =
     fixture.data.publicRouteBuses = exists ? { [routeKey("route1")]: { _workerGeneration: 3, revision: 5 } } : {};
     fixture.data.liveRouteCatalog = { _workerGeneration: 3, values: { [routeKey("route1")]: { active: 1, available: 2, freshestAt: 1, availableReceipts: [1] } }, revisions: { [routeKey("route1")]: 5 } };
     start(4); await recover();
-    expect(fixture.data.liveRouteCatalog.values[routeKey("route1")]).toEqual({ active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [] });
+    expect(fixture.data.liveRouteCatalog.values[routeKey("route1")]).toEqual({ active: 0, available: 0, freshestAt: 0, activeReceipts: [], availableReceipts: [], inServiceReceipts: [] });
     expect(fixture.data.liveRouteCatalog._workerGeneration).toBe(4);
     expect(projection("route1")._workerGeneration).toBe(4);
     expect(fixture.data.clientProjectionStatus.public.ready).toBe(true);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUS_EXPIRY_MS, LIVE_DELAYED_MS, SIGNAL_LOST_MS } from "./liveBusFreshness";
-import { describeLiveBusHealth, formatUpdateAge, liveBusHealth, nextLiveBusHealthChangeAt } from "./liveBusHealth";
+import { describeLiveBusHealth, formatLastSeen, formatUpdateAge, liveBusHealth, nextLiveBusHealthChangeAt } from "./liveBusHealth";
 import { isPassengerBusSelectable } from "./passengerAvailability";
 
 const now = 1_800_000_000_000;
@@ -82,7 +82,7 @@ describe("live bus health (field ride, 29 Oct 2026)", () => {
     expect(describeLiveBusHealth({ state: "lost", ageMs: 45_000 })).toMatchObject({ tone: "danger", title: "Live tracking lost",
       detail: expect.stringContaining("45 s ago") });
     expect(describeLiveBusHealth({ state: "lost", ageMs: 45_000 }).detail).not.toMatch(/backend|server|receiver/i);
-    expect(describeLiveBusHealth({ state: "offline" })).toMatchObject({ tone: "danger", title: "Bus offline" });
+    expect(describeLiveBusHealth({ state: "offline" })).toMatchObject({ tone: "danger", title: "Tracker offline" });
     // The map notice sits under the ride card: one short line, never a repeat of its paragraph.
     for (const state of ["delayed", "gnss_lost", "lost", "offline"] as const) {
       const description = describeLiveBusHealth({ state, ageMs: 20_000 });
@@ -92,7 +92,49 @@ describe("live bus health (field ride, 29 Oct 2026)", () => {
   });
 });
 
+describe("a tracker silent for longer than five minutes (18 Dec 2026 ride)", () => {
+  // 18:01:30 in India; the clock text must not follow the viewer's own time zone.
+  const lastFix = Date.UTC(2026, 11, 18, 12, 31, 30);
+  const silent = (extra: Record<string, unknown> = {}) => ({ deviceState: "online", motionState: "moving", timestamp: lastFix, backendReceivedAt: lastFix, ...extra });
+  const describeAt = (minutes: number, extra?: Record<string, unknown>) => describeLiveBusHealth(liveBusHealth(silent(extra), lastFix + minutes * 60_000));
+
+  it("says when the bus was last seen, by the clock, in the service's time zone", () => {
+    expect(formatLastSeen(lastFix)).toBe("6:01 pm");
+    expect(formatLastSeen(Date.UTC(2026, 11, 18, 18, 35))).toBe("12:05 am");
+    expect(describeAt(45, { deviceState: "offline" })).toEqual({ tone: "danger", title: "Tracker offline",
+      detail: "Last seen 6:01 pm. The bus is shown where it was last seen; it is not live.", summary: "Last seen 6:01 pm · not live" });
+    // The sweep has not marked it offline, or its last packet lost GPS.
+    expect(describeAt(45)).toMatchObject({ title: "Live tracking lost", summary: "Last update at 6:01 pm · not live" });
+    expect(describeAt(45, { motionState: "uncertain" }).detail).toContain("last known location (at 6:01 pm)");
+    expect(describeAt(4).summary).toBe("Last update 4 min ago · not live");
+  });
+
+  it("knows the age of an old fix, but never invents a last-seen time", () => {
+    expect(liveBusHealth(silent({ deviceState: "offline" }), lastFix + 45 * 60_000)).toEqual({ state: "offline", lastUpdateAt: lastFix, ageMs: 45 * 60_000 });
+    for (const timestamp of [undefined, NaN, lastFix + 60_000]) {
+      const health = liveBusHealth(silent({ deviceState: "offline", timestamp, backendReceivedAt: undefined }), lastFix);
+      expect(health.ageMs).toBeUndefined();
+      expect(describeLiveBusHealth(health)).toMatchObject({ detail: "This tracker is not reporting. The last known location is not live.", summary: "Not reporting · not live" });
+    }
+  });
+
+  it("never asks to be re-evaluated in the past while it stays silent", () => {
+    for (const minutes of [5, 5.001, 30, 89, 90, 200]) {
+      for (const extra of [{}, { deviceState: "offline" }]) {
+        const at = lastFix + minutes * 60_000, next = nextLiveBusHealthChangeAt(silent(extra), at);
+        if (next !== undefined) expect(next).toBeGreaterThan(at);
+      }
+    }
+  });
+});
+
 describe("passenger selectability agrees with backend boarding", () => {
+  it("never offers boarding on a bus kept at its last known position", () => {
+    for (const age of [60_000, BUS_EXPIRY_MS, 45 * 60_000]) {
+      expect(isPassengerBusSelectable(bus(age), now)).toBe(false);
+      expect(isPassengerBusSelectable(bus(age, { deviceState: "offline" }), now)).toBe(false);
+    }
+  });
   it("is not selectable while GNSS is lost or uncertain, matching validateLiveBoardingProjection", () => {
     expect(isPassengerBusSelectable(bus(500), now)).toBe(true);
     expect(isPassengerBusSelectable(bus(500, { motionState: "uncertain" }), now)).toBe(false);

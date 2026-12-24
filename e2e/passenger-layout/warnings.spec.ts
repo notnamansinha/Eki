@@ -83,21 +83,51 @@ test("location delay stays below variable ride controls and clears on recovery",
   await expect(warning).toHaveCount(0);
 });
 
-test("an offline ride disappears like an offline device and returns on fresh telemetry", async ({ page }) => {
+test("an offline ride stays listed and open, labelled as not live, and returns on fresh telemetry", async ({ page }) => {
   await page.goto("/");
   await trackRoute(page);
   await scenario(page, "offline");
-  // Once its receiver is offline the ride is not shown at all, even to a viewer already tracking it.
-  await expect(page.getByText("Waiting for live bus data…", { exact: true })).toBeVisible();
+  // The ride goes on without its tracker: the bus stays where it was last seen, never as live.
+  const header = page.getByRole("button", { name: "Back to home", exact: true }).locator("..").locator("..");
+  await expect(header.getByText("Tracker offline", { exact: true })).toBeVisible();
+  await expect(header.getByText(/^Last seen \d{1,2}:\d{2} [ap]m\./)).toBeVisible();
+  await expect(page.getByText("Waiting for live bus data…", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Live tracking paused", { exact: true })).toHaveCount(0);
+  // This passenger is not on board, so has no chat.
   await expect(page.getByRole("button", { name: "Open live chat", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await backToHome(page);
-  await expect(page.getByRole("button", { name: "Track QA route", exact: true })).toHaveCount(0);
+  const card = page.getByRole("button", { name: "Track QA route", exact: true });
+  await expect(card.getByText(/^Tracker offline · last seen \d{1,2}:\d{2} [ap]m$/)).toBeVisible();
+  await expect(page.getByText("No buses running", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  // Its ride ends during the outage: the route leaves at once.
+  await scenario(page, "completed");
+  await expect(card).toHaveCount(0);
   await scenario(page, "pending");
   await trackRoute(page);
   // The From → To bar (a placeholder in this fixture) is back for the returned ride.
   await expect(page.getByText("Isolated map or panel qa-session", { exact: true })).toBeVisible();
   await fullMap(page);
+});
+
+test("a boarded passenger keeps the bus and live chat while its tracker is offline", async ({ page }, info) => {
+  await page.goto("/?joined=1&rideStatus=active");
+  await scenario(page, "forward");
+  await trackRoute(page);
+  const chat = page.getByRole("button", { name: "Open live chat", exact: true });
+  await expect(chat).toBeVisible();
+  await scenario(page, "offline");
+  const header = page.getByRole("button", { name: "Back to home", exact: true }).locator("..").locator("..");
+  await expect(header.getByText("Tracker offline", { exact: true })).toBeVisible();
+  // Longer than the first status check may wait (0 to 5 s): the open ride must not be ended by it.
+  await page.waitForTimeout(6_000);
+  await expect(header.getByText("Tracker offline", { exact: true })).toBeVisible();
+  await expect(chat).toBeVisible();
+  await fullMap(page);
+  await page.screenshot({ path: info.outputPath("offline-joined.png") });
+  await chat.click();
+  await expect(chat).toHaveCount(0);
 });
 
 test("one stale bus neither hides another fresh bus nor becomes a picker option", async ({ page }) => {

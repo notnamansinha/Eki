@@ -47,6 +47,25 @@ test("admin and passenger label 90 to 200 second telemetry gaps and recover with
   await expect(page.getByText(/Live tracking lost|Updates delayed/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Back to home" })).toBeVisible();
 });
+test("admin live chat stays with the open ride while its tracker is offline", async ({ page }, info) => {
+  const scenario = async (name: string) => {
+    await page.getByText("QA controls", { exact: true }).click();
+    await page.getByLabel("QA scenario").selectOption(name);
+    await page.getByText("QA controls", { exact: true }).click();
+  };
+  await view(page, "admin");
+  const chat = page.getByRole("button", { name: "Open live chat for Synthetic bus (qa-bus)", exact: true });
+  await expect(chat).toBeVisible();
+  // The ride is open but its tracker is silent.
+  await scenario("offline");
+  await expect(page.getByText(/^0 devices online/i)).toBeVisible();
+  await expect(chat).toBeVisible();
+  await expect(chat).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("admin-offline-chat.png"), fullPage: true });
+  // No ride and no reporting tracker: nothing to chat about.
+  await scenario("empty");
+  await expect(chat).toHaveCount(0);
+});
 test("passenger read denial is distinct from telemetry delay and recovers on a new delivery", async ({ page }) => {
   await page.getByRole("button", { name: `Track ${routeName}`, exact: true }).click();
   await page.getByText("QA controls", { exact: true }).click();

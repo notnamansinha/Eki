@@ -22,7 +22,8 @@ vi.mock("@/hooks/useSettings", async () => import("../../../../e2e/fixtures/stat
 vi.mock("@/hooks/useRTDBResume", async () => import("../../../../e2e/fixtures/state"));
 vi.mock("@/hooks/useRideChatUnread", async () => import("../../../../e2e/fixtures/state"));
 vi.mock("@/lib/liveBusStore", async () => import("../../../../e2e/fixtures/state"));
-vi.mock("@/lib/joinedRideStatus", async () => import("../../../../e2e/fixtures/state"));
+// The ride goes on: the fixture's default answer, "completed", would end it whenever the 0-5 s status check fires.
+vi.mock("@/lib/joinedRideStatus", () => ({ getJoinedRideStatus: async (sessionId: string) => ({ sessionId, busId: "qa-bus", routeId: "qa-route", status: "active" }) }));
 vi.mock("@/lib/authState", async () => import("../../../../e2e/fixtures/state"));
 vi.mock("next/dynamic", () => ({ default: (loader: () => Promise<{ default: ComponentType<Record<string, unknown>> }>) => {
   const Loaded = lazy(loader);
@@ -140,10 +141,22 @@ describe("one untrusted packet must not reset the passenger's boarding card or c
     expect(chat.mounts).toBe(mountsBefore);
   }, 20_000);
 
-  it("hides chat when live tracking is lost and the Back button then really goes back", async () => {
+  it.each([["stale", "Live tracking lost"], ["offline", "Tracker offline"]])("keeps an open live chat while the tracker is silent (%s): the ride goes on without it", async (scenario, title) => {
+    const user = await openChatOnBoard();
+    const mountsBefore = chat.mounts;
+    act(() => setScenario(scenario));
+    await screen.findByText(title);
+    expect(screen.getByText("QA chat")).toBeTruthy();
+    expect(chat.mounts).toBe(mountsBefore);
+    await user.click(screen.getByRole("button", { name: "Close live chat" }));
+    expect(screen.queryByText("QA chat")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Open live chat" })).toBeTruthy();
+  }, 20_000);
+
+  it("hides chat when the bus leaves the live data and the Back button then really goes back", async () => {
     await openChatOnBoard();
-    act(() => setScenario("stale"));
-    await screen.findByText("Live tracking lost");
+    act(() => setScenario("empty"));
+    await screen.findByText("Waiting for live bus data…");
     expect(screen.queryByText("QA chat")).toBeNull();
     expect(screen.queryByRole("button", { name: "Close live chat" })).toBeNull();
     expect(screen.getByRole("button", { name: "Back to home" })).toBeTruthy();

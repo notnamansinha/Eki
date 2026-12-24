@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 5.7 | Current | 2026-12-23 |
+| EKI-ARC-004 | 5.8 | Current | 2026-12-23 |
 
 ## 1. Introduction
 
@@ -377,7 +377,7 @@ The new session is created `armed` with `automaticTurnaround: true` and `previou
 |---|---|---|---|
 | End ride early | `POST /api/shifts/stop` by the assigned driver, or by an administrator with current authority (`role: admin`, `admin: true`, and an `authorizationVersion` matching `_userAuthorization` in both Firestore and RTDB) even if the operator was reassigned | Session `interrupted`, `interruptionReason: manual_end_early`, `interruptedBy`; lock and `active_rides` removed; `automaticServicePaused: true`; node retired to `status: offline` without lifecycle fields | `backend/src/routes/shifts.ts:276`, `shifts.ts:290`, `shifts.ts:23`, `backend/src/middleware/adminAuthority.ts:13` |
 | Abandoned ride | Hourly scan finds a `pending`, `armed` or `active` session with no activity for 12 h (`ABANDONED_RIDE_THRESHOLD_HOURS`); an unused automatic return gets 24 h. An engine restart that replays a swept-offline receiver's old fix does not count as activity, and neither does the first fix after a longer silence: ingest marks it `rideSilence`, and the leader decides on that session at once from the time the silence began. While the marker is set, ingest schedules no durable restore and no route processing, and direction resolution refuses the node, so no direction write refreshes the session first | Session `interrupted`, `interruptionReason: abandoned_session_timeout` | `backend/src/services/abandonedRideReconciliationLogic.ts:1`, `backend/src/services/abandonedRideReconciler.ts:24`, `backend/src/services/tripStateEngine.ts:527`, `backend/src/services/tripStateEngine.ts:1183` |
-| Route window | A fix arrives inside the bus's route schedule window for another of its routes while a `pending` or `armed` ride on the device's route has not left its first stop (no `startTime`, and neither the durable record nor the live node shows `hasDepartedOrigin` or `in_service`) | Session `interrupted`, `interruptionReason: route_schedule_switch`, `endTime` at the fix's receipt; lock, `active_rides` and a `terminalJourney` whose `consumedBy` is this session removed in the transaction that moves the device to the scheduled route with a new `assignmentRevision`; node retired to `status: offline` without a pause, then tombstoned with `retiredAssignmentRevision` | `backend/src/services/scheduledRouteSwitch.ts`, `backend/src/services/deviceTelemetryService.ts` |
+| Route window | A fix arrives inside the bus's route schedule window for another of its routes while a `pending` or `armed` ride on the device's route has not left its first stop (no `startTime`, and neither the durable record nor the live node shows `hasDepartedOrigin` or `in_service`), or that ride is an open `adminOnlyReturn` session, departed or not | Session `interrupted`, `interruptionReason: route_schedule_switch`, `endTime` at the fix's receipt (for a departed return, at its bus's last fix); lock, `active_rides` and a `terminalJourney` whose `consumedBy` is this session removed in the transaction that moves the device to the scheduled route with a new `assignmentRevision`; node retired to `status: offline` without a pause, then tombstoned with `retiredAssignmentRevision` | `backend/src/services/scheduledRouteSwitch.ts`, `backend/src/services/deviceTelemetryService.ts` |
 | No progress | The same hourly scan finds an `active` session with a record for at least one stop and no newer stop record or activation for 3 h (`RIDE_NO_PROGRESS_HOURS`), however recent its telemetry; checked before the abandoned-ride rule, and also for a `rideSilence` fix. Ingest marks a ride under way (`in_service`) after more than 15 min of silence (`RIDE_SILENCE_CHECK_MS`), so the waking fix cannot credit a stop first; the length of the silence is only the trigger, and a ride with a stop inside the 3 h drops the marker and is reduced from the same fix. A ride that has not departed is marked only after the abandoned-ride threshold | Session `completed`, `completionReason: no_progress_timeout`, `endTime` at the last stop; lock and `active_rides` removed; automatic-service epoch advanced; no `completed_trips` record or return intent; node retired to `status: offline` without a pause | `backend/src/services/abandonedRideReconciliationLogic.ts`, `backend/src/services/abandonedRideReconciler.ts`, `backend/src/services/deviceTelemetryService.ts` |
 | Start conflict | Another session won the live claim | Session `failed`, `failureReason: shift_conflict` | `rideSessionStart.ts:557` |
 
@@ -552,7 +552,7 @@ The speed is smoothed per bus (`frontend/src/lib/vehicleEtaSpeed.ts`). Fixes und
 
 Until the smoothed speed is stable, the estimate is priced at the route's planned speed: its saved road distance over its saved drive time in the ride's direction (`distanceMeters` and `duration`, or `reverseDistanceMeters` and `reverseDuration`), at least 25 km/h and at most 50 km/h (`plannedEtaSpeedKmh`, `vehicleEtaSpeed.ts:27`, `PassengerMap.tsx:345`). A route without a usable plan is priced at 25 km/h. So a live bus shows an estimate as soon as the map opens, never "Calculating" for want of a speed. Once the smoothed speed is stable, a faster one is used at once. A slower one is blended in by the share of the 150 s window its samples cover, so it is used in full only when the window is full, and a passenger who has just opened the map does not see every minute rise together (`VehicleSpeedSmoother.priceKmh`, `vehicleEtaSpeed.ts:74`). When the smoothed speed stops being stable the estimate is priced at the plan again, and the carried times below keep a displayed minute from rising. On the ride of 2026-12-14 waiting for a stable speed showed "Calculating" for 45 s or more after every opening of the map. Replayed, an opening at the start of each screen-recorded clip showed it for 62% and 97% of the clip, as the bus had just stood still after Guest house and in a 164 s queue.
 
-The smoothed speed is kept per route, bus and session for as long as the passenger screen is open (`VehicleSpeedHistory`, `vehicleEtaSpeed.ts:126`, `frontend/src/components/passenger/PassengerWorkspace.tsx:275`), not per map view (`frontend/src/components/maps/PassengerMap.tsx:342`). Leaving the tracking view and opening it again keeps it, as does the map starting again when the first live snapshot chooses the bus, and a stable speed prices estimates at once. The history is fed only while the map is open: after more than about 150 s away from a moving bus its samples have left the window, and the estimates are priced at the plan until 4 new moving fixes over 45 s arrive, as on a first open. A new session starts a new history. A bus that leaves the map's bus list is forgotten, including when the passenger chooses another bus or direction, and at most 32 bus rides are kept. A route edit during a ride does not reset it.
+The smoothed speed is kept per route, bus and session for as long as the passenger screen is open (`VehicleSpeedHistory`, `vehicleEtaSpeed.ts:126`, `frontend/src/components/passenger/PassengerWorkspace.tsx:276`), not per map view (`frontend/src/components/maps/PassengerMap.tsx:342`). Leaving the tracking view and opening it again keeps it, as does the map starting again when the first live snapshot chooses the bus, and a stable speed prices estimates at once. The history is fed only while the map is open: after more than about 150 s away from a moving bus its samples have left the window, and the estimates are priced at the plan until 4 new moving fixes over 45 s arrive, as on a first open. A new session starts a new history. A bus that leaves the map's bus list is forgotten, including when the passenger chooses another bus or direction, and at most 32 bus rides are kept. A route edit during a ride does not reset it.
 
 While a live bus moves at normal speed (its latest fix at 15 km/h or more), a one-minute wobble in the estimate does not raise a stop's displayed minute (`EtaCarryForward`, `vehicleEtaSpeed.ts:179`). Each stop keeps a ceiling, the end of the whole minute it last showed, that only lowers, so a dip in the smoothed speed cannot turn 8 minutes into 9 and the label counts down on its own through the wobble. The shown time never sits more than one minute before the estimate, and neither does the stored ceiling. A bus slower than its price speed falls behind every estimate: its label follows the estimate one minute early rather than counting down at clock speed, and a rise of more than a minute shows, less that minute. In a stop's last minute (an estimate 60 s or less away) the estimate shows as is, so a stop shows 1 or 0 minutes only when its estimate does.
 
@@ -567,7 +567,7 @@ The estimate is responsive only. The delay an administrator sets in Live Ops is 
 | Speed floor | 25 km/h | `frontend/src/lib/etaConstants.ts:1` |
 | Speed smoothing | Last 150 s of moving time (a gap after a moving fix counts, standing still does not); no fix older than 10 min; moving means 5 km/h or more; stable after 4 fixes over 45 s with the last 3 speeds within 1.2x | `vehicleEtaSpeed.ts:5`, `vehicleEtaSpeed.ts:7`, `vehicleEtaSpeed.ts:50` |
 | Price speed | Route's planned speed (25 to 50 km/h; 25 km/h with no plan) until the smoothed speed is stable; then a faster smoothed speed at once, a slower one blended in by its share of the 150 s window | `vehicleEtaSpeed.ts:27`, `vehicleEtaSpeed.ts:74`, `PassengerMap.tsx:345` |
-| Speed history | Per route, bus and session while the passenger screen is open; at most 32 | `vehicleEtaSpeed.ts:126`, `PassengerWorkspace.tsx:275` |
+| Speed history | Per route, bus and session while the passenger screen is open; at most 32 | `vehicleEtaSpeed.ts:126`, `PassengerWorkspace.tsx:276` |
 | No rise from a one-minute wobble | Live bus, latest fix 15 km/h or more; ceiling per stop, never more than 60 s before the estimate; the estimate as is in its last minute | `vehicleEtaSpeed.ts:150`, `vehicleEtaSpeed.ts:197`, `PassengerMap.tsx:589` |
 | Carried times dropped | Fix under 15 km/h; fix more than 12 s old or 12 s after the previous; health not `live`; bus skipped; new route version, session or direction | `vehicleEtaSpeed.ts:189`, `PassengerMap.tsx:606` |
 | Boarding signals | From the estimate, never the carried time | `PassengerMap.tsx:578` |
@@ -583,7 +583,7 @@ Estimates are heuristic. They use no live traffic data and no historical speeds;
 
 ### 9.1 States
 
-`liveBusHealth` (`frontend/src/lib/liveBusHealth.ts:42`) gives one answer, shared by the header, map notice, marker, estimates and boarding, to the question of whether the shown location is live. Transport freshness and GNSS validity are separate inputs; ride lifecycle is not one.
+`liveBusHealth` (`frontend/src/lib/liveBusHealth.ts:43`) gives one answer, shared by the header, map notice, marker, estimates and boarding, to the question of whether the shown location is live. Transport freshness and GNSS validity are separate inputs; ride lifecycle is not one.
 
 ```mermaid
 stateDiagram-v2
@@ -604,43 +604,44 @@ Figure 4. Live health of one bus as seen by a browser.
 
 | State, checked in order | Condition | Title shown | Source |
 |---|---|---|---|
-| `offline` | `deviceState` is `offline` | Bus offline | `liveBusHealth.ts:48` |
-| `gnss_lost` | `signalState` is `gnss_lost` or `motionState` is `uncertain` | GPS signal lost | `liveBusHealth.ts:38` |
-| `lost` | No valid receipt time, or age more than `SIGNAL_LOST_MS` | Live tracking lost | `liveBusHealth.ts:51` |
-| `delayed` | Age more than `LIVE_DELAYED_MS` | Updates delayed | `liveBusHealth.ts:54` |
-| `live` | Otherwise | Live | `liveBusHealth.ts:54` |
+| `offline` | `deviceState` is `offline` | Tracker offline | `liveBusHealth.ts:50` |
+| `gnss_lost` | `signalState` is `gnss_lost` or `motionState` is `uncertain` | GPS signal lost | `liveBusHealth.ts:39` |
+| `lost` | No valid receipt time, or age more than `SIGNAL_LOST_MS` | Live tracking lost | `liveBusHealth.ts:53` |
+| `delayed` | Age more than `LIVE_DELAYED_MS` | Updates delayed | `liveBusHealth.ts:56` |
+| `live` | Otherwise | Live | `liveBusHealth.ts:56` |
 
 `gnss_lost` holds through the silence after a loss packet, because the cause is known.
 
 | Constant | Value | Source |
 |---|---|---|
-| `BUS_EXPIRY_MS` | `NEXT_PUBLIC_BUS_EXPIRY_MS`, default 300 s: retention of a last known point | `frontend/src/lib/liveBusFreshness.ts:11` |
-| `SIGNAL_LOST_MS` | min(30 s, half of `BUS_EXPIRY_MS`) | `liveBusFreshness.ts:21` |
-| `LIVE_DELAYED_MS` | min(12 s, `SIGNAL_LOST_MS`) | `liveBusFreshness.ts:22` |
-| Accepted receipt skew | `backendReceivedAt` is used when it lies from 10 s before to 10 s after the fix time, else the fix time, so a fix that arrived late is aged from its sample (BX-12) | `liveBusFreshness.ts:27-43` |
-| Future tolerance | A receipt more than 10 s ahead of the server clock is invalid | `liveBusFreshness.ts:49` |
+| `BUS_EXPIRY_MS` | `NEXT_PUBLIC_BUS_EXPIRY_MS`, default 300 s: retention of a last known point, except a ride in service | `frontend/src/lib/liveBusFreshness.ts:11` |
+| `SILENT_RIDE_RETENTION_MS` | 90 min: how long passengers keep an unpaused ride in service after its last fix. The backend uses the same value for the catalog's `inServiceReceipts` | `liveBusFreshness.ts:21`, `frontend/src/lib/liveBusSnapshot.ts:31` |
+| `SIGNAL_LOST_MS` | min(30 s, half of `BUS_EXPIRY_MS`) | `liveBusFreshness.ts:29` |
+| `LIVE_DELAYED_MS` | min(12 s, `SIGNAL_LOST_MS`) | `liveBusFreshness.ts:30` |
+| Accepted receipt skew | `backendReceivedAt` is used when it lies from 10 s before to 10 s after the fix time, else the fix time, so a fix that arrived late is aged from its sample (BX-12) | `liveBusFreshness.ts:35-51` |
+| Future tolerance | A receipt more than 10 s ahead of the server clock is invalid | `liveBusFreshness.ts:57` |
 
 Age is measured on the server timeline: `serverNow()` is the device clock corrected by the RTDB `.info/serverTimeOffset` estimate (`frontend/src/lib/serverClock.ts:16`).
 
 ### 9.2 Deadline clock
 
-`useLiveHealthClock` (`frontend/src/hooks/useLiveHealthClock.ts:16`) sets one timer to the next instant at which any watched bus can change state without new data: receipt plus 12 s, plus 30 s, or plus `BUS_EXPIRY_MS` (`liveBusHealth.ts:61`). While a bus is degraded it also refreshes every 5 s so that the age text keeps counting. It re-evaluates on tab focus, visibility and network return. The browser therefore degrades a silent bus on time even when the backend has stopped and no snapshot arrives.
+`useLiveHealthClock` (`frontend/src/hooks/useLiveHealthClock.ts:16`) sets one timer to the next instant at which any watched bus can change state without new data: receipt plus 12 s, plus 30 s, or plus `BUS_EXPIRY_MS` (`liveBusHealth.ts:63`). While a bus is degraded it also refreshes every 5 s so that the age text keeps counting; from 5 minutes on, the text gives the clock time of the last fix instead. It re-evaluates on tab focus, visibility and network return. The browser therefore degrades a silent bus on time even when the backend has stopped and no snapshot arrives.
 
 ### 9.3 What the passenger interface withholds
 
 | Item | `live` | `delayed` | `gnss_lost` | `lost` or `offline` | Source |
 |---|---|---|---|---|---|
-| Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:512-513`, `liveBusHealth.ts:93` |
+| Arrival estimates | Shown | Shown, with "ETAs may be late" | Withheld | Withheld | `PassengerMap.tsx:512-513`, `liveBusHealth.ts:107` |
 | "Bus is here" (`atStopIndex`) | Shown | Shown | Withheld | Withheld | `PassengerMap.tsx:657-658` |
 | Marker | Live | Live | Marked GPS lost | Marked signal lost | `PassengerMap.tsx:795-798` |
 | New boarding (bus selectable) | Allowed | Allowed | Withheld | Withheld | `frontend/src/lib/passengerAvailability.ts:10` |
-| Ride chat | Available | Available | Available | Withheld | `frontend/src/components/passenger/PassengerWorkspace.tsx:708` |
+| Ride chat | Available | Available | Available | Available: it follows the open ride the passenger joined | `frontend/src/components/passenger/PassengerWorkspace.tsx:732` |
 
-Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:190`), and after a live read error (`PassengerWorkspace.tsx:682`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:652-655`). Stop progress from `currentStopIndex` stays visible in every state.
+Boarding and ride chat are also withheld while `automaticServicePaused` is `true`, while the browser's RTDB connection is down or no live snapshot has arrived since it opened or resumed (`frontend/src/hooks/useRTDBResume.ts:190`), and after a live read error (`PassengerWorkspace.tsx:706`). The map notice shows the worst state among the route's buses (`PassengerMap.tsx:652-655`). Stop progress from `currentStopIndex` stays visible in every state.
 
 ### 9.4 What the administrator interface withholds
 
-The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:746`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:75-78,101-103`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:751`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:406`), and the delay buttons are disabled until the receiver reports again. **End ride early** stays available for such a ride. The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:914`).
+The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:749`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:76-79,102-104`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:754`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:407`), and the delay buttons are disabled until the receiver reports again. **End ride early** and live chat stay available for such a ride: chat follows the open session, not the tracker (`DashboardPanel.tsx:569`). The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:921`).
 
 ### 9.5 Backend staleness
 

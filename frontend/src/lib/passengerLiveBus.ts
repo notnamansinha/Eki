@@ -5,6 +5,7 @@ import {
   type ActiveBusEntry,
 } from "./activeBusEntries";
 import { hasValidBusCoordinates, isLiveBusTimestamp, liveBusFreshnessTimestamp } from "./liveBusFreshness";
+import { outlivesTrackerOutage, passengerRetentionMs } from "./liveBusSnapshot";
 import { normalizePassengerBusAvailability } from "./passengerBusAvailability";
 
 export interface PassengerLiveBus extends ActiveBusEntry {
@@ -58,11 +59,12 @@ export function normalizePassengerLiveBus(
   }
   const serviceState = rideServiceState(candidate);
   if (serviceState === "not_armed" || serviceState === "completed") return null;
-  // An offline ride stays retained server-side for recovery, but passengers
-  // see it exactly like an offline device: not at all.
+  // A ride in service stays at its last known position while its tracker is
+  // silent; liveBusHealth labels it as not live. Any other offline ride is
+  // hidden exactly like an offline device.
   if (
-    candidate.deviceState === "offline" ||
-    !isLiveBusTimestamp(liveBusFreshnessTimestamp(candidate), now)
+    (candidate.deviceState === "offline" && !outlivesTrackerOutage(candidate)) ||
+    !isLiveBusTimestamp(liveBusFreshnessTimestamp(candidate), now, passengerRetentionMs(candidate))
   ) return null;
 
   return {

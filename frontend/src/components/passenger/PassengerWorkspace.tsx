@@ -29,6 +29,7 @@ import {
   type PassengerLiveBus,
 } from "@/lib/passengerLiveBus";
 import { serverNow } from "@/lib/serverClock";
+import { isLiveBusTimestamp, SILENT_RIDE_RETENTION_MS } from "@/lib/liveBusFreshness";
 import { useRTDBResume } from "@/hooks/useRTDBResume";
 import { useRideChatUnread } from "@/hooks/useRideChatUnread";
 import { isAutomaticServicePaused, isPassengerBusSelectable } from "@/lib/passengerAvailability";
@@ -59,7 +60,7 @@ import {
 import InAppSelect from "@/components/ui/InAppSelect";
 import PassengerDate from "@/components/passenger/ui/PassengerDate";
 import { useSheetSwipe } from "@/components/passenger/ui/useSheetSwipe";
-import { isLiveChatDeviceOnline } from "@/lib/activeBusEntries";
+import { devicePresence, openRideSessionId } from "@/lib/activeBusEntries";
 import { stopEstimateContext, type PassengerStopEstimates } from "@/lib/passengerStopEstimates";
 import { VehicleSpeedHistory } from "@/lib/vehicleEtaSpeed";
 import { isPermissionDeniedError, PASSENGER_LIVE_ACCESS_DENIED_MESSAGE } from "@/lib/liveDataErrors";
@@ -329,6 +330,9 @@ export default function PassengerWorkspace() {
   // resubscribe clears the records, and an empty route is not evidence that its service ended.
   const rawRecordsReadyRef = useRef(new Set<string>());
   const activeLiveBusesRef = useRef(new Map<string, ActiveBusData>());
+  // Rides the status check found ended. Their bus stays in the live data until the backend retires it,
+  // and every cache replay or new subscription delivers it again.
+  const endedSessionsRef = useRef(new Set<string>());
   const boardingRevisionRef = useRef(0);
   useEffect(() => {
     if (!user || user.role !== "passenger" || trackedRideRef.current?.hasJoined) return;
@@ -366,9 +370,10 @@ export default function PassengerWorkspace() {
     });
     return () => controller.abort();
   }, [user, rideStatusRetry]);
+  // A route stays listed while its running bus is silent, labelled with its last-seen time.
   const catalogRoutes = routes.filter(route => {
     const availability = routeCatalog[route.id];
-    return availability && (availability.active > 0 || availability.available > 0) &&
+    return availability && (availability.active > 0 || availability.available > 0 || availability.lastSeenAt !== undefined) &&
       ((route.stops?.length ?? 0) > 0 || (route.waypoints?.length ?? 0) > 0);
   });
   // Keep observing the chosen route through temporary catalog/data gaps.
@@ -389,13 +394,22 @@ export default function PassengerWorkspace() {
   // 2026 ride). Inside the reconnect grace, keep the routes and bus counts of
   // the last live delivery, not "0 routes" and "Check your connection".
   const liveRouteCounts = liveDataLoaded ? JSON.stringify(catalogRoutes.map(route =>
-    [route.id, routeCatalog[route.id].active, routeCatalog[route.id].available])) : null;
+    [route.id, routeCatalog[route.id].active, routeCatalog[route.id].available, routeCatalog[route.id].lastSeenAt])) : null;
   const [heldRouteCounts, setHeldRouteCounts] = useState("[]");
   if (liveRouteCounts !== null && liveRouteCounts !== heldRouteCounts) setHeldRouteCounts(liveRouteCounts);
   const reconnecting = isReconnecting && !liveDataError;
   const heldCatalog = reconnecting && !liveDataLoaded
-    ? new Map((JSON.parse(heldRouteCounts) as [string, number, number][]).map(([id, active, available]) => [id, { active, available }]))
+    ? new Map((JSON.parse(heldRouteCounts) as [string, number, number, number | null][])
+      .map(([id, active, available, lastSeenAt]) => [id, { active, available,
+        lastSeenAt: isLiveBusTimestamp(lastSeenAt ?? undefined, availabilityNow, SILENT_RIDE_RETENTION_MS) ? lastSeenAt! : undefined }] as const)
+      // A route held only for its silent bus leaves when that bus does.
+      .filter(([, held]) => held.active + held.available > 0 || held.lastSeenAt !== undefined))
     : null;
+  const routeCounts = (routeId: string) => heldCatalog?.get(routeId) ?? routeCatalog[routeId];
+  const routeReports = (routeId: string) => {
+    const counts = routeCounts(routeId);
+    return isSimulatedRouteId(routeId) || Boolean(counts && counts.active + counts.available > 0);
+  };
   const displayRoutes = heldCatalog ? routes.filter(route => heldCatalog.has(route.id))
     : isConnected && !liveDataError ? catalogRoutes : [];
   // While the tour runs, its ride is listed first as a live route, standing in
@@ -449,6 +463,8 @@ export default function PassengerWorkspace() {
         return kept.size === errors.size ? errors : kept;
       });
     });
+    const runningBuses = (records: Record<string, unknown>, now: number) =>
+      passengerLiveBuses(records, now).filter(bus => !bus.sessionId || !endedSessionsRef.current.has(bus.sessionId));
     const markRouteDenied = (routeId: string, denied: boolean) => setDetailDeniedRoutes(previous => {
       if (previous.has(routeId) === denied) return previous;
       const next = new Set(previous);
@@ -473,7 +489,7 @@ export default function PassengerWorkspace() {
           Object.entries(rawSnapshot ?? {}).forEach(([key, value]) => rawLiveBusesRef.current.set(key, value));
           const merged = Object.fromEntries(rawLiveBusesRef.current);
           activeLiveBusesRef.current = new Map(
-            passengerLiveBuses(merged, now).map((bus) => [
+            runningBuses(merged, now).map((bus) => [
               passengerLiveBusSelectionKey(bus),
               bus,
             ]),
@@ -485,17 +501,16 @@ export default function PassengerWorkspace() {
             const oldBus = previous as Record<string, unknown>;
             if (typeof oldBus.sessionId === "string") {
               latestTripStatesRef.current.delete(oldBus.sessionId);
-            }
-            const oldNormalized = passengerLiveBuses({ [change.key]: previous }, now)[0];
-            if (oldNormalized) {
-              activeLiveBusesRef.current.delete(passengerLiveBusSelectionKey(oldNormalized));
+              // By session, not by re-normalizing the old record: one that aged
+              // out in a throttled tab would leave its ride behind as a ghost.
+              activeLiveBusesRef.current.delete(`session:${oldBus.sessionId}`);
             }
           }
           if (change.type === "remove") {
             rawLiveBusesRef.current.delete(change.key);
           } else {
             rawLiveBusesRef.current.set(change.key, change.value);
-            const nextBus = passengerLiveBuses({ [change.key]: change.value }, now)[0];
+            const nextBus = runningBuses({ [change.key]: change.value }, now)[0];
             if (nextBus) {
               activeLiveBusesRef.current.set(passengerLiveBusSelectionKey(nextBus), nextBus);
             }
@@ -558,7 +573,9 @@ export default function PassengerWorkspace() {
     if (projectionReady && catalogReady && !catalogError && !detailDataError && !streamRouteId && !joinedRouteId) markSnapshotReceived();
   }, [projectionReady, catalogReady, catalogError, detailDataError, streamRouteId, joinedRouteId, markSnapshotReceived]);
 
-  const joinedProjectionPresent = activeBuses.some(bus => bus.sessionId === trackedSessionId);
+  // A silent ride stays in activeBuses, so only a reporting tracker counts as
+  // present: the ride may end during the outage, and only the status check knows.
+  const joinedProjectionPresent = activeBuses.some(bus => bus.sessionId === trackedSessionId && devicePresence(bus, availabilityNow) === "online");
   useEffect(() => {
     // A poller for a ride that is no longer tracked (left, ended, replaced) is discarded with its in-flight check.
     if (statusPollerRef.current && statusPollerRef.current.sessionId !== trackedSessionId) {
@@ -581,6 +598,12 @@ export default function PassengerWorkspace() {
     }
     const poller = held.poller;
     const sameRide = () => authGeneration === getAuthVerificationGeneration() && trackedRideRef.current?.sessionId === trackedSessionId;
+    // The ride is over even if its silent bus is still in the live data.
+    const dropSilentBus = () => {
+      endedSessionsRef.current.add(trackedSessionId);
+      activeLiveBusesRef.current.delete(`session:${trackedSessionId}`);
+      setActiveBuses(buses => buses.filter(bus => bus.sessionId !== trackedSessionId));
+    };
     const current = sameRide;
     poller.start({
       run: async signal => {
@@ -594,7 +617,7 @@ export default function PassengerWorkspace() {
         // A ride the backend completed after it stopped reaching stops never got
         // to its terminus, so it ends like an interrupted ride for the passenger.
         const closedBeforeTerminus = completedWithoutTerminus(status);
-        if (status.status === "completed" && !closedBeforeTerminus) { latestTripStatesRef.current.set(status.sessionId, "completed"); setActiveBuses(buses => [...buses]); setRideStatusNotice(null); return "done"; }
+        if (status.status === "completed" && !closedBeforeTerminus) { latestTripStatesRef.current.set(status.sessionId, "completed"); dropSilentBus(); setRideStatusNotice(null); return "done"; }
         if (closedBeforeTerminus || status.status === "interrupted" || status.status === "failed") {
           setRideRecoveryNotice(closedBeforeTerminus ? "Your joined ride was closed before the terminus."
             : status.status === "interrupted" ? "Your joined ride was interrupted." : "Your joined ride ended without completion.");
@@ -603,6 +626,7 @@ export default function PassengerWorkspace() {
             const interruptedRide: EndedRide = { ...trackedRideRef.current, outcome: "interrupted" };
             queueMicrotask(() => setCompletedRide(interruptedRide));
           }
+          dropSilentBus();
           trackedRideRef.current = null; setTrackedSessionId(""); setJoinedRouteId(""); setRideStatusNotice(null); setRestoredBoarding(null);
           if (user) clearJoinedRidePointer(user.uid); // the ride is over, so the next cold open has nothing to restore
           return "done";
@@ -703,17 +727,14 @@ export default function PassengerWorkspace() {
   // The map already announces a bus's health (GPS lost, tracking lost, offline) in its own status
   // region, so the card repeats that text without a live region: one announcement, not two (#523 F4).
   const pausedNoticeIsBusHealth = "fromBusHealth" in pausedNotice;
-  // Chat is between passenger and driver; it needs the connection and a
-  // reporting bus, not a GPS fix. A GNSS blip must not close or reset it.
-  const chatAvailable = isConnected && !isResuming && !liveDataError &&
-    !trackingSimulated &&
-    (activeBusHealth?.state === "live" || activeBusHealth?.state === "delayed" || activeBusHealth?.state === "gnss_lost");
+  // Chat is between passenger and driver; it needs the connection and an open
+  // ride, not a GPS fix or a reporting tracker. An outage must not close or reset it.
+  const chatAvailable = isConnected && !isResuming && !liveDataError && !trackingSimulated;
   // Only a passenger on board this bus's ride may read or send its chat (NEW-5,
   // 14 Dec 2026 ride). Unread chat follows the joined ride too: messages shown
   // in the open chat are read.
-  const joinedChat = Boolean(trackedSessionId) && activeSessionId === trackedSessionId;
-  const chatShown = (view: ViewState) => view === "tracking" && isMessagingOpen && chatAvailable && joinedChat &&
-    isLiveChatDeviceOnline(activeBusOnRoute);
+  const joinedChat = Boolean(trackedSessionId) && openRideSessionId(activeBusOnRoute) === trackedSessionId;
+  const chatShown = (view: ViewState) => view === "tracking" && isMessagingOpen && chatAvailable && joinedChat;
   const directionPending = activeBusOnRoute?.directionState === "pending";
   const normalizedDirection = normalizeRideDirection(activeBusOnRoute?.direction);
   const rideDirectionState = directionPending ? "pending"
@@ -856,7 +877,7 @@ export default function PassengerWorkspace() {
   }, [activeBuses, completedRide]);
 
   // Ride ends on the tracked route (#664, #665). A ride that only dropped out of the live list is not
-  // over: passengers stop seeing a bus that is offline or silent for 5 minutes while its ride goes on.
+  // over: passengers stop seeing a bus 90 minutes after its last fix while its ride goes on.
   // So a ride ends only on evidence in the route's live records (rideEndEvidence), and the route reads
   // "Service ended" only while no bus on it can continue the service, such as a bus at the terminus
   // whose automatic return arms about 30 s after the ride completes (routeServiceContinues).
@@ -1136,8 +1157,8 @@ export default function PassengerWorkspace() {
     </div>
   ) : null;
   // Raised by default when the panel has something to say: an announcement, or
-  // loaded data with no route to choose (the reason for that is in the panel).
-  const homeSheetOpen = homeSheetChoice ?? Boolean(announcement || (projectionReady && catalogReady && homeRoutes.length === 0));
+  // loaded data with no bus reporting (the reason for that is in the panel).
+  const homeSheetOpen = homeSheetChoice ?? Boolean(announcement || (projectionReady && catalogReady && !homeRoutes.some(route => routeReports(route.id))));
   // A sheet only when the heading leaves room below it; with very large text on
   // a small phone the panel simply stays open, with no toggle over the routes.
   const homeSheetUsable = touchLayout && homeSheetGeometry.peek > 0 && homeSheetGeometry.peek <= homeSheetGeometry.panel - HOME_SHEET_MIN_HIDDEN_PX;
@@ -1157,7 +1178,7 @@ export default function PassengerWorkspace() {
   // live ride has it; the tour only points at it, so the button says it is
   // not available rather than offering a chat that does not open.
   const tourChatPreview = trackingTour;
-  const chatButton = tourChatPreview || (chatAvailable && joinedChat && isLiveChatDeviceOnline(activeBusOnRoute) && !chatShown(visibleView)) ? (
+  const chatButton = tourChatPreview || (chatAvailable && joinedChat && !chatShown(visibleView)) ? (
     <button
       type="button"
       data-tour="chat"
@@ -1180,8 +1201,9 @@ export default function PassengerWorkspace() {
     passengerRouteConfig,
     selectedRouteId,
     onClick: handleRouteSelect,
-    getActiveBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 1 : (heldCatalog?.get(routeId) ?? routeCatalog[routeId])?.active ?? 0,
-    getAvailableBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 0 : (heldCatalog?.get(routeId) ?? routeCatalog[routeId])?.available ?? 0,
+    getActiveBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 1 : routeCounts(routeId)?.active ?? 0,
+    getAvailableBusesCount: (routeId: string) => isSimulatedRouteId(routeId) ? 0 : routeCounts(routeId)?.available ?? 0,
+    getLastSeenAt: (routeId: string) => isSimulatedRouteId(routeId) ? undefined : routeCounts(routeId)?.lastSeenAt,
     getDirectionState: (routeId: string) => {
       if (isSimulatedRouteId(routeId)) return "forward" as const;
       // Home never streams a route it is not tracking, so there is no direction to show.

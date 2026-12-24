@@ -6,7 +6,7 @@ import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { retiredDevicePresence } from "./deviceAssignmentRetirement";
 
-/** Interruption reason for a ride ended because its bus's route window ended before it departed. */
+/** Interruption reason for a ride ended because its bus's next route window began: undeparted, or an admin-only return. */
 export const ROUTE_SCHEDULE_SWITCH_REASON = "route_schedule_switch";
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -23,7 +23,7 @@ export interface ScheduledSwitchRequest {
 
 export type ScheduledSwitchOutcome =
   | { result: "switched"; revision: number; endedSessionId: string | null }
-  /** A ride that has departed (or that this switch cannot prove has not) holds the bus. */
+  /** A passenger ride that has departed (or that this switch cannot prove has not) holds the bus. */
   | { result: "ride_in_progress" }
   /** The registry, bus, schedule or route changed since the credential was read; nothing was written. */
   | { result: "stale" }
@@ -49,6 +49,12 @@ function pendingRetirement(value: unknown): PendingRetirement | null {
     : null;
 }
 
+/** When a departed ride ended: its bus's last fix, or the switch when the live node has no usable one. */
+function departedRideEnd(ride: Record<string, unknown> | undefined, live: Record<string, unknown> | null, now: number): number {
+  const lastFix = live?.timestamp, started = Number(ride?.startTime ?? 0);
+  return typeof lastFix === "number" && lastFix >= started && lastFix <= now ? lastFix : now;
+}
+
 /**
  * Moves a tracker to the route its bus's schedule names now, with the same
  * guards as an administrator's device reassignment (`PUT /api/devices/{id}`):
@@ -56,13 +62,17 @@ function pendingRetirement(value: unknown): PendingRetirement | null {
  * and the move bumps the assignment revision and tombstones the old live
  * node, so a request authenticated before the move cannot revive it.
  *
- * A ride holds the bus: the switch waits for it to finish. The one exception
- * is a ride on the old route that is still `pending` or `armed` and has not
- * left its first stop (a bus idling between services arms one): it is ended
- * as `interrupted` with `interruptionReason: "route_schedule_switch"`, and its
- * lock, its ride record and the return intent it consumed are released, so the
- * bus can start its scheduled route. Firestore is written first, guarded by
- * the revision and session ID.
+ * A ride holds the bus: the switch waits for it to finish. Two rides on the
+ * old route do not: one that is still `pending` or `armed` and has not left
+ * its first stop (a bus idling between services arms one), and an admin-only
+ * return (#662) even after it departed. No passenger sees or boards that
+ * return, and a bus parked away from the first stop leaves it open overnight,
+ * so waiting for it would run the morning service on last evening's route.
+ * Such a ride is ended as `interrupted` with
+ * `interruptionReason: "route_schedule_switch"`, and its lock, its ride record
+ * and the return intent it consumed are released, so the bus can start its
+ * scheduled route. Firestore is written first, guarded by the revision and
+ * session ID.
  */
 export async function switchToScheduledRoute(
   request: ScheduledSwitchRequest,
@@ -125,16 +135,19 @@ export async function switchToScheduledRoute(
       const ride = session.data();
       const durable = oldRide.data();
       const live = liveBefore?.sessionId === lockSessionId ? liveBefore : null;
-      const undeparted = session.exists && ride?.busId === busId && ride?.routeId === routeId &&
-        (ride?.status === "pending" || ride?.status === "armed") && ride?.startTime == null &&
+      const ownRide = session.exists && ride?.busId === busId && ride?.routeId === routeId;
+      const waiting = ride?.status === "pending" || ride?.status === "armed";
+      const undeparted = ownRide && waiting && ride?.startTime == null &&
         durable?.hasDepartedOrigin !== true && durable?.tripState !== "in_service" &&
         live?.hasDepartedOrigin !== true && live?.tripState !== "in_service";
-      if (!undeparted) return { result: "ride_in_progress" as const };
+      // Only the durable session says a ride is admin-only; the live node is a copy.
+      const adminOnlyReturn = ownRide && (waiting || ride?.status === "active") && ride?.adminOnlyReturn === true;
+      if (!undeparted && !adminOnlyReturn) return { result: "ride_in_progress" as const };
       endSessionId = lockSessionId;
       transaction.set(sessionRef, {
         status: "interrupted",
         interruptionReason: ROUTE_SCHEDULE_SWITCH_REASON,
-        endTime: now,
+        endTime: undeparted ? now : departedRideEnd(ride, live, now),
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
       if (oldRide.exists) transaction.delete(oldRideRef);

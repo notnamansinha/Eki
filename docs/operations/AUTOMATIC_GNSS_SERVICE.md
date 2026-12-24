@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 5.2 | Current | 2026-12-22 |
+| EKI-OPS-009 | 5.3 | Current | 2026-12-23 |
 
 ## 1. Purpose
 
@@ -66,12 +66,13 @@ A bus with two or more assigned routes can carry a route schedule (Fleet & Peopl
 |---|---|
 | No ride holds the bus | The device moves at once, with the checks of an administrator's device reassignment: new assignment revision, old live record tombstoned, cached credentials dropped. |
 | A ride on the old route is `pending` or `armed` and has not left its first stop (a bus idling between services arms one) | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, its lock, its ride record and the return journey it was armed for are released without a pause, and the device moves. Without that release, admission on the new route would wait for a return on the old one. |
-| A ride has left its first stop, or another ride holds the bus or the target route | The device stays on its route. The fix is stored there, and the move is tried again 60 s later, so it happens after the ride completes or is closed. |
+| An admin-only return on the old route is open, even after it left the final stop (a bus parked for the night away from the first stop leaves one) | The same: the return is ended, with `endTime` at the bus's last fix, and the device moves with the first fix of the window. No passenger sees or boards that return. Waiting for it would run the morning pickup on last evening's route. |
+| A passenger-visible ride has left its first stop, or another ride holds the bus or the target route | The device stays on its route. The fix is stored there, and the move is tried again 60 s later, so it happens after the ride completes or is closed. |
 | The registry, bus, schedule or target changed since the credential was read (for example another backend instance moved the device first) | Nothing is written. The credential is read again, so this fix is stored on the current registry, and the move is tried again 60 s later. |
 | The move takes longer than 2 s (a contended transaction or a cold connection) | The fix is stored on the current route and answered as usual, never 503; the move finishes in the background, and the fixes after it run on the scheduled route. |
 | Firestore has moved the device, but dropping the cached credentials or tombstoning the old live record fails | The move stands and the fix is stored on the scheduled route; each step is tried on its own and the failure is recorded. A pending retirement is completed by the next switch or device save. |
 
-Outside every window the device stays on the route it last ran. The schedule is read with the device credential and cached with it; saving the bus with its route times drops that cache, so the next fix uses the new schedule. A save without route times (an admin tab loaded before they existed) keeps the saved ones. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
+Outside every window the device stays on the route it last ran, so start each window well before the bus leaves. For one bus, 04:00 to 12:00 for the morning route and 12:00 to 23:00 for the evening route leave no gap in which it could set off on the wrong one. The schedule is read with the device credential and cached with it; saving the bus with its route times drops that cache, so the next fix uses the new schedule. A save without route times (an admin tab loaded before they existed) keeps the saved ones. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
 
 ## 4. Direction and stop progress
 
@@ -117,12 +118,12 @@ The session survives GNSS, network and backend outages. The passenger and admin 
 | Firmware sends its GNSS-loss packet | `GPS signal lost` at once | `Motion uncertain`; the marker is yellow for a ride in service and orange otherwise |
 | No location update for 12 s | `Updates delayed` | No change |
 | No location update for 30 s | `Live tracking lost`; ETAs, boarding and `Bus is here` are held back | `Service paused` and `Live location updates delayed`; the marker turns orange, the delay buttons are disabled with `Delay returns when the receiver reports again.`, and `End ride early` stays available |
-| No location update for 5 min | The ride leaves the map and the route list; it returns if the device reconnects while the session exists | `Last seen <time>`; the bus stays on the map at its last accepted position |
+| No location update for 5 min | A ride in service stays on the map at its last known position, and in the route list as `Tracker offline · last seen <time>` (from 60 s of silence), until 90 min after its last fix; joined passengers keep chat. It leaves at once when the ride ends. A ride waiting to depart leaves the map and the route list. Either returns if the device reconnects while the session exists | `Last seen <time>`; the bus stays on the map at its last accepted position |
 | Device reconnects | Same session and stop progress | Same session |
 | No new stop for 3 h after at least one | Session completed by the reconciler with `completionReason: "no_progress_timeout"` (`RIDE_NO_PROGRESS_HOURS`), even while the device keeps reporting; the next qualified fix starts a new service. A device that reports again after more than 15 min of silence does not revive such a ride: the worker leader completes it before that fix can credit a stop. A ride that reached a stop within the 3 h keeps its stops and continues. A joined passenger is told the ride ended before the terminus | History shows `Completed` with `Completed automatically: the bus reached no further stop for 3 hours. It did not reach the final stop.` |
 | No ride activity for 12 h | Session closed by the abandoned-ride reconciler; the next qualified fix starts a new service. A backend restart that replays the silent device's last fix does not count as activity. A device that reports again after such a silence does not revive the ride either: even when its fix wakes a backend that scales to zero before any reconciler pass, the worker leader closes the old session from the time the silence began, before that fix can move it | Same |
 
-The 5-minute browser limit is `NEXT_PUBLIC_BUS_EXPIRY_MS` (default `300000`); the backend's stale limit is `BUS_STALE_MS` (default `300000`, minimum `90000`), and the backend marks a silent bus offline within `BUS_STALE_MS` plus 60 s; the 12-hour limit is `ABANDONED_RIDE_THRESHOLD_HOURS`. Keep the browser and backend values equal when overriding them ([configuration](../CONFIGURATION.md)).
+The 5-minute browser limit is `NEXT_PUBLIC_BUS_EXPIRY_MS` (default `300000`); the 90-minute limit is the constant `SILENT_RIDE_RETENTION_MS`, in both the app and the backend; the backend's stale limit is `BUS_STALE_MS` (default `300000`, minimum `90000`), and the backend marks a silent bus offline within `BUS_STALE_MS` plus 60 s; the 12-hour limit is `ABANDONED_RIDE_THRESHOLD_HOURS`. Keep the browser and backend values equal when overriding them ([configuration](../CONFIGURATION.md)).
 
 The History tab lists one `Signal lost` time per lost fix, the time at which the backend first recorded the loss; a backend restart or the later removal of the live record does not move it (`backend/src/services/tripStateEngine.ts:574`).
 

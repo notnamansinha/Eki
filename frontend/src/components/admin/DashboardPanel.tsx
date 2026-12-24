@@ -43,6 +43,7 @@ import {
   devicePresence,
   isActiveService,
   isLiveChatDeviceOnline,
+  openRideSessionId,
   rideServiceState,
   withLastKnownLocations,
 } from "@/lib/activeBusEntries";
@@ -493,6 +494,7 @@ function FleetCard({
   const nextStop = nextStopIndex !== undefined ? directedRoute?.stops[nextStopIndex] : undefined;
   const followingStop = nextStopIndex !== undefined ? directedRoute?.stops[nextStopIndex + 1] : undefined;
   const serviceState = rideServiceState(entry);
+  const chatSessionId = openRideSessionId(entry);
   const locationDelayed = reconnecting || entry.deviceState === "offline" || isLiveBusSignalLost(liveBusFreshnessTimestamp(entry));
   // An offline bus keeps its last reported location; its last motion is not live,
   // and neither is a held bus's while live data reconnects.
@@ -564,13 +566,14 @@ function FleetCard({
           >
             <Eye className="w-3.5 h-3.5 text-ui-muted" />
           </button>
-          {isLiveChatDeviceOnline(entry) && (
+          {/* Chat follows the open ride: a silent tracker is when the admin needs it. */}
+          {(chatSessionId || isLiveChatDeviceOnline(entry)) && (
             <button
               type="button"
               disabled={!canChat}
               onClick={() => onOpenChat(entry)}
               className="flex h-11 shrink-0 items-center gap-1.5 rounded-lg bg-ui-soft px-2.5 text-xs font-bold text-ui-ink transition-colors hover:bg-brand-accent/20 hover:text-brand-accent disabled:opacity-40"
-              title={entry.sessionId ? "Open live chat" : "Device online; chat will unlock when a ride is armed"}
+              title={chatSessionId ? "Open live chat" : "Device online; chat will unlock when a ride is armed"}
               aria-label={`Open live chat for ${label.full}`}
             >
               <MessageCircle className="size-3.5" />
@@ -873,7 +876,7 @@ export default function DashboardPanel() {
     setArmStatus(`Ride ${endRideEntry.sessionId} already ended; nothing was interrupted.`);
   }
 
-  // Follow the open chat's receiver live; the clicked entry is only a snapshot.
+  // Follow the open chat's ride live; the clicked entry is only a snapshot.
   const liveChatEntry = chatEntry
     ? activeEntries.find(entry => entry.busId === chatEntry.busId && entry.routeId === chatEntry.routeId)
     : undefined;
@@ -893,11 +896,15 @@ export default function DashboardPanel() {
     : liveStatus === "reconnect_grace" ? "Reconnecting to live data..."
     : isResuming ? "Live data unavailable" : null;
   const chatReceiver = liveChatEntry ?? (liveDataUnavailable ? chatEntry ?? undefined : undefined);
-  // A chat whose receiver went offline, or whose ride was replaced, ends instead
-  // of reopening later over whatever the admin is doing.
-  const chatOpen = Boolean(chatReceiver && (liveDataUnavailable || (isLiveChatDeviceOnline(chatReceiver)
-    && (!chatEntry?.sessionId || chatReceiver.sessionId === chatEntry.sessionId))));
+  // The chat follows the open ride through a tracker outage. One whose ride ended
+  // or was replaced ends instead of reopening later over whatever the admin is doing.
+  const chatSessionId = openRideSessionId(chatReceiver);
+  const chatBoundSessionId = openRideSessionId(chatEntry);
+  const chatOpen = Boolean(chatReceiver && (liveDataUnavailable || (chatBoundSessionId
+    ? chatSessionId === chatBoundSessionId : chatSessionId || isLiveChatDeviceOnline(chatReceiver))));
   if (chatEntry && !chatOpen) setChatEntry(null);
+  // A chat opened before a ride belongs to the first ride armed after it.
+  else if (chatEntry && !chatBoundSessionId && chatSessionId && liveChatEntry) setChatEntry(liveChatEntry);
 
   return (
     <div className="admin-live-ops relative flex h-full min-h-0 w-full flex-col overflow-hidden lg:flex-row">
@@ -1041,12 +1048,12 @@ export default function DashboardPanel() {
         <div className="fixed inset-0 z-[250] bg-black/70 pt-10 sm:p-10">
           <div className="mx-auto h-full max-w-2xl">
             <MessagingPanel
-              sessionId={chatReceiver.sessionId ?? ""}
+              sessionId={chatSessionId ?? ""}
               currentUserRole="admin"
               currentUserId={user.uid}
               isOverlay
               onClose={() => setChatEntry(null)}
-              unavailableMessage={chatReceiver.sessionId ? undefined : "Waiting for automatic service setup for this assigned receiver."}
+              unavailableMessage={chatSessionId ? undefined : "Waiting for automatic service setup for this assigned receiver."}
             />
           </div>
         </div>
