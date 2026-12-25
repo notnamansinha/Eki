@@ -325,13 +325,13 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
     // Resolve adapter server timestamps to their committed wall-clock values.
     state.docs.get(`active_rides/${f.key}`).updatedAt = baseTime + 88_000;
     state.docs.get(`ride_sessions/${returnId}`).updatedAt = baseTime + 88_000;
-    const now = baseTime + 24 * 60 * 60_000;
+    const now = baseTime + 13 * 60 * 60_000;
     const result = await runAbandonedRideReconciliation({ firestore: db, realtimeDatabase: rtdb, now });
     expect(result.protectedIds).toContain(returnId);
     expect(result.interruptedIds).toEqual([]);
     await rtdb.ref(`activeBuses/${f.key}`).set(null);
     stop = startTripStateEngine();
-    await f.send(23.004, 24 * 60 * 60_000, "stopped");
+    await f.send(23.004, 13 * 60 * 60_000, "stopped");
     expect(f.live()).toMatchObject({ sessionId: returnId, direction: "reverse", tripState: "pre_departure" });
   });
   it.each([false, true])("retires an unused return and releases its lock after a day (presence removed: %s)", async removed => {

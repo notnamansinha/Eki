@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-SEC-002 | 7.2 | Current | 2026-12-16 |
+| EKI-SEC-002 | 7.3 | Current | 2026-12-26 |
 
 ## 1. Introduction
 
@@ -192,7 +192,7 @@ Threats are classified with STRIDE (spoofing, tampering, repudiation, informatio
 | E | Untrusted code reaches staging or production | Staging deploys only the commit of a successful same-repository push build on `main` or a manual dispatch from `main`; production deploys only by manual dispatch from `main` in the `production` environment. `deploy-staging` refuses a commit that `main` does not contain, and Google Cloud accepts the backend job's token only from `refs/heads/main` and the `staging` environment | Required reviewers for that environment are configured in GitHub, not in this repository. |
 | I | Secret leakage from CI | Deploy secrets are environment-scoped; the Docker Hub secrets reach only the credential check and push steps of `publish-backend-image.yml`, never the image build or the Trivy scan (`scripts/publish-backend-image-workflow.test.mjs`); the verification build uses placeholders | `FIREBASE_TOKEN` is a long-lived Firebase CLI token. `DOCKERHUB_TOKEN` is a repository secret, not an environment secret, so a workflow that anyone with write access pushes to any branch of this repository can read it. |
 | T | Vulnerable dependency | `npm audit`, CodeQL, Trivy on the CI image and again before each Docker Hub push, an SBOM (Section 10) and Dependabot updates (`.github/dependabot.yml`, [dependency updates](../operations/CI_CD_AND_RELEASES.md#12-dependency-updates)) | GitHub generates no Actions vulnerability alerts for full SHA pins, so those pins need separate monitoring. |
-| E | Pull request content runs with a write token | `footer.yml` is the only `pull_request_target` workflow. It grants `issues: write` and `pull-requests: write` to one job, acts only on items opened by one named account, interpolates no workflow expressions into its script and never checks out or runs pull request code (`scripts/footer-workflow.test.mjs`) | None identified. |
+| E | Pull request content runs with a write token | No workflow uses `pull_request_target`. `footer.yml` grants `issues: write` and `pull-requests: write` to one job, acts only on items opened by one named account and never on a pull request from a fork, interpolates no workflow expressions into its script and never checks out or runs pull request code (`scripts/footer-workflow.test.mjs`) | None identified. |
 | T | Tampered or unreviewed backup image | `publish-backend-image.yml` publishes only after a successful same-repository push build on `main` or a manual dispatch from `main`, refuses a commit that `main` does not contain, scans the image with the CI Trivy policy, tags it with the commit SHA and moves `latest` only while that commit is the head of `main` | Docker Hub tags are mutable. The VPS compose file pulls the reference in `EKI_BACKEND_IMAGE` on every `up` (`pull_policy: always`), and the [VPS backup path](../../deploy/vps/README.md) sets it to a tag, not a digest. Anyone who holds `DOCKERHUB_TOKEN` can replace the image behind that tag. |
 
 ## 4. Authentication

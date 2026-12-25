@@ -1,4 +1,4 @@
-import { isWorkerLeader } from "../lib/metrics";
+import { currentWorkerFence } from "../lib/workerFence";
 
 /** What woke the workers; logged once per process (issue #591). */
 export type WorkerTrigger = "boot" | "device" | "admin" | "privacy" | "tick";
@@ -74,10 +74,14 @@ export async function holdUntilDeadline(untilMs: number, pollMs = 250): Promise<
   }
 }
 
-/** Waits until this process holds the worker lease or the time runs out. */
+/**
+ * Waits until this process holds the worker lease or the time runs out. It asks
+ * the fence, not the leader flag: on an idle instance the lease can lapse
+ * before the overdue timer that clears the flag has run.
+ */
 export async function waitForWorkerLeadership(timeoutMs: number, pollMs = 250): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  while (!isWorkerLeader()) {
+  while (currentWorkerFence() === null) {
     if (closed || Date.now() >= deadline) return false;
     await new Promise<void>(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
   }

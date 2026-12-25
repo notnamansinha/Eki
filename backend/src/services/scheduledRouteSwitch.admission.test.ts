@@ -192,6 +192,33 @@ describe("the first ride after a scheduled route switch", () => {
     expect(live[`Bus01_${to}`]).not.toHaveProperty("adminOnlyReturn", true);
   });
 
+  const startsAfterAnUnfinishedRide = async (from: string, to: string, at: string) => {
+    vi.setSystemTime(ist(at) + 5_000);
+    returnArmedOn(from, Date.now());
+    // Not a return: the bus's own passenger ride, left open when the driver turned back and switched off.
+    delete docs.bus_locations.Bus01.terminalJourney; delete docs.ride_sessions.completed_ride;
+    const lastFix = Date.now() - 10 * 3_600_000;
+    docs.ride_sessions.return_ride = { status: "active", busId: "Bus01", routeId: from, driverId: "driver", direction: "forward",
+      startTime: lastFix - 70 * 60_000, stopsReached: { 0: { stopIndex: 0 } }, passengers: { rider: true } };
+    Object.assign(docs.active_rides[`Bus01_${from}`], { tripState: "in_service", hasDepartedOrigin: true });
+    Object.assign(live[`Bus01_${from}`], { tripState: "in_service", hasDepartedOrigin: true, deviceState: "offline", timestamp: lastFix });
+    expect(await move(from, to)).toEqual({ result: "switched", revision: 4, endedSessionId: "return_ride" });
+    await admit(to, 4);
+    expect(live[`Bus01_${to}`].automaticServiceState).toBeUndefined();
+    expect(openRides()).toEqual([[expect.any(String), expect.objectContaining({ busId: "Bus01", routeId: to, status: "armed", direction: "forward" })]]);
+    expect(docs._active_bus_locks.Bus01).toMatchObject({ routeId: to, sessionId: openRides()[0][0] });
+    expect(live[`Bus01_${from}`]).not.toHaveProperty("sessionId");
+    // The ended ride keeps its stops and its passengers, who can still give feedback.
+    expect(docs.ride_sessions.return_ride).toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch", endTime: lastFix,
+      stopsReached: { 0: { stopIndex: 0 } }, passengers: { rider: true } });
+  };
+
+  it("starts the morning on time after an evening ride that never reached its last stop", () =>
+    startsAfterAnUnfinishedRide(EVENING, MORNING, "06:00"));
+
+  it("starts the evening on time after a morning ride that never reached its last stop", () =>
+    startsAfterAnUnfinishedRide(MORNING, EVENING, "17:00"));
+
   it("starts on the new route when the old route's return was still waiting to arm (control)", async () => {
     vi.setSystemTime(ist("17:00") + 5_000);
     returnArmedOn(MORNING, Date.now());
@@ -240,6 +267,20 @@ describe("the first ride after a scheduled route switch", () => {
     await admit(EVENING, 4);
     expect(docs.bus_locations.Bus01.terminalJourney.consumedBy).toBe("other_ride");
     expect(live.Bus01_route_02.automaticServiceState).toBe("awaiting_return");
+  });
+
+  it("starts the next service although an admin ended the last ride early half an hour before the window", async () => {
+    vi.setSystemTime(ist("16:30"));
+    returnArmedOn(MORNING, Date.now());
+    docs.ride_sessions = { ended: { status: "interrupted", interruptionReason: "manual_end_early", busId: "Bus01", routeId: MORNING, endTime: Date.now() } };
+    docs.active_rides = {}; docs._active_bus_locks = {};
+    docs.bus_locations.Bus01 = { automaticServiceEpoch: 6, automaticServicePaused: true, automaticPauseReason: "manual_end_early", automaticPausedAt: Date.now() };
+    vi.setSystemTime(ist("17:00"));
+    expect(await move(MORNING, EVENING)).toMatchObject({ result: "switched", endedSessionId: null });
+    await admit(EVENING, 4);
+    expect(openRides()).toHaveLength(1);
+    expect(openRides()[0][1]).toMatchObject({ busId: "Bus01", routeId: EVENING });
+    expect(live[`Bus01_${EVENING}`].automaticServicePaused).not.toBe(true);
   });
 
   it("moves once and starts one ride when the switch is retried and races fixes on both routes", async () => {

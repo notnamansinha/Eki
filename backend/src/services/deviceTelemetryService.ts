@@ -23,7 +23,7 @@ import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONA
 import { restoreDurableRide } from "./durableRideRecovery";
 import { scheduledRouteAt, serviceTimeZone, storedRouteSchedule, type RouteWindow } from "../lib/busRouteSchedule";
 import { switchToScheduledRoute, type ScheduledSwitchOutcome, type ScheduledSwitchRequest } from "./scheduledRouteSwitch";
-import { abandonedRideThresholdMs, RIDE_SILENCE_CHECK_MS, rideSilenceSince } from "./abandonedRideReconciliationLogic";
+import { abandonedRideThresholdMs, RIDE_SILENCE_CHECK_MS, rideNoProgressThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -803,6 +803,8 @@ export function previousTelemetryGpsHdop(
  * A ride under way is marked after RIDE_SILENCE_CHECK_MS already: when its last
  * stop is past the no-progress threshold the leader completes it before the
  * waking fix can credit a stop and keep it running; else it drops the marker.
+ * A return still waiting at its first stop is marked after the no-progress
+ * threshold: its bus may have driven back with the tracker off.
  */
 function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: number): Record<string, unknown> | null {
   const sessionId = current?.sessionId;
@@ -811,7 +813,9 @@ function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: 
   const last = Number(current!.timestamp);
   const threshold = current!.tripState === "in_service"
     ? RIDE_SILENCE_CHECK_MS
-    : abandonedRideThresholdMs();
+    : current!.automaticTurnaround === true
+      ? Math.min(rideNoProgressThresholdMs(), abandonedRideThresholdMs())
+      : abandonedRideThresholdMs();
   return (current!.tripState === "pre_departure" || current!.tripState === "in_service") &&
     Number.isFinite(last) && receivedAt - last > threshold
     ? { sessionId, since: last }
@@ -1094,7 +1098,7 @@ async function executeDeviceTelemetry(
   return { ok: true, duplicate: !persisted.committed };
 }
 
-/** After a scheduled switch that did not happen (ride in progress, changed registry, failure), wait this long before trying again. */
+/** After a scheduled switch that did not happen (bus held, changed registry, failure), wait this long before trying again. */
 export const SCHEDULED_SWITCH_RETRY_MS = 60_000;
 const scheduledSwitchRetryAt = new Map<string, number>();
 
@@ -1146,8 +1150,9 @@ export interface ScheduledAssignmentOptions {
  * (`scheduledRouteSwitch.ts`), so the first fix of a window already runs on
  * the scheduled route. Without a schedule, inside the current route's window
  * or outside every window, this is the verified assignment unchanged and
- * costs no reads. A switch that cannot happen yet (a ride holds the bus),
- * fails, or is still running after SCHEDULED_SWITCH_WAIT_MS is retried after
+ * costs no reads. A ride still open on the old route does not delay the
+ * switch; it is ended. A switch that cannot happen yet, fails, or is still
+ * running after SCHEDULED_SWITCH_WAIT_MS is retried after
  * SCHEDULED_SWITCH_RETRY_MS; the fix is never rejected for it.
  */
 export async function scheduledAssignment(

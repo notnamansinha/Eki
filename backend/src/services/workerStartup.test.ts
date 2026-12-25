@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const metrics = vi.hoisted(() => ({ leader: false }));
-vi.mock("../lib/metrics", () => ({ isWorkerLeader: () => metrics.leader }));
+import { setLeaderFence, WorkerFence } from "../lib/workerFence";
 import {
   configureWorkerStartup, ensureWorkersStarted, holdUntilDeadline, resetWorkerStartupForTests,
   stopStartedWorkers, waitForWorkerLeadership, workerStartMode, workersRunning,
@@ -15,7 +14,7 @@ const startCoordinator = vi.fn(() => stopWorkers);
 beforeEach(() => {
   resetWorkerStartupForTests();
   vi.clearAllMocks();
-  metrics.leader = false;
+  setLeaderFence(null);
   configureWorkerStartup({ startCoordinator, startRouteWatcher });
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -112,7 +111,19 @@ describe("waitForWorkerLeadership", () => {
     vi.useFakeTimers();
     const waiting = waitForWorkerLeadership(45_000);
     await vi.advanceTimersByTimeAsync(500);
-    metrics.leader = true;
+    setLeaderFence(new WorkerFence("me", 1, performance.now() + 60_000));
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(waiting).resolves.toBe(true);
+  });
+  // An idle instance's timers stop, so the lease can lapse before the timer that clears the flag runs.
+  it("does not count a lapsed lease as held, and waits for the renewed one", async () => {
+    vi.useFakeTimers();
+    setLeaderFence(new WorkerFence("me", 1, performance.now() - 1));
+    let held = false;
+    const waiting = waitForWorkerLeadership(45_000).then(value => (held = value));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(held).toBe(false);
+    setLeaderFence(new WorkerFence("me", 2, performance.now() + 60_000));
     await vi.advanceTimersByTimeAsync(250);
     await expect(waiting).resolves.toBe(true);
   });

@@ -51,8 +51,8 @@ None of these values is configurable at run time. The defaults of the shared exe
 | Credential refill for a previously verified pair | 8 fills | 64 callers per fill | | 5 s caller deadline | `backend/src/services/deviceTelemetryService.ts:173` |
 | scrypt KDF | 4 | 32 | 1 | 5 s | `backend/src/services/deviceTelemetryService.ts:48` |
 | scrypt KDF, verified refill lane | 2 | 8 | 1 | 5 s | `backend/src/services/deviceTelemetryService.ts:52` |
-| Durable fleet and active-ride writes | 8 | 256 | 32 | 5 s | `backend/src/services/tripStateEngine.ts:65` |
-| Ordered live lifecycle intake | 8 | 256 | 32 | 5 s | `backend/src/services/tripStateEngine.ts:68` |
+| Durable fleet and active-ride writes | 8 | 256 | 32 | 5 s | `backend/src/services/tripStateEngine.ts:66` |
+| Ordered live lifecycle intake | 8 | 256 | 32 | 5 s | `backend/src/services/tripStateEngine.ts:69` |
 | Route matching, newest position per live record | 8 | 256 records | 1 | 5 s | `backend/src/services/telemetryRouteService.ts:1555` |
 | Rerouting, newest position per live record | 2 | 64 records | 1 | 5 s | `backend/src/services/telemetryRouteService.ts:1619` |
 | Passenger projection, newest value per live record | 2 | 64 | 1 | 5 s | `backend/src/services/liveBusProjection.ts:215` |

@@ -92,6 +92,26 @@ describe("abandoned ride reconciliation logic", () => {
       hasDepartedOrigin: mode === "departed", updatedAt: cutoff - 60_000 }, null, cutoff).stale).toBe(true);
   });
 
+  it("keeps an unused automatic return for a day, unless its bus already made the trip", () => {
+    const now = cutoff + 12 * 60 * 60_000;
+    const after = (hours: number, returnAlreadyMade?: boolean) => {
+      const old = now - hours * 60 * 60_000;
+      return reconciliationDecision("return", { status: "armed", automaticTurnaround: true, armedAt: old },
+        { sessionId: "return", tripState: "pre_departure", hasDepartedOrigin: false, updatedAt: old }, null, cutoff, now, returnAlreadyMade).stale;
+    };
+    expect([13, 23, 24, 25].map(hours => after(hours))).toEqual([false, false, true, true]);
+    expect([11, 12, 13, 23].map(hours => after(hours, true))).toEqual([false, true, true, true]);
+  });
+  it("does not take the server marking a silent tracker offline for activity", () => {
+    const now = cutoff + 12 * 60 * 60_000, silent = cutoff - 60_000;
+    const live = { sessionId: "s", timestamp: silent, receivedAt: silent, lifecycleUpdatedAt: now - 1_000 };
+    const decide = (node: Record<string, unknown>) => reconciliationDecision("s", { status: "armed", armedAt: silent },
+      { sessionId: "s", updatedAt: silent }, node, cutoff, now);
+    expect(decide({ ...live, deviceState: "offline" })).toMatchObject({ stale: true, lastActivity: silent });
+    expect(decide({ ...live, deviceState: "online" }).stale).toBe(false);
+    // A node with no fix at all has only its lifecycle time.
+    expect(decide({ sessionId: "s", deviceState: "offline", lifecycleUpdatedAt: now - 1_000 }).stale).toBe(false);
+  });
   it.each([24, 48, 168])("retires an unused automatic return after %s hours", hours => {
     const now = cutoff + 12 * 60 * 60_000;
     const old = now - hours * 60 * 60_000;

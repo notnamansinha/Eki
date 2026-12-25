@@ -274,3 +274,55 @@ describe("a healthy ride whose tracker drops out for a while", () => {
     expect(session()).not.toHaveProperty("completionReason");
   });
 });
+
+describe("a return that never left its first stop, when the next service is skipped", () => {
+  const armReturn = () => {
+    Object.assign(session(), { automaticTurnaround: true, armedAt: clock });
+    Object.assign(node(), { automaticTurnaround: true, adminOnlyReturn: true });
+    fake.docs.set(`active_rides/${KEY}`, { sessionId: SESSION, tripState: "pre_departure", hasDepartedOrigin: false, updatedAt: clock });
+  };
+  /** The server wakes for its nightly tick and re-reads every live node; the tracker is still silent. */
+  async function nightlyWake() {
+    await stop!();
+    vi.setSystemTime(clock);
+    stop = startTripStateEngine();
+    const value = structuredClone(node());
+    fake.handlers.get("child_added")?.({ key: KEY, exists: () => true, val: () => structuredClone(value), ref: rtdbNode() });
+    await settle();
+  }
+
+  /** The return waits at its first stop, the server wakes half-way through the silence, and the tracker comes back at `y`. */
+  async function wakesAfter(hours: number, y: number) {
+    await park(0, 6);
+    armReturn();
+    ingest(0, false); await settle();
+    const lastFix = clock;
+    clock = lastFix + hours * 30 * MIN;
+    await nightlyWake();
+    expect(session().status).toBe("armed");
+    clock = lastFix + hours * 60 * MIN;
+    ingest(y, false); await settle();
+  }
+
+  // The bus drove the return with its tracker off, so its next service must start with a ride of its own.
+  it.each([4, 11, 13.5, 22])("is ended when the bus comes back at the return's last stop after %d hours", async hours => {
+    await wakesAfter(hours, LAST * SPACING_M);
+    expect(session()).toMatchObject({ status: "interrupted", interruptionReason: "abandoned_session_timeout" });
+    expect(fake.docs.has(`_active_bus_locks/${BUS}`)).toBe(false);
+    expect(fake.docs.has(`active_rides/${KEY}`)).toBe(false);
+    expect(node()?.sessionId).toBeUndefined();
+  });
+
+  // The empty drive back must stay admin-only, also when the tracker needs a minute to come online after the start.
+  it.each([[4, 0], [12.5, 0], [22, 0], [22, 1_000]])("is kept when the bus comes back after %d hours, %d m into the return", async (hours, y) => {
+    await wakesAfter(hours, y);
+    expect(session().status).not.toBe("interrupted");
+    expect(node()).toMatchObject({ sessionId: SESSION, adminOnlyReturn: true });
+    expect(node()).not.toHaveProperty("rideSilence");
+  });
+
+  it("is not kept for longer than a day", async () => {
+    await wakesAfter(25, 0);
+    expect(session().status).toBe("interrupted");
+  });
+});
