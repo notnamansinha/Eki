@@ -17,7 +17,7 @@ export default defineConfig({
     { find: "@/hooks/useAuth", replacement: local("auth.ts") },
     ...["@/hooks/useRoutes", "@/hooks/usePassengerRouteConfig", "@/hooks/useLiveRouteCatalog", "@/hooks/useSettings", "@/hooks/useRTDBResume",
       "@/hooks/useDynamicRouteGeometries", "@/lib/liveBusStore", "@/lib/joinedRideStatus", "@/lib/authState", "@/hooks/useBuses",
-      "@/hooks/useDrivers", "@/hooks/useCollection"].map(find => ({ find, replacement: auditState })),
+      "@/hooks/useDrivers", "@/hooks/useCollection", "@/hooks/useRideChatUnread"].map(find => ({ find, replacement: auditState })),
     { find: "@/lib/firebaseAuth", replacement: local("firebase-auth.ts") },
     { find: "@/lib/feedbackStore", replacement: local("feedback.ts") },
     { find: "@/components/shared/MessagingPanel", replacement: local("../../fixtures/panels.tsx") },

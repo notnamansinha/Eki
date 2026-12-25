@@ -1,6 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 export function useBuses() { return { buses: [] }; }
 export function useDrivers() { return { drivers: [] }; }
+// Live Ops' Chat badge; the synthetic Firestore here carries no snapshot metadata.
+export function useRideChatUnread() { return 0; }
 export function Map({ children, style }: { children: ReactNode; style?: CSSProperties }) { return <div aria-label="Synthetic map" style={style}>{children}</div>; }
 export function AdvancedMarker() { return null; }
 export function useMap() { return null; }
