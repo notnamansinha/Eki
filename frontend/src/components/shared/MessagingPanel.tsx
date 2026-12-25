@@ -34,6 +34,8 @@ interface BaseProps {
   currentUserRole: "passenger" | "admin";
   currentUserId: string;
   unavailableMessage?: string;
+  /** Which bus an administrator is writing to; they can have several. */
+  busName?: string;
 }
 
 type Props = BaseProps & (
@@ -48,6 +50,7 @@ export default function MessagingPanel({
   onClose,
   isOverlay = false,
   unavailableMessage,
+  busName,
 }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesSource, setMessagesSource] = useState<string | null>(null);
@@ -214,7 +217,9 @@ export default function MessagingPanel({
         : 0;
       if (code === 409) pendingMessageRef.current = null;
       if (code === 409) {
-        showTransientMessage("This message request was already used. Check the chat before sending again.");
+        showTransientMessage(error instanceof Error && error.message.startsWith("Chat is closed")
+          ? "Chat is closed for this ride. Your message was not sent."
+          : "This message request was already used. Check the chat before sending again.");
       } else if (code === 403) {
         showTransientMessage(accessCopy.send);
       } else if (code === 401) {
@@ -255,7 +260,7 @@ export default function MessagingPanel({
         <div>
           <h3 id={titleId} className="font-semibold text-[15px] flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
             <div className="w-2 h-2 rounded-full animate-pulse" style={{ background: "var(--status-live)" }} />
-            Live chat
+            Live chat{busName && ` · ${busName}`}
           </h3>
           <p className="text-[12px] font-semibold mt-0.5" style={{ color: "var(--text-ghost)" }}>
             {/* The short session reference is for matching against History;

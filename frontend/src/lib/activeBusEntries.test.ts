@@ -7,19 +7,27 @@ import {
   isActiveService,
   isActiveBusEntry,
   isFleetBusEntry,
-  isLiveChatDeviceOnline,
+  passengerRideSessionId,
   openRideSessionId,
   rideServiceState,
   withLastKnownLocations,
 } from "./activeBusEntries";
 
-describe("isLiveChatDeviceOnline", () => {
-  const now = 2_000_000_000_000;
-  it("depends only on device presence, not ride status or motion", () => {
-    expect(isLiveChatDeviceOnline({ deviceState: "online", timestamp: now - 1_000 }, now)).toBe(true);
-    expect(isLiveChatDeviceOnline({ deviceState: "online", timestamp: now - BUS_EXPIRY_MS }, now)).toBe(false);
-    expect(isLiveChatDeviceOnline({ deviceState: "offline", timestamp: now - 1_000 }, now)).toBe(false);
-    expect(isLiveChatDeviceOnline(undefined, now)).toBe(false);
+describe("passengerRideSessionId", () => {
+  const ride = { sessionId: "ride", status: "active", tripState: "in_service", direction: "forward", directionState: "resolved" } as const;
+  it("names an open ride, however long its tracker has been silent", () => {
+    expect(passengerRideSessionId(ride)).toBe("ride");
+    expect(passengerRideSessionId({ ...ride, tripState: "pre_departure" })).toBe("ride");
+  });
+  // The server refuses messages until it knows which way the bus runs.
+  it("names no ride while the direction is pending", () => {
+    expect(passengerRideSessionId({ ...ride, tripState: "pre_departure", direction: null, directionState: "pending" })).toBeUndefined();
+  });
+  it("names no ride for an admin-only return, a completed ride or a missing bus", () => {
+    expect(passengerRideSessionId({ ...ride, adminOnlyReturn: true })).toBeUndefined();
+    expect(passengerRideSessionId({ ...ride, tripState: "completed" })).toBeUndefined();
+    expect(passengerRideSessionId(undefined)).toBeUndefined();
+    expect(passengerRideSessionId(null)).toBeUndefined();
   });
 });
 

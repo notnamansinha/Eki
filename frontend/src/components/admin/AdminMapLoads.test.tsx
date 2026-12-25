@@ -37,6 +37,8 @@ vi.mock("@/components/admin/RideHistoryPanel", () => ({ default: () => <p>Histor
 vi.mock("@/components/admin/FeedbackPanel", () => ({ default: () => <p>Feedback content</p> }));
 vi.mock("@/components/admin/SettingsPanel", () => ({ default: () => <p>Settings content</p> }));
 vi.mock("@/components/shared/MessagingPanel", () => ({ default: () => <p>Chat</p> }));
+vi.mock("@/components/admin/LastRideChat", () => ({ default: () => null }));
+vi.mock("@/hooks/useRideChatUnread", () => ({ useRideChatUnread: () => 0 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ role: "admin", user: { uid: "qa-admin" } }) }));
 const live = vi.hoisted(() => ({ entries: [] as ActiveBusEntry[] }));
 vi.mock("@/hooks/useActiveBuses", () => ({ useActiveBuses: () => live.entries }));

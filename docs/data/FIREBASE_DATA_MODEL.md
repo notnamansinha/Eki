@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 7.3 | Current | 2026-12-23 |
+| EKI-DAT-001 | 7.4 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -344,7 +344,7 @@ The durable record of one ride.
 | Item | Value |
 |---|---|
 | Writers | Ride start (`rideSessionStart.ts`), boarding (`sessions.ts:325`), trip-state engine progress and completion (`tripStateEngine.ts:916-925`, `tripStateEngine.ts:1340-1348`), stop endpoint (`shifts.ts:354`), abandoned-ride reconciler |
-| Readers | Admin Ride History (`frontend/src/components/admin/RideHistoryPanel.tsx:256`, ordered by `armedAt` and by `startTime`) and feedback rules. The client rule also admits the assigned current driver, but no browser screen reads the document as a driver |
+| Readers | Admin Ride History (`frontend/src/components/admin/RideHistoryPanel.tsx:200`, ordered by `armedAt` and by `startTime`) and feedback rules. The client rule also admits the assigned current driver, but no browser screen reads the document as a driver |
 | Client rule | Read by a current admin or the assigned current driver; no writes (`firestore.rules:111`) |
 | Retention | Terminal sessions are deleted recursively 180 days after `endTime` (`RIDE_SESSION_RETENTION_DAYS`) and on admin history deletion (Section 7) |
 
@@ -356,7 +356,7 @@ The durable record of one ride.
 | `archivedMessages/{id}` | Copy of a cleared message | Admin message clear (`shifts.ts:435`) | Read by a session operator (`firestore.rules:135`) |
 | `messageRateLimits/{uid}` | `userId`, `sentAt` (Timestamp array), `lastSentAt`. Limits: 60 per hour, 10 per minute, 3 s gap (`backend/src/services/chatRateLimit.ts:1`) | Message endpoint, in the same transaction as the message | Owner read, when also allowed to read the session (`firestore.rules:140`) |
 
-Browsers use two queries on this collection (`frontend/src/lib/rideChatMessages.ts`, window sizes in `rideChatWindows.ts`): the chat panel reads the latest 200 messages while it is open, and, for the ride a passenger has joined, the unread badge reads only the latest 10 for the whole ride (`frontend/src/hooks/useRideChatUnread.ts`). The two are separate listeners, so opening the chat reads up to 200 documents, and while it is open each new message is read by both.
+Browsers use two queries on this collection (`frontend/src/lib/rideChatMessages.ts`, window sizes in `rideChatWindows.ts`): the chat panel reads the latest 200 messages while it is open, and the unread badge reads only the latest 10: for the whole ride a passenger has joined, and for each open ride while an administrator has Live Ops open (`frontend/src/hooks/useRideChatUnread.ts`). The two are separate listeners, so opening the chat reads up to 200 documents, and while it is open each new message is read by both.
 
 ### 4.8 `bus_locations/{busId}`
 

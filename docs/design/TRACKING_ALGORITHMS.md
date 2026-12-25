@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 5.8 | Current | 2026-12-23 |
+| EKI-ARC-004 | 5.9 | Current | 2026-12-26 |
 
 ## 1. Introduction
 
@@ -641,7 +641,7 @@ Boarding and ride chat are also withheld while `automaticServicePaused` is `true
 
 ### 9.4 What the administrator interface withholds
 
-The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:749`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:76-79,102-104`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:754`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:407`), and the delay buttons are disabled until the receiver reports again. **End ride early** and live chat stay available for such a ride: chat follows the open session, not the tracker (`DashboardPanel.tsx:569`). The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:921`).
+The Live Ops dashboard uses the 30 s threshold only, re-evaluated every 15 s (`frontend/src/components/admin/DashboardPanel.tsx:770`). A ride whose node is `offline` or silent for more than 30 s shows **Service paused** instead of its trip state (`DashboardPanel.tsx:77-80,103-105`) and is left out of the in-service, awaiting-start and direction-pending counts (`DashboardPanel.tsx:775`). Its marker stays at the last known location, however old, in the offline colour (`DashboardPanel.tsx:414`), and the delay buttons are disabled until the receiver reports again. **End ride early** and live chat stay available for such a ride: chat follows the open session, not the tracker (`DashboardPanel.tsx:587`). The Live Ops map draws no route lines, only the traffic layer and the bus markers, so the map never shows a paused ride's route as active (`DashboardPanel.tsx:945`).
 
 ### 9.5 Backend staleness
 

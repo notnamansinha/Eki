@@ -62,9 +62,8 @@ test("admin live chat stays with the open ride while its tracker is offline", as
   await expect(chat).toBeVisible();
   await expect(chat).toBeEnabled();
   await page.screenshot({ path: info.outputPath("admin-offline-chat.png"), fullPage: true });
-  // No ride and no reporting tracker: nothing to chat about.
-  await scenario("empty");
-  await expect(chat).toHaveCount(0);
+  await chat.click();
+  await page.keyboard.press("Escape");
 });
 test("passenger read denial is distinct from telemetry delay and recovers on a new delivery", async ({ page }) => {
   await page.getByRole("button", { name: `Track ${routeName}`, exact: true }).click();
