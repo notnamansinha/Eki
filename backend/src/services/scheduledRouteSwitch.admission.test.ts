@@ -192,10 +192,7 @@ describe("the first ride after a scheduled route switch", () => {
     expect(live[`Bus01_${to}`]).not.toHaveProperty("adminOnlyReturn", true);
   });
 
-  it.each([
-    ["the morning after an evening ride that never reached its last stop", EVENING, MORNING, "06:00"],
-    ["in the evening after a morning ride that never reached its last stop", MORNING, EVENING, "17:00"],
-  ])("starts %s, with the first fix of the window", async (_name, from, to, at) => {
+  const startsAfterAnUnfinishedRide = async (from: string, to: string, at: string) => {
     vi.setSystemTime(ist(at) + 5_000);
     returnArmedOn(from, Date.now());
     // Not a return: the bus's own passenger ride, left open when the driver turned back and switched off.
@@ -214,7 +211,13 @@ describe("the first ride after a scheduled route switch", () => {
     // The ended ride keeps its stops and its passengers, who can still give feedback.
     expect(docs.ride_sessions.return_ride).toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch", endTime: lastFix,
       stopsReached: { 0: { stopIndex: 0 } }, passengers: { rider: true } });
-  });
+  };
+
+  it("starts the morning on time after an evening ride that never reached its last stop", () =>
+    startsAfterAnUnfinishedRide(EVENING, MORNING, "06:00"));
+
+  it("starts the evening on time after a morning ride that never reached its last stop", () =>
+    startsAfterAnUnfinishedRide(MORNING, EVENING, "17:00"));
 
   it("starts on the new route when the old route's return was still waiting to arm (control)", async () => {
     vi.setSystemTime(ist("17:00") + 5_000);
