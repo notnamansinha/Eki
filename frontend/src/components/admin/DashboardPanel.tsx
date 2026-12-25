@@ -762,6 +762,8 @@ export default function DashboardPanel() {
   // Per ride: one bus finishing must not unlock another bus's in-flight change.
   const [delayPending, setDelayPending] = useState<ReadonlySet<string>>(() => new Set());
   const [chatEntry, setChatEntry] = useState<ActiveBusEntry | null>(null);
+  /** Ride the open chat found in the saved rides while the live map names none. */
+  const [chatOpenRideId, setChatOpenRideId] = useState<string | undefined>();
   const [endRideEntry, setEndRideEntry] = useState<ActiveBusEntry | null>(null);
   const [endRidePending, setEndRidePending] = useState(false);
   const endRideInFlightRef = useRef(false);
@@ -925,6 +927,8 @@ export default function DashboardPanel() {
   // The chat follows the open ride through a tracker outage. One whose ride ended
   // or was replaced ends instead of reopening later over whatever the admin is doing.
   const chatSessionId = passengerRideSessionId(chatReceiver);
+  // The live map wins; without its record, the saved rides can still name an open ride.
+  const liveChatSessionId = chatSessionId ?? chatOpenRideId;
   const chatOpen = Boolean(chatReceiver && (liveDataUnavailable || !chatBoundSessionId || chatSessionId === chatBoundSessionId));
   if (chatEntry && !chatOpen) setChatEntry(null);
   // A chat opened before a ride belongs to the first ride armed after it.
@@ -1061,7 +1065,7 @@ export default function DashboardPanel() {
                 delayPending={delayPending.has(`${entry.busId}_${entry.routeId}`)}
                 onOpenChat={setChatEntry}
                 chatUserId={user?.uid ?? ""}
-                chatShownSessionId={chatOpen ? chatSessionId : undefined}
+                chatShownSessionId={chatOpen ? liveChatSessionId : undefined}
                 liveDataUnavailable={liveDataUnavailable}
                 onEndRide={setEndRideEntry}
                 reconnecting={heldKeys.has(fleetEntryKey(entry))}
@@ -1073,18 +1077,23 @@ export default function DashboardPanel() {
       {chatReceiver && chatOpen && user?.uid && (
         <div className="fixed inset-0 z-[250] bg-black/70 pt-10 sm:p-10">
           <div className="mx-auto h-full max-w-2xl">
-            {chatSessionId ? (
+            {/* One place for the live chat, keyed by ride: a half-typed message stays when the
+                ride's live record arrives after the saved rides already named it. */}
+            {!chatSessionId && (
+              <LastRideChat busId={chatReceiver.busId} busName={busLabel(chatReceiver.busId, buses).full} routes={routes}
+                rideStarting={rideServiceState(chatReceiver) === "direction_pending"} liveDataUnavailable={liveDataUnavailable}
+                onOpenRide={setChatOpenRideId} onClose={() => setChatEntry(null)} />
+            )}
+            {liveChatSessionId && (
               <MessagingPanel
-                sessionId={chatSessionId}
+                key={liveChatSessionId}
+                sessionId={liveChatSessionId}
                 busName={busLabel(chatReceiver.busId, buses).full}
                 currentUserRole="admin"
                 currentUserId={user.uid}
                 isOverlay
                 onClose={() => setChatEntry(null)}
               />
-            ) : (
-              <LastRideChat busId={chatReceiver.busId} busName={busLabel(chatReceiver.busId, buses).full} routes={routes}
-                rideStarting={rideServiceState(chatReceiver) === "direction_pending"} currentUserId={user.uid} onClose={() => setChatEntry(null)} />
             )}
           </div>
         </div>

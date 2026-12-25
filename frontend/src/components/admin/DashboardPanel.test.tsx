@@ -25,9 +25,9 @@ vi.mock("@/hooks/useDrivers", () => ({ useDrivers: () => ({ drivers: state.drive
 vi.mock("@/hooks/useRoutes", () => ({ useRoutes: () => ({ routes: state.routes }) }));
 // Live Ops must not draw route lines; this mock makes a regression visible.
 vi.mock("@/components/maps/DirectionsRoute", () => ({ default: () => <div data-testid="road" /> }));
-vi.mock("@/components/shared/MessagingPanel", () => ({ default: ({ sessionId, busName }: { sessionId: string; busName?: string }) => <><p>Chat session {sessionId}</p><p>Chat with {busName}</p></> }));
-vi.mock("@/components/admin/LastRideChat", () => ({ default: ({ busId, busName, rideStarting, onClose }: { busId: string; busName: string; rideStarting?: boolean; onClose: () => void }) =>
-  <div><p>Last ride chat of {busId}, {busName}</p>{rideStarting && <p>Ride starting</p>}<button onClick={onClose}>Close chat</button></div> }));
+vi.mock("@/components/shared/MessagingPanel", () => ({ default: ({ sessionId, busName }: { sessionId: string; busName?: string }) => <><p>Chat session {sessionId}</p><p>Chat with {busName}</p><input aria-label="Draft" /></> }));
+vi.mock("@/components/admin/LastRideChat", () => ({ default: ({ busId, busName, rideStarting, liveDataUnavailable, onOpenRide, onClose }: { busId: string; busName: string; rideStarting?: boolean; liveDataUnavailable?: boolean; onOpenRide: (sessionId: string | undefined) => void; onClose: () => void }) =>
+  <div><p>Last ride chat of {busId}, {busName}</p>{rideStarting && <p>Ride starting</p>}{liveDataUnavailable && <p>Live data out</p>}<button onClick={() => onOpenRide("qa-session")}>Ride still open</button><button onClick={() => onOpenRide(undefined)}>Ride ended</button><button onClick={onClose}>Close chat</button></div> }));
 const chatUnread = vi.hoisted(() => ({ counts: {} as Record<string, number>, calls: [] as unknown[][] }));
 vi.mock("@/hooks/useRideChatUnread", () => ({ useRideChatUnread: (sessionId: string, userId: string, open: boolean, reader?: string) => {
   chatUnread.calls.push([sessionId, userId, open, reader]);
@@ -621,6 +621,33 @@ describe("admin service creation", () => {
     state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.1, lng: 72.1, sampledAt: Date.now() - 60_000 } } as unknown as BusLocationData];
     render(<DashboardPanel />);
     fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), live data unavailable" }));
+    expect(screen.getByText("Last ride chat of qa-bus, QA bus (qa-bus)")).toBeTruthy();
+    expect(screen.getByText("Live data out")).toBeTruthy();
+  });
+  it("keeps a half-typed message when live data arrives after the chat found the ride in the saved rides", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    state.resuming = true;
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.1, lng: 72.1, sampledAt: Date.now() - 60_000 } } as unknown as BusLocationData];
+    const view = render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), live data unavailable" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ride still open" }));
+    const draft = screen.getByRole("textbox", { name: "Draft" }) as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "The bus is 10 minutes" } });
+    state.resuming = false;
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    view.rerender(<DashboardPanel />);
+    expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
+    expect(draft.value).toBe("The bus is 10 minutes");
+    expect(screen.queryByText(/Last ride chat of/)).toBeNull();
+  });
+  it("goes back to the last ride's messages when that ride ends", () => {
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.1, lng: 72.1, sampledAt: Date.now() - 60_000 } } as unknown as BusLocationData];
+    render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), no ride running" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ride still open" }));
+    expect(screen.getByText("Chat session qa-session")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ride ended" }));
+    expect(screen.queryByText(/Chat session/)).toBeNull();
     expect(screen.getByText("Last ride chat of qa-bus, QA bus (qa-bus)")).toBeTruthy();
   });
   // The server refuses messages until the direction is known, so an open chat would only fail.

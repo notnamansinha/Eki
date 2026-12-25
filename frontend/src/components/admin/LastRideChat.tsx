@@ -1,16 +1,19 @@
 "use client";
 
 import { MessageCircle, X } from "lucide-react";
-import { useId } from "react";
-import MessagingPanel from "@/components/shared/MessagingPanel";
+import { useEffect, useId, useState } from "react";
 import RideHistoryMessages from "@/components/admin/RideHistoryMessages";
 import { useCollection } from "@/hooks/useCollection";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import type { TimestampValue } from "@/lib/rideHistory";
 import { formatServiceDate, formatServiceTime } from "@/lib/serviceTime";
 
-/** Enough for several days of one bus's rides and returns; older chats are in History. */
+/**
+ * The newest rides of the whole fleet, read until one belongs to this bus:
+ * several days of rides and returns while one bus is in service.
+ */
 const RECENT_RIDES = 25;
+const OLDER_RIDES_STEP = 75;
 
 interface RecentRide {
   id: string;
@@ -36,9 +39,15 @@ interface Props {
   busId: string;
   busName: string;
   routes: readonly { id: string; name: string }[];
-  currentUserId: string;
   /** A ride exists but its direction is not known yet: the server refuses chat until it is. */
   rideStarting?: boolean;
+  /** The live map cannot tell whether a ride is running. */
+  liveDataUnavailable?: boolean;
+  /**
+   * Names the ride that is still open although the live map shows none, so the
+   * caller opens its live chat; `undefined` once it ended or this chat closed.
+   */
+  onOpenRide: (sessionId: string | undefined) => void;
   onClose: () => void;
 }
 
@@ -46,19 +55,24 @@ interface Props {
  * The chat of a bus with no passenger ride on the live map: it says why nobody
  * can write, and keeps the last ride's messages in view, read-only. If the
  * newest ride is in fact still open (its live record is missing or could not be
- * read), its live chat opens instead.
+ * read), this shows nothing and hands over to that ride's live chat. The caller
+ * renders the live chat, so it stays mounted, with any half-typed message, when
+ * the live record arrives.
  */
-export default function LastRideChat({ busId, busName, routes, currentUserId, rideStarting = false, onClose }: Props) {
+export default function LastRideChat({ busId, busName, routes, rideStarting = false, liveDataUnavailable = false, onOpenRide, onClose }: Props) {
   const titleId = useId();
+  const [rideLimit, setRideLimit] = useState(RECENT_RIDES);
   const { data, loading, error, retry } = useCollection<RecentRide>("ride_sessions",
-    { maxResults: RECENT_RIDES, orderByField: "armedAt", orderByDirection: "desc" });
+    { maxResults: rideLimit, orderByField: "armedAt", orderByDirection: "desc" });
   const ride = data.find(session => session.busId === busId && hadPassengerChat(session));
-  const stillOpen = ride?.status === "armed" || ride?.status === "active";
-  const dialogRef = useDialogFocus<HTMLDivElement>(!stillOpen, onClose);
+  const openRideId = ride?.status === "armed" || ride?.status === "active" ? ride.id : undefined;
+  const dialogRef = useDialogFocus<HTMLDivElement>(!openRideId, onClose);
+  useEffect(() => {
+    onOpenRide(openRideId);
+    return () => onOpenRide(undefined);
+  }, [onOpenRide, openRideId]);
 
-  if (ride && stillOpen) {
-    return <MessagingPanel key={ride.id} sessionId={ride.id} busName={busName} currentUserRole="admin" currentUserId={currentUserId} isOverlay onClose={onClose} />;
-  }
+  if (openRideId) return null;
   const startedAt = ride?.startTime ?? ride?.armedAt;
   return (
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
@@ -76,6 +90,9 @@ export default function LastRideChat({ busId, busName, routes, currentUserId, ri
       <div className="flex-1 overflow-y-auto overscroll-contain p-4 text-sm text-ui-ink">
         <p className="rounded-lg bg-ui-soft p-3 text-sm">{rideStarting
           ? "A ride is starting on this bus. This chat connects by itself once the bus's direction is known."
+          // Only a saved ride that has ended can say so while live data is out.
+          : liveDataUnavailable && (loading || error || !ride)
+            ? "Live data is unavailable, so it is not known whether a ride is running on this bus. This chat connects by itself when live data returns."
           : "No ride is running on this bus. This chat connects by itself when its next ride starts."}</p>
         {loading ? <p className="mt-4 text-ui-muted" role="status">Loading the last ride…</p>
           : error ? (
@@ -88,6 +105,11 @@ export default function LastRideChat({ busId, busName, routes, currentUserId, ri
               <p className="mt-4 font-semibold">Last ride: {routes.find(route => route.id === ride.routeId)?.name ?? ride.routeId}, {formatServiceDate(startedAt)}, {formatServiceTime(startedAt)}</p>
               <RideHistoryMessages key={ride.id} sessionId={ride.id} />
             </>
+          ) : data.length >= rideLimit ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3 text-ui-muted">
+              No ride of this bus among the {rideLimit} newest rides.
+              <button type="button" onClick={() => setRideLimit(current => current + OLDER_RIDES_STEP)} className="min-h-11 rounded-lg bg-ui-soft px-4 font-semibold text-ui-ink">Look further back</button>
+            </div>
           ) : <p className="mt-4 text-ui-muted">No recent ride to show. Older chats are in History.</p>}
       </div>
     </div>

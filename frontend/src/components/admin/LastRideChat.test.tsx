@@ -11,14 +11,17 @@ vi.mock("@/hooks/useCollection", () => ({ useCollection: (path: string, options:
   mocks.queries.push([path, options]);
   return { data: [], loading: false, error: null, retry: vi.fn(), ...(mocks.results[path] as Partial<Result> | undefined) };
 } }));
-vi.mock("@/components/shared/MessagingPanel", () => ({ default: ({ sessionId, busName }: { sessionId: string; busName?: string }) => <p>Live chat {sessionId} of {busName}</p> }));
 const at = Date.UTC(2026, 11, 24, 12, 32); // 24 Dec 2026, 18:02 in India
 const ride = (id: string, more: object = {}) => ({ id, busId: "Bus01", routeId: "route_02", status: "completed", armedAt: at, startTime: at, ...more });
-const show = (onClose = vi.fn(), rideStarting = false) => {
-  render(<LastRideChat rideStarting={rideStarting} busId="Bus01" busName="AU (Bus01)" routes={[{ id: "route_02", name: "Campus to Vaishnodevi" }]} currentUserId="qa-admin" onClose={onClose} />);
+const onOpenRide = vi.fn();
+const panel = (onClose: () => void, rideStarting = false, liveDataUnavailable = false) => <LastRideChat rideStarting={rideStarting} liveDataUnavailable={liveDataUnavailable}
+  busId="Bus01" busName="AU (Bus01)" routes={[{ id: "route_02", name: "Campus to Vaishnodevi" }]} onOpenRide={onOpenRide} onClose={onClose} />;
+const show = (onClose = vi.fn(), rideStarting = false, liveDataUnavailable = false) => {
+  render(panel(onClose, rideStarting, liveDataUnavailable));
   return onClose;
 };
-beforeEach(() => { mocks.results = {}; mocks.queries = []; });
+const unknown = "Live data is unavailable, so it is not known whether a ride is running on this bus.";
+beforeEach(() => { mocks.results = {}; mocks.queries = []; onOpenRide.mockReset(); });
 afterEach(() => { cleanup(); });
 
 describe("chat of a bus with no passenger ride running", () => {
@@ -36,6 +39,16 @@ describe("chat of a bus with no passenger ride running", () => {
   it("reads only the 25 newest rides, in the order History uses", () => {
     show();
     expect(mocks.queries[0]).toEqual(["ride_sessions", { maxResults: 25, orderByField: "armedAt", orderByDirection: "desc" }]);
+    expect(screen.queryByRole("button", { name: "Look further back" })).toBeNull();
+  });
+  // The 25 rides are the whole fleet's, so other buses can push this bus's last ride out of them.
+  it("can look further back when other buses' rides fill the newest 25", async () => {
+    mocks.results["ride_sessions"] = { data: Array.from({ length: 25 }, (_, index) => ride(`other_${index}`, { busId: "Bus02" })) };
+    show();
+    expect(screen.getByText("No ride of this bus among the 25 newest rides.")).toBeTruthy();
+    expect(screen.queryByText(/No recent ride/)).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Look further back" }));
+    expect(mocks.queries.at(-1)).toEqual(["ride_sessions", { maxResults: 100, orderByField: "armedAt", orderByDirection: "desc" }]);
   });
   // The return to the first stop is a ride of its own that nobody can board (#662).
   it("skips an admin-only return, so the passengers' messages stay in view after the evening ride", () => {
@@ -68,11 +81,38 @@ describe("chat of a bus with no passenger ride running", () => {
     expect(screen.queryByText(/No ride is running/)).toBeNull();
     expect(mocks.queries.some(([path]) => path === "ride_sessions/evening/messages")).toBe(true);
   });
-  it.each(["armed", "active"])("opens the live chat when the newest ride is still %s but its live record is missing", (status) => {
+  it.each(["armed", "active"])("hands over to the live chat when the newest ride is still %s but its live record is missing", (status) => {
     mocks.results["ride_sessions"] = { data: [ride("running", { status })] };
     show();
-    expect(screen.getByText("Live chat running of AU (Bus01)")).toBeTruthy();
-    expect(screen.queryByText(/No ride is running/)).toBeNull();
+    expect(onOpenRide).toHaveBeenLastCalledWith("running");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("takes the chat back when that ride ends, and when it closes", () => {
+    mocks.results["ride_sessions"] = { data: [ride("running", { status: "active" })] };
+    const view = render(panel(vi.fn()));
+    mocks.results["ride_sessions"] = { data: [ride("running")] };
+    view.rerender(panel(vi.fn()));
+    expect(onOpenRide).toHaveBeenLastCalledWith(undefined);
+    expect(screen.getByRole("dialog", { name: "Chat of AU (Bus01)" })).toBeTruthy();
+    mocks.results["ride_sessions"] = { data: [ride("next", { status: "active" })] };
+    view.rerender(panel(vi.fn()));
+    expect(onOpenRide).toHaveBeenLastCalledWith("next");
+    view.unmount();
+    expect(onOpenRide).toHaveBeenLastCalledWith(undefined);
+  });
+  it("does not say that no ride is running while neither live data nor the rides can tell", () => {
+    for (const result of [{ loading: true }, { error: "denied" }, { data: [ride("other", { busId: "Bus02" })] }]) {
+      mocks.results["ride_sessions"] = result;
+      show(vi.fn(), false, true);
+      expect(screen.getByText(new RegExp(unknown))).toBeTruthy();
+      expect(screen.queryByText(/No ride is running/)).toBeNull();
+      cleanup();
+    }
+  });
+  it("says that no ride is running during a live-data outage when the bus's newest ride has ended", () => {
+    mocks.results["ride_sessions"] = { data: [ride("evening")] };
+    show(vi.fn(), false, true);
+    expect(screen.getByText(/No ride is running on this bus/)).toBeTruthy();
   });
   it("points to History when the bus has no recent ride", () => {
     mocks.results["ride_sessions"] = { data: [ride("other", { busId: "Bus02" })] };
