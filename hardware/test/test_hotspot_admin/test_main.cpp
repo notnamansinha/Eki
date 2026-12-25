@@ -59,6 +59,35 @@ void test_every_other_answer_yields_no_session() {
   TEST_ASSERT_FALSE(read(nullptr));
 }
 
+size_t append(ReplyBuffer &reply, const std::string &part) {
+  return reply.append(reinterpret_cast<const uint8_t *>(part.data()), part.size());
+}
+
+void test_a_reply_that_arrives_in_parts_is_read_whole() {
+  ReplyBuffer reply;
+  TEST_ASSERT_EQUAL_STRING("", reply.text());
+  TEST_ASSERT_EQUAL_UINT32(14, append(reply, "{\"reply\":\"ok\","));
+  TEST_ASSERT_EQUAL_UINT32(15, append(reply, "\"session\":\"ab\"}"));
+  TEST_ASSERT_TRUE(read(reply.text()));
+  TEST_ASSERT_EQUAL_STRING("ab", session);
+}
+
+void test_a_reply_is_capped_and_a_cut_one_is_never_read() {
+  ReplyBuffer full;
+  TEST_ASSERT_EQUAL_UINT32(REPLY_CAPACITY - 1, append(full, std::string(REPLY_CAPACITY - 1, 'x')));
+  TEST_ASSERT_EQUAL_UINT32(REPLY_CAPACITY - 1, std::strlen(full.text()));
+  TEST_ASSERT_EQUAL_UINT32(0, append(full, "x"));
+  TEST_ASSERT_EQUAL_STRING("", full.text());
+
+  // A valid login at the start must not count once the rest did not fit.
+  ReplyBuffer cut;
+  const std::string login = "{\"reply\":\"ok\",\"session\":\"ab\"}";
+  TEST_ASSERT_EQUAL_UINT32(login.size(), append(cut, login));
+  TEST_ASSERT_EQUAL_UINT32(0, append(cut, std::string(REPLY_CAPACITY, ' ')));
+  TEST_ASSERT_EQUAL_UINT32(0, append(cut, login));
+  TEST_ASSERT_FALSE(read(cut.text()));
+}
+
 // The password goes only to the hotspot, never to another network of the same name.
 void test_only_the_configured_hotspot_gets_the_password() {
   TEST_ASSERT_TRUE(canReboot("secret", "192.168.1.1", "192.168.1.1"));
@@ -75,6 +104,8 @@ int main(int, char **) {
   RUN_TEST(test_a_request_that_does_not_fit_is_not_sent);
   RUN_TEST(test_an_accepted_login_yields_its_session);
   RUN_TEST(test_every_other_answer_yields_no_session);
+  RUN_TEST(test_a_reply_that_arrives_in_parts_is_read_whole);
+  RUN_TEST(test_a_reply_is_capped_and_a_cut_one_is_never_read);
   RUN_TEST(test_only_the_configured_hotspot_gets_the_password);
   return UNITY_END();
 }

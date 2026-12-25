@@ -1002,9 +1002,21 @@ bool onConfiguredHotspot() {
   return eki::hotspot::canReboot(HOTSPOT_ADMIN_PASSWORD, HOTSPOT_ADMIN_HOST, gateway);
 }
 
+// HTTPClient stops reading once a write is refused, so a reply cannot fill the heap.
+class HotspotReply : public Stream {
+ public:
+  eki::hotspot::ReplyBuffer body;
+  size_t write(uint8_t byte) override { return body.append(&byte, 1); }
+  size_t write(const uint8_t *data, size_t size) override { return body.append(data, size); }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  void flush() override {}
+};
+
 // Runs on the publisher task, whose watchdog allows 25 s: both requests together
 // stay under half of that. Neither the password nor the session is logged.
-bool postToHotspot(const char *body, size_t length, const char *session, String &reply) {
+bool postToHotspot(const char *body, size_t length, const char *session, HotspotReply &reply) {
   WiFiClient client;
   HTTPClient http;
   http.setReuse(false);
@@ -1016,20 +1028,20 @@ bool postToHotspot(const char *body, size_t length, const char *session, String 
   const int status = http.POST(reinterpret_cast<uint8_t *>(const_cast<char *>(body)), length);
   esp_task_wdt_reset();
   if (status != HTTP_CODE_OK) return false;
-  if (session == nullptr) reply = http.getString();
+  const bool read = session != nullptr || http.writeToStream(&reply) >= 0;
   http.end();
   esp_task_wdt_reset();
-  return true;
+  return read;
 }
 
 bool rebootHotspot() {
   char body[eki::hotspot::REQUEST_CAPACITY];
   char session[eki::hotspot::SESSION_CAPACITY];
-  String reply;
+  HotspotReply reply;
   getNetworkClient().stop();
   size_t length = eki::hotspot::writeLogin(HOTSPOT_ADMIN_PASSWORD, body);
   const bool answered = postToHotspot(body, length, nullptr, reply);
-  if (!answered || !eki::hotspot::readSession(reply.c_str(), session)) {
+  if (!answered || !eki::hotspot::readSession(reply.body.text(), session)) {
     Serial.printf("[Uplink] Hotspot admin login %s.\n", answered ? "was refused" : "did not answer");
     return false;
   }

@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 namespace eki {
@@ -12,6 +13,29 @@ namespace hotspot {
 // /api/json: "login" returns a session, and "rebootSystem" takes that session.
 constexpr size_t REQUEST_CAPACITY = 192;
 constexpr size_t SESSION_CAPACITY = 65;
+constexpr size_t REPLY_CAPACITY = 1024;
+
+/** Holds one whole reply. A longer one is refused and leaves nothing to read. */
+class ReplyBuffer {
+ public:
+  size_t append(const uint8_t *data, size_t size) {
+    if (overflowed_ || size >= REPLY_CAPACITY - length_) {
+      overflowed_ = true;
+      text_[0] = '\0';
+      return 0;
+    }
+    std::memcpy(text_ + length_, data, size);
+    length_ += size;
+    text_[length_] = '\0';
+    return size;
+  }
+  const char *text() const { return text_; }
+
+ private:
+  char text_[REPLY_CAPACITY] = {};
+  size_t length_ = 0;
+  bool overflowed_ = false;
+};
 
 /** The password is sent only to the configured hotspot, not to a namesake network. */
 inline bool canReboot(const char *password, const char *host, const char *gateway) {
