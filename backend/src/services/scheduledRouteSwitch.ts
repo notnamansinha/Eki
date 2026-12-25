@@ -64,9 +64,9 @@ function departedRideEnd(ride: Record<string, unknown> | undefined, live: Record
  *
  * The clock alone decides, not the state of the last ride. A ride still open
  * on the old route is ended whether or not it left its first stop: a driver
- * who turns back before the last stop leaves the evening ride open overnight
- * (24 December 2026), and waiting for it would run the morning pickup on last
- * evening's route. It is ended as `interrupted` with
+ * who turns back before the last stop leaves it open (24 December 2026), and
+ * waiting for the no-progress sweep to close it would start the next service
+ * on the old route. It is ended as `interrupted` with
  * `interruptionReason: "route_schedule_switch"`, and its lock, its ride record
  * and the return intent it consumed are released, so the bus can start its
  * scheduled route. A window must therefore begin when no service is running.

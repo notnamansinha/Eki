@@ -755,7 +755,7 @@ link('frontend/src/lib/joinedRideStatus.acceptance.test.ts', 'joined-session rec
     'A locked session of another bus or route, an already closed session, or a ride record that names another session keeps the bus and nothing is written.'),
   link('backend/src/services/scheduledRouteSwitch.test.ts', 'scheduled route switch > leaves a running ride alone while the schedule still names its route, or names none',
     'Inside the ride\'s own window and outside every window the stored schedule is read again and nothing is written.'),
-  link('backend/src/services/scheduledRouteSwitch.admission.test.ts', 'the first ride after a scheduled route switch > starts the morning after an evening ride that never reached its last stop, with the first fix of the window',
+  link('backend/src/services/scheduledRouteSwitch.admission.test.ts', 'the first ride after a scheduled route switch > starts %s, with the first fix of the window',
     'With the production switch, admission and ride start over one in-memory store, the morning ride arms on route_01 at the first fix although the evening ride was still active.'),
   link('backend/src/services/scheduledRouteSwitch.test.ts', 'scheduled route switch > does nothing when the registry, schedule or target changed since the credential was read',
     'A changed revision, route, enabled flag, schedule, assigned routes, missing target route or another device on the target writes nothing.'),
