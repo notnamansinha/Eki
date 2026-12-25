@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-007 | 2.0 | Current | 2026-11-25 |
+| EKI-GEN-007 | 2.1 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -27,7 +27,7 @@ Every push and every pull request, including one from a fork, runs the `Producti
 
 Dependabot (`.github/dependabot.yml`) opens version-update pull requests every weekday for the npm workspaces, the local lint helper in `tools/next-lint-glob`, GitHub Actions, the backend Docker base images and the PlatformIO pin in `hardware/requirements.txt`. They need the same review and checks; [dependency updates](docs/operations/CI_CD_AND_RELEASES.md#12-dependency-updates) describes how to review them.
 
-When an issue or pull request by the author named in the `Remove footer` workflow (`.github/workflows/footer.yml`) is opened or edited, the workflow deletes a final "Generated with Claude Code" line from its description. It has write permission on issues and pull requests only and never checks out pull request code.
+When an issue, or a pull request from a branch of this repository, by the author named in the `Remove footer` workflow (`.github/workflows/footer.yml`) is opened or edited, the workflow deletes a final "Generated with Claude Code" line from its description. It has write permission on issues and pull requests only and never checks out pull request code.
 
 ## 3. Commit messages
 

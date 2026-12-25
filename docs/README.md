@@ -56,7 +56,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-GEN-004 | [Getting Started with Eki](GETTING_STARTED.md) | 4.1 | Current | 2026-12-15 |
 | EKI-GEN-005 | [Eki Configuration Reference](CONFIGURATION.md) | 5.5 | Current | 2026-12-23 |
 | EKI-GEN-006 | [Eki Glossary](GLOSSARY.md) | 5.1 | Current | 2026-12-15 |
-| EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.0 | Current | 2026-11-25 |
+| EKI-GEN-007 | [Contributing to Eki](../CONTRIBUTING.md) | 2.1 | Current | 2026-12-26 |
 | EKI-GEN-008 | [Contributor Covenant Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0 | Current | 2026-10-30 |
 
 ### 4.2 Requirements (REQ)
@@ -113,7 +113,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
 | EKI-SEC-001 | [Security Policy](../SECURITY.md) | 1.3 | Current | 2026-11-07 |
-| EKI-SEC-002 | [Security Architecture](security/SECURITY_ARCHITECTURE.md) | 7.2 | Current | 2026-12-16 |
+| EKI-SEC-002 | [Security Architecture](security/SECURITY_ARCHITECTURE.md) | 7.3 | Current | 2026-12-26 |
 | EKI-SEC-003 | [Browser API Security](security/BROWSER_API_SECURITY.md) | 4.1 | Current | 2026-12-15 |
 | EKI-SEC-004 | [Privileged Database Authorization](security/PRIVILEGED_DATABASE_AUTHORIZATION.md) | 1.1 | Current | 2026-11-07 |
 | EKI-SEC-005 | [Hardware Security Provisioning](security/HARDWARE_SECURITY_PROVISIONING.md) | 1.1 | Current | 2026-11-07 |
@@ -128,7 +128,7 @@ The register lists every controlled document by its source path. A mirror carrie
 
 | ID | Document | Version | Status | Last updated |
 |---|---|---|---|---|
-| EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 5.8 | Current | 2026-12-12 |
+| EKI-OPS-001 | [CI, Deployment and Releases](operations/CI_CD_AND_RELEASES.md) | 5.9 | Current | 2026-12-26 |
 | EKI-OPS-002 | [DNS and Domains](operations/DNS_AND_DOMAINS.md) | 1.2 | Current | 2026-11-07 |
 | EKI-OPS-003 | [ngrok Tunnel for the Backend](operations/NGROK_TUNNEL.md) | 1.5 | Current | 2026-12-08 |
 | EKI-OPS-004 | [Local Web, Phone and Device Testing](operations/LOCAL_TESTING.md) | 2.0 | Current | 2026-12-15 |
