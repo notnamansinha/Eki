@@ -109,10 +109,19 @@ describe("chat of a bus with no passenger ride running", () => {
       cleanup();
     }
   });
-  it("says that no ride is running during a live-data outage when the bus's newest ride has ended", () => {
+  // Offline, the saved rides are the copy from before the outage: the next ride may have started since.
+  it("does not take an ended saved ride as proof that none is running during a live-data outage, but still shows it", () => {
     mocks.results["ride_sessions"] = { data: [ride("evening")] };
     show(vi.fn(), false, true);
-    expect(screen.getByText(/No ride is running on this bus/)).toBeTruthy();
+    expect(screen.getByText(new RegExp(unknown))).toBeTruthy();
+    expect(screen.queryByText(/No ride is running/)).toBeNull();
+    expect(screen.getByText(/^Last ride: /)).toBeTruthy();
+  });
+  it("does not call a ride missing when the phone is offline and no saved ride was loaded", () => {
+    mocks.results["ride_sessions"] = { data: [] };
+    show(vi.fn(), false, true);
+    expect(screen.getByText("The last ride could not be loaded.")).toBeTruthy();
+    expect(screen.queryByText(/No recent ride/)).toBeNull();
   });
   it("points to History when the bus has no recent ride", () => {
     mocks.results["ride_sessions"] = { data: [ride("other", { busId: "Bus02" })] };

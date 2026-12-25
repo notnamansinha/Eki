@@ -90,8 +90,8 @@ export default function LastRideChat({ busId, busName, routes, rideStarting = fa
       <div className="flex-1 overflow-y-auto overscroll-contain p-4 text-sm text-ui-ink">
         <p className="rounded-lg bg-ui-soft p-3 text-sm">{rideStarting
           ? "A ride is starting on this bus. This chat connects by itself once the bus's direction is known."
-          // Only a saved ride that has ended can say so while live data is out.
-          : liveDataUnavailable && (loading || error || !ride)
+          // The saved rides may be a copy from before the outage, so an ended one proves nothing.
+          : liveDataUnavailable
             ? "Live data is unavailable, so it is not known whether a ride is running on this bus. This chat connects by itself when live data returns."
           : "No ride is running on this bus. This chat connects by itself when its next ride starts."}</p>
         {loading ? <p className="mt-4 text-ui-muted" role="status">Loading the last ride…</p>
@@ -110,7 +110,8 @@ export default function LastRideChat({ busId, busName, routes, rideStarting = fa
               No ride of this bus among the {rideLimit} newest rides.
               <button type="button" onClick={() => setRideLimit(current => current + OLDER_RIDES_STEP)} className="min-h-11 rounded-lg bg-ui-soft px-4 font-semibold text-ui-ink">Look further back</button>
             </div>
-          ) : <p className="mt-4 text-ui-muted">No recent ride to show. Older chats are in History.</p>}
+          ) : <p className="mt-4 text-ui-muted">{liveDataUnavailable && data.length === 0
+            ? "The last ride could not be loaded." : "No recent ride to show. Older chats are in History."}</p>}
       </div>
     </div>
   );
