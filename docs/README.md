@@ -202,7 +202,7 @@ The register lists every controlled document by its source path. A mirror carrie
 | EKI-TST-009 | [Disposable HTTP Authorization Sweep](../qa/HTTP_AUTHORIZATION.md) | 1.1 | Current | 2026-11-07 |
 | EKI-TST-010 | [Reviewed HTTP policy sub-oracles](../qa/HTTP_UNIT_EVIDENCE.md) | 1.0 | Historical | 2026-10-12 |
 | EKI-TST-011 | [Native Firmware Evidence](../qa/NATIVE_EVIDENCE.md) | 1.1 | Current | 2026-11-07 |
-| EKI-TST-012 | [Reviewed Unit Sub-Oracles](../qa/REVIEWED_UNIT_EVIDENCE.md) | 1.1 | Current | 2026-11-07 |
+| EKI-TST-012 | [Reviewed Unit Sub-Oracles](../qa/REVIEWED_UNIT_EVIDENCE.md) | 1.2 | Current | 2026-12-26 |
 | EKI-TST-013 | [Scheduled Reliability Workflows](../qa/SCHEDULED_RELIABILITY.md) | 2.1 | Current | 2026-11-07 |
 | EKI-TST-014 | [Bounded DAST and OpenAPI Scans](../qa/DAST.md) | 1.2 | Current | 2026-11-30 |
 | EKI-TST-015 | [Load and Fault Drills](../qa/LOAD_DRILLS.md) | 1.1 | Current | 2026-12-01 |

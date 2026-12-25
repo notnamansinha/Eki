@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { campaignCommands, campaignSeeds } from './qa/campaign.mjs';
 import { validateCampaign } from './qa/campaign-report.mjs';
+import { REVIEWED_UNIT_WORKSPACE_MS } from './qa/deadline-scale.mjs';
 
 test('campaign timeouts for the emulator launcher follow EKI_QA_DEADLINE_SCALE in whole milliseconds', () => {
   const seeds = [42, 0, 7];
@@ -22,7 +23,11 @@ test('campaign timeouts for the emulator launcher follow EKI_QA_DEADLINE_SCALE i
   }
   // Suites that do not run the launcher keep fixed budgets.
   assert.deepEqual(campaignCommands('gnss', seeds, { EKI_QA_DEADLINE_SCALE: '2' }).map(item => item.timeout), [150_000, 150_000, 150_000]);
-  assert.equal(timeout('reviewedUnit', { EKI_QA_DEADLINE_SCALE: '2' }), 300_000);
+  assert.equal(timeout('reviewedUnit', { EKI_QA_DEADLINE_SCALE: '2' }), 540_000);
+  // A slow GitHub runner needed more than 120 s for the frontend files alone, so
+  // both workspaces must fit with room to spare and never outlive the campaign.
+  assert.ok(REVIEWED_UNIT_WORKSPACE_MS >= 240_000);
+  assert.ok(timeout('reviewedUnit', {}) > 2 * REVIEWED_UNIT_WORKSPACE_MS);
   assert.equal(timeout('native', { EKI_QA_DEADLINE_SCALE: '2' }), 360_000);
   assert.throws(() => campaignCommands('dast', seeds, {}));
 });
