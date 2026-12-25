@@ -126,7 +126,7 @@ The session survives GNSS, network and backend outages. The passenger and admin 
 
 The 5-minute browser limit is `NEXT_PUBLIC_BUS_EXPIRY_MS` (default `300000`); the 90-minute limit is the constant `SILENT_RIDE_RETENTION_MS`, in both the app and the backend; the backend's stale limit is `BUS_STALE_MS` (default `300000`, minimum `90000`), and the backend marks a silent bus offline within `BUS_STALE_MS` plus 60 s; the 12-hour limit is `ABANDONED_RIDE_THRESHOLD_HOURS`. Keep the browser and backend values equal when overriding them ([configuration](../CONFIGURATION.md)).
 
-The History tab lists one `Signal lost` time per lost fix, the time at which the backend first recorded the loss; a backend restart or the later removal of the live record does not move it (`backend/src/services/tripStateEngine.ts:594`).
+The History tab lists one `Signal lost` time per lost fix, the time at which the backend first recorded the loss; a backend restart or the later removal of the live record does not move it (`backend/src/services/tripStateEngine.ts:595`).
 
 Stop progress, the stale sweep and the abandoned-ride reconciler run only in the worker leader ([worker leadership](WORKER_LEADERSHIP.md)). They therefore stop while a backend that scales to zero sleeps: with the tracker off, a ride left open is ended by the first of the next worker tick, the next administrator request or the device's next fix. Such a ride never delays the next service, because that fix ends it first. On a backend that scales to zero, such as the staging service, the first telemetry after an idle period starts an instance, and the device's first attempts can time out while it starts; the device retries them ([staging runtime configuration](STAGING_RUNTIME_CONFIG.md#8-verification)).
 
