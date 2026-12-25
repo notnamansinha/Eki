@@ -14,10 +14,16 @@ namespace uplink {
 // Longer than any stall that recovered by itself on 14 Dec 2026 (63 s).
 constexpr uint32_t REJOIN_AFTER_MS = 2UL * 60 * 1000;
 constexpr uint32_t REJOIN_INTERVAL_MS = 3UL * 60 * 1000;
+// The hotspot itself can be stuck: its Wi-Fi works, its mobile data does not.
+// Rebooting it takes one to two minutes, so it comes well before the restart.
+constexpr uint32_t HOTSPOT_REBOOT_AFTER_MS = 5UL * 60 * 1000;
+constexpr uint32_t HOTSPOT_REBOOT_MAX_MS = 40UL * 60 * 1000;
 // A restart clears stuck DNS, TLS, DHCP and radio state. The queue and these
 // counters survive it in RTC memory, and the GNSS receiver stays powered.
 constexpr uint32_t RESTART_AFTER_MS = 12UL * 60 * 1000;
 constexpr uint32_t RESTART_MAX_MS = 60UL * 60 * 1000;
+// A restart also restarts the wait, so an equal limit would end the reboots.
+static_assert(HOTSPOT_REBOOT_MAX_MS < RESTART_MAX_MS, "The hotspot reboot must come before the restart.");
 // Without a GNSS fix nothing is sent, so an old failure proves nothing.
 constexpr uint32_t EVIDENCE_MAX_AGE_MS = 60UL * 1000;
 // The publisher watchdog resets the board after 25 s without a pass.
@@ -26,6 +32,12 @@ constexpr uint32_t MAX_OBSERVATION_STEP_MS = 30UL * 1000;
 inline uint32_t restartDelayMs(uint16_t restartsSinceDelivery) {
   const uint16_t exponent = std::min<uint16_t>(restartsSinceDelivery, 3);
   return std::min<uint32_t>(RESTART_AFTER_MS << exponent, RESTART_MAX_MS);
+}
+
+/** Doubles per unhelpful reboot: without coverage, a reboot only costs time. */
+inline uint32_t hotspotRebootDelayMs(uint16_t rebootsSinceDelivery) {
+  const uint16_t exponent = std::min<uint16_t>(rebootsSinceDelivery, 3);
+  return std::min<uint32_t>(HOTSPOT_REBOOT_AFTER_MS << exponent, HOTSPOT_REBOOT_MAX_MS);
 }
 
 /** Outage totals since the last power-on, safe for RTC no-init storage. */
@@ -38,8 +50,9 @@ struct UplinkStats {
   uint16_t wifiRejoins;
   uint16_t uplinkRestarts;
   uint16_t restartsSinceDelivery;
+  uint16_t hotspotRebootsSinceDelivery;
 
-  static constexpr uint32_t expectedMagic() { return 0x55504C31u; }  // "UPL1"
+  static constexpr uint32_t expectedMagic() { return 0x55504C32u; }  // "UPL2"
 
   bool initializeOrRecover(uint32_t tag) {
     if (magic == expectedMagic() && configurationTag == tag &&
@@ -53,6 +66,7 @@ struct UplinkStats {
     wifiRejoins = 0;
     uplinkRestarts = 0;
     restartsSinceDelivery = 0;
+    hotspotRebootsSinceDelivery = 0;
     seal();
     return false;
   }
@@ -61,9 +75,11 @@ struct UplinkStats {
   void addNoInternet(uint32_t ms) { noInternetMs = saturatingAdd(noInternetMs, ms); seal(); }
   void recordRejoin() { increment(wifiRejoins); seal(); }
   void recordRestart() { increment(uplinkRestarts); increment(restartsSinceDelivery); seal(); }
+  void recordHotspotReboot() { increment(hotspotRebootsSinceDelivery); seal(); }
   void recordDelivery() {
-    if (restartsSinceDelivery == 0) return;
+    if (restartsSinceDelivery == 0 && hotspotRebootsSinceDelivery == 0) return;
     restartsSinceDelivery = 0;
+    hotspotRebootsSinceDelivery = 0;
     seal();
   }
 
@@ -86,12 +102,13 @@ struct UplinkStats {
     hash = mix(hash, noInternetMs);
     hash = mix(hash, wifiRejoins);
     hash = mix(hash, uplinkRestarts);
-    return mix(hash, restartsSinceDelivery);
+    hash = mix(hash, restartsSinceDelivery);
+    return mix(hash, hotspotRebootsSinceDelivery);
   }
   void seal() { checksum = calculatedChecksum(); }
 };
 
-enum class Action : uint8_t { None, RejoinWifi, RestartDevice };
+enum class Action : uint8_t { None, RejoinWifi, RebootHotspot, RestartDevice };
 
 /**
  * Publisher-task owned. An outage starts when the station link drops or a
@@ -130,10 +147,13 @@ class UplinkSupervisor {
     outage_ = false;
     failing_ = false;
     rejoined_ = false;
+    hotspotRebooted_ = false;
     stats.recordDelivery();
   }
 
-  Action dueAction(bool linkUp, uint32_t nowMs, const UplinkStats &stats) const {
+  /** `canRebootHotspot`: this Wi-Fi is the hotspot whose admin login is configured. */
+  Action dueAction(bool linkUp, uint32_t nowMs, const UplinkStats &stats,
+                   bool canRebootHotspot = false) const {
     if (!outage_ || (linkUp && !failureIsFresh(nowMs))) return Action::None;
     // A link that just came back gets the same time to find internet first.
     if (linkUp && nowMs - failingSince_ < REJOIN_AFTER_MS) return Action::None;
@@ -141,6 +161,11 @@ class UplinkSupervisor {
       return Action::RestartDevice;
     }
     if (!linkUp) return Action::None;
+    const uint32_t waitingSince = hotspotRebooted_ ? lastHotspotRebootAt_ : outageStartedAt_;
+    if (canRebootHotspot &&
+        nowMs - waitingSince >= hotspotRebootDelayMs(stats.hotspotRebootsSinceDelivery)) {
+      return Action::RebootHotspot;
+    }
     return !rejoined_ || nowMs - lastRejoinAt_ >= REJOIN_INTERVAL_MS
       ? Action::RejoinWifi : Action::None;
   }
@@ -149,6 +174,13 @@ class UplinkSupervisor {
     rejoined_ = true;
     lastRejoinAt_ = nowMs;
     stats.recordRejoin();
+  }
+
+  /** Counts the attempt, so a hotspot that refuses the command backs off too. */
+  void recordHotspotReboot(uint32_t nowMs, UplinkStats &stats) {
+    hotspotRebooted_ = true;
+    lastHotspotRebootAt_ = nowMs;
+    stats.recordHotspotReboot();
   }
 
  private:
@@ -165,11 +197,13 @@ class UplinkSupervisor {
   bool outage_ = false;
   bool failing_ = false;
   bool rejoined_ = false;
+  bool hotspotRebooted_ = false;
   uint32_t lastObservedAt_ = 0;
   uint32_t outageStartedAt_ = 0;
   uint32_t failingSince_ = 0;
   uint32_t lastFailureAt_ = 0;
   uint32_t lastRejoinAt_ = 0;
+  uint32_t lastHotspotRebootAt_ = 0;
 };
 
 }  // namespace uplink

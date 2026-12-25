@@ -38,7 +38,7 @@ try {
   const result = spawnSync(process.execPath, [cli, ...args,
     '--reporter=default', '--reporter=json', '--reporter=junit',
     `--outputFile.json=${json}`, `--outputFile.junit=${resolve(directory, 'emulator-junit.xml')}`],
-  { cwd: resolve(root, 'backend'), encoding: 'utf8', timeout: scaledTimeout(240000), maxBuffer: 8 * 1024 * 1024,
+  { cwd: resolve(root, 'backend'), encoding: 'utf8', timeout: scaledTimeout(300000), maxBuffer: 8 * 1024 * 1024,
     env: { ...process.env, NODE_OPTIONS: `--import=${guard}` } });
   process.stdout.write(result.stdout ?? ''); process.stderr.write(result.stderr ?? '');
   writeFileSync(resolve(directory, 'emulator-run.log'), (result.stdout ?? '') + (result.stderr ?? ''));

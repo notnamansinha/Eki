@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 4.3 | Current | 2026-12-26 |
+| EKI-CST-001 | 4.5 | Current | 2026-12-26 |
 
 ## 1. Purpose and scope
 
@@ -128,7 +128,7 @@ Figure 1. Billable paths in Eki. Edge labels name the billed quantity.
 
 ### 3.2 Telemetry ingestion
 
-The firmware evaluates and publishes one fix per second while moving and one every 3 s once stopped, after a 3 s settle window of 1 Hz fixes (`hardware/include/telemetry_policy.h:48-59`). Each fix is one HTTPS `POST /api/devices/{deviceId}/telemetry` with nine JSON fields (`hardware/src/main.cpp:1507-1515`); the backend rejects bodies over 512 bytes (`backend/src/routes/devices.ts:107-109`). The tracker also sends a diagnostic report every 30 min while it is healthy and every 5 min while a fault is active (`hardware/include/telemetry_policy.h:589-590`, `hardware/src/main.cpp:1748-1759`), and fleet builds check for firmware every 6 hours (`hardware/include/firmware_update_policy.h:13-14`). The backend accepts at most `HTTPS_DEVICE_RATE_PER_MINUTE=90` requests per device per minute (`backend/.env.example`).
+The firmware evaluates and publishes one fix per second while moving and one every 3 s once stopped, after a 3 s settle window of 1 Hz fixes (`hardware/include/telemetry_policy.h:48-59`). Each fix is one HTTPS `POST /api/devices/{deviceId}/telemetry` with nine JSON fields (`hardware/src/main.cpp:1576-1584`); the backend rejects bodies over 512 bytes (`backend/src/routes/devices.ts:107-109`). The tracker also sends a diagnostic report every 30 min while it is healthy and every 5 min while a fault is active (`hardware/include/telemetry_policy.h:589-590`, `hardware/src/main.cpp:1817-1828`), and fleet builds check for firmware every 6 hours (`hardware/include/firmware_update_policy.h:13-14`). The backend accepts at most `HTTPS_DEVICE_RATE_PER_MINUTE=90` requests per device per minute (`backend/.env.example`).
 
 | Quantity | Formula (estimate) |
 |---|---|
@@ -144,7 +144,7 @@ The Realtime Database bills stored data and downloaded data, not write operation
 
 | Client | Path | Code | What it downloads |
 |---|---|---|---|
-| Backend, one connection per process | `activeBuses` child events | `backend/src/services/tripStateEngine.ts:796,1349-1351`, `backend/src/services/liveBusProjection.ts:124,304` | Every write to any bus node, about four per fix |
+| Backend, one connection per process | `activeBuses` child events | `backend/src/services/tripStateEngine.ts:817,1378-1380`, `backend/src/services/liveBusProjection.ts:124,304` | Every write to any bus node, about four per fix |
 | Backend | `activeBuses/{busId}_{routeId}`, one read per public publication | `backend/src/services/liveBusProjection.ts:196` | One full bus node |
 | Passenger | `publicRouteBuses/route:{routeId}/buses` only while the tracking view is open, plus any joined ride's route | `frontend/src/lib/liveBusStore.ts:17`, `frontend/src/components/passenger/PassengerWorkspace.tsx:331,349,370` | Route snapshot, then the changed fields of each publication on that route |
 | Passenger | `liveRouteCatalog/values` and `clientProjectionStatus/public` | `frontend/src/hooks/useLiveRouteCatalog.ts:41,49` | The whole catalog on each change |
@@ -193,7 +193,7 @@ Firestore bills one read per document returned, with a minimum of one read per q
 | Health probe of `_health` (each process that is not the leader; the leader uses its lease renewal as the Firestore signal and runs no query) | Every 60 s | 1,440 (0 on the leader) | 0 | `backend/src/server.ts` (health timer), `backend/src/services/workerCoordinator.ts` (`lastLeaseRenewalAt`) |
 | Privacy deletion queue scan: cursor, pending-request query, lease; also run at once when a deletion request is created; the cursor is written only when it changes | Every 15 min | 288 | About 96 | `backend/src/services/privacyDeletionWorker.ts:94-97,114-116,132` |
 | Fleet authorization reconciliation: cursor, fleet lock, driver page, then driver, authorization and bus documents per driver; also run once after each administrator fleet change | Hourly | `24 * (5 + 4 * drivers)` (estimate) | 48, plus 24 deletes | `backend/src/services/workerCoordinator.ts:139-155,171`, `backend/src/routes/fleet.ts:27,82,181`, `backend/src/services/userAuthorization.ts:24-27`, `backend/src/services/fleetMutationLock.ts:18-29` |
-| Abandoned ride reconciliation: cursor, ride page, lease | Hourly | 96 or more | 24 or more | `backend/src/services/abandonedRideReconciler.ts:18,232-240,249` |
+| Abandoned ride reconciliation: cursor, ride page, lease | Hourly | 96 or more | 24 or more | `backend/src/services/abandonedRideReconciler.ts:19,236-244,253` |
 | Retention sweep | At lease takeover, then daily, only with `RETENTION_SWEEPER_ENABLED=true` | Varies | Deletes | `backend/src/services/retentionSweeper.ts:187-195`, `backend/.env.example` |
 
 Usage that scales with the fleet and with passengers:
@@ -204,8 +204,8 @@ Usage that scales with the fleet and with passengers:
 | Telemetry route cache: 1 read per route in use per 5 min while fixes arrive and the shared route listener is not current; none while it is ([issue #596](https://github.com/notnamansinha/Eki/issues/596)) | Up to `12 * H * R` reads per day (upper bound: the listener down all day) | `backend/src/services/telemetryRouteService.ts:67,186-208` |
 | Tracker diagnostics: the latest report replaces one `_device_diagnostics` document every 30 min while the tracker is healthy and every 5 min while a fault is active | `2 * H * B` writes per day when healthy; up to `12 * H * B` (the upper bound used below) | `backend/src/services/deviceDiagnostics.ts:138` |
 | Tracker powered without a ride: restore attempt (a blocked setup waits 30 s; an error waits 2 s, doubling to 60 s, and resets on success) | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
-| Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1320-1364` |
-| Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:465-478,710-762` |
+| Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1349-1393` |
+| Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:466-479,731-783` |
 | Passenger app open: settings listener, user document, `routes` collection listener (one read per route), stored geometry, and the route schedule listener when the passenger opens the Routes tab | `R + 4` reads (upper bound: the Routes tab opened on every app open) | `frontend/src/hooks/useSettings.ts:68`, `frontend/src/hooks/useAuth.ts:294`, `frontend/src/hooks/useRoutes.ts:51`, `backend/src/services/routeGeometryReads.ts:22-24`, `frontend/src/hooks/usePassengerRouteConfig.ts:47` |
 | Ride chat opened by an administrator | Up to 200 reads per opening, then 1 per message while open | `frontend/src/components/shared/MessagingPanel.tsx:84-114`, `frontend/src/lib/rideChatMessages.ts:5-12` |
 | Passenger chat unread listener, for the whole joined ride | Up to 10 reads when the ride is joined or the page reloads during it (1 for an empty chat), then 1 per message. It is a separate query from the chat panel's, so opening the chat reads up to 200 more, and while the chat is open each new message is read twice | `frontend/src/hooks/useRideChatUnread.ts:98-110`, `frontend/src/components/passenger/PassengerWorkspace.tsx:788` |
@@ -213,7 +213,7 @@ Usage that scales with the fleet and with passengers:
 | Chat of a bus with no ride running, opened by an administrator | Up to 25 ride sessions and 200 messages per opening (100 current and 100 archived); **Look further back** reads 75 more sessions per press | `frontend/src/components/admin/LastRideChat.tsx`, `frontend/src/components/admin/RideHistoryMessages.tsx` |
 | Feedback submitted: one transaction over the feedback, cooldown and profile documents | 3 reads and 2 writes | `frontend/src/lib/feedbackStore.ts:76-104` |
 | Admin dashboard day: drivers (up to 250), buses, bus locations and routes, ride history (2 x 100), feedback (up to 200), authorization check per admin request | About 1,000 reads per admin per day (assumption) | `frontend/src/hooks/useDrivers.ts:48-51`, `frontend/src/hooks/useBuses.ts:18`, `frontend/src/hooks/useRoutes.ts:51`, `frontend/src/components/admin/RideHistoryPanel.tsx:200-218`, `frontend/src/lib/feedbackStore.ts:120`, `backend/src/services/userAuthorization.ts:22-26` |
-| Live Ops `bus_locations` listener: 1 read per bus lifecycle change while a dashboard is open | Up to `A * B * r_b * L` reads per day (upper bound: every dashboard open during every change) | `frontend/src/hooks/useBusLocations.ts:15`, `frontend/src/components/admin/DashboardPanel.tsx:734`, `backend/src/services/tripStateEngine.ts:604-615` |
+| Live Ops `bus_locations` listener: 1 read per bus lifecycle change while a dashboard is open | Up to `A * B * r_b * L` reads per day (upper bound: every dashboard open during every change) | `frontend/src/hooks/useBusLocations.ts:15`, `frontend/src/components/admin/DashboardPanel.tsx:734`, `backend/src/services/tripStateEngine.ts:625-636` |
 
 Combined, for one backend process:
 

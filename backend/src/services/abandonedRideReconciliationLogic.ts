@@ -1,4 +1,10 @@
 export const DEFAULT_ABANDONED_RIDE_THRESHOLD_MS = 12 * 60 * 60 * 1000;
+/**
+ * An unused return waits this long for its bus: the drive back to the first
+ * stop can start a day later when the service between them was skipped. A bus
+ * that wakes nearer the return's last stop has already made that trip, and
+ * `returnAlreadyMade` ends the return without this wait.
+ */
 export const AUTOMATIC_RETURN_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const RECONCILABLE_RIDE_STATUSES = ["pending", "armed", "active"] as const;
 
@@ -111,10 +117,15 @@ export function latestActiveRideActivity(record: Record<string, unknown>): numbe
 export function latestLiveBusActivity(record: Record<string, unknown>): number | null {
   const silentSince = rideSilenceSince(record);
   if (silentSince !== null) return timestampMillis(silentSince);
-  const times = [record.timestamp, record.receivedAt, record.lifecycleUpdatedAt]
-    .map(timestampMillis)
-    .filter((value): value is number => value !== null);
-  return times.length > 0 ? Math.max(...times) : null;
+  const newest = (values: unknown[]) => {
+    const times = values.map(timestampMillis).filter((value): value is number => value !== null);
+    return times.length > 0 ? Math.max(...times) : null;
+  };
+  const heard = newest([record.timestamp, record.receivedAt]);
+  // Marking a silent tracker offline stamps lifecycleUpdatedAt. That is the
+  // server noticing the silence, often hours later on a wake, not activity.
+  if (record.deviceState === "offline" && heard !== null) return heard;
+  return newest([heard, record.lifecycleUpdatedAt]);
 }
 
 export function matchingSession(
@@ -206,6 +217,7 @@ export function reconciliationDecision(
   liveBus: Record<string, unknown> | null,
   cutoff: number,
   now = cutoff + DEFAULT_ABANDONED_RIDE_THRESHOLD_MS,
+  returnAlreadyMade = false,
 ): ReconciliationDecision {
   if (!RECONCILABLE_RIDE_STATUSES.includes(
     session.status as (typeof RECONCILABLE_RIDE_STATUSES)[number],
@@ -213,7 +225,7 @@ export function reconciliationDecision(
     return { stale: false, lastActivity: null, reason: "terminal" };
   }
 
-  // Give an unused return one day of inactivity for overnight recovery, but
+  // Give an unused return AUTOMATIC_RETURN_RETENTION_MS for overnight recovery, but
   // eventually release its bus lock. Departed/manual rides use the usual policy.
   const unusedAutomaticReturn = session.status === "armed" && session.automaticTurnaround === true && session.startTime == null &&
     matchingSession(activeRide, sessionId) && activeRide?.tripState === "pre_departure" &&
@@ -243,7 +255,7 @@ export function reconciliationDecision(
     return { stale: false, lastActivity: null, reason: "unknown_activity" };
   }
   const lastActivity = Math.max(...activities);
-  const inactivityCutoff = unusedAutomaticReturn
+  const inactivityCutoff = unusedAutomaticReturn && !returnAlreadyMade
     ? Math.min(cutoff, now - AUTOMATIC_RETURN_RETENTION_MS)
     : cutoff;
   return lastActivity <= inactivityCutoff

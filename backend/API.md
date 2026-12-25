@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-001 | 8.5 | Current | 2026-12-23 |
+| EKI-API-001 | 8.6 | Current | 2026-12-26 |
 
 ## 1. Introduction
 
@@ -213,9 +213,10 @@ Each operation lists its caller, request, success response and the statuses spec
 `POST /internal/worker-tick`
 
 - Caller: Cloud Scheduler with a Google-signed OIDC token (`Authorization: Bearer <token>`) whose audience is `WORKER_TICK_AUDIENCE` and whose email is `WORKER_TICK_SERVICE_ACCOUNT`.
-- Success: 204 after the background workers are started and the process holds the worker lease, or 45 s have passed.
+- Success: 204 after the background workers are started, the process holds the worker lease and its sweep of open rides has finished, or 45 s have passed.
 - Errors: 401 `{"error":"Invalid worker tick credentials."}` for any missing, invalid or unconfigured credential, before any database call.
-- Errors: 503 `{"error":"Background workers are not running."}` with `Retry-After: 60` when the workers did not start (a starter failed, or shutdown began), so Cloud Scheduler records a failure and retries.
+- Errors: 503 `{"error":"Background workers are not running."}` with `Retry-After: 60` when the workers did not start (a starter failed, or shutdown began), so Cloud Scheduler records a failure and, when its job allows retries, tries again.
+- Errors: 503 `{"error":"The ride sweep failed."}` with `Retry-After: 60` when the sweep that ends rides left open failed. A tick that started the workers answers only after the full 45 s, also in this case.
 
 #### 3.1.3 Detailed health
 
@@ -554,7 +555,7 @@ All operations in this section require an administrator. Every `/api/fleet` muta
 
 - Request: `{"name","assignedRoutes","routeSchedule"}`. `name` has 1 to 100 characters; `assignedRoutes` is a list of up to 50 route IDs and is empty when omitted. `routeSchedule` is an optional list of up to 12 time windows `{"routeId","start","end"}`: `start` and `end` are 24-hour `HH:mm` times in the service time zone (`SERVICE_TIME_ZONE`, default `Asia/Kolkata`), `end` is after `start` on the same day, `routeId` is one of `assignedRoutes`, and windows do not overlap. An empty list removes the schedule. Omitted keeps the saved schedule, so an admin tab loaded before route schedules existed cannot erase it; such a request is refused (409) when it removes a route the saved schedule names.
 - Success: 200 `{"saved":true}`. Creates or updates `buses/{id}` with only `id`, `name`, `assignedRoutes` and `routeSchedule` (sorted by start), removes the legacy `assignedRouteId`, drops the cached credentials of the bus's devices when `routeSchedule` is given, so they read the new schedule on their next fix, and republishes the authorization of operators assigned to the bus.
-- Route schedule: a device whose fix arrives inside a window for another of the bus's routes is moved to that route before the fix is stored, with the checks of `PUT /api/devices/:deviceId`. A ride holds the bus until it ends, except a ride on the old route that is `pending` or `armed` and has not left its first stop, or an admin-only return (`adminOnlyReturn: true`) even after it departed: that ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`. A move that cannot happen yet is retried after 60 s. A fix waits at most 2 s for a move; a slower one finishes in the background and that fix is stored on the current route, so the request is not answered 503. Outside every window the device stays on its route.
+- Route schedule: a device whose fix arrives inside a window for another of the bus's routes is moved to that route before the fix is stored, with the checks of `PUT /api/devices/:deviceId`. The clock alone decides: a ride of this bus still open on the old route, departed or not, is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`. A move that cannot happen yet is retried after 60 s. A fix waits at most 2 s for a move; a slower one finishes in the background and that fix is stored on the current route, so the request is not answered 503. Outside every window the device stays on its route.
 - Errors: 400 invalid data, unknown route or invalid route schedule (the message names the problem); 409 removing the last route while operators are assigned, removing a route with an active ride or a registered device, or, without `routeSchedule`, removing a route the saved schedule names; 500.
 
 #### 3.9.3 Delete a bus

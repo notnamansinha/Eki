@@ -553,6 +553,38 @@ void test_gnss_utc_conversion_and_clock_discipline_are_strict() {
   ));
 }
 
+// 24 Dec 2026: the hotspot restarts whenever the engine starts and is back in
+// about 40 s. A 60 s wait then costs more than the restart itself.
+void test_an_absent_hotspot_is_retried_every_15_seconds() {
+  using namespace eki::connectivity;
+  WifiRetrySupervisor supervisor;
+  uint32_t now = 0, last = 0, longest = 0;
+  supervisor.observe(false, now);
+  for (; now <= 60UL * 60 * 1000; now += 100) {
+    if (!supervisor.attemptDue(now, false)) continue;
+    longest = std::max(longest, now - last);
+    last = now;
+    supervisor.recordAttempt(now);
+  }
+  TEST_ASSERT_EQUAL_UINT32(15000, longest);
+}
+
+// Joined but still without an address: a retry would drop the join and start over.
+void test_a_joined_hotspot_gets_longer_to_give_an_address() {
+  using namespace eki::connectivity;
+  WifiRetrySupervisor supervisor;
+  supervisor.observe(false, 0);
+  uint32_t now = 0;
+  for (int attempt = 0; attempt < 6; ++attempt) {
+    while (!supervisor.attemptDue(now, false)) now += 100;
+    supervisor.recordAttempt(now);
+  }
+  TEST_ASSERT_FALSE(supervisor.attemptDue(now + 59999, true));
+  TEST_ASSERT_TRUE(supervisor.attemptDue(now + 60000, true));
+  // The join was lost again, so the short wait applies again.
+  TEST_ASSERT_TRUE(supervisor.attemptDue(now + 15000, false));
+}
+
 void test_wifi_retry_and_led_code_are_deterministic() {
   using namespace eki::connectivity;
   WifiRetrySupervisor supervisor;
@@ -1531,6 +1563,8 @@ int main(int, char **) {
   RUN_TEST(test_large_clock_corrections_require_fresh_agreeing_peer);
   RUN_TEST(test_gnss_reference_ignores_sub_jitter_latency_steps);
   RUN_TEST(test_ntp_cross_check_uses_recent_gnss_corroboration);
+  RUN_TEST(test_an_absent_hotspot_is_retried_every_15_seconds);
+  RUN_TEST(test_a_joined_hotspot_gets_longer_to_give_an_address);
   RUN_TEST(test_wifi_retry_and_led_code_are_deterministic);
   RUN_TEST(test_stale_connected_status_still_retries_after_ap_loss);
   RUN_TEST(test_publish_policy_handles_floor_changes_and_heartbeats);

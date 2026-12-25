@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-HW-001 | 3.2 | Current | 2026-12-22 |
+| EKI-HW-001 | 3.3 | Current | 2026-12-24 |
 
 ## 1. Introduction
 
@@ -271,10 +271,11 @@ A hotspot can keep its Wi-Fi up while it has no mobile data. The Wi-Fi retry the
 
 - An outage starts when the Wi-Fi link drops or a telemetry request gets no HTTP status. Any HTTP status, also one for a health report, ends it, because even a `503` proves that the path works.
 - With the link up and a failed request in the last 60 s, the firmware rejoins Wi-Fi after 2 min and then every 3 min. This renews the DHCP lease and closes every socket.
+- After 5 min without backend contact it reboots the hotspot, if the hotspot's admin password is configured (`HOTSPOT_ADMIN_PASSWORD`, `hotspot_admin.h`). It logs in on the hotspot's admin page and sends the page's own reboot command. The password goes only to the configured address (`HOTSPOT_ADMIN_HOST`), so another network with the same name never receives it, and it is never logged. The hotspot also gets 2 min after its Wi-Fi comes back. The delay doubles with each reboot, up to 40 min, until a request is answered.
 - After 12 min without backend contact it restarts the board, but not within 2 min of the link coming back. The delay doubles with each restart, up to 60 min, until a request is answered. The queue and the totals survive in RTC memory. A fleet image that still awaits validation is not restarted, because that would roll it back.
 - Without a GNSS fix nothing is sent, so an old failure alone never causes an action. A failure after such a gap starts a new outage.
 
-The firmware cannot restart the hotspot. If the hotspot's own data session is stuck, only switching the hotspot off and on, or a new data pack, restores it.
+On 24 December 2026 this reboot command brought the bus hotspot back online in 47 s. It cannot help a hotspot without power, signal or a data pack. Without the admin password, a stuck hotspot must be switched off and on by hand.
 
 ## 5. Timing and limits
 
@@ -301,7 +302,7 @@ The firmware cannot restart the hotspot. If the hotspot's own data session is st
 | Diagnostics connect and read | 1.5 s each |
 | Boot warm-up | Once per boot; connect 1 s, response 6 s (Section 3.4) |
 | Telemetry retry | Section 2.4 |
-| Wi-Fi retry | First attempt at once, then 5, 10, 20, 40 and 60 s, repeating at 60 s |
+| Wi-Fi retry | First attempt at once, then 5 and 10 s, repeating at 15 s. While joined but still without an address: 5, 10, 20, 40 and 60 s, repeating at 60 s, because a retry drops the join |
 | Task watchdog | 25 s, panic and restart |
 | Diagnostics | First at 30 s, then every 30 min while healthy and every 5 min while a fault is active (Section 3.3) |
 | NTP cross-check | At Wi-Fi connection, then every 6 h; every 60 s while sources disagree |

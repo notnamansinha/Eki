@@ -247,6 +247,15 @@ describe("fleet and personnel controls", () => {
       expect((screen.getByRole("button", { name: "Add time window" }) as HTMLButtonElement).disabled).toBe(true);
     });
 
+    it("warns beside the times that a ride still open on the other route ends when a window begins", async () => {
+      twoRoutes();
+      render(<FleetManagementPanel mode="fleet" />); const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Edit vehicle QA Bus" }));
+      const editor = within(screen.getByRole("group", { name: "Route times" }));
+      expect(editor.getByText(/A ride still open on the other route ends then, so begin each window when no bus is running\./)).toBeTruthy();
+      expect(editor.getByText(/Times are in Asia\/Kolkata\./)).toBeTruthy();
+    });
+
     it("removes the saved route times with an explicit empty schedule, since an omitted one keeps them", async () => {
       twoRoutes();
       live.buses[0].routeSchedule = [{ routeId: "qa-route", start: "06:00", end: "12:00" }];

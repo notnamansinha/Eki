@@ -6,6 +6,7 @@
 #include "firmware_update_policy.h"
 #include "http_response.h"
 #include "bounded_dns_resolver.h"
+#include "hotspot_admin.h"
 #include "secrets.h"
 #include "telemetry_policy.h"
 #include "telemetry_queue.h"
@@ -40,6 +41,13 @@
 #include <atomic>
 #include <sys/time.h>
 
+// Optional in secrets.h. Without the password the tracker never reboots the hotspot.
+#ifndef HOTSPOT_ADMIN_PASSWORD
+#define HOTSPOT_ADMIN_PASSWORD ""
+#endif
+#ifndef HOTSPOT_ADMIN_HOST
+#define HOTSPOT_ADMIN_HOST "192.168.1.1"
+#endif
 #ifndef EKI_FLEET_BUILD
 #define EKI_FLEET_BUILD 0
 #endif
@@ -901,14 +909,15 @@ void configureStationRadio() {
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 }
 
+bool stationAssociated() {
+  wifi_ap_record_t accessPoint{};
+  return esp_wifi_sta_get_ap_info(&accessPoint) == ESP_OK;
+}
+
 bool stationLinkPresent() {
   // Arduino-ESP32's WL_CONNECTED is event-backed and can remain stale after
   // an AP disappears. The driver must still know the associated access point.
-  wifi_ap_record_t accessPoint{};
-  return eki::connectivity::wifiLinkUsable(
-    WiFi.status() == WL_CONNECTED,
-    esp_wifi_sta_get_ap_info(&accessPoint) == ESP_OK
-  );
+  return eki::connectivity::wifiLinkUsable(WiFi.status() == WL_CONNECTED, stationAssociated());
 }
 
 void attemptWifiConnection() {
@@ -978,11 +987,66 @@ void serviceConnectivity() {
     );
   }
   wifiRetrySupervisor.observe(connected, now);
-  if (!connected && !credentialFaultActive && wifiRetrySupervisor.attemptDue(now)) {
+  if (!connected && !credentialFaultActive &&
+      wifiRetrySupervisor.attemptDue(now, stationAssociated())) {
     attemptWifiConnection();
     wifiRetrySupervisor.recordAttempt(now);
   }
   updateConnectivityFault();
+}
+
+bool onConfiguredHotspot() {
+  const IPAddress address = WiFi.gatewayIP();
+  char gateway[16];
+  std::snprintf(gateway, sizeof(gateway), "%u.%u.%u.%u", address[0], address[1], address[2], address[3]);
+  return eki::hotspot::canReboot(HOTSPOT_ADMIN_PASSWORD, HOTSPOT_ADMIN_HOST, gateway);
+}
+
+// HTTPClient stops reading once a write is refused, so a reply cannot fill the heap.
+class HotspotReply : public Stream {
+ public:
+  eki::hotspot::ReplyBuffer body;
+  size_t write(uint8_t byte) override { return body.append(&byte, 1); }
+  size_t write(const uint8_t *data, size_t size) override { return body.append(data, size); }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  void flush() override {}
+};
+
+// Runs on the publisher task, whose watchdog allows 25 s: both requests together
+// stay under half of that. Neither the password nor the session is logged.
+bool postToHotspot(const char *body, size_t length, const char *session, HotspotReply &reply) {
+  WiFiClient client;
+  HTTPClient http;
+  http.setReuse(false);
+  http.setConnectTimeout(2000);
+  http.setTimeout(3000);
+  if (length == 0 || !http.begin(client, "http://" HOTSPOT_ADMIN_HOST "/api/json")) return false;
+  http.addHeader("Content-Type", "application/json;charset=UTF-8");
+  if (session != nullptr) http.addHeader("Authorization", session);
+  const int status = http.POST(reinterpret_cast<uint8_t *>(const_cast<char *>(body)), length);
+  esp_task_wdt_reset();
+  if (status != HTTP_CODE_OK) return false;
+  const bool read = session != nullptr || http.writeToStream(&reply) >= 0;
+  http.end();
+  esp_task_wdt_reset();
+  return read;
+}
+
+bool rebootHotspot() {
+  char body[eki::hotspot::REQUEST_CAPACITY];
+  char session[eki::hotspot::SESSION_CAPACITY];
+  HotspotReply reply;
+  getNetworkClient().stop();
+  size_t length = eki::hotspot::writeLogin(HOTSPOT_ADMIN_PASSWORD, body);
+  const bool answered = postToHotspot(body, length, nullptr, reply);
+  if (!answered || !eki::hotspot::readSession(reply.body.text(), session)) {
+    Serial.printf("[Uplink] Hotspot admin login %s.\n", answered ? "was refused" : "did not answer");
+    return false;
+  }
+  length = eki::hotspot::writeReboot(session, body);
+  return postToHotspot(body, length, session, reply);
 }
 
 // Repairs what the tracker can repair while the hotspot has no internet.
@@ -991,12 +1055,17 @@ void serviceUplink() {
   const bool linkUp = stationLinkPresent();
   uplinkSupervisor.observeLink(linkUp, now, uplinkStats);
   if (credentialFaultActive) return;
-  switch (uplinkSupervisor.dueAction(linkUp, now, uplinkStats)) {
+  switch (uplinkSupervisor.dueAction(linkUp, now, uplinkStats, linkUp && onConfiguredHotspot())) {
     case eki::uplink::Action::RejoinWifi:
       uplinkSupervisor.recordRejoin(now, uplinkStats);
       Serial.printf("[Uplink] Wi-Fi is up but the backend is unreachable; rejoining Wi-Fi (rejoin %u).\n",
         static_cast<unsigned>(uplinkStats.wifiRejoins));
       attemptWifiConnection();
+      break;
+    case eki::uplink::Action::RebootHotspot:
+      uplinkSupervisor.recordHotspotReboot(now, uplinkStats);
+      Serial.println("[Uplink] The hotspot has Wi-Fi but no internet; rebooting it.");
+      Serial.printf("[Uplink] Hotspot reboot %s.\n", rebootHotspot() ? "accepted" : "failed");
       break;
     case eki::uplink::Action::RestartDevice:
 #if EKI_FLEET_BUILD

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-002 | 4.2 | Current | 2026-12-23 |
+| EKI-ARC-002 | 4.3 | Current | 2026-12-25 |
 
 ## 1. Introduction
 
@@ -53,7 +53,7 @@ A ride session has a durable status in Firestore (`ride_sessions/{sessionId}.sta
 | `armed` | `pre_departure` | The session is created with a known direction and waits at the origin: automatic start, Resume tracking after a pause, or the automatic return trip |
 | `active` | `in_service` | A reliable moving fix leaves the origin departure radius, or an operator starts the ride at an endpoint of a bus that is not paused |
 | `completed` | `completed` | The worker confirms a stopped arrival at the final stop |
-| `interrupted` | None; an early end removes the ride fields, an abandoned ride has no recent live record | An administrator or the assigned operator ends the ride early (`interruptionReason: manual_end_early`), the reconciler finds no activity for 12 h (`abandoned_session_timeout`, configurable with `ABANDONED_RIDE_THRESHOLD_HOURS`), or the bus's route schedule moves its tracker to another route before a `pending` or `armed` ride left its first stop, or while an admin-only return is open (`route_schedule_switch`) |
+| `interrupted` | None; an early end removes the ride fields, an abandoned ride has no recent live record | An administrator or the assigned operator ends the ride early (`interruptionReason: manual_end_early`), the reconciler finds no activity for 12 h (`abandoned_session_timeout`, configurable with `ABANDONED_RIDE_THRESHOLD_HOURS`), or the bus's route schedule moves its tracker to another route while the ride is still open, departed or not (`route_schedule_switch`) |
 | `failed` | Not claimed | The RTDB claim at creation loses to another session (`failureReason: shift_conflict`) |
 
 Rules that hold in every state:

@@ -3,7 +3,9 @@ name: Remove footer
 on:
   issues:
     types: [opened, edited]
-  pull_request_target:
+  # Not pull_request_target: GitHub refuses to start that trigger in this public
+  # repository, so every pull request showed a failed run.
+  pull_request:
     types: [opened, edited]
 
 permissions: {}
@@ -21,10 +23,12 @@ jobs:
       pull-requests: write
     if: >-
       github.event.issue.user.login == 'suryaraj09' ||
-      github.event.pull_request.user.login == 'suryaraj09'
+      (github.event.pull_request.user.login == 'suryaraj09' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Strip "Generated with Claude Code" footer
-        # Do not check out or execute PR code in this privileged workflow.
+        # Do not check out or execute PR code in this workflow. A pull request from
+        # a fork gets a read-only token, so the condition above skips it.
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |

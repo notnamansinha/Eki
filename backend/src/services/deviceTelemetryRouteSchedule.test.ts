@@ -94,7 +94,7 @@ describe("a tracker on a bus with a route schedule", () => {
     expect(store.nodes.get("activeBuses/Bus01_route_02")).toMatchObject({ routeId: "route_02" });
   });
 
-  it("keeps fixes on the current route while a ride holds the bus, and asks again only after a minute", async () => {
+  it("keeps fixes on the current route while the switch reports the bus held, and asks again only after a minute", async () => {
     switching.outcome = "ride_in_progress";
     await post(ist("06:00:05"));
     await post(ist("06:00:30"));

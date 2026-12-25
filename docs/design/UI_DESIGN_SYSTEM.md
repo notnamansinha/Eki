@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-UIX-001 | 7.5 | Current | 2026-12-26 |
+| EKI-UIX-001 | 7.6 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -622,7 +622,7 @@ Layout follows the input device. On pointer-equipped `(any-pointer: fine)` windo
 | Live Ops: side column | "Automatic service" explanation with **Resume tracking** buttons for paused buses, a five-column stats row, and the "Live Fleet" list of fleet cards. |
 | Fleet card | Header button (status tile, bus name, state, delay, motion and speed chips) that expands the card, an eye button for live details and a **Chat** button that every card shows. Chat is `bg-brand-accent` with `text-ui-on-accent` while the bus has a ride that passengers can write in, with a count of unanswered messages up to "9+", and `bg-ui-soft` otherwise; it then opens the last ride's messages, read-only. Fleet names need not be unique, so the header shows the bus ID in muted 12 px text after a fleet name that differs from it (for example "AU · Bus01"), and every other control and message names the bus by its fleet name with the ID, for example "Open live details for AU (Bus01)"; selecting a card selects that bus on that route only. Expanded: speed, heading, last update and next stop; route progress with next and following stop; driver and route; delay buttons (-2, -1, +1, +2); **End ride early**; coordinates. |
 | Live details drawer | Modal dialog headed by the fleet name with the bus ID beside it: trip state, signal, next stop, delay, route matching, match confidence, route context, distance to route and a **Show technical details** checkbox, then **Open chat**, and **Clear Messages** and **End ride early** in their own group below a divider, 16 px apart; both are 44 px tall and never shrink when the drawer's 70vh body scrolls. Route matching reads On route, Checking route, Off route, Rerouting… or On new route, and route context reads Published route or Rerouted path; the route version, source and raw state, and the raw and matched location diagnostics, appear only while the checkbox is ticked. |
-| End ride | `ConfirmModal`, warning variant: "End ride early?", **End ride** and **Keep running**. The description names the bus (name and ID) and its route and says that automatic tracking for the bus stays paused until it is back at its first stop or **Resume tracking** is pressed. |
+| End ride | `ConfirmModal`, warning variant: "End ride early?", **End ride** and **Keep running**. The description names the bus (name and ID) and its route and says that automatic tracking for the bus stays paused until it is back at its first stop, its next scheduled route starts, 12 hours pass, or **Resume tracking** is pressed. |
 | Routes | Route list with colour swatches, and an editor with a map, place search, draggable lettered stops, per-stop rename, reorder and remove buttons, and the colour picker. |
 | Fleet & People | "Fleet Vehicles" and "Driver Personnel" lists with add, edit and delete. |
 | History | "Ride History" list with chat history, deletion and **Load older rides**. |

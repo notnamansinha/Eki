@@ -216,6 +216,13 @@ describe("automatic service rearm of a consumed return ride, under races", () =>
     expect(world.starts).toEqual([scopeKey(1)]);
   });
 
+  it("clears the marker and starts a new ride when the return ride was deleted from history", async () => {
+    delete world.docs.ride_sessions.return_ride;
+    await admitOnce();
+    expect(world.docs.bus_locations.bus).toEqual({ automaticServiceEpoch: 1 });
+    expect(world.created).toEqual(["new_ride_1"]);
+  });
+
   it("re-reads instead of marking the bus paused when another server released the marker first", async () => {
     world.afterRead = (collection, id) => {
       if (collection !== "ride_sessions" || id !== "return_ride") return;
