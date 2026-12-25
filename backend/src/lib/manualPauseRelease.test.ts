@@ -46,6 +46,16 @@ describe("decideManualPauseRelease", () => {
     // Without a pause time there is no age: only the first stop releases it.
     expect(decideManualPauseRelease({ departed: true, pausedAt: null }, far, first, 10 * MANUAL_PAUSE_MAX_AGE_MS)).toBe("hold");
   });
+  // Yesterday's leftover ride ended at 10:00 on a day without a morning service: the pause must not outlast that morning.
+  it("ends when the route's next service window begins, wherever the bus is", () => {
+    const hour = 60 * 60_000, pausedAt = 10 * hour, windowStart = 12 * hour;
+    for (const departed of [true, false]) {
+      expect(decideManualPauseRelease({ departed, pausedAt }, far, first, 17 * hour, windowStart)).toBe("release");
+      // A ride ended during the window stays paused for the rest of it.
+      expect(decideManualPauseRelease({ departed, pausedAt: 16 * hour }, far, first, 17 * hour, windowStart)).toBe(departed ? "hold" : "mark_departed");
+      expect(decideManualPauseRelease({ departed, pausedAt: null }, far, first, 17 * hour, windowStart)).toBe(departed ? "hold" : "mark_departed");
+    }
+  });
   it("holds on an invalid position", () => {
     expect(decideManualPauseRelease({ departed: true, pausedAt: 1 }, { lat: NaN, lng: 0 }, first, 2)).toBe("hold");
   });

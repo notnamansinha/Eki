@@ -102,6 +102,8 @@ const at = (y: number, x = 0) => ({ lat: 23.04 + y / 111_320, lng: 72.55 + x / (
 const stopIndexes = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
 let seq = 0, clock = T0;
+/** When the service window the bus is in began, as ingest reads it from the bus's route times; null without route times. */
+let serviceStart: number | null = null;
 const node = () => fake.nodes.get(KEY);
 const session = () => fake.docs.get(`ride_sessions/${SESSION}`);
 const evidence = (): Record<string, string> => Object.fromEntries(Object.values(session().stopsReached ?? {}).map((stop: any) => [stop.stopIndex, stop.evidence]));
@@ -120,7 +122,7 @@ function ingest(y: number, moving: boolean, overrides: Doc = {}): Doc | null {
   const next = nextTelemetryValue(node() ?? null, { busId: BUS, routeId: ROUTE, deviceId: "device_01", assignmentRevision: 1 } as any, {
     ...at(y), speed: moving ? 36 : 0, heading: overrides.heading ?? 0, gpsHdop: 0.9, motionState: moving ? "moving" : "stopped",
     timestamp: clock, deviceSentAt: clock, seq: (seq += 1), ...overrides,
-  } as any, clock + 200);
+  } as any, clock + 200, serviceStart);
   if (!next) return null;
   fake.nodes.set(KEY, { ...next, receivedAt: Date.now() });
   const value = structuredClone(node());
@@ -146,7 +148,7 @@ let stop: (() => Promise<void>) | undefined;
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   for (const level of ["log", "info", "warn"] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
-  fake.nodes.clear(); fake.docs.clear(); seq = 0; clock = T0;
+  fake.nodes.clear(); fake.docs.clear(); seq = 0; clock = T0; serviceStart = null;
   Object.assign(fake.sessionReads, { fail: 0, gate: null, count: 0 });
   resetLockCheckNegativeCacheForTests();
   vi.setSystemTime(T0);
@@ -226,6 +228,18 @@ describe("a healthy ride whose tracker drops out for a while", () => {
     expect(Object.keys(evidence())).toEqual(stopIndexes(0, LAST).map(String));
   });
 
+  it.each([[45, "active"], [150, "active"], [185, "interrupted"]])(
+    "that reached no stop yet: a new service window ends it only after 3 hours of silence (%i min: %s)", async (minutes, status) => {
+      await park(0, 6);
+      await drive(30, 90);
+      delete session().stopsReached;
+      clock += minutes * MIN;
+      serviceStart = clock - 30 * MIN;
+      ingest(SPACING_M, false); await settle();
+      expect(session().status).toBe(status);
+      expect(node()?.sessionId).toBe(status === "active" ? SESSION : undefined);
+    });
+
   it("still moves a ride whose tracker manages only one fix every 20 min", async () => {
     await park(0, 6);
     await drive(30, 120);
@@ -292,7 +306,7 @@ describe("a return that never left its first stop, when the next service is skip
   }
 
   /** The return waits at its first stop, the server wakes half-way through the silence, and the tracker comes back at `y`. */
-  async function wakesAfter(hours: number, y: number) {
+  async function wakesAfter(hours: number, y: number, { moving = false, newService = false } = {}) {
     await park(0, 6);
     armReturn();
     ingest(0, false); await settle();
@@ -301,24 +315,60 @@ describe("a return that never left its first stop, when the next service is skip
     await nightlyWake();
     expect(session().status).toBe("armed");
     clock = lastFix + hours * 60 * MIN;
-    ingest(y, false); await settle();
+    // Its route's window began an hour before the bus came back.
+    if (newService) serviceStart = clock - 60 * MIN;
+    ingest(y, moving); await settle();
   }
-
-  // The bus drove the return with its tracker off, so its next service must start with a ride of its own.
-  it.each([4, 11, 13.5, 22])("is ended when the bus comes back at the return's last stop after %d hours", async hours => {
-    await wakesAfter(hours, LAST * SPACING_M);
+  const expectEnded = () => {
     expect(session()).toMatchObject({ status: "interrupted", interruptionReason: "abandoned_session_timeout" });
     expect(fake.docs.has(`_active_bus_locks/${BUS}`)).toBe(false);
     expect(fake.docs.has(`active_rides/${KEY}`)).toBe(false);
     expect(node()?.sessionId).toBeUndefined();
+  };
+  const expectKept = () => {
+    expect(session().status).not.toBe("interrupted");
+    expect(node()).toMatchObject({ sessionId: SESSION, automaticTurnaround: true });
+    expect(node()).not.toHaveProperty("rideSilence");
+  };
+
+  // The bus drove the return with its tracker off, so its next service must start with a ride of its own.
+  // The first fix after a cold start can be a few hundred metres off.
+  it.each([[0.5, 0], [4, 0], [11, 0], [13.5, 0], [22, 0], [22, 400]])(
+    "is ended when the bus comes back at the return's last stop after %d hours, with a fix %d m off", async (hours, off) => {
+      await wakesAfter(hours, LAST * SPACING_M - off);
+      expectEnded();
+    });
+
+  // The morning service was skipped and the first fix of the evening service comes while it is already running:
+  // yesterday's admin-only return must not hide that service from passengers.
+  it.each([0.1, 0.4, 0.6, 0.9])("is ended when its route's next service window has begun and the bus is %d of the way", async part => {
+    await wakesAfter(21.5, part * LAST * SPACING_M, { moving: true, newService: true });
+    expectEnded();
   });
 
-  // The empty drive back must stay admin-only, also when the tracker needs a minute to come online after the start.
-  it.each([[4, 0], [12.5, 0], [22, 0], [22, 1_000]])("is kept when the bus comes back after %d hours, %d m into the return", async (hours, y) => {
-    await wakesAfter(hours, y);
-    expect(session().status).not.toBe("interrupted");
-    expect(node()).toMatchObject({ sessionId: SESSION, adminOnlyReturn: true });
-    expect(node()).not.toHaveProperty("rideSilence");
+  it("is kept in a new service window while the bus still stands at the return's first stop", async () => {
+    await wakesAfter(19, 0, { newService: true });
+    expectKept();
+  });
+
+  // The empty drive back must stay admin-only however late its first fix is, and wherever on the way it comes.
+  it.each([[4, 0], [12.5, 0], [22, 0], [22, 1_000], [3.2, 0.6 * LAST * SPACING_M], [3.2, 0.8 * LAST * SPACING_M]])(
+    "is kept when the bus comes back after %d hours, %d m into the return", async (hours, y) => {
+      await wakesAfter(hours, y);
+      expectKept();
+      expect(node()).toMatchObject({ adminOnlyReturn: true });
+    });
+
+  // The turnaround also arms the next passenger ride. Its bus left with the tracker off, so passengers keep that ride.
+  it("keeps a passenger ride the turnaround armed when the bus comes back on the way", async () => {
+    await park(0, 6);
+    armReturn();
+    node().adminOnlyReturn = false;
+    ingest(0, false); await settle();
+    clock += 195 * MIN;
+    await drive(0.6 * LAST * SPACING_M, 0.6 * LAST * SPACING_M + 90);
+    expect(session().status).toBe("active");
+    expect(node()).toMatchObject({ sessionId: SESSION, tripState: "in_service", adminOnlyReturn: false });
   });
 
   it("is not kept for longer than a day", async () => {
