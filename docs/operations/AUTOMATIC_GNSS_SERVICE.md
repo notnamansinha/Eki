@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 5.3 | Current | 2026-12-23 |
+| EKI-OPS-009 | 5.4 | Current | 2026-12-25 |
 
 ## 1. Purpose
 
@@ -65,14 +65,13 @@ A bus with two or more assigned routes can carry a route schedule (Fleet & Peopl
 | Situation at the start of a window | Result |
 |---|---|
 | No ride holds the bus | The device moves at once, with the checks of an administrator's device reassignment: new assignment revision, old live record tombstoned, cached credentials dropped. |
-| A ride on the old route is `pending` or `armed` and has not left its first stop (a bus idling between services arms one) | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, its lock, its ride record and the return journey it was armed for are released without a pause, and the device moves. Without that release, admission on the new route would wait for a return on the old one. |
-| An admin-only return on the old route is open, even after it left the final stop (a bus parked for the night away from the first stop leaves one) | The same: the return is ended, with `endTime` at the bus's last fix, and the device moves with the first fix of the window. No passenger sees or boards that return. Waiting for it would run the morning pickup on last evening's route. |
-| A passenger-visible ride has left its first stop, or another ride holds the bus or the target route | The device stays on its route. The fix is stored there, and the move is tried again 60 s later, so it happens after the ride completes or is closed. |
+| A ride on the old route is still open, whether or not it left its first stop: a bus idling between services arms one, a bus parked for the night away from the first stop leaves its admin-only return open, and a driver who turns back before the last stop leaves the passenger ride open | The ride is ended as `interrupted` with `interruptionReason: "route_schedule_switch"`, with `endTime` at the bus's last fix if it had departed. Its lock, its ride record and the return journey it was armed for are released without a pause, and the device moves with the first fix of the window. Waiting for that ride would run the morning pickup on last evening's route; keeping its return journey would hold admission on the new route. |
+| The bus lock names a ride that is not this bus's open ride on the old route, or the target route already has a ride for this bus | The device stays on its route. The fix is stored there, and the move is tried again 60 s later. |
 | The registry, bus, schedule or target changed since the credential was read (for example another backend instance moved the device first) | Nothing is written. The credential is read again, so this fix is stored on the current registry, and the move is tried again 60 s later. |
 | The move takes longer than 2 s (a contended transaction or a cold connection) | The fix is stored on the current route and answered as usual, never 503; the move finishes in the background, and the fixes after it run on the scheduled route. |
 | Firestore has moved the device, but dropping the cached credentials or tombstoning the old live record fails | The move stands and the fix is stored on the scheduled route; each step is tried on its own and the failure is recorded. A pending retirement is completed by the next switch or device save. |
 
-Outside every window the device stays on the route it last ran, so start each window well before the bus leaves. For one bus, 04:00 to 12:00 for the morning route and 12:00 to 23:00 for the evening route leave no gap in which it could set off on the wrong one. The schedule is read with the device credential and cached with it; saving the bus with its route times drops that cache, so the next fix uses the new schedule. A save without route times (an admin tab loaded before they existed) keeps the saved ones. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
+The clock alone decides, so a service still running when a window for the other route begins is ended there: put each boundary at a time when no service runs. Outside every window the device stays on the route it last ran, so start each window well before the bus leaves. For one bus, 04:00 to 12:00 for the morning route and 12:00 to 23:00 for the evening route leave no gap in which it could set off on the wrong one. The schedule is read with the device credential and cached with it; saving the bus with its route times drops that cache, so the next fix uses the new schedule. A save without route times (an admin tab loaded before they existed) keeps the saved ones. A schedule entry that is no longer valid (for example a route removed from the bus) makes the whole stored schedule read as none, so the device never switches on it.
 
 ## 4. Direction and stop progress
 

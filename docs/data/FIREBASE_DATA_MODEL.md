@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 7.3 | Current | 2026-12-23 |
+| EKI-DAT-001 | 7.4 | Current | 2026-12-25 |
 
 ## 1. Purpose
 
@@ -243,7 +243,7 @@ Retention: the leader prunes routes deleted in Firestore, 5 minutes after it sta
 | `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent`. Role sync writes it for every profile, passengers included | Deleted with a passenger account (`privacyDeletionWorker.ts:73`); kept for operators and administrators |
 | `driverRouteAssignments/{driverId}` | `{ {busId}: { {routeId}: true } }` | Written and removed by fleet management and role sync (`backend/src/routes/fleet.ts:127`, `backend/src/syncRoleClaims.ts:82`); read only by fleet reconciliation | Removed on unassignment |
 | `_deviceRateLimits/{deviceId}` | `{startedAt, count}`, a fixed one-minute window | Distributed device rate limiter (`deviceTelemetryService.ts:697`) | Overwritten each window |
-| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:398`, `deviceTelemetryService.ts:1258`) | Kept |
+| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:398`, `deviceTelemetryService.ts:1259`) | Kept |
 | `_health` | None | Read on every 30 s health probe to open the connection (`backend/src/lib/healthState.ts:7`) | Not applicable |
 | `users`, `messages` | Legacy trees | No writer or reader | Deleted by the retention sweep after 180 days without activity when `LEGACY_RTDB_RETIRED=true` (`rtdbRetention.ts:142`) |
 
@@ -333,7 +333,7 @@ The durable record of one ride.
 | `firstTelemetryAt`, `lastSignalLostAt` | epoch ms | First fix time and last signal loss |
 | `connectionEvents.lost_{sampledAt}_{seq}` | `{type: signal_lost, observedAt, location}` | Signal loss events, one per fix. A replay of a recorded fix (engine restart, node removal) keeps its `observedAt` and `lastSignalLostAt` |
 | `terminalArrivalConfirmedAt` | epoch ms | Completion confirmation |
-| `interruptionReason`, `interruptedBy`, `reconciledAt` | string, UID, Timestamp | `manual_end_early`, `abandoned_session_timeout` or `route_schedule_switch` (a `pending` or `armed` ride that had not left its first stop, or an open admin-only return, ended when its bus's next route window began) |
+| `interruptionReason`, `interruptedBy`, `reconciledAt` | string, UID, Timestamp | `manual_end_early`, `abandoned_session_timeout` or `route_schedule_switch` (a ride still open, departed or not, when its bus's next route window began) |
 | `completionReason`, `lastProgressAt`, `noProgressHours` | string, epoch ms, number | Set only when the worker completed an `active` ride that reached no stop for `RIDE_NO_PROGRESS_HOURS`: `no_progress_timeout`, the time of its last stop record (also its `endTime`) and the threshold in hours. The bus did not reach its terminus; History says so (`backend/src/services/abandonedRideReconciler.ts`) |
 | `failureReason` | string | `shift_conflict` |
 | `automaticTurnaround`, `previousSessionId`, `directionFirestoreSynced` | boolean, string, boolean | Automatic return ride |

@@ -165,33 +165,78 @@ describe("scheduled route switch", () => {
     expect(docs).toEqual(before);
   });
 
-  it("keeps a departed ride's return intent, because the ride keeps the bus", async () => {
-    const { docs, live } = armedReturn({ terminalJourney: { sessionId: "s_done", consumedBy: "s_idle" } });
+  it("releases the return intent a departed ride consumed, so the new route is not held at awaiting return", async () => {
+    const { docs, live } = armedReturn({ automaticServiceEpoch: 4, terminalJourney: { sessionId: "s_done", consumedBy: "s_idle" } });
     docs.ride_sessions.s_idle = { ...docs.ride_sessions.s_idle, status: "active", startTime: ist("05:40") };
-    const before = structuredClone(docs);
-    expect(await switchToScheduledRoute(request(), dependencies(store(docs, live)))).toEqual({ result: "ride_in_progress" });
-    expect(docs).toEqual(before);
+    expect(await switchToScheduledRoute(request(), dependencies(store(docs, live)))).toEqual({ result: "switched", revision: 4, endedSessionId: "s_idle" });
+    expect(docs.bus_locations.Bus01).toEqual({ automaticServiceEpoch: 4 });
   });
 
-  it("waits for a ride that has left its first stop, and writes nothing", async () => {
-    for (const [ride, durable, node] of [
-      [{ status: "active", startTime: ist("05:40") }, { tripState: "in_service", hasDepartedOrigin: true }, { tripState: "in_service" }],
-      [{ status: "armed", startTime: null }, { tripState: "pre_departure", hasDepartedOrigin: true }, { tripState: "pre_departure" }],
-      [{ status: "armed", startTime: null }, { tripState: "pre_departure", hasDepartedOrigin: false }, { tripState: "in_service" }],
+  /** A passenger ride on the old route, open when the next window begins. */
+  const openRide = (ride: Record<string, any> = {}, durable: Record<string, any> = {}, node: Record<string, any> | null = {}) => morning({
+    docs: {
+      ride_sessions: { s_ride: { busId: "Bus01", routeId: "route_02", driverId: "d1", status: "active", startTime: ist("05:40"), ...ride } },
+      active_rides: { Bus01_route_02: { sessionId: "s_ride", tripState: "in_service", hasDepartedOrigin: true, ...durable } },
+      _active_bus_locks: { Bus01: { sessionId: "s_ride" } },
+      bus_locations: { Bus01: { automaticServiceEpoch: 4 } },
+    },
+    live: { Bus01_route_02: node === null ? undefined : { busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3, status: "active",
+      sessionId: "s_ride", tripState: "in_service", hasDepartedOrigin: true, timestamp: ist("06:04"), ...node } },
+  });
+
+  it("ends last evening's ride when the driver turned back before the last stop, and runs the morning route on time", async () => {
+    // 24 Dec 2026: 8 of 11 stops reached, tracker off at 19:11, the ride still open the next morning.
+    const DAY = 24 * 3_600_000;
+    const { docs, live } = openRide({ startTime: ist("18:02") - DAY }, { currentStopIndex: 8 }, { currentStopIndex: 8, timestamp: ist("19:11") - DAY });
+    const deps = dependencies(store(docs, live));
+    expect(await switchToScheduledRoute(request(), deps)).toEqual({ result: "switched", revision: 4, endedSessionId: "s_ride" });
+    expect(docs.ride_sessions.s_ride).toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch",
+      startTime: ist("18:02") - DAY, endTime: ist("19:11") - DAY });
+    expect(docs._active_bus_locks.Bus01).toBeUndefined();
+    expect(docs.active_rides.Bus01_route_02).toBeUndefined();
+    expect(docs.devices.device_01).toMatchObject({ routeId: "route_01", assignmentRevision: 4 });
+    expect(deps.publishInvalidation).toHaveBeenCalledWith("device_01");
+    // Passengers no longer see it, and the bus is not left paused.
+    expect(live.Bus01_route_02).not.toHaveProperty("sessionId");
+    expect(live.Bus01_route_02).not.toHaveProperty("tripState");
+    expect(live.Bus01_route_02).not.toHaveProperty("automaticServicePaused");
+    expect(live.Bus01_route_02).toMatchObject({ status: "offline", retiredAssignmentRevision: 4 });
+    expect(docs.bus_locations.Bus01).toEqual({ automaticServiceEpoch: 4 });
+  });
+
+  it("goes by the clock whether or not the ride has left its first stop", async () => {
+    for (const [ride, durable, node, endTime] of [
+      [{ status: "pending", startTime: null }, { tripState: "pre_departure", hasDepartedOrigin: false }, { tripState: "pre_departure", hasDepartedOrigin: false }, ist("06:05")],
+      [{ status: "armed", startTime: null }, { tripState: "pre_departure", hasDepartedOrigin: false }, { tripState: "pre_departure", hasDepartedOrigin: false }, ist("06:05")],
+      // Departed by any one record: it ended when the bus was last heard.
+      [{ status: "active" }, {}, {}, ist("06:04")],
+      [{ status: "armed", startTime: null }, { tripState: "pre_departure", hasDepartedOrigin: true }, { tripState: "pre_departure", hasDepartedOrigin: false }, ist("06:04")],
+      [{ status: "armed", startTime: null }, { tripState: "pre_departure", hasDepartedOrigin: false }, { tripState: "in_service", hasDepartedOrigin: false }, ist("06:04")],
+      [{ status: "armed", startTime: ist("06:03") }, { tripState: "pre_departure", hasDepartedOrigin: false }, { tripState: "pre_departure", hasDepartedOrigin: false }, ist("06:04")],
     ] as const) {
-      const { docs, live } = morning({
-        docs: {
-          ride_sessions: { s_ride: { busId: "Bus01", routeId: "route_02", ...ride } },
-          active_rides: { Bus01_route_02: { sessionId: "s_ride", ...durable } },
-          _active_bus_locks: { Bus01: { sessionId: "s_ride" } },
-        },
-        live: { Bus01_route_02: { busId: "Bus01", routeId: "route_02", status: "active", sessionId: "s_ride", ...node } },
-      });
+      const { docs, live } = openRide(ride, durable, node);
+      expect(await switchToScheduledRoute(request(), dependencies(store(docs, live)))).toEqual({ result: "switched", revision: 4, endedSessionId: "s_ride" });
+      expect(docs.ride_sessions.s_ride).toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch", endTime });
+      expect(docs.devices.device_01.routeId).toBe("route_01");
+    }
+  });
+
+  it("ends a departed ride at the switch when its live record is gone or belongs to another ride", async () => {
+    for (const node of [null, { sessionId: "s_other" }]) {
+      const { docs, live } = openRide({}, {}, node);
+      expect(await switchToScheduledRoute(request(), dependencies(store(docs, live)))).toMatchObject({ result: "switched", endedSessionId: "s_ride" });
+      expect(docs.ride_sessions.s_ride.endTime).toBe(ist("06:05"));
+      if (node) expect(live.Bus01_route_02.sessionId).toBe("s_other");
+    }
+  });
+
+  it("leaves a running ride alone while the schedule still names its route, or names none", async () => {
+    // The caller's view of the schedule is never trusted: the stored one is read again at the switch.
+    for (const now of [ist("18:30"), ist("14:00"), ist("23:30"), ist("05:59")]) {
+      const { docs, live } = openRide();
       const before = structuredClone({ docs, live });
-      const deps = dependencies(store(docs, live));
-      expect(await switchToScheduledRoute(request(), deps)).toEqual({ result: "ride_in_progress" });
+      expect(await switchToScheduledRoute(request({ now }), dependencies(store(docs, live)))).toEqual({ result: "stale" });
       expect({ docs, live }).toEqual(before);
-      expect(deps.publishInvalidation).not.toHaveBeenCalled();
     }
   });
 
@@ -232,17 +277,20 @@ describe("scheduled route switch", () => {
     expect(other.live.Bus01_route_02.sessionId).toBe("s_other");
   });
 
-  it("still waits for a departed ride unless its own session says it is an open admin-only return", async () => {
+  it("ends only an open ride of this bus on the old route, and otherwise writes nothing", async () => {
     for (const ride of [
-      { adminOnlyReturn: false }, { adminOnlyReturn: undefined }, { adminOnlyReturn: "true" }, { adminOnlyReturn: 1 },
-      { busId: "Bus02" }, { routeId: "route_09" }, { status: "completed" }, { status: "interrupted" }, { status: undefined },
+      { busId: "Bus02" }, { routeId: "route_09" }, { status: "completed" }, { status: "interrupted" }, { status: "failed" }, { status: undefined },
     ]) {
-      // The live node claims an admin-only return each time; only the durable session counts.
       const { docs, live } = departedReturn(ride);
       const before = structuredClone({ docs, live });
       expect(await switchToScheduledRoute(request(), dependencies(store(docs, live)))).toEqual({ result: "ride_in_progress" });
       expect({ docs, live }).toEqual(before);
     }
+    // The ride record names another session than the bus lock: neither can be proven to be this bus's ride.
+    const split = openRide({}, { sessionId: "s_other" });
+    const before = structuredClone(split);
+    expect(await switchToScheduledRoute(request(), dependencies(store(split.docs, split.live)))).toEqual({ result: "ride_in_progress" });
+    expect(split).toEqual(before);
   });
 
   it("does nothing when the registry, schedule or target changed since the credential was read", async () => {

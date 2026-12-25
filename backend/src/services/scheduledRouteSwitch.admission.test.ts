@@ -192,6 +192,30 @@ describe("the first ride after a scheduled route switch", () => {
     expect(live[`Bus01_${to}`]).not.toHaveProperty("adminOnlyReturn", true);
   });
 
+  it.each([
+    ["the morning after an evening ride that never reached its last stop", EVENING, MORNING, "06:00"],
+    ["in the evening after a morning ride that never reached its last stop", MORNING, EVENING, "17:00"],
+  ])("starts %s, with the first fix of the window", async (_name, from, to, at) => {
+    vi.setSystemTime(ist(at) + 5_000);
+    returnArmedOn(from, Date.now());
+    // Not a return: the bus's own passenger ride, left open when the driver turned back and switched off.
+    delete docs.bus_locations.Bus01.terminalJourney; delete docs.ride_sessions.completed_ride;
+    const lastFix = Date.now() - 10 * 3_600_000;
+    docs.ride_sessions.return_ride = { status: "active", busId: "Bus01", routeId: from, driverId: "driver", direction: "forward",
+      startTime: lastFix - 70 * 60_000, stopsReached: { 0: { stopIndex: 0 } }, passengers: { rider: true } };
+    Object.assign(docs.active_rides[`Bus01_${from}`], { tripState: "in_service", hasDepartedOrigin: true });
+    Object.assign(live[`Bus01_${from}`], { tripState: "in_service", hasDepartedOrigin: true, deviceState: "offline", timestamp: lastFix });
+    expect(await move(from, to)).toEqual({ result: "switched", revision: 4, endedSessionId: "return_ride" });
+    await admit(to, 4);
+    expect(live[`Bus01_${to}`].automaticServiceState).toBeUndefined();
+    expect(openRides()).toEqual([[expect.any(String), expect.objectContaining({ busId: "Bus01", routeId: to, status: "armed", direction: "forward" })]]);
+    expect(docs._active_bus_locks.Bus01).toMatchObject({ routeId: to, sessionId: openRides()[0][0] });
+    expect(live[`Bus01_${from}`]).not.toHaveProperty("sessionId");
+    // The ended ride keeps its stops and its passengers, who can still give feedback.
+    expect(docs.ride_sessions.return_ride).toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch", endTime: lastFix,
+      stopsReached: { 0: { stopIndex: 0 } }, passengers: { rider: true } });
+  });
+
   it("starts on the new route when the old route's return was still waiting to arm (control)", async () => {
     vi.setSystemTime(ist("17:00") + 5_000);
     returnArmedOn(MORNING, Date.now());

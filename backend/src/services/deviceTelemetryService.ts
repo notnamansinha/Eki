@@ -1094,7 +1094,7 @@ async function executeDeviceTelemetry(
   return { ok: true, duplicate: !persisted.committed };
 }
 
-/** After a scheduled switch that did not happen (ride in progress, changed registry, failure), wait this long before trying again. */
+/** After a scheduled switch that did not happen (bus held, changed registry, failure), wait this long before trying again. */
 export const SCHEDULED_SWITCH_RETRY_MS = 60_000;
 const scheduledSwitchRetryAt = new Map<string, number>();
 
@@ -1146,8 +1146,9 @@ export interface ScheduledAssignmentOptions {
  * (`scheduledRouteSwitch.ts`), so the first fix of a window already runs on
  * the scheduled route. Without a schedule, inside the current route's window
  * or outside every window, this is the verified assignment unchanged and
- * costs no reads. A switch that cannot happen yet (a ride holds the bus),
- * fails, or is still running after SCHEDULED_SWITCH_WAIT_MS is retried after
+ * costs no reads. A ride still open on the old route does not delay the
+ * switch; it is ended. A switch that cannot happen yet, fails, or is still
+ * running after SCHEDULED_SWITCH_WAIT_MS is retried after
  * SCHEDULED_SWITCH_RETRY_MS; the fix is never rejected for it.
  */
 export async function scheduledAssignment(

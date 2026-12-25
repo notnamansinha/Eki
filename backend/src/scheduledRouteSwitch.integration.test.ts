@@ -104,17 +104,50 @@ integration("scheduled route switch against actual Firebase emulators", () => {
     expect(old).not.toHaveProperty("adminOnlyReturn");
   });
 
-  it("leaves a departed evening ride and its tracker alone", async () => {
+  it("ends an evening ride left open before its last stop, and moves its tracker to the morning route", async () => {
     await firestore.collection("ride_sessions").doc("s_late").set({ busId: "Bus01", routeId: "route_02", driverId: "driver", status: "active", startTime: ist("05:30") });
     await firestore.collection("active_rides").doc("Bus01_route_02").set({ sessionId: "s_late", tripState: "in_service", hasDepartedOrigin: true });
     await firestore.collection("_active_bus_locks").doc("Bus01").set({ sessionId: "s_late" });
     await seeder.ref("activeBuses/Bus01_route_02").set({ busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3,
-      status: "active", sessionId: "s_late", tripState: "in_service", hasDepartedOrigin: true, timestamp: ist("06:04") });
+      status: "active", sessionId: "s_late", tripState: "in_service", hasDepartedOrigin: true, timestamp: ist("05:50") });
 
-    expect(await run()).toEqual({ result: "ride_in_progress" });
-    expect((await firestore.collection("ride_sessions").doc("s_late").get()).data()?.status).toBe("active");
-    expect((await firestore.collection("_active_bus_locks").doc("Bus01").get()).data()?.sessionId).toBe("s_late");
-    expect((await firestore.collection("devices").doc("device_01").get()).data()).toMatchObject({ routeId: "route_02", assignmentRevision: 3 });
-    expect((await seeder.ref("activeBuses/Bus01_route_02/sessionId").get()).val()).toBe("s_late");
+    expect(await run()).toEqual({ result: "switched", revision: 4, endedSessionId: "s_late" });
+    expect((await firestore.collection("ride_sessions").doc("s_late").get()).data())
+      .toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch", startTime: ist("05:30"), endTime: ist("05:50") });
+    expect((await firestore.collection("_active_bus_locks").doc("Bus01").get()).exists).toBe(false);
+    expect((await firestore.collection("active_rides").doc("Bus01_route_02").get()).exists).toBe(false);
+    expect((await firestore.collection("devices").doc("device_01").get()).data()).toMatchObject({ routeId: "route_01", assignmentRevision: 4 });
+    const old = (await seeder.ref("activeBuses/Bus01_route_02").get()).val();
+    expect(old).toMatchObject({ status: "offline", retiredAssignmentRevision: 4 });
+    expect(old).not.toHaveProperty("sessionId");
+    expect(old).not.toHaveProperty("automaticServicePaused");
+  });
+
+  it("never ends a ride twice when it completes at the changeover: exactly one outcome is stored", async () => {
+    for (let round = 0; round < 5; round++) {
+      await firestore.collection("devices").doc("device_01").set({ deviceId: "device_01", busId: "Bus01", routeId: "route_02", enabled: true, assignmentRevision: 3 });
+      const session = firestore.collection("ride_sessions").doc(`s_race_${round}`);
+      const lock = firestore.collection("_active_bus_locks").doc("Bus01");
+      const ride = firestore.collection("active_rides").doc("Bus01_route_02");
+      await session.set({ busId: "Bus01", routeId: "route_02", driverId: "driver", status: "active", startTime: ist("05:30") });
+      await ride.set({ sessionId: session.id, tripState: "in_service", hasDepartedOrigin: true });
+      await lock.set({ sessionId: session.id });
+      await seeder.ref("activeBuses/Bus01_route_02").set({ busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3,
+        status: "active", sessionId: session.id, tripState: "in_service", timestamp: ist("06:04") });
+      // The worker's completion, reduced to the documents both transactions touch and guarded by the same lock.
+      const complete = firestore.runTransaction(async transaction => {
+        const [held, stored] = await Promise.all([transaction.get(lock), transaction.get(session)]);
+        if (held.data()?.sessionId !== session.id || stored.data()?.status !== "active") return false;
+        transaction.set(session, { status: "completed", endTime: ist("06:05") }, { merge: true });
+        transaction.delete(lock); transaction.delete(ride);
+        return true;
+      });
+      const [outcome, completed] = await Promise.all([run(), complete]);
+      expect(outcome).toEqual({ result: "switched", revision: 4, endedSessionId: completed ? null : session.id });
+      const stored = (await session.get()).data();
+      expect(stored?.status).toBe(completed ? "completed" : "interrupted");
+      expect(stored?.interruptionReason).toBe(completed ? undefined : "route_schedule_switch");
+      expect((await lock.get()).exists).toBe(false);
+    }
   });
 });
