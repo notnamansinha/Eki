@@ -23,7 +23,7 @@ import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONA
 import { restoreDurableRide } from "./durableRideRecovery";
 import { scheduledRouteAt, serviceTimeZone, storedRouteSchedule, type RouteWindow } from "../lib/busRouteSchedule";
 import { switchToScheduledRoute, type ScheduledSwitchOutcome, type ScheduledSwitchRequest } from "./scheduledRouteSwitch";
-import { abandonedRideThresholdMs, RIDE_SILENCE_CHECK_MS, rideSilenceSince } from "./abandonedRideReconciliationLogic";
+import { abandonedRideThresholdMs, RIDE_SILENCE_CHECK_MS, rideNoProgressThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -803,6 +803,8 @@ export function previousTelemetryGpsHdop(
  * A ride under way is marked after RIDE_SILENCE_CHECK_MS already: when its last
  * stop is past the no-progress threshold the leader completes it before the
  * waking fix can credit a stop and keep it running; else it drops the marker.
+ * A return still waiting at its first stop is marked after the no-progress
+ * threshold: its bus may have driven back with the tracker off.
  */
 function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: number): Record<string, unknown> | null {
   const sessionId = current?.sessionId;
@@ -811,7 +813,9 @@ function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: 
   const last = Number(current!.timestamp);
   const threshold = current!.tripState === "in_service"
     ? RIDE_SILENCE_CHECK_MS
-    : abandonedRideThresholdMs();
+    : current!.automaticTurnaround === true
+      ? Math.min(rideNoProgressThresholdMs(), abandonedRideThresholdMs())
+      : abandonedRideThresholdMs();
   return (current!.tripState === "pre_departure" || current!.tripState === "in_service") &&
     Number.isFinite(last) && receivedAt - last > threshold
     ? { sessionId, since: last }

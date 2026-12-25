@@ -12,10 +12,12 @@ export const MANUAL_PAUSE_MAX_HOLD_MS = 10 * 60_000;
 /**
  * An End ride early pause belongs to the ride that was ended. After this long
  * it is released wherever the bus is, so a bus that never returns to within the
- * radius still gets its next service. A route change releases it at once
- * (`scheduledRouteSwitch.ts`).
+ * radius still gets its next service. It lasts out the bus's day, so a bus the
+ * admin ended does not show up again on its way home, and ends before the next
+ * service on the same route, about 21 h later. A route change releases it at
+ * once (`scheduledRouteSwitch.ts`).
  */
-export const MANUAL_PAUSE_MAX_AGE_MS = 3 * 60 * 60_000;
+export const MANUAL_PAUSE_MAX_AGE_MS = 12 * 60 * 60_000;
 /** Per-bus minimum spacing between release checks (each check reads the route). */
 export const MANUAL_PAUSE_CHECK_INTERVAL_MS = 15_000;
 

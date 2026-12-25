@@ -14,6 +14,7 @@ import {
   automaticTurnaroundDirection,
   automaticTurnaroundIsReady,
 } from "../lib/automaticRideDirection";
+import { haversineMeters } from "../lib/geo";
 import { withoutLiveRouteContext } from "../lib/liveRouteContext";
 import { SerializedChangeWriter } from "./serializedChangeWriter";
 import { subscribeRouteCatalog } from "./routeCatalogWatcher";
@@ -515,6 +516,22 @@ async function retireExpiredCompletion(
 }
 
 /**
+ * Whether an unused automatic return woke nearer its last stop than its first:
+ * the bus drove back with its tracker off, and the return would take over the
+ * service that starts there. Nearer, not "at the stop", because a tracker needs
+ * up to a minute after the start to report, and the empty drive back must stay
+ * admin-only however late its first fix is.
+ */
+function returnAlreadyMade(data: Record<string, unknown>, naturalStops: RouteStop[]): boolean {
+  const direction = lifecycleDirection(data);
+  if (data.automaticTurnaround !== true || data.tripState !== "pre_departure" || !direction) return false;
+  const stops = stopsInRideDirection(naturalStops, direction);
+  if (stops.length < 2) return false;
+  const position = { lat: Number(data.lat), lng: Number(data.lng) };
+  return haversineMeters(position, stops[stops.length - 1]) < haversineMeters(position, stops[0]);
+}
+
+/**
  * Settles a ride whose tracker came back after a silence that ingest marked
  * with `rideSilence` (over 15 min for a ride under way). Under
  * wake-on-traffic the waking fix reaches the ride before any reconciler pass,
@@ -524,10 +541,14 @@ async function retireExpiredCompletion(
  * is completed; either way its live node is removed, so the next fix goes to
  * automatic admission. Any other ride drops the marker and carries on.
  */
-async function settleSilentRide(data: Record<string, unknown>, nodeRef: Reference): Promise<void> {
+async function settleSilentRide(data: Record<string, unknown>, naturalStops: RouteStop[], nodeRef: Reference): Promise<void> {
   const sessionId = String(data.sessionId);
   const since = rideSilenceSince(data);
-  const outcome = await reconcileSilentRide(sessionId);
+  // The mark already proves hours of silence, so this decision only guards
+  // against a ride that somebody used since: the shortest allowed limit does.
+  const outcome = returnAlreadyMade(data, naturalStops)
+    ? await reconcileSilentRide(sessionId, { returnAlreadyMade: true, thresholdMs: 60 * 60_000 })
+    : await reconcileSilentRide(sessionId);
   if (outcome === "interrupted" || outcome === "completed") {
     console.info("[TripState] Silent ride closed on its tracker's return", {
       busId: data.busId, routeId: data.routeId, sessionId, outcome,
@@ -1099,7 +1120,7 @@ export function startTripStateEngine(): () => Promise<void> {
     // before this fix can move it or refresh its activity.
     if (rideSilenceSince(data) !== null) {
       try {
-        await settleSilentRide(data, snapshot.ref);
+        await settleSilentRide(data, naturalStops, snapshot.ref);
       } catch (error) {
         // The mark stays so the ride is still not moved by its waking fix;
         // a replay asks the leader to settle it again instead of leaving it frozen.

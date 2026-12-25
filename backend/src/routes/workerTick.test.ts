@@ -91,6 +91,20 @@ describe("daily worker tick", () => {
       expect(console.error).toHaveBeenCalled();
     });
 
+  // The first retention, privacy and fleet passes of a waking server get CPU only while this request is open.
+  it("holds a waking server's request to the deadline before answering 503 for a failed ride sweep", async () => {
+    state.ensure.mockReturnValue(true);
+    state.sweep.mockResolvedValue(false);
+    let release!: () => void; let answered = false;
+    state.hold.mockReturnValue(new Promise<void>(resolve => { release = resolve; }));
+    const response = call().then(res => { answered = true; return res; });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(state.hold).toHaveBeenCalledTimes(1);
+    expect(answered).toBe(false);
+    release();
+    expect((await response).status).toHaveBeenCalledWith(503);
+  });
+
   it("stops waiting for a slow ride sweep at the 45 s deadline and answers 204, because its cursor is kept", async () => {
     vi.useFakeTimers();
     state.sweep.mockReturnValue(new Promise<boolean>(() => undefined));

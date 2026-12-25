@@ -152,7 +152,6 @@ export async function switchToScheduledRoute(
 
     let endSessionId: string | null = null;
     const lockSessionId = lock.data()?.sessionId;
-    let releaseReturnIntent = false;
     if ((lock.exists && !lockIsLeftover) || (oldRide.exists && !oldRideIsLeftover)) {
       const held = { result: "ride_in_progress" as const, reason: "the bus is held by something other than its own open ride" };
       if (lockSession === null || typeof lockSessionId !== "string") return held;
@@ -172,11 +171,16 @@ export async function switchToScheduledRoute(
         endTime: departed ? departedRideEnd(ride, live, now) : now,
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
-      // Admission releases a return intent only for a ride on the bus's current
-      // route, so one this ride consumed would hold the new route at "awaiting return".
-      const journey = busLocation.data()?.terminalJourney as { consumedBy?: unknown } | null | undefined;
-      releaseReturnIntent = journey?.consumedBy === lockSessionId;
     }
+    // Admission releases a return intent only for a ride on the bus's current
+    // route, so one the ended ride consumed would hold the new route at "awaiting
+    // return". One nothing consumed yet goes too: the turnaround reads it to arm
+    // a return, so this write makes a return being armed right now either visible
+    // to this transaction, which ends it, or impossible.
+    const journey: unknown = busLocation.data()?.terminalJourney;
+    const consumedBy = journey && typeof journey === "object" && !Array.isArray(journey)
+      ? (journey as { consumedBy?: unknown }).consumedBy ?? null : undefined;
+    const releaseReturnIntent = consumedBy === null || (endSessionId !== null && consumedBy === endSessionId);
     if (targetRide.exists) transaction.delete(targetRideRef);
     if (oldRide.exists) transaction.delete(oldRideRef);
     if (lock.exists) transaction.delete(lockRef);

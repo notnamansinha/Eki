@@ -133,8 +133,7 @@ describe("scheduled route switch", () => {
 
   it("leaves any other return intent as it found it", async () => {
     for (const terminalJourney of [
-      { sessionId: "s_done", consumedBy: "s_other" }, { sessionId: "s_done", consumedBy: null }, { sessionId: "s_done" },
-      { sessionId: "s_idle", consumedBy: null }, { consumedBy: "" }, { consumedBy: 7 }, { consumedBy: ["s_idle"] }, { consumedBy: { id: "s_idle" } },
+      { sessionId: "s_done", consumedBy: "s_other" }, { consumedBy: "" }, { consumedBy: 7 }, { consumedBy: ["s_idle"] }, { consumedBy: { id: "s_idle" } },
       null, "s_idle", 0, [], ["s_idle"],
     ]) {
       const { docs, live } = armedReturn({ automaticServiceEpoch: 4, terminalJourney });
@@ -143,7 +142,20 @@ describe("scheduled route switch", () => {
     }
   });
 
-  it("writes no bus location when the bus has none, or when no ride was ended", async () => {
+  // The turnaround arms a return only from this field, so removing it here means that a return being
+  // armed at the changeover is either ended by the switch or never created on the old route.
+  it("releases a return intent nothing consumed yet, also when no ride was open", async () => {
+    for (const terminalJourney of [{ sessionId: "s_done", consumedBy: null }, { sessionId: "s_done" }]) {
+      const ended = armedReturn({ automaticServiceEpoch: 4, terminalJourney });
+      expect(await switchToScheduledRoute(request(), dependencies(store(ended.docs, ended.live)))).toMatchObject({ result: "switched", endedSessionId: "s_idle" });
+      expect(ended.docs.bus_locations.Bus01).toEqual({ automaticServiceEpoch: 4 });
+      const idle = morning({ docs: { bus_locations: { Bus01: { automaticServiceEpoch: 4, terminalJourney } } } });
+      expect(await switchToScheduledRoute(request(), dependencies(store(idle.docs, idle.live)))).toMatchObject({ result: "switched", endedSessionId: null });
+      expect(idle.docs.bus_locations.Bus01).toEqual({ automaticServiceEpoch: 4 });
+    }
+  });
+
+  it("writes no bus location when the bus has none, or when an earlier ride consumed the return intent", async () => {
     const without = armedReturn();
     expect(await switchToScheduledRoute(request(), dependencies(store(without.docs, without.live)))).toMatchObject({ endedSessionId: "s_idle" });
     expect(without.docs.bus_locations).toBeUndefined();

@@ -215,8 +215,8 @@ Each operation lists its caller, request, success response and the statuses spec
 - Caller: Cloud Scheduler with a Google-signed OIDC token (`Authorization: Bearer <token>`) whose audience is `WORKER_TICK_AUDIENCE` and whose email is `WORKER_TICK_SERVICE_ACCOUNT`.
 - Success: 204 after the background workers are started, the process holds the worker lease and its sweep of open rides has finished, or 45 s have passed.
 - Errors: 401 `{"error":"Invalid worker tick credentials."}` for any missing, invalid or unconfigured credential, before any database call.
-- Errors: 503 `{"error":"Background workers are not running."}` with `Retry-After: 60` when the workers did not start (a starter failed, or shutdown began), so Cloud Scheduler records a failure and retries.
-- Errors: 503 `{"error":"The ride sweep failed."}` with `Retry-After: 60` when the sweep that ends rides left open failed.
+- Errors: 503 `{"error":"Background workers are not running."}` with `Retry-After: 60` when the workers did not start (a starter failed, or shutdown began), so Cloud Scheduler records a failure and, when its job allows retries, tries again.
+- Errors: 503 `{"error":"The ride sweep failed."}` with `Retry-After: 60` when the sweep that ends rides left open failed. A tick that started the workers answers only after the full 45 s, also in this case.
 
 #### 3.1.3 Detailed health
 

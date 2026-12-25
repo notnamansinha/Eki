@@ -92,15 +92,15 @@ describe("abandoned ride reconciliation logic", () => {
       hasDepartedOrigin: mode === "departed", updatedAt: cutoff - 60_000 }, null, cutoff).stale).toBe(true);
   });
 
-  // The same route runs again about 21 h after its last service when the other one is skipped.
-  it("keeps an unused automatic return for one night only", () => {
+  it("keeps an unused automatic return for a day, unless its bus already made the trip", () => {
     const now = cutoff + 12 * 60 * 60_000;
-    const after = (hours: number) => {
+    const after = (hours: number, returnAlreadyMade?: boolean) => {
       const old = now - hours * 60 * 60_000;
       return reconciliationDecision("return", { status: "armed", automaticTurnaround: true, armedAt: old },
-        { sessionId: "return", tripState: "pre_departure", hasDepartedOrigin: false, updatedAt: old }, null, cutoff, now).stale;
+        { sessionId: "return", tripState: "pre_departure", hasDepartedOrigin: false, updatedAt: old }, null, cutoff, now, returnAlreadyMade).stale;
     };
-    expect([13, 15.9, 16, 17, 21].map(after)).toEqual([false, false, true, true, true]);
+    expect([13, 23, 24, 25].map(hours => after(hours))).toEqual([false, false, true, true]);
+    expect([11, 12, 13, 23].map(hours => after(hours, true))).toEqual([false, true, true, true]);
   });
   it("does not take the server marking a silent tracker offline for activity", () => {
     const now = cutoff + 12 * 60 * 60_000, silent = cutoff - 60_000;

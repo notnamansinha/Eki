@@ -133,6 +133,7 @@ interface ReconciliationContext {
   noProgressThresholdMs: number;
   now: number;
   dryRun: boolean;
+  returnAlreadyMade?: boolean;
 }
 
 /**
@@ -177,6 +178,7 @@ async function reconcileSession(
       initialLiveBus,
       cutoff,
       now,
+      context.returnAlreadyMade,
     );
     if (!initialDecision.stale) {
       summary.protectedIds.push(sessionId);
@@ -229,6 +231,7 @@ async function reconcileSession(
         retiredLiveRecord,
         cutoff,
         now,
+        context.returnAlreadyMade,
       );
       if (!decision.stale || decision.lastActivity === null) {
         return { interrupted: false, deleted: false };
@@ -362,11 +365,13 @@ async function completeStalledRide(
  * when a ride's tracker comes back after a silence that ingest marked
  * (`rideSilence`), before that fix can move or checkpoint the ride. It is the
  * sweep's own decision and writes, so the ride ends exactly when a sweep just
- * before the waking fix would have ended it, and is otherwise left alone.
+ * before the waking fix would have ended it, and is otherwise left alone. The
+ * one thing the sweep cannot know is where the bus woke: `returnAlreadyMade`
+ * says that an unused return's bus is already at the return's far end.
  */
 export async function reconcileSilentRide(
   sessionId: string,
-  options: Omit<AbandonedRideReconciliationOptions, "cursor" | "dryRun"> = {},
+  options: Omit<AbandonedRideReconciliationOptions, "cursor" | "dryRun"> & { returnAlreadyMade?: boolean } = {},
 ): Promise<"interrupted" | "completed" | "protected" | "skipped"> {
   assertWorkerLeadership();
   const now = options.now ?? Date.now();
@@ -377,7 +382,8 @@ export async function reconcileSilentRide(
   if (!session.exists) return "skipped";
   const summary = emptySummary(false, now, thresholdMs, noProgressThresholdMs);
   summary.scanned = 1;
-  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - thresholdMs, noProgressThresholdMs, now, dryRun: false },
+  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - thresholdMs, noProgressThresholdMs, now, dryRun: false,
+    returnAlreadyMade: options.returnAlreadyMade },
     sessionId, session.data() ?? {}, summary);
   if (summary.interruptedIds.includes(sessionId)) return "interrupted";
   if (summary.completedIds.includes(sessionId)) return "completed";

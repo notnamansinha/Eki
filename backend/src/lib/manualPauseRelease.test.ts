@@ -36,8 +36,9 @@ describe("decideManualPauseRelease", () => {
   it("releases a bus parked at the first stop after the hold time, so it is never stranded", () => {
     expect(decideManualPauseRelease({ departed: false, pausedAt: 1_000 }, near, first, 1_000 + MANUAL_PAUSE_MAX_HOLD_MS)).toBe("release");
   });
-  it("expires after 3 hours wherever the bus is, so the next service never starts paused", () => {
-    expect(MANUAL_PAUSE_MAX_AGE_MS).toBe(3 * 60 * 60_000);
+  // Long enough to keep the bus hidden for the rest of its day, shorter than the gap to its next service on the same route.
+  it("expires after 12 hours wherever the bus is, so the next day's service never starts paused", () => {
+    expect(MANUAL_PAUSE_MAX_AGE_MS).toBe(12 * 60 * 60_000);
     for (const departed of [true, false]) {
       expect(decideManualPauseRelease({ departed, pausedAt: 1_000 }, far, first, 1_000 + MANUAL_PAUSE_MAX_AGE_MS)).toBe("release");
       expect(decideManualPauseRelease({ departed, pausedAt: 1_000 }, far, first, 999 + MANUAL_PAUSE_MAX_AGE_MS)).toBe(departed ? "hold" : "mark_departed");

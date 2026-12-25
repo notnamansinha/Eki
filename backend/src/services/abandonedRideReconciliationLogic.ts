@@ -1,10 +1,11 @@
 export const DEFAULT_ABANDONED_RIDE_THRESHOLD_MS = 12 * 60 * 60 * 1000;
 /**
- * Longer than a night's parking (about 13 h), shorter than the gap between two
- * services on one route (about 21 h), so a return left from yesterday never
- * takes over today's service when the service between them was skipped.
+ * An unused return waits this long for its bus: the drive back to the first
+ * stop can start a day later when the service between them was skipped. A bus
+ * that wakes nearer the return's last stop has already made that trip, and
+ * `returnAlreadyMade` ends the return without this wait.
  */
-export const AUTOMATIC_RETURN_RETENTION_MS = 16 * 60 * 60 * 1000;
+export const AUTOMATIC_RETURN_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const RECONCILABLE_RIDE_STATUSES = ["pending", "armed", "active"] as const;
 
 /**
@@ -216,6 +217,7 @@ export function reconciliationDecision(
   liveBus: Record<string, unknown> | null,
   cutoff: number,
   now = cutoff + DEFAULT_ABANDONED_RIDE_THRESHOLD_MS,
+  returnAlreadyMade = false,
 ): ReconciliationDecision {
   if (!RECONCILABLE_RIDE_STATUSES.includes(
     session.status as (typeof RECONCILABLE_RIDE_STATUSES)[number],
@@ -253,7 +255,7 @@ export function reconciliationDecision(
     return { stale: false, lastActivity: null, reason: "unknown_activity" };
   }
   const lastActivity = Math.max(...activities);
-  const inactivityCutoff = unusedAutomaticReturn
+  const inactivityCutoff = unusedAutomaticReturn && !returnAlreadyMade
     ? Math.min(cutoff, now - AUTOMATIC_RETURN_RETENTION_MS)
     : cutoff;
   return lastActivity <= inactivityCutoff

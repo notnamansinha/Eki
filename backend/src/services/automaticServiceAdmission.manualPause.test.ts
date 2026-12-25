@@ -74,7 +74,7 @@ it("does not release a pause that is no longer an End ride early pause (admin re
 
 it("releases a pause left from an earlier service on a fix far from the first stop", async () => {
   const { scheduleManualPauseRelease } = await import("./automaticServiceAdmission");
-  scheduleManualPauseRelease(assignment, sample(23.08), { departed: true, pausedAt: Date.now() - 3 * 3_600_000 });
+  scheduleManualPauseRelease(assignment, sample(23.08), { departed: true, pausedAt: Date.now() - 12 * 3_600_000 });
   await flush();
   expect(state.location).toMatchObject({ automaticServicePaused: false, released: true });
   expect(state.node).toMatchObject({ automaticServicePaused: false });

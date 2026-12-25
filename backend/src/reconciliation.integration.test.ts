@@ -58,9 +58,9 @@ integration("bounded reconciliation against actual Firebase emulators", () => {
     await state.realtime!.ref().set(null); state.claims.clear(); state.maximum = 0; state.authGate = null;
   });
   afterAll(async () => { await drainFleetMutations(false); await new Promise<void>(done => server.close(() => done())); await state.firestore?.terminate(); if (seederApp) await deleteApp(seederApp); if (app) await deleteApp(app); });
-  it("expires an unused automatic return after 16 hours while protecting overnight readiness and a replacement lock", async () => {
+  it("expires an unused automatic return after a day while protecting overnight readiness and a replacement lock", async () => {
     const now = Date.now();
-    for (const [id, hours] of [["overnight", 13], ["expired", 17], ["replaced", 48]] as const) {
+    for (const [id, hours] of [["overnight", 18], ["expired", 48], ["replaced", 48]] as const) {
       const old = now - hours * 60 * 60_000;
       await state.firestore!.collection("ride_sessions").doc(id).set({ busId: id, routeId: "route", driverId: "driver", status: "armed", automaticTurnaround: true, armedAt: old });
       await state.firestore!.collection("active_rides").doc(`${id}_route`).set({ sessionId: id, tripState: "pre_departure", hasDepartedOrigin: false, updatedAt: old });

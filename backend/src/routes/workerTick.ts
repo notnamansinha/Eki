@@ -49,6 +49,8 @@ export async function workerTickHandler(req: Request, res: Response): Promise<vo
   console.log(`[Worker] Tick accepted (started by this tick: ${startedNow === true}, leader: ${leader}).`);
   if (!leader) console.warn("[Worker] Tick finished without holding the lease within 45 s.");
   const sweep = leader ? await rideSweepOutcome(deadline) : "done";
+  // Before either answer: the other first passes stop with the response.
+  if (startedNow === true) await holdUntilDeadline(deadline);
   if (sweep === "failed") {
     console.error("[Worker] The tick's ride sweep failed; answering 503 so Cloud Scheduler retries.");
     res.set("Retry-After", String(WORKER_TICK_RETRY_AFTER_S));
@@ -56,6 +58,5 @@ export async function workerTickHandler(req: Request, res: Response): Promise<vo
     return;
   }
   if (sweep === "running") console.warn("[Worker] The tick's ride sweep is still running at 45 s; the next one continues it.");
-  if (startedNow === true) await holdUntilDeadline(deadline);
   res.status(204).end();
 }
