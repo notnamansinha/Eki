@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-001 | 5.8 | Current | 2026-12-12 |
+| EKI-OPS-001 | 5.9 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -43,9 +43,9 @@ A green push to `main` releases the frontend and security rules to `bustrack-be1
 | `publish-backend-image.yml` | Publish backend image | Completion of Production verification on a push to `main`; manual dispatch from `main` | The backend image to Docker Hub as `<commit-sha>` and `latest`, once the `DOCKERHUB_*` secrets exist ([VPS backup path](../../deploy/vps/README.md)) |
 | `deep-qa.yml` | Isolated nightly QA | Daily at 20:17 UTC (01:47 IST); manual dispatch; pushes to six `codex/qa-*` branches | Nothing |
 | `weekly-reliability.yml` | Isolated weekly reliability baseline | Saturdays at 20:41 UTC (Sundays 02:11 IST); manual dispatch; pushes to `codex/qa-nightly-reliability` | Nothing |
-| `footer.yml` | Remove footer | An issue or a pull request (`pull_request_target`) opened or edited; the job runs only for items that the account `suryaraj09` opened | Nothing; edits that item's description |
+| `footer.yml` | Remove footer | An issue or a pull request opened or edited; the job runs only for items that the account `suryaraj09` opened, and for a pull request only when its branch is in this repository | Nothing; edits that item's description |
 
-The `strip-footer` job in `footer.yml` removes a final "Generated with Claude Code" line, with or without a leading robot symbol or a link, from the description of an issue or pull request that `suryaraj09` opened, together with the blank lines around it. It keeps such a line when it sits inside a fenced code block, and it leaves every other line unchanged. The workflow grants no permissions at the workflow level and gives the job only `issues: write` and `pull-requests: write`. Because `pull_request_target` runs with a write token even for a fork, the job never checks out or runs pull request code: it runs one `actions/github-script` step. It reads the live description twice and writes only when both reads agree; after three disagreeing attempts it leaves the description unchanged. Runs for the same item do not overlap, and each run has a 2 min timeout. `scripts/footer-workflow.test.mjs` tests the triggers, the permissions and the footer rules.
+The `strip-footer` job in `footer.yml` removes a final "Generated with Claude Code" line, with or without a leading robot symbol or a link, from the description of an issue or pull request that `suryaraj09` opened, together with the blank lines around it. It keeps such a line when it sits inside a fenced code block, and it leaves every other line unchanged. The workflow grants no permissions at the workflow level and gives the job only `issues: write` and `pull-requests: write`. It starts on `pull_request`, because GitHub does not start `pull_request_target` workflows in this repository; a pull request from a fork gets a read-only token there, so the job skips it. The job never checks out or runs pull request code: it runs one `actions/github-script` step. It reads the live description twice and writes only when both reads agree; after three disagreeing attempts it leaves the description unchanged. Runs for the same item do not overlap, and each run has a 2 min timeout. `scripts/footer-workflow.test.mjs` tests the triggers, the permissions and the footer rules.
 
 ## 3. Production verification (`ci.yml`)
 

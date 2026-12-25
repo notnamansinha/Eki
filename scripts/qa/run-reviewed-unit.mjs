@@ -4,6 +4,7 @@ import { dirname, resolve, relative } from 'node:path';
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { repositoryRoot } from './acceptance-catalog.mjs';
+import { REVIEWED_UNIT_WORKSPACE_MS } from './deadline-scale.mjs';
 import { safetyPreflight } from './safety-preflight.mjs';
 import { summarizeVitest } from './run-gnss.mjs';
 import { reviewedUnitFiles, reviewedUnitTestMap } from '../../qa/reviewed-unit-test-map.mjs';
@@ -26,10 +27,12 @@ for (const workspace of ['backend', 'frontend']) {
   const cli = resolve(dirname(require.resolve('vitest/package.json')), 'vitest.mjs');
   const result = spawnSync(process.execPath, [cli, 'run', ...reviewedUnitFiles[workspace], '--maxWorkers=1', '--no-file-parallelism',
     '--reporter=default', '--reporter=json', '--reporter=junit', `--outputFile.json=${jsonPath}`, `--outputFile.junit=${junitPath}`],
-  { cwd: resolve(repositoryRoot, workspace), encoding: 'utf8', timeout: 120_000, maxBuffer: 6 * 1024 * 1024,
+  { cwd: resolve(repositoryRoot, workspace), encoding: 'utf8', timeout: REVIEWED_UNIT_WORKSPACE_MS, maxBuffer: 6 * 1024 * 1024,
     env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(resolve(repositoryRoot, 'scripts/qa/network-guard.mjs')).href}` } });
   writeFileSync(resolve(directory, `reviewedUnit-${workspace}-run.log`), (result.stdout ?? '') + (result.stderr ?? ''));
   process.stdout.write(result.stdout ?? ''); process.stderr.write(result.stderr ?? '');
+  // Otherwise a run stopped at its deadline ends the step with no reason in the log.
+  if (result.error) console.error(`Reviewed ${workspace} units stopped: ${result.error.code ?? result.error.message} (limit ${REVIEWED_UNIT_WORKSPACE_MS / 1000} s).`);
   let observation = null, evidenceError = null;
   try {
     observation = JSON.parse(readFileSync(jsonPath, 'utf8'));

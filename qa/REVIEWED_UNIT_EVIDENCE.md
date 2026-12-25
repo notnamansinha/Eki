@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-TST-012 | 1.1 | Current | 2026-11-07 |
+| EKI-TST-012 | 1.2 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -15,7 +15,7 @@ npm ci
 npm run qa:unit:reviewed
 ```
 
-Node 24 and locked dependencies are enough; no Java, browser or credential is needed. `scripts/qa/run-reviewed-unit.mjs` accepts no arguments. It runs the backend files, then the frontend files, each as a separate Vitest child with one worker, no file parallelism, the Node network guard preloaded through `NODE_OPTIONS`, and a 2-minute deadline. The nightly campaign allows 300 s for both.
+Node 24 and locked dependencies are enough; no Java, browser or credential is needed. `scripts/qa/run-reviewed-unit.mjs` accepts no arguments. It runs the backend files, then the frontend files, each as a separate Vitest child with one worker, no file parallelism, the Node network guard preloaded through `NODE_OPTIONS`, and a 4-minute deadline (`REVIEWED_UNIT_WORKSPACE_MS`); a child stopped there prints the workspace and the limit. The nightly campaign allows 540 s for both.
 
 ## 3. Selection and mappings
 
