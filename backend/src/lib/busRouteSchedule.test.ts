@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SERVICE_TIME_ZONE,
   scheduledRouteAt,
+  scheduledWindowStart,
   serviceMinuteOfDay,
   serviceTimeZone,
   storedRouteSchedule,
@@ -53,6 +54,20 @@ describe("bus route schedule", () => {
     expect(scheduledRouteAt([], ist("18:00"), zone)).toBeNull();
     // The same instant is 12:30 UTC, outside both windows read in UTC.
     expect(scheduledRouteAt(day, ist("18:00"), "UTC")).toBeNull();
+  });
+
+  it("tells when the route's current window began, to the minute, and null outside its windows", () => {
+    const zone = DEFAULT_SERVICE_TIME_ZONE;
+    expect(scheduledWindowStart(day, "route_02", ist("18:00") + 34_567, zone)).toBe(scheduledWindowStart(day, "route_02", ist("20:59"), zone));
+    const start = scheduledWindowStart(day, "route_02", ist("18:00") + 34_567, zone)!;
+    expect(scheduledRouteAt(day, start, zone)).toBe("route_02");
+    expect(scheduledRouteAt(day, start - 1, zone)).not.toBe("route_02");
+    expect(scheduledWindowStart(day, "route_01", ist("06:00"), zone)).toBe(ist("06:00"));
+    // Another route's window, no window and no schedule are no service of this route.
+    expect(scheduledWindowStart(day, "route_01", ist("18:00"), zone)).toBeNull();
+    expect(scheduledWindowStart(day, "route_01", ist("12:00"), zone)).toBeNull();
+    expect(scheduledWindowStart([], "route_01", ist("06:00"), zone)).toBeNull();
+    expect(scheduledWindowStart(undefined, "route_01", ist("06:00"), zone)).toBeNull();
   });
 
   it("reads SERVICE_TIME_ZONE, falling back to Asia/Kolkata when it is empty or not a time zone", () => {

@@ -108,6 +108,19 @@ export function serviceMinuteOfDay(at: number, timeZone: string): number {
   return hour * 60 + minute;
 }
 
+/**
+ * When the window of `routeId` that contains `at` began (epoch ms), or null
+ * outside the route's windows. A ride or pause from before it belongs to an
+ * earlier service.
+ */
+export function scheduledWindowStart(windows: readonly RouteWindow[] | undefined, routeId: string, at: number, timeZone: string): number | null {
+  if (!windows?.length || !Number.isFinite(at)) return null;
+  const minute = serviceMinuteOfDay(at, timeZone);
+  const window = windows.find(entry => entry.routeId === routeId &&
+    minutesOfDay(entry.start) <= minute && minute < minutesOfDay(entry.end));
+  return window ? (Math.floor(at / 60_000) - (minute - minutesOfDay(window.start))) * 60_000 : null;
+}
+
 /** The route whose window contains `at`, or null outside every window. */
 export function scheduledRouteAt(windows: readonly RouteWindow[] | undefined, at: number, timeZone: string): string | null {
   if (!windows?.length || !Number.isFinite(at)) return null;

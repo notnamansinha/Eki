@@ -94,10 +94,10 @@ describe("abandoned ride reconciliation logic", () => {
 
   it("keeps an unused automatic return for a day, unless its bus already made the trip", () => {
     const now = cutoff + 12 * 60 * 60_000;
-    const after = (hours: number, returnAlreadyMade?: boolean) => {
+    const after = (hours: number, leftover?: boolean) => {
       const old = now - hours * 60 * 60_000;
       return reconciliationDecision("return", { status: "armed", automaticTurnaround: true, armedAt: old },
-        { sessionId: "return", tripState: "pre_departure", hasDepartedOrigin: false, updatedAt: old }, null, cutoff, now, returnAlreadyMade).stale;
+        { sessionId: "return", tripState: "pre_departure", hasDepartedOrigin: false, updatedAt: old }, null, cutoff, now, leftover).stale;
     };
     expect([13, 23, 24, 25].map(hours => after(hours))).toEqual([false, false, true, true]);
     expect([11, 12, 13, 23].map(hours => after(hours, true))).toEqual([false, true, true, true]);

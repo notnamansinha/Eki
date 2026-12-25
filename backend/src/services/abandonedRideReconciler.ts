@@ -13,6 +13,7 @@ import {
   reconciliationDecision,
   rideNoProgressThresholdMs,
   timestampMillis,
+  LEFTOVER_ACTIVITY_GUARD_MS,
 } from "./abandonedRideReconciliationLogic";
 import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
 import { newerJourneyLocation } from "./journeyLocation";
@@ -133,7 +134,7 @@ interface ReconciliationContext {
   noProgressThresholdMs: number;
   now: number;
   dryRun: boolean;
-  returnAlreadyMade?: boolean;
+  leftover?: boolean;
 }
 
 /**
@@ -178,7 +179,7 @@ async function reconcileSession(
       initialLiveBus,
       cutoff,
       now,
-      context.returnAlreadyMade,
+      context.leftover,
     );
     if (!initialDecision.stale) {
       summary.protectedIds.push(sessionId);
@@ -231,7 +232,7 @@ async function reconcileSession(
         retiredLiveRecord,
         cutoff,
         now,
-        context.returnAlreadyMade,
+        context.leftover,
       );
       if (!decision.stale || decision.lastActivity === null) {
         return { interrupted: false, deleted: false };
@@ -366,12 +367,12 @@ async function completeStalledRide(
  * (`rideSilence`), before that fix can move or checkpoint the ride. It is the
  * sweep's own decision and writes, so the ride ends exactly when a sweep just
  * before the waking fix would have ended it, and is otherwise left alone. The
- * one thing the sweep cannot know is where the bus woke: `returnAlreadyMade`
- * says that an unused return's bus is already at the return's far end.
+ * one thing the sweep cannot know is where and when the bus woke: `leftover`
+ * says that the ride belongs to an earlier service, so no time limit applies.
  */
 export async function reconcileSilentRide(
   sessionId: string,
-  options: Omit<AbandonedRideReconciliationOptions, "cursor" | "dryRun"> & { returnAlreadyMade?: boolean } = {},
+  options: Omit<AbandonedRideReconciliationOptions, "cursor" | "dryRun"> & { leftover?: boolean } = {},
 ): Promise<"interrupted" | "completed" | "protected" | "skipped"> {
   assertWorkerLeadership();
   const now = options.now ?? Date.now();
@@ -382,8 +383,8 @@ export async function reconcileSilentRide(
   if (!session.exists) return "skipped";
   const summary = emptySummary(false, now, thresholdMs, noProgressThresholdMs);
   summary.scanned = 1;
-  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - thresholdMs, noProgressThresholdMs, now, dryRun: false,
-    returnAlreadyMade: options.returnAlreadyMade },
+  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - (options.leftover ? LEFTOVER_ACTIVITY_GUARD_MS : thresholdMs),
+    noProgressThresholdMs, now, dryRun: false, leftover: options.leftover },
     sessionId, session.data() ?? {}, summary);
   if (summary.interruptedIds.includes(sessionId)) return "interrupted";
   if (summary.completedIds.includes(sessionId)) return "completed";
