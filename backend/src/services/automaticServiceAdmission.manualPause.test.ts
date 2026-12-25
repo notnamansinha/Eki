@@ -80,6 +80,14 @@ it("releases a pause left from an earlier service on a fix far from the first st
   expect(state.node).toMatchObject({ automaticServicePaused: false });
 });
 
+it("releases a pause from before the route's current service window on a fix far from the first stop", async () => {
+  const { scheduleManualPauseRelease } = await import("./automaticServiceAdmission");
+  scheduleManualPauseRelease(assignment, sample(23.08), { departed: true, pausedAt: Date.now() - 7 * 3_600_000 }, Date.now() - 5 * 3_600_000);
+  await flush();
+  expect(state.location).toMatchObject({ automaticServicePaused: false, released: true });
+  expect(state.node).toMatchObject({ automaticServicePaused: false });
+});
+
 it("ignores stale, low-quality or uncertain fixes and throttles checks per bus", async () => {
   const { scheduleManualPauseRelease } = await import("./automaticServiceAdmission");
   scheduleManualPauseRelease(assignment, { ...sample(23.0003), gpsHdop: 9 }, { departed: true, pausedAt: 1 });

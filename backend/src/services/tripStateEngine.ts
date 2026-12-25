@@ -21,7 +21,7 @@ import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { returnIntentHolds } from "./durableRideRecoveryPolicy";
 import { reconcileSilentRide } from "./abandonedRideReconciler";
-import { rideSilenceSince } from "./abandonedRideReconciliationLogic";
+import { rideSilenceSince, silencePassedIntoNewService } from "./abandonedRideReconciliationLogic";
 import { lifecycleIntakeFingerprint } from "./lifecycleIntake";
 import { reduceTripState, visitedStopIndex, type TerminalArrivalEvidence } from "./tripStateReducer";
 import { missingStopHistory } from "./rideProgressHistory";
@@ -515,20 +515,31 @@ async function retireExpiredCompletion(
   return retired.committed;
 }
 
+/** A waking bus is at an end of its return within this distance: the first fixes after a cold start can be a few hundred metres off. */
+const RETURN_END_RADIUS_M = 500;
+
 /**
- * Whether an unused automatic return woke nearer its last stop than its first:
- * the bus drove back with its tracker off, and the return would take over the
- * service that starts there. Nearer, not "at the stop", because a tracker needs
- * up to a minute after the start to report, and the empty drive back must stay
- * admin-only however late its first fix is.
+ * Whether a ride whose tracker just woke is left over from an earlier service,
+ * and would take over or hide the one that starts now:
+ * - a new service window of its route began during the silence. The clock
+ *   decides, as it does for a route change. Only a return whose bus still
+ *   stands at the return's first stop stays, because that empty drive is still
+ *   ahead and must stay admin-only;
+ * - a return that never left, whose bus is at the return's last stop: it was
+ *   driven with the tracker off.
+ * A return woken on the way within the same service is kept, so the drive back
+ * stays admin-only however late its first fix is.
  */
-function returnAlreadyMade(data: Record<string, unknown>, naturalStops: RouteStop[]): boolean {
+function isLeftoverRide(data: Record<string, unknown>, naturalStops: RouteStop[]): boolean {
+  const newService = silencePassedIntoNewService(data);
+  if (data.automaticTurnaround !== true || data.tripState !== "pre_departure") return newService;
   const direction = lifecycleDirection(data);
-  if (data.automaticTurnaround !== true || data.tripState !== "pre_departure" || !direction) return false;
-  const stops = stopsInRideDirection(naturalStops, direction);
-  if (stops.length < 2) return false;
+  const stops = direction ? stopsInRideDirection(naturalStops, direction) : [];
+  if (stops.length < 2) return newService;
   const position = { lat: Number(data.lat), lng: Number(data.lng) };
-  return haversineMeters(position, stops[stops.length - 1]) < haversineMeters(position, stops[0]);
+  const toFirst = haversineMeters(position, stops[0]), toLast = haversineMeters(position, stops[stops.length - 1]);
+  if (toLast <= RETURN_END_RADIUS_M && toLast < toFirst) return true;
+  return newService && toFirst > RETURN_END_RADIUS_M;
 }
 
 /**
@@ -539,15 +550,14 @@ function returnAlreadyMade(data: Record<string, unknown>, naturalStops: RouteSto
  * reconciler decides from the time the silence began: an abandoned ride is
  * interrupted, and a ride that reached no stop for the no-progress threshold
  * is completed; either way its live node is removed, so the next fix goes to
- * automatic admission. Any other ride drops the marker and carries on.
+ * automatic admission. A ride left over from an earlier service ends without a
+ * time limit (`isLeftoverRide`). Any other ride drops the marker and carries on.
  */
 async function settleSilentRide(data: Record<string, unknown>, naturalStops: RouteStop[], nodeRef: Reference): Promise<void> {
   const sessionId = String(data.sessionId);
   const since = rideSilenceSince(data);
-  // The mark already proves hours of silence, so this decision only guards
-  // against a ride that somebody used since: the shortest allowed limit does.
-  const outcome = returnAlreadyMade(data, naturalStops)
-    ? await reconcileSilentRide(sessionId, { returnAlreadyMade: true, thresholdMs: 60 * 60_000 })
+  const outcome = isLeftoverRide(data, naturalStops)
+    ? await reconcileSilentRide(sessionId, { leftover: true })
     : await reconcileSilentRide(sessionId);
   if (outcome === "interrupted" || outcome === "completed") {
     console.info("[TripState] Silent ride closed on its tracker's return", {
