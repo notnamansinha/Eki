@@ -27,7 +27,7 @@ integration("scheduled route switch against actual Firebase emulators", () => {
     realtime = getDatabase(app); seeder = getDatabase(seederApp);
   });
   beforeEach(async () => {
-    for (const name of ["devices", "buses", "routes", "ride_sessions", "active_rides", "_active_bus_locks"]) {
+    for (const name of ["devices", "buses", "routes", "ride_sessions", "active_rides", "_active_bus_locks", "bus_locations"]) {
       const docs = await firestore.collection(name).get();
       const batch = firestore.batch(); docs.docs.forEach(doc => batch.delete(doc.ref)); await batch.commit();
     }
@@ -82,7 +82,7 @@ integration("scheduled route switch against actual Firebase emulators", () => {
     expect(device).not.toHaveProperty("pendingAssignmentRetirement");
     expect((await firestore.collection("ride_sessions").doc("s_idle").get()).data()).toMatchObject({ status: "interrupted", interruptionReason: "route_schedule_switch" });
     expect((await seeder.ref("activeBuses/Bus01_route_02").get()).val()).toMatchObject({ retiredAssignmentRevision: 4, deviceState: "offline" });
-  });
+  }, 60_000);
 
   it("ends last evening's admin-only return, left open when the bus parked, and moves its tracker to the morning route", async () => {
     await firestore.collection("ride_sessions").doc("s_back").set({ busId: "Bus01", routeId: "route_02", driverId: "driver", status: "active",
@@ -123,10 +123,12 @@ integration("scheduled route switch against actual Firebase emulators", () => {
     expect(old).not.toHaveProperty("automaticServicePaused");
   });
 
+  // The switch reads the lock and the ride together and the completion writes both, so the emulator
+  // settles a real race by waiting for its lock timeout: one such round, and each order on its own.
   it("never ends a ride twice when it completes at the changeover: exactly one outcome is stored", async () => {
-    for (let round = 0; round < 5; round++) {
+    for (const order of ["completion first", "switch first", "at the same time"] as const) {
       await firestore.collection("devices").doc("device_01").set({ deviceId: "device_01", busId: "Bus01", routeId: "route_02", enabled: true, assignmentRevision: 3 });
-      const session = firestore.collection("ride_sessions").doc(`s_race_${round}`);
+      const session = firestore.collection("ride_sessions").doc(`s_race_${order.replaceAll(" ", "_")}`);
       const lock = firestore.collection("_active_bus_locks").doc("Bus01");
       const ride = firestore.collection("active_rides").doc("Bus01_route_02");
       await session.set({ busId: "Bus01", routeId: "route_02", driverId: "driver", status: "active", startTime: ist("05:30") });
@@ -135,19 +137,40 @@ integration("scheduled route switch against actual Firebase emulators", () => {
       await seeder.ref("activeBuses/Bus01_route_02").set({ busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3,
         status: "active", sessionId: session.id, tripState: "in_service", timestamp: ist("06:04") });
       // The worker's completion, reduced to the documents both transactions touch and guarded by the same lock.
-      const complete = firestore.runTransaction(async transaction => {
+      const complete = () => firestore.runTransaction(async transaction => {
         const [held, stored] = await Promise.all([transaction.get(lock), transaction.get(session)]);
         if (held.data()?.sessionId !== session.id || stored.data()?.status !== "active") return false;
         transaction.set(session, { status: "completed", endTime: ist("06:05") }, { merge: true });
         transaction.delete(lock); transaction.delete(ride);
         return true;
       });
-      const [outcome, completed] = await Promise.all([run(), complete]);
+      let outcome: Awaited<ReturnType<typeof run>>; let completed: boolean;
+      if (order === "completion first") { completed = await complete(); outcome = await run(); }
+      else if (order === "switch first") { outcome = await run(); completed = await complete(); }
+      else [outcome, completed] = await Promise.all([run(), complete()]);
+      if (order !== "at the same time") expect(completed).toBe(order === "completion first");
       expect(outcome).toEqual({ result: "switched", revision: 4, endedSessionId: completed ? null : session.id });
       const stored = (await session.get()).data();
       expect(stored?.status).toBe(completed ? "completed" : "interrupted");
       expect(stored?.interruptionReason).toBe(completed ? undefined : "route_schedule_switch");
       expect((await lock.get()).exists).toBe(false);
+      expect((await ride.get()).exists).toBe(false);
     }
+  }, 60_000);
+
+  it("clears the records of a ride deleted from history, and moves the tracker", async () => {
+    await firestore.collection("active_rides").doc("Bus01_route_02").set({ sessionId: "s_deleted", tripState: "in_service", hasDepartedOrigin: true });
+    await firestore.collection("_active_bus_locks").doc("Bus01").set({ sessionId: "s_deleted" });
+    expect(await run()).toEqual({ result: "switched", revision: 4, endedSessionId: null });
+    expect((await firestore.collection("_active_bus_locks").doc("Bus01").get()).exists).toBe(false);
+    expect((await firestore.collection("active_rides").doc("Bus01_route_02").get()).exists).toBe(false);
+    expect((await firestore.collection("ride_sessions").doc("s_deleted").get()).exists).toBe(false);
+  });
+
+  it("lifts an End ride early pause when it moves the tracker", async () => {
+    await firestore.collection("bus_locations").doc("Bus01").set({ automaticServicePaused: true, automaticPauseReason: "manual_end_early",
+      automaticPausedAt: ist("05:50"), automaticServiceEpoch: 4 });
+    expect(await run()).toEqual({ result: "switched", revision: 4, endedSessionId: null });
+    expect((await firestore.collection("bus_locations").doc("Bus01").get()).data()).toEqual({ automaticServicePaused: false, automaticServiceEpoch: 5 });
   });
 });

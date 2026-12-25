@@ -274,3 +274,47 @@ describe("a healthy ride whose tracker drops out for a while", () => {
     expect(session()).not.toHaveProperty("completionReason");
   });
 });
+
+describe("a return that never left its first stop, when the next service is skipped", () => {
+  const armReturn = () => {
+    Object.assign(session(), { automaticTurnaround: true, armedAt: clock });
+    fake.docs.set(`active_rides/${KEY}`, { sessionId: SESSION, tripState: "pre_departure", hasDepartedOrigin: false, updatedAt: clock });
+  };
+  /** The server wakes for its nightly tick and re-reads every live node; the tracker is still silent. */
+  async function nightlyWake() {
+    await stop!();
+    vi.setSystemTime(clock);
+    stop = startTripStateEngine();
+    const value = structuredClone(node());
+    fake.handlers.get("child_added")?.({ key: KEY, exists: () => true, val: () => structuredClone(value), ref: rtdbNode() });
+    await settle();
+  }
+
+  it("is ended when the same route starts again the next day, although the server woke in between", async () => {
+    await park(0, 6);
+    armReturn();
+    ingest(0, false); await settle();
+    const lastFix = clock;
+    clock = lastFix + 14 * 60 * MIN;
+    await nightlyWake();
+    expect(session().status).toBe("armed");
+    clock = lastFix + 22 * 60 * MIN;
+    ingest(0, false); await settle();
+    expect(session()).toMatchObject({ status: "interrupted", interruptionReason: "abandoned_session_timeout" });
+    expect(fake.docs.has(`_active_bus_locks/${BUS}`)).toBe(false);
+    expect(node()?.sessionId).toBeUndefined();
+  });
+
+  it("is kept for the next morning after one night", async () => {
+    await park(0, 6);
+    armReturn();
+    ingest(0, false); await settle();
+    const lastFix = clock;
+    clock = lastFix + 5 * 60 * MIN;
+    await nightlyWake();
+    clock = lastFix + 12.5 * 60 * MIN;
+    ingest(0, false); await settle();
+    expect(session().status).toBe("armed");
+    expect(node()).toMatchObject({ sessionId: SESSION });
+  });
+});

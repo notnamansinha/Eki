@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MANUAL_END_EARLY_PAUSE_REASON, MANUAL_PAUSE_MAX_HOLD_MS, MANUAL_PAUSE_RELEASE_RADIUS_M,
+  MANUAL_END_EARLY_PAUSE_REASON, MANUAL_PAUSE_MAX_AGE_MS, MANUAL_PAUSE_MAX_HOLD_MS, MANUAL_PAUSE_RELEASE_RADIUS_M,
   decideManualPauseRelease, manualPauseState,
 } from "./manualPauseRelease";
 
@@ -35,6 +35,15 @@ describe("decideManualPauseRelease", () => {
   });
   it("releases a bus parked at the first stop after the hold time, so it is never stranded", () => {
     expect(decideManualPauseRelease({ departed: false, pausedAt: 1_000 }, near, first, 1_000 + MANUAL_PAUSE_MAX_HOLD_MS)).toBe("release");
+  });
+  it("expires after 3 hours wherever the bus is, so the next service never starts paused", () => {
+    expect(MANUAL_PAUSE_MAX_AGE_MS).toBe(3 * 60 * 60_000);
+    for (const departed of [true, false]) {
+      expect(decideManualPauseRelease({ departed, pausedAt: 1_000 }, far, first, 1_000 + MANUAL_PAUSE_MAX_AGE_MS)).toBe("release");
+      expect(decideManualPauseRelease({ departed, pausedAt: 1_000 }, far, first, 999 + MANUAL_PAUSE_MAX_AGE_MS)).toBe(departed ? "hold" : "mark_departed");
+    }
+    // Without a pause time there is no age: only the first stop releases it.
+    expect(decideManualPauseRelease({ departed: true, pausedAt: null }, far, first, 10 * MANUAL_PAUSE_MAX_AGE_MS)).toBe("hold");
   });
   it("holds on an invalid position", () => {
     expect(decideManualPauseRelease({ departed: true, pausedAt: 1 }, { lat: NaN, lng: 0 }, first, 2)).toBe("hold");

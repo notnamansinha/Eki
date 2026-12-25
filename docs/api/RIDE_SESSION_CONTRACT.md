@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 4.4 | Current | 2026-12-25 |
+| EKI-API-003 | 4.4 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -67,7 +67,7 @@ The events in Figure 1:
 | Route window | The bus's route schedule names another of its routes when a fix arrives, and this ride on the old route is still `pending`, `armed` or `active`, whether or not it left its first stop ([automatic GNSS service](../operations/AUTOMATIC_GNSS_SERVICE.md#31-route-schedule-one-bus-on-different-routes-by-time)) | `interrupted`, `interruptionReason: "route_schedule_switch"`; the active bus lock, the progress record and a return intent this session consumed are released and the device moves to the scheduled route. The `endTime` of a departed ride is its bus's last fix. |
 | No progress | Hourly abandoned-ride reconciler: an `active` session with a record for at least one stop has no newer stop record or activation for `RIDE_NO_PROGRESS_HOURS` (default 3 h), whatever its telemetry, so it is closed 3 to 4 h after its last stop. The same check runs at once in the worker leader when the receiver of a ride under way reports again after more than 15 min of silence, before that fix can credit a stop; a ride with a stop inside the threshold continues from that fix | `completed`, `completionReason: "no_progress_timeout"`, `endTime` and `lastProgressAt` at the last stop, `noProgressHours`. The matching active bus lock and `active_rides` record are released and the bus's automatic-service epoch advances, so the next qualified fix starts a new automatic service. The bus did not reach its terminus, so no `completed_trips` record or return intent is written; a return intent this session consumed is released. The live record is retired without a pause |
 | End ride early | `POST /api/shifts/stop` (Section 5) | `interrupted`, `interruptionReason: "manual_end_early"` |
-| Inactivity | Hourly abandoned-ride reconciler: no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h); 24 h for a turnaround session that never departed. The same decision runs at once in the worker leader when the receiver reports again after such a silence | `interrupted`, `interruptionReason: "abandoned_session_timeout"`; the matching active bus lock and progress records are released |
+| Inactivity | Hourly abandoned-ride reconciler: no activity for `ABANDONED_RIDE_THRESHOLD_HOURS` (default 12 h); 16 h for a turnaround session that never departed. The same decision runs at once in the worker leader when the receiver reports again after such a silence | `interrupted`, `interruptionReason: "abandoned_session_timeout"`; the matching active bus lock and progress records are released |
 | Lost race | Two starts for the same bus; the loser created its session but could not claim the live record | `failed`, `failureReason: "shift_conflict"`; its active bus lock is released |
 
 A session's direction never changes once resolved, and a session restored after a backend or device outage keeps its stored direction.

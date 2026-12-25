@@ -26,6 +26,7 @@ vi.mock("../lib/firebaseAdmin", () => {
   };
 });
 import { startAbandonedRideReconciler } from "./abandonedRideReconciler";
+import { sweepRidesNow } from "../lib/rideSweep";
 
 const staleNode = () => ({ Bus01_route_01: { status: "active", tripState: "in_service", sessionId: "s1", timestamp: 1 } });
 
@@ -50,6 +51,33 @@ describe("hourly abandoned-ride reconciler", () => {
     expect(state.sessionReads).toBe(1);
     expect(log.mock.calls.filter(([message]) => message === "[RideReconciliation] Stale live nodes")).toHaveLength(2);
     stop();
+  });
+
+  it("lets the worker tick run a sweep and learn how it ended, joining one already in flight", async () => {
+    vi.useFakeTimers();
+    state.nodes = {};
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const passes = () => log.mock.calls.filter(([message]) => message === "[RideReconciliation] Page complete").length;
+    expect(sweepRidesNow()).toBeNull(); // not the leader
+    const stop = startAbandonedRideReconciler();
+    const joined = sweepRidesNow();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await joined).toBe(true);
+    expect(passes()).toBe(1); // the startup sweep, not a second one
+    const next = sweepRidesNow();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await next).toBe(true);
+    expect(passes()).toBe(2);
+    for (const failure of ["pageFails", "rootFails"] as const) {
+      state[failure] = true;
+      const failed = sweepRidesNow();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await failed).toBe(false);
+      state[failure] = false;
+    }
+    stop();
+    expect(sweepRidesNow()).toBeNull();
   });
 
   it("still runs the stale live node pass when an abandoned-session page fails", async () => {

@@ -820,6 +820,9 @@ function liveAtStopIndex(data: Record<string, unknown>): number | null {
     Number.isSafeInteger(record.index) && Number(record.index) >= 0 ? Number(record.index) : null;
 }
 
+/** The engine handles a live fix within seconds of its receipt; an older one is a replay. */
+const REPLAYED_FIX_AGE_MS = 60_000;
+
 /** Serializes the durable active-ride lifecycle write for one ride. */
 function persistActiveRideLifecycle(
   data: Record<string, unknown>,
@@ -868,6 +871,11 @@ function persistActiveRideLifecycle(
     delayUpdatedAt,
   };
   const fingerprint = JSON.stringify(state);
+  // A server that wakes re-reads every live node. The last fix of a tracker that
+  // went silent before the server slept is saved again then, but is not ride
+  // activity: refreshing updatedAt would keep a ride nobody runs open for longer.
+  const receivedAt = Number(data.backendReceivedAt ?? data.receivedAt);
+  const replayed = receivedAt > 0 && Date.now() - receivedAt > REPLAYED_FIX_AGE_MS;
 
   return activeRideWrites.enqueue(documentId, fingerprint, async () => {
     const activeRideRef = db.collection("active_rides").doc(documentId);
@@ -934,7 +942,7 @@ function persistActiveRideLifecycle(
                 delayUpdatedAt: durableRevision,
               }
             : {}),
-          updatedAt: FieldValue.serverTimestamp(),
+          ...(replayed && sameSession && durable?.updatedAt ? {} : { updatedAt: FieldValue.serverTimestamp() }),
         }, { merge: true });
         return checkpoint;
       });

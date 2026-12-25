@@ -3,7 +3,8 @@
  * which its tracker runs one of the bus's assigned routes. For example
  * route_01 from 06:00 to 12:00 and route_02 from 17:00 to 21:00. A tracker
  * whose fix arrives inside a window for another route is moved to that route
- * once the bus has no ride in progress (`services/scheduledRouteSwitch.ts`).
+ * at once, and a ride still open on the old route is ended
+ * (`services/scheduledRouteSwitch.ts`).
  * Outside every window the tracker stays on the route it last ran.
  */
 export interface RouteWindow {

@@ -269,6 +269,20 @@ describe("the first ride after a scheduled route switch", () => {
     expect(live.Bus01_route_02.automaticServiceState).toBe("awaiting_return");
   });
 
+  it("starts the next service although an admin ended the last ride early half an hour before the window", async () => {
+    vi.setSystemTime(ist("16:30"));
+    returnArmedOn(MORNING, Date.now());
+    docs.ride_sessions = { ended: { status: "interrupted", interruptionReason: "manual_end_early", busId: "Bus01", routeId: MORNING, endTime: Date.now() } };
+    docs.active_rides = {}; docs._active_bus_locks = {};
+    docs.bus_locations.Bus01 = { automaticServiceEpoch: 6, automaticServicePaused: true, automaticPauseReason: "manual_end_early", automaticPausedAt: Date.now() };
+    vi.setSystemTime(ist("17:00"));
+    expect(await move(MORNING, EVENING)).toMatchObject({ result: "switched", endedSessionId: null });
+    await admit(EVENING, 4);
+    expect(openRides()).toHaveLength(1);
+    expect(openRides()[0][1]).toMatchObject({ busId: "Bus01", routeId: EVENING });
+    expect(live[`Bus01_${EVENING}`].automaticServicePaused).not.toBe(true);
+  });
+
   it("moves once and starts one ride when the switch is retried and races fixes on both routes", async () => {
     vi.setSystemTime(ist("17:00") + 5_000);
     returnArmedOn(MORNING, Date.now());
