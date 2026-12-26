@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 5.8 | Current | 2026-12-26 |
+| EKI-ARC-003 | 5.9 | Current | 2026-12-26 |
 
 ## 1. Introduction
 
@@ -335,12 +335,12 @@ The firmware runs on an ESP32 with a u-blox GNSS receiver on UART. Behaviour and
 
 | Task | Core | Responsibility | Source |
 |---|---|---|---|
-| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2518`, `main.cpp:540`, `main.cpp:111` |
-| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2503` |
-| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2498`, `main.cpp:123`, `telemetry_policy.h:589-590` |
-| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2489` |
+| Arduino `loop()` | Arduino loop task | Reads NMEA bytes, evaluates telemetry every 1 s, queues fixes and the single GNSS-loss packet, writes the encrypted checkpoint at most every 10 s when it queues a fix, drives the status LED and feeds the 25 s watchdog | `hardware/src/main.cpp:2587`, `main.cpp:548`, `main.cpp:119` |
+| `telemetry-publisher` | 0 | Sends the newest fresh queued fix over HTTPS, compacts acknowledged fixes and schedules retries | `main.cpp:2572` |
+| `diagnostic-http` | 0 | Diagnostics report 30 s after boot, then every 30 min while healthy and every 5 min while a fault is active | `main.cpp:2567`, `main.cpp:131`, `telemetry_policy.h:589-590` |
+| `firmware-maintenance` | 0 | Signed firmware checks and installation; fleet builds only | `main.cpp:2558` |
 
-The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:122`, `main.cpp:268`).
+The fix queue holds 100 entries in RTC memory that survives warm resets (`main.cpp:130`, `main.cpp:276`).
 
 ### 6.2 Modules
 
@@ -351,7 +351,7 @@ The fix queue holds 100 entries in RTC memory that survives warm resets (`main.c
 | `include/telemetry_policy.h` | Capture thresholds, motion hysteresis, HTTP timeouts and retry policy | 1 s evaluation and heartbeats, 3-reading motion confirmation, 1 s connect, 1.5 s request timeout (6 s for the first request after boot or after a failure), 10 s TLS handshake, retry 1 to 30 s, 55 s freshness margin (`hardware/include/telemetry_policy.h:48`) |
 | `include/telemetry_queue.h` | Fixed-capacity ordered ring with newest-first delivery and acknowledgement compaction | Capacity set in `main.cpp` |
 | `include/clock_policy.h` | GNSS and NTP clock discipline | 60 s GNSS refresh, 1.5 s correction threshold |
-| `include/connectivity_policy.h` | Wi-Fi retry and fault codes | Retry 5 to 60 s |
+| `include/connectivity_policy.h` | Wi-Fi retry and fault codes | Retry 5 to 15 s, or to 60 s while joined without an address |
 | `include/dns_resolution_policy.h`, `include/bounded_dns_resolver.h` | One-slot DNS with a 1 s caller wait ([DNS cold connect](../hardware/DNS_COLD_CONNECT.md)) | 1 s budget |
 | `include/http_response.h` | Bounded response draining for connection reuse ([HTTPS response reuse](../hardware/HTTPS_RESPONSE_REUSE.md)) | 1024-byte body, 1 s drain |
 | `include/json_payload.h` | Complete-payload check before send | None |
@@ -439,8 +439,8 @@ Environment variables and their defaults are listed in [configuration](../CONFIG
 | Navigation network budget in the service worker | 2.5 s | `frontend/src/sw.js:77` |
 | Passenger Live routes sheet on touch screens | 450 ms rise guard; used only when at least 56 px of the panel would be hidden | `frontend/src/components/passenger/PassengerWorkspace.tsx:125` |
 | Browser live retry | 1 s to 30 s, equal jitter | `frontend/src/lib/liveBusRetry.ts:1` |
-| Firmware fix queue | 100 fixes | `hardware/src/main.cpp:122` |
-| Firmware watchdog | 25 s | `hardware/src/main.cpp:111` |
+| Firmware fix queue | 100 fixes | `hardware/src/main.cpp:130` |
+| Firmware watchdog | 25 s | `hardware/src/main.cpp:119` |
 
 ## 10. Design rationale
 

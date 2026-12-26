@@ -10,6 +10,9 @@ namespace connectivity {
 
 constexpr uint32_t WIFI_RETRY_BASE_MS = 5000;
 constexpr uint32_t WIFI_RETRY_MAX_MS = 60000;
+// Without an access point there is nothing to interrupt, and the vehicle powers
+// the radio, so an absent hotspot is looked for often.
+constexpr uint32_t WIFI_ABSENT_RETRY_MAX_MS = 15000;
 
 inline bool wifiLinkUsable(bool statusConnected, bool accessPointPresent) {
   return statusConnected && accessPointPresent;
@@ -38,10 +41,13 @@ public:
     }
   }
 
-  bool attemptDue(uint32_t nowMs) const {
+  /** `associated`: joined, but still waiting for an address. A retry drops that join. */
+  bool attemptDue(uint32_t nowMs, bool associated = false) const {
     if (!outageActive_) return false;
     if (completedAttempts_ == 0) return true;
-    return nowMs - lastAttemptAt_ >= wifiRetryDelayMs(completedAttempts_);
+    const uint32_t delayMs = wifiRetryDelayMs(completedAttempts_);
+    return nowMs - lastAttemptAt_ >=
+      (associated ? delayMs : std::min<uint32_t>(delayMs, WIFI_ABSENT_RETRY_MAX_MS));
   }
 
   void recordAttempt(uint32_t nowMs) {

@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-004 | 1.4 | Current | 2026-12-22 |
+| EKI-PKG-004 | 1.5 | Current | 2026-12-24 |
 
 ## 1. Purpose
 
@@ -32,7 +32,8 @@ The value rules and the procedure that fills `secrets.h` are in the [hardware gu
 | `checkpoint_journal.h` | Append-only ring of 128-byte authenticated checkpoint records | `test_checkpoint_journal` |
 | `reset_stats.h` | Reset-reason counters kept in RTC memory | `test_reset_stats` |
 | `dns_resolution_policy.h` | Single-slot DNS state with the 1 s caller budget and network epochs | `test_dns_resolution_policy` |
-| `uplink_recovery_policy.h` | Detects Wi-Fi that is up without internet, decides when to rejoin Wi-Fi or restart, and keeps the outage totals in RTC memory | `test_uplink_recovery_policy` |
+| `uplink_recovery_policy.h` | Detects Wi-Fi that is up without internet, decides when to rejoin Wi-Fi, reboot the hotspot or restart, and keeps the outage totals in RTC memory | `test_uplink_recovery_policy` |
+| `hotspot_admin.h` | Login and reboot messages of the bus hotspot's admin page, a 1 KB cap on the answer, session validation, and the check that the password goes only to the configured hotspot | `test_hotspot_admin` |
 | `boot_warmup_policy.h` | One unauthenticated `GET /live` per boot once the station link is up (#591 D4): the path, the 1 s connect and 6 s response limits, and the once-per-boot latch | `test_boot_warmup_policy` |
 
 ## 4. Platform adapters

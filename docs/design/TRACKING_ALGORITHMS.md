@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-004 | 5.9 | Current | 2026-12-26 |
+| EKI-ARC-004 | 5.10 | Current | 2026-12-26 |
 
 ## 1. Introduction
 
@@ -108,7 +108,7 @@ When a provisional anchor is replaced, the ingest transaction also removes `rout
 
 An implausible fix is not dropped. The node keeps the previous accepted coordinates with `speed: 0` and `motionState: uncertain`, and stores the raw fix in `rawLocation` (`deviceTelemetryService.ts:880-892`). Reacquisition progress is kept in `plausibilityReacquisition` until the third fix is accepted.
 
-When GNSS is lost, the firmware sends one packet at the last position with HDOP 99 and `motionState: uncertain` (`hardware/src/main.cpp:2256`). The backend accepts it so that browsers learn of the loss, but it never replaces an existing anchor (`deviceTelemetryService.ts:898`). Otherwise the first good fixes after GNSS returns would be held as jumps from a stationary, untrusted point.
+When GNSS is lost, the firmware sends one packet at the last position with HDOP 99 and `motionState: uncertain` (`hardware/src/main.cpp:2325`). The backend accepts it so that browsers learn of the loss, but it never replaces an existing anchor (`deviceTelemetryService.ts:898`). Otherwise the first good fixes after GNSS returns would be held as jumps from a stationary, untrusted point.
 
 ### 3.4 Derived fields
 

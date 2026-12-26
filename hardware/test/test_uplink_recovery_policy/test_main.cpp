@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "uplink_recovery_policy.h"
@@ -23,12 +24,14 @@ UplinkStats freshStats() {
 
 // Drives one publisher second: the link state, then an optional send result.
 enum class Send { None, Fail, Answer };
-Action step(UplinkSupervisor &uplink, UplinkStats &stats, uint32_t now, bool link, Send send) {
+Action step(UplinkSupervisor &uplink, UplinkStats &stats, uint32_t now, bool link, Send send,
+            bool canRebootHotspot = false) {
   uplink.observeLink(link, now, stats);
   if (send == Send::Fail) uplink.recordTransportFailure(now);
   if (send == Send::Answer) uplink.recordBackendAnswer(stats);
-  const Action action = uplink.dueAction(link, now, stats);
+  const Action action = uplink.dueAction(link, now, stats, canRebootHotspot);
   if (action == Action::RejoinWifi) uplink.recordRejoin(now, stats);
+  if (action == Action::RebootHotspot) uplink.recordHotspotReboot(now, stats);
   return action;
 }
 }  // namespace
@@ -162,6 +165,82 @@ void test_a_failure_from_before_a_gnss_gap_does_not_date_the_next_one() {
   TEST_ASSERT_UINT32_WITHIN(2 * SECOND, REJOIN_AFTER_MS, firstActionAt - failingAgainAt);
 }
 
+// The hotspot has Wi-Fi but no mobile data: reboot it before restarting the board.
+void test_stuck_uplink_reboots_the_hotspot_before_the_board() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  step(uplink, stats, 0, true, Send::Answer);
+  uint32_t rebootAt = 0, restartAt = 0, reboots = 0;
+  for (uint32_t s = 1; s <= 65 * 60 && restartAt == 0; ++s) {
+    const Action action = step(uplink, stats, s * SECOND, true, Send::Fail, true);
+    if (action == Action::RebootHotspot && ++reboots == 1) rebootAt = s * SECOND;
+    if (action == Action::RestartDevice) restartAt = s * SECOND;
+  }
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, HOTSPOT_REBOOT_AFTER_MS, rebootAt);
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, RESTART_AFTER_MS, restartAt);
+  // It gets the rest of that time to come back; a second reboot would undo the first.
+  TEST_ASSERT_EQUAL_UINT32(1, reboots);
+}
+
+void test_the_hotspot_is_never_rebooted_without_its_login() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  for (uint32_t s = 0; s <= 65 * 60; ++s) {
+    TEST_ASSERT_TRUE(step(uplink, stats, s * SECOND, true, Send::Fail, false) != Action::RebootHotspot);
+  }
+}
+
+void test_a_working_or_absent_hotspot_is_not_rebooted() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  uint32_t now = 0;
+  for (; now < 3600 * SECOND; now += SECOND) {
+    TEST_ASSERT_TRUE(step(uplink, stats, now, true, Send::Answer, true) == Action::None);
+  }
+  // Without Wi-Fi there is nothing to send the command over.
+  for (const uint32_t end = now + 30 * 60 * SECOND; now < end; now += SECOND) {
+    TEST_ASSERT_TRUE(step(uplink, stats, now, false, Send::None, true) != Action::RebootHotspot);
+  }
+}
+
+// A hotspot that lost power joins Wi-Fi before it has mobile data. Its own start
+// must not count against it, however long it was off.
+void test_a_hotspot_that_just_came_back_is_not_rebooted_at_once() {
+  UplinkStats stats = freshStats();
+  UplinkSupervisor uplink;
+  uint32_t now = 0;
+  step(uplink, stats, now, true, Send::Answer, true);
+  for (int s = 0; s < 8 * 60; ++s) step(uplink, stats, now += SECOND, false, Send::None, true);
+  const uint32_t linkUpAt = now;
+  uint32_t rebootAt = 0;
+  while (rebootAt == 0 && now < linkUpAt + 10 * MINUTE) {
+    if (step(uplink, stats, now += SECOND, true, Send::Fail, true) == Action::RebootHotspot) rebootAt = now;
+  }
+  TEST_ASSERT_UINT32_WITHIN(2 * SECOND, REJOIN_AFTER_MS, rebootAt - linkUpAt);
+}
+
+// No signal for hours: each reboot costs the minute or two in which it could return.
+void test_hotspot_reboots_back_off_across_board_restarts() {
+  UplinkStats stats = freshStats();
+  uint32_t total = 0, last = 0, reboots = 0, shortestLateGap = UINT32_MAX;
+  while (total < 6 * 3600) {
+    UplinkSupervisor uplink;  // RAM is new after each restart; stats are not.
+    for (uint32_t s = 0; total < 6 * 3600; ++s, ++total) {
+      const Action action = step(uplink, stats, s * SECOND, true, Send::Fail, true);
+      if (action == Action::RebootHotspot) {
+        if (++reboots > 3) shortestLateGap = std::min(shortestLateGap, total - last);
+        last = total;
+      }
+      if (action == Action::RestartDevice) { stats.recordRestart(); ++total; break; }
+    }
+  }
+  TEST_ASSERT_TRUE(reboots >= 5 && reboots <= 12);
+  TEST_ASSERT_TRUE(shortestLateGap >= 20 * 60);
+  UplinkSupervisor uplink;
+  uplink.recordBackendAnswer(stats);
+  TEST_ASSERT_EQUAL_UINT32(HOTSPOT_REBOOT_AFTER_MS, hotspotRebootDelayMs(stats.hotspotRebootsSinceDelivery));
+}
+
 void test_restarts_back_off_and_reset_after_delivery() {
   UplinkStats stats = freshStats();
   uint32_t previous = 0;
@@ -250,6 +329,11 @@ int main(int, char **) {
   RUN_TEST(test_wifi_down_is_counted_apart_and_does_not_rejoin);
   RUN_TEST(test_a_hotspot_that_just_came_back_is_given_time);
   RUN_TEST(test_a_failure_from_before_a_gnss_gap_does_not_date_the_next_one);
+  RUN_TEST(test_stuck_uplink_reboots_the_hotspot_before_the_board);
+  RUN_TEST(test_the_hotspot_is_never_rebooted_without_its_login);
+  RUN_TEST(test_a_working_or_absent_hotspot_is_not_rebooted);
+  RUN_TEST(test_a_hotspot_that_just_came_back_is_not_rebooted_at_once);
+  RUN_TEST(test_hotspot_reboots_back_off_across_board_restarts);
   RUN_TEST(test_restarts_back_off_and_reset_after_delivery);
   RUN_TEST(test_millis_rollover_does_not_trigger_or_hide_an_action);
   RUN_TEST(test_a_long_gap_between_observations_is_not_booked_as_outage);

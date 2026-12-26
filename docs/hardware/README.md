@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-PKG-003 | 1.9 | Current | 2026-12-22 |
+| EKI-PKG-003 | 1.10 | Current | 2026-12-24 |
 
 ## 1. Purpose
 
@@ -108,6 +108,7 @@ The firmware's only configuration source is the ignored file `include/secrets.h`
 | `DEVICE_SECRET` | One-time secret printed by the provisioning command (43 base64url characters) | 20 to 128 characters from the same set |
 | `BACKEND_URL` | Backend origin, for example `https://<backend-host>` | `http://` or `https://`, at most 256 characters, printable ASCII, no path, query, fragment or `@`. Fleet builds accept only `https://`, checked at compile time and at boot. |
 | `BACKEND_ROOT_CA` | PEM root certificate that issues the backend certificate, with line breaks written as `\n` | At most 3,072 bytes with `BEGIN CERTIFICATE` and `END CERTIFICATE` markers. Required for `https://`, ignored for `http://`. |
+| `HOTSPOT_ADMIN_PASSWORD`, `HOTSPOT_ADMIN_HOST` | Optional. Admin page password and address of the bus hotspot, so that the tracker can reboot it when it has no internet | An empty or missing password turns this off; the address defaults to `192.168.1.1` |
 
 The template's Wi-Fi and device definitions are placeholders. Its `BACKEND_URL` is the origin of the Cloud Run staging service, `https://eki-backend-staging-449313371438.asia-south2.run.app`, and its `BACKEND_ROOT_CA` is GTS Root R1, valid until 2036-06-22. The service certificate chains through Google Trust Services WR2 to that root. Keep both values for a staging tracker. For any other backend, replace `BACKEND_URL` and set `BACKEND_ROOT_CA` to the root that issues that backend's certificate, for example for a tunnel origin ([ngrok tunnel](../operations/NGROK_TUNNEL.md#5-provision-tls-trust-in-the-firmware)). The firmware calls this origin directly and appends the `/api/devices/...` paths itself.
 
@@ -213,7 +214,7 @@ The [telemetry contract](HARDWARE_TELEMETRY.md) is authoritative for these value
 | Queue | 100 samples in RTC memory, newest sent first, oldest dropped when full, samples older than 55 s discarded | [Queue and expiry](HARDWARE_TELEMETRY.md#44-queue-ordering-and-expiry) |
 | Telemetry retry | 250 ms to 2 s after transport errors; 1 s doubling to 30 s after repeated server errors, counting only failures that were not transport errors; at least `Retry-After` on 503 (at most 5 s); 60 s after 403, 404 or 429 without `Retry-After`; 30 s after other rejections | [Response handling](HARDWARE_TELEMETRY.md#24-response-handling) |
 | Telemetry read timeout | 1.5 s after an accepted request; 6 s for the first request after boot or after any failure | [Timing and limits](HARDWARE_TELEMETRY.md#5-timing-and-limits) |
-| Wi-Fi retry | First attempt at once, then 5 s doubling to 60 s, indefinitely | [Timing and limits](HARDWARE_TELEMETRY.md#5-timing-and-limits) |
+| Wi-Fi retry | First attempt at once, then after 5 and 10 s and every 15 s; up to 60 s apart while joined without an address | [Timing and limits](HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Task watchdog | 25 s, panic and restart | [Timing and limits](HARDWARE_TELEMETRY.md#5-timing-and-limits) |
 | Remote diagnostics | First at 30 s of uptime, then every 30 min while healthy and every 5 min while a fault is active | [Remote diagnostics](HARDWARE_TELEMETRY.md#33-remote-diagnostics) |
 | Flash checkpoint | First captured fix after boot, then at most every 10 s | [Cold power recovery](COLD_POWER_RECOVERY.md) |
@@ -253,7 +254,7 @@ OTA never changes the bootloader, the partition table or eFuses. The application
 | Repeated `[WiFi] Station retry` lines | Wrong SSID or passphrase, 5 GHz-only network, or no coverage | Network settings against `secrets.h` | Correct and reflash, or move into 2.4 GHz coverage |
 | Wi-Fi and GNSS connected, but nothing reaches the backend; `[Clock] GNSS correction rejected` or `[Clock] NTP correction rejected` | GNSS and NTP time disagree by more than 1.5 s | Receiver UTC; UDP access to `pool.ntp.org` and `time.google.com` | Restore a consistent time source. The firmware retries NTP every 60 s while the disagreement lasts. |
 | `[HTTPS] Transport failure <code> (<reason>)` | Backend unreachable, `localhost` URL, wrong root CA, ECDSA server certificate, or wrong clock | Reach the backend `GET /health` from the same network; check the certificate key type and issuer | Fix the network, URL, CA or certificate. Never disable certificate validation. |
-| `[WiFi] Connected.`, then `[HTTPS] Transport failure` for minutes and `[Uplink]` lines; in diagnostics `noInternetMs` grows and `wifiDownMs` does not | The hotspot keeps its Wi-Fi up without mobile data: no data pack, no signal, or a stuck session after a recharge | Join the hotspot with a phone and open a web page | Recharge, then switch the hotspot off and on. The firmware rejoins Wi-Fi after 2 min and restarts itself after 12 min, but it cannot restart the hotspot. |
+| `[WiFi] Connected.`, then `[HTTPS] Transport failure` for minutes and `[Uplink]` lines; in diagnostics `noInternetMs` grows and `wifiDownMs` does not | The hotspot keeps its Wi-Fi up without mobile data: no data pack, no signal, or a stuck session after a recharge | Join the hotspot with a phone and open a web page | Recharge, then switch the hotspot off and on. The firmware rejoins Wi-Fi after 2 min, reboots the hotspot after 5 min if `HOTSPOT_ADMIN_PASSWORD` is set in `secrets.h`, and restarts itself after 12 min. |
 | The tracker drops out and returns about a minute later with a new public IP; diagnostics show a small `uptimeMs` and `resetReason` `power-on` or `brownout` | Tracker and hotspot lost the same 5 V supply | Measure 5 V at the hotspot while the engine is cranked | Give both a supply that holds 5 V through cranking and is rated for the hotspot's peak current |
 | `[HTTPS] Telemetry rejected (HTTP 400)` | Timestamp outside the backend window or schema mismatch | Clock lines in the serial log; deployed backend version | Restore clock agreement; deploy a backend that accepts the nine-field schema |
 | Three LED pulses; HTTP 401 | Wrong `DEVICE_ID` or `DEVICE_SECRET`, or the device is disabled | Device record in the registry | Reprovision and reflash, or re-enable the device; then restart the board |

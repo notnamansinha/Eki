@@ -6,6 +6,11 @@
 #define WIFI_PASS "replace-with-wifi-password"
 #define DEVICE_ID "replace-with-device-id"
 #define DEVICE_SECRET "replace-me"
+// Optional: admin page password and address of the bus hotspot. With it, the
+// tracker reboots a hotspot that has Wi-Fi but no internet. Leave the password
+// empty to turn that off.
+#define HOTSPOT_ADMIN_PASSWORD ""
+#define HOTSPOT_ADMIN_HOST "192.168.1.1"
 // Use a stable hostname. Trust its issuing root CA rather than its renewable
 // leaf certificate so normal certificate renewal does not require reflashing.
 // The values below target the Cloud Run staging backend (eki-backend-staging,
