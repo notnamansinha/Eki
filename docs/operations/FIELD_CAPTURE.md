@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-008 | 1.1 | Current | 2026-11-07 |
+| EKI-OPS-008 | 1.2 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -29,7 +29,7 @@ What a capture can show depends on the ride state. A moving trace without a ride
 
 1. In Live Ops, confirm the device, bus and route. In Fleet & People, confirm the bus's route and its single operator. Expected: the IDs match.
 2. Power the device at the route origin. Expected: the service starts by itself and the Live Ops card changes from `Service setup pending` to `Direction Pending`, `Awaiting Stop 1` or `In Service` ([automatic GNSS service](AUTOMATIC_GNSS_SERVICE.md#2-lifecycle)). Record the session ID. If the card shows `Tracking paused`, use `Resume tracking`. An online marker or a moving speed alone is not a started service.
-3. Let direction resolve from a stopped fix within 10 m of the origin stop. Without one, the backend needs at least three fresh, reliable moving fixes covering 30 m along one unambiguous first leg; until then direction stays pending. Do not force a direction or invent coordinates.
+3. Let direction resolve from a stopped fix within 10 m of the origin stop. Without one, the backend needs at least three fresh, reliable moving fixes covering 30 m along one unambiguous first leg, or, when the ride is first heard later on the route, 600 m of travel one way along it; until then direction stays pending. Do not force a direction or invent coordinates.
 4. Open the Admin and Passenger views with `?telemetryTrace=1` in the URL and keep each tab open without refreshing. Use `Download telemetry trace` in each tab before and after the run, and note which tab was in the foreground ([browser telemetry trace](BROWSER_TELEMETRY_TRACE.md)).
 5. Record the source commit and any uncommitted diff, the build hashes, the receiver and antenna setup, sky conditions and any independent position reference. A hash computed on the laptop does not prove what is flashed. The identity fields are listed in [field acceptance](../../qa/FIELD_ACCEPTANCE.md).
 6. Confirm that the backend receives fresh fixes from the device. Record a stopped baseline and the start time. Keep the USB connection, hotspot and laptop awake. Name the person responsible for physical actions and note every intentional disconnect or stop.

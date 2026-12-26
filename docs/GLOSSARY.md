@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-GEN-006 | 5.1 | Current | 2026-12-15 |
+| EKI-GEN-006 | 5.2 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -38,7 +38,7 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | Bus | A record in the Firestore `buses` collection with its assigned routes. The user interface calls it a vehicle. |
 | Carriageway | One side of a divided road. Traffic keeps left and stops are pinned on the forward bus's left, so on a forward ride the backend does not credit a stop that lies more than 6 m to the right of a moving bus: that stop is on the opposite carriageway. A reverse ride passes the same pins from the other carriageway and is not gated. |
 | Claims | Custom fields in a Firebase Auth ID token that only the backend sets: `role`, `admin`, `driverId`, `assignedBusId` and `authorizationVersion`. Security rules and backend middleware trust these, never the Firestore profile. |
-| `completed` | The trip state and ride-session status after the bus reaches the final stop and stopped fixes there span `TERMINAL_ARRIVAL_CONFIRMATION_MS` (default 10 s). |
+| `completed` | The trip state and ride-session status after the bus reaches the final stop and stopped fixes there span `TERMINAL_ARRIVAL_CONFIRMATION_MS` (default 10 s), or after it is found driving back (see Turned back). |
 | CSP | Content Security Policy: the `Content-Security-Policy` header in `firebase.json` that limits where the web app may load scripts from and connect to. The build regenerates its script hashes (`scripts/update-csp.mjs`). |
 | Deadline | The time budget for one telemetry request: 8 s for the response and 5 s per stage (`backend/src/lib/executionDeadline.ts`). Work not yet dispatched when it expires is dropped and the device receives 503; see [telemetry deadlines](operations/TELEMETRY_DEADLINES.md). |
 | Device | An ESP32 tracker with a NEO-M8N GNSS receiver, identified by its `DEVICE_ID`. |
@@ -103,10 +103,11 @@ Terms are sorted alphabetically, ignoring case and backticks.
 | Staging service manifest | `deploy/cloud-run/staging.service.yaml`, the Knative service definition of `eki-backend-staging`: scaling, probes and the non-secret environment. The `deploy-backend-staging` job fills its placeholders (image digest, runtime service account, traffic and source commit) with `envsubst` and applies it with `gcloud run services replace`. Secrets come from Secret Manager. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md). |
 | Stop evidence | How a passed stop was established, as recorded in ride history: `gnss_progress` (observed arrival), `passed_unobserved`, `skipped_gnss_gap` or `recovered_checkpoint`. |
 | Telemetry | The HTTPS requests a device sends to `POST /api/devices/<deviceId>/telemetry`, each carrying one fix. |
-| Terminal arrival confirmation | The rule that a ride completes only after reliable stopped fixes at the final stop span `TERMINAL_ARRIVAL_CONFIRMATION_MS`. |
+| Terminal arrival confirmation | The rule that an arrival at the final stop completes a ride only after reliable stopped fixes at the final stop span `TERMINAL_ARRIVAL_CONFIRMATION_MS`. |
 | Transit artwork | The painted portrait and landscape backgrounds behind the landing page and the passenger workspace. `frontend/src/components/shared/TransitArtwork.tsx` offers six WebP files in `frontend/public/images/`, three widths for each orientation, and the browser picks one by orientation and pixel density. `scripts/optimize-transit-artwork.mjs` derives them from the PNG sources in `docs/design/transit-artwork/`; see [transit artwork delivery](context-docs/TRANSIT_ARTWORK.md). |
 | Trip state | The lifecycle field `tripState` on a live record: `pre_departure`, `in_service` or `completed`. |
 | Turnaround | The start of the return trip after a completed ride. After `AUTOMATIC_TURNAROUND_DWELL_MS`, a fresh stopped fix within 120 m of the terminal arms a session in the opposite direction (the same direction on a loop route), marked `automaticTurnaround: true`. The return can arm for 30 min, or later while the bus is back at the terminal; after that the bus returns to normal automatic service. |
+| Turned back | A passenger ride whose bus has driven 600 m back along its route: it has been to the final stop while the tracker was off, or turned round before it. The ride completes with `completionReason: "turned_back"` and the way back is admin-only ([automatic GNSS service](operations/AUTOMATIC_GNSS_SERVICE.md)). |
 | Wake-on-traffic | The way the staging backend runs while it has no minimum instance: the first request after an idle period, normally the first telemetry from a tracker, starts an instance, and that instance runs the workers until it idles and closes. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts). |
 | Worker | The background work that runs in the one backend process holding the lease: the trip state engine, the passenger projection, stale-bus sweeping, abandoned-ride cleanup, fleet authorization reconciliation, retention and privacy deletion. |
 | Worker window | Retired. It was the 06:00 to 22:00 IST period in which two Cloud Scheduler jobs kept one staging instance up. The jobs are retired and the service minimum is pinned to 0; the service runs wake-on-traffic, request-billed. See [staging runtime configuration](operations/STAGING_RUNTIME_CONFIG.md#2-project-facts) and [issue #573](https://github.com/notnamansinha/Eki/issues/573). |

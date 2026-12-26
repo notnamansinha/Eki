@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-009 | 5.5 | Current | 2026-12-26 |
+| EKI-OPS-009 | 5.6 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -19,7 +19,7 @@ stateDiagram-v2
     Blocked --> NoSession: records repaired
     NoSession --> Pending: qualified fix
     Pending --> InService: bus leaves stop 1
-    InService --> Completed: confirmed stop at the final stop
+    InService --> Completed: confirmed stop at the final stop, or found driving back
     Completed --> Pending: turnaround wait, then stopped fix at the final stop (return service)
     Completed --> NoSession: return window passed and the bus is away from the final stop, or return no longer possible
     Blocked --> NoSession: return window passed or return no longer possible
@@ -38,7 +38,7 @@ Figure 1. Service lifecycle. `NoSession` is `Service setup pending`, `Blocked` i
 | `Awaiting Stop 1` | Direction known; the bus has not left stop 1 (trip state `pre_departure`) |
 | `In Service` | The bus has left stop 1 (trip state `in_service`) |
 | `Service paused` | A session exists but no location update arrived for 30 s, or the device is offline (Section 5) |
-| `Completed` | The bus confirmed its stop at the final stop |
+| `Completed` | The bus confirmed its stop at the final stop, or was found driving back along its route |
 | `Awaiting return service` | The outbound ride completed; the return service has not started yet. Ends by itself when the return window passes (Section 4) |
 | `Tracking paused` | An administrator ended the ride early; no new service starts until the bus next reports from within 100 m of the route's first stop (after it has left it), or `Resume tracking` |
 | `Offline` | No session and no fresh location from the device |
