@@ -371,6 +371,41 @@ describe("a return that never left its first stop, when the next service is skip
     expect(node()).toMatchObject({ sessionId: SESSION, tripState: "in_service", adminOnlyReturn: false });
   });
 
+  // That ride is the coming service's own: neither a new window nor waking near its last stop makes it a leftover.
+  it("completes a passenger ride the turnaround armed when the whole drive was in a dropout", async () => {
+    await park(0, 6);
+    armReturn();
+    node().adminOnlyReturn = false;
+    ingest(0, false); await settle();
+    clock += 60 * MIN;
+    await drive(LAST * SPACING_M - 300, LAST * SPACING_M);
+    await park(LAST * SPACING_M, 60);
+    expect(session().status).toBe("completed");
+    expect(session()).not.toHaveProperty("completionReason");
+  });
+  it.each([0.4, 0.95])("keeps a passenger ride armed the evening before when the next service is first heard %d of the way", async part => {
+    await park(0, 6);
+    armReturn();
+    node().adminOnlyReturn = false;
+    ingest(0, false); await settle();
+    clock += 20 * 60 * MIN;
+    serviceStart = clock - 60 * MIN;
+    await drive(part * LAST * SPACING_M, part * LAST * SPACING_M + 90);
+    expect(session().status).toBe("active");
+    expect(node()).toMatchObject({ sessionId: SESSION, tripState: "in_service", direction: "forward" });
+  });
+
+  // It lost the tracker on the way, and the next service in the same window is already leaving its last stop.
+  it("is ended when it was under way and the bus comes back leaving its last stop", async () => {
+    await park(0, 6);
+    armReturn();
+    await drive(30, 2 * SPACING_M);
+    expect(node()).toMatchObject({ tripState: "in_service", adminOnlyReturn: true });
+    clock += 70 * MIN;
+    ingest(LAST * SPACING_M - 200, true); await settle();
+    expectEnded();
+  });
+
   it("is not kept for longer than a day", async () => {
     await wakesAfter(25, 0);
     expect(session().status).toBe("interrupted");
