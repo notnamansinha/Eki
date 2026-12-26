@@ -21,6 +21,8 @@ vi.mock("@/hooks/useBuses", () => ({ useBuses: () => ({ buses: [] }) }));
 vi.mock("@/hooks/useDrivers", () => ({ useDrivers: () => ({ drivers: [], loading: false }) }));
 vi.mock("@/hooks/useRoutes", () => ({ useRoutes: () => ({ routes: [{ ...route, stops: [] }] }) }));
 vi.mock("@/components/shared/MessagingPanel", () => ({ default: () => null }));
+vi.mock("@/components/admin/LastRideChat", () => ({ default: () => null }));
+vi.mock("@/hooks/useRideChatUnread", () => ({ useRideChatUnread: () => 0 }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: { currentUser: null } }));
 beforeEach(() => { state.options = null; state.connected = true; state.resuming = true; state.loading = false; state.reconnecting = false; });
 afterEach(() => { cleanup(); });

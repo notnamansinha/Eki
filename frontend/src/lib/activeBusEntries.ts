@@ -176,12 +176,16 @@ export function openRideSessionId(
     ? entry?.sessionId : undefined;
 }
 
-/** Without an open ride, chat is discoverable (locked) on a reporting device only. */
-export function isLiveChatDeviceOnline(
-  entry: Pick<ActiveBusEntry, "deviceState" | "timestamp" | "backendReceivedAt"> | null | undefined,
-  now = serverNow(),
-): boolean {
-  return devicePresence(entry, now) === "online";
+/**
+ * The open ride whose chat works, if any. While the direction is pending the
+ * server refuses messages and boarding. The automatic return to the first stop
+ * is a ride of its own that nobody can board (#662), so its chat is always empty
+ * and must not stand in for the passengers' ride.
+ */
+export function passengerRideSessionId(
+  entry: (Parameters<typeof rideServiceState>[0] & Pick<ActiveBusEntry, "adminOnlyReturn">) | null | undefined,
+): string | undefined {
+  return entry?.adminOnlyReturn === true || rideServiceState(entry) === "direction_pending" ? undefined : openRideSessionId(entry);
 }
 
 const OPTIONAL_STRING_FIELDS = [

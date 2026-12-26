@@ -91,7 +91,8 @@ export class Bytes {}
 export class DocumentReference {}
 export class GeoPoint {}
 export class Timestamp {}
-export const collection = (_db: unknown, name: string) => ({ name });
+// A path of several segments names its subcollection, as ride_sessions/{id}/messages.
+export const collection = (_db: unknown, ...path: string[]) => ({ name: path.join("/") });
 export const query = (source: { name: string }) => source;
 export const limit = () => ({});
 export const limitToLast = () => ({});
@@ -128,7 +129,8 @@ export function onSnapshot(source: { name: string }, success: (snapshot: unknown
   queueMicrotask(() => {
     if (!active) return;
     if (count === 1) failure({ code: "permission-denied" });
-    else success({ docs: [{ id: source.name, data: () => ({ name: `Verified ${source.name}` }) }] });
+    else success({ metadata: { fromCache: false, hasPendingWrites: false },
+      docs: source.name.endsWith("/messages") ? [] : [{ id: source.name, data: () => ({ name: `Verified ${source.name}` }) }] });
   });
   return () => { active = false; };
 }

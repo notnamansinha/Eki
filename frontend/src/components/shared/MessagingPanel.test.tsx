@@ -97,6 +97,17 @@ describe("ride chat user workflows", () => {
     expect(await screen.findByText("This message request was already used. Check the chat before sending again.")).toBeTruthy();
     expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Please wait at Alpha.");
   });
+  it("says that chat has closed when the ride ended before the message arrived", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"Chat is closed for this ride."}', { status: 409 })));
+    panel(); await send();
+    expect(await screen.findByText("Chat is closed for this ride. Your message was not sent.")).toBeTruthy();
+    expect(screen.queryByText(/already used/)).toBeNull();
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Please wait at Alpha.");
+  });
+  it("names the bus in its heading and dialog when one is given", () => {
+    panel({ isOverlay: true, busName: "AU (Bus01)" });
+    expect(screen.getByRole("dialog", { name: "Live chat · AU (Bus01)" })).toBeTruthy();
+  });
   it("blocks double sends while a request is in flight", async () => {
     let finish!: (response: Response) => void;
     const fetchMock = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));

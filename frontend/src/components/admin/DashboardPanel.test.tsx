@@ -25,13 +25,28 @@ vi.mock("@/hooks/useDrivers", () => ({ useDrivers: () => ({ drivers: state.drive
 vi.mock("@/hooks/useRoutes", () => ({ useRoutes: () => ({ routes: state.routes }) }));
 // Live Ops must not draw route lines; this mock makes a regression visible.
 vi.mock("@/components/maps/DirectionsRoute", () => ({ default: () => <div data-testid="road" /> }));
-vi.mock("@/components/shared/MessagingPanel", () => ({ default: ({ sessionId }: { sessionId: string }) => <p>Chat session {sessionId}</p> }));
+vi.mock("@/components/shared/MessagingPanel", () => ({ default: ({ sessionId, busName }: { sessionId: string; busName?: string }) => <><p>Chat session {sessionId}</p><p>Chat with {busName}</p><input aria-label="Draft" /></> }));
+vi.mock("@/components/admin/LastRideChat", () => ({ default: ({ busId, busName, rideStarting, liveDataUnavailable, onOpenRide, onClose }: { busId: string; busName: string; rideStarting?: boolean; liveDataUnavailable?: boolean; onOpenRide: (sessionId: string | undefined) => void; onClose: () => void }) =>
+  <div><p>Last ride chat of {busId}, {busName}</p>{rideStarting && <p>Ride starting</p>}{liveDataUnavailable && <p>Live data out</p>}<button onClick={() => onOpenRide("qa-session")}>Ride still open</button><button onClick={() => onOpenRide(undefined)}>Ride ended</button><button onClick={onClose}>Close chat</button></div> }));
+const chatUnread = vi.hoisted(() => ({ counts: {} as Record<string, number>, calls: [] as unknown[][] }));
+vi.mock("@/hooks/useRideChatUnread", () => ({ useRideChatUnread: (sessionId: string, userId: string, open: boolean, reader?: string) => {
+  chatUnread.calls.push([sessionId, userId, open, reader]);
+  return open ? 0 : chatUnread.counts[sessionId] ?? 0;
+} }));
 vi.mock("@/lib/firebaseAuth", () => ({ auth: {currentUser: {getIdToken: async () => "synthetic-token"}} }));
 vi.mock("@/components/ui/CustomSelect", () => ({default: ({ariaLabel, value, options, onChange, disabled}: {ariaLabel: string; value: string; options: {value: string; label: string}[]; onChange: (value: string) => void; disabled?: boolean}) => <select aria-label={ariaLabel} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>}));
-beforeEach(() => { state.sessionDocs = []; state.sessionQueries = []; state.sessionError = null; state.retrySessions.mockReset(); state.map = null; state.entries = []; state.buses = QA_BUSES.map(bus => ({ ...bus })); state.busesLoading = false; state.busesError = null; state.busLocations = []; state.busLocationsError = null; state.retryBusLocations.mockReset(); state.realFleet = false; state.fleetListeners = []; state.resuming = false; state.driversLoading = false; state.routes = [{ ...route, stops: [] }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://api.example.test"); });
+beforeEach(() => { chatUnread.counts = {}; chatUnread.calls = []; state.sessionDocs = []; state.sessionQueries = []; state.sessionError = null; state.retrySessions.mockReset(); state.map = null; state.entries = []; state.buses = QA_BUSES.map(bus => ({ ...bus })); state.busesLoading = false; state.busesError = null; state.busLocations = []; state.busLocationsError = null; state.retryBusLocations.mockReset(); state.realFleet = false; state.fleetListeners = []; state.resuming = false; state.driversLoading = false; state.routes = [{ ...route, stops: [] }]; vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://api.example.test"); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const cssColour = (hex: string) => { const probe = document.createElement("div"); probe.style.background = hex; return probe.style.background; };
 const markerColour = (label: string) => (screen.getByTitle(title => title.startsWith(`${label} —`)).firstElementChild as HTMLElement).style.background;
+/** The bus's chat button works without a ride: it explains itself instead of being missing or dead. */
+function expectNoRideChat() {
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Open live chat for QA bus (qa-bus), no ride running" });
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  expect(screen.getByText("Last ride chat of qa-bus, QA bus (qa-bus)")).toBeTruthy();
+  expect(screen.queryByText(/Chat session/)).toBeNull();
+}
 describe("admin service creation", () => {
   it("offers recovery for a terminal automatic intent without reviving the old ride",()=>{
     state.entries=[{...fixtureBus(),sessionId:undefined,status:"offline",automaticServiceState:"paused"} as ActiveBusEntry];
@@ -544,7 +559,6 @@ describe("admin service creation", () => {
   it.each([
     ["in service", { direction: "forward", directionState: "resolved", tripState: "in_service" }],
     ["armed, before departure", { direction: "forward", directionState: "resolved", tripState: "pre_departure" }],
-    ["direction pending", { direction: null, directionState: "pending", tripState: "pre_departure" }],
   ])("offers chat on an open ride (%s) whose tracker has been offline for 45 minutes", (_name, ride) => {
     state.realFleet = true;
     const at = Date.now() - 45 * 60_000;
@@ -559,32 +573,161 @@ describe("admin service creation", () => {
     fireEvent.click(button);
     expect(screen.getByText("Chat session qa-session")).toBeTruthy();
   });
-  it("without an open ride, offers the locked chat only while the device is online", () => {
+  // The owner's report of 26 Dec 2026: with no ride running, the bus had no chat at all.
+  it("offers chat on a bus whose device is online with no ride, and says that no ride is running", () => {
+    state.entries = [{ ...fixtureBus("forward"), sessionId: undefined, status: "offline", tripState: undefined } as ActiveBusEntry];
+    render(<DashboardPanel />);
+    expectNoRideChat();
+  });
+  it("offers chat on a bus whose tracker is off and has no ride", () => {
+    state.entries = [{ ...fixtureBus("forward"), sessionId: undefined, status: "offline", tripState: undefined, deviceState: "offline" } as ActiveBusEntry];
+    render(<DashboardPanel />);
+    expectNoRideChat();
+  });
+  it("offers chat on a bus known only by its last location", () => {
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.1, lng: 72.1, sampledAt: Date.now() - 26 * 3_600_000 } } as unknown as BusLocationData];
+    render(<DashboardPanel />);
+    expectNoRideChat();
+  });
+  it("treats a completed ride as no ride, never as an open chat", () => {
+    // A completed ride still names its session, but its chat is closed on the backend.
+    state.entries = [{ ...fixtureBus("forward"), tripState: "completed" } as ActiveBusEntry];
+    render(<DashboardPanel />);
+    expectNoRideChat();
+  });
+  it("shows the last passenger ride's chat, not the empty chat of the bus's return trip", () => {
+    state.entries = [{ ...fixtureBus("reverse"), sessionId: "qa-return", adminOnlyReturn: true } as ActiveBusEntry];
+    render(<DashboardPanel />);
+    expectNoRideChat();
+    expect(chatUnread.calls.every(call => call[0] === "")).toBe(true);
+  });
+  // A failed live read rebuilds the bus from its saved location, which names no ride.
+  it("keeps an open ride's chat through a live data outage when the bus has a saved location", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.1, lng: 72.1, sampledAt: Date.now() - 60_000 } } as unknown as BusLocationData];
+    const view = render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus)" }));
+    state.resuming = true; state.entries = [];
+    view.rerender(<DashboardPanel />);
+    expect(screen.getByText("Chat session qa-session")).toBeTruthy();
+    expect(screen.queryByText(/Last ride chat/)).toBeNull();
+    state.resuming = false; state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    view.rerender(<DashboardPanel />);
+    expect(screen.getByText("Chat session qa-session")).toBeTruthy();
+  });
+  it("does not claim that no ride is running while live data is unavailable", () => {
+    state.resuming = true;
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.1, lng: 72.1, sampledAt: Date.now() - 60_000 } } as unknown as BusLocationData];
+    render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), live data unavailable" }));
+    expect(screen.getByText("Last ride chat of qa-bus, QA bus (qa-bus)")).toBeTruthy();
+    expect(screen.getByText("Live data out")).toBeTruthy();
+  });
+  it("keeps a half-typed message when live data arrives after the chat found the ride in the saved rides", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    state.resuming = true;
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.1, lng: 72.1, sampledAt: Date.now() - 60_000 } } as unknown as BusLocationData];
+    const view = render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), live data unavailable" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ride still open" }));
+    const draft = screen.getByRole("textbox", { name: "Draft" }) as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "The bus is 10 minutes" } });
+    state.resuming = false;
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    view.rerender(<DashboardPanel />);
+    expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
+    expect(draft.value).toBe("The bus is 10 minutes");
+    expect(screen.queryByText(/Last ride chat of/)).toBeNull();
+  });
+  it("goes back to the last ride's messages when that ride ends", () => {
+    state.busLocations = [{ id: "qa-bus", routeId: "qa-route", lastKnownLocation: { lat: 23.1, lng: 72.1, sampledAt: Date.now() - 60_000 } } as unknown as BusLocationData];
+    render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), no ride running" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ride still open" }));
+    expect(screen.getByText("Chat session qa-session")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ride ended" }));
+    expect(screen.queryByText(/Chat session/)).toBeNull();
+    expect(screen.getByText("Last ride chat of qa-bus, QA bus (qa-bus)")).toBeTruthy();
+  });
+  // The server refuses messages until the direction is known, so an open chat would only fail.
+  it("does not open a live chat while the ride's direction is pending, and connects it once the direction is known", () => {
+    const pending = { ...fixtureBus("forward"), direction: null, directionState: "pending", tripState: "pre_departure" } as unknown as ActiveBusEntry;
+    state.entries = [pending];
+    const view = render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), ride starting" }));
+    expect(screen.getByText("Ride starting")).toBeTruthy();
+    expect(screen.queryByText(/Chat session/)).toBeNull();
+    state.entries = [{ ...fixtureBus("forward"), tripState: "pre_departure" } as ActiveBusEntry];
+    view.rerender(<DashboardPanel />);
+    expect(screen.getByText("Chat session qa-session")).toBeTruthy();
+  });
+  it("opens the same chat from the bus's details", () => {
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live details for QA bus (qa-bus)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+    expect(screen.queryByRole("dialog", { name: "Live details for QA bus (qa-bus)" })).toBeNull();
+    expect(screen.getByText("Chat session qa-session")).toBeTruthy();
+  });
+  it("names the bus in its live chat", () => {
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus)" }));
+    expect(screen.getByText("Chat with QA bus (qa-bus)")).toBeTruthy();
+  });
+  it("keeps a waiting chat open while the tracker goes off and on, until the admin closes it", () => {
     const idle = { ...fixtureBus("forward"), sessionId: undefined, status: "offline", tripState: undefined } as ActiveBusEntry;
     state.entries = [idle];
     const view = render(<DashboardPanel />);
-    expect(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus)" }).title).toBe("Device online; chat will unlock when a ride is armed");
+    expectNoRideChat();
     state.entries = [{ ...idle, deviceState: "offline" }];
     view.rerender(<DashboardPanel />);
-    expect(screen.queryByRole("button", { name: /Open live chat/ })).toBeNull();
-    // A completed ride still names its session, but its chat is closed on the backend.
-    state.entries = [{ ...fixtureBus("forward"), tripState: "completed", deviceState: "offline" } as ActiveBusEntry];
-    view.rerender(<DashboardPanel />);
-    expect(screen.queryByRole("button", { name: /Open live chat/ })).toBeNull();
+    expect(screen.getByText(/Last ride chat of qa-bus/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close chat" }));
+    expect(screen.queryByText(/Last ride chat of qa-bus/)).toBeNull();
   });
-  it("treats a completed ride on an online device as no ride, never as an open chat", () => {
+  it("binds a waiting chat to the bus's next ride even when that ride runs on its other route", () => {
+    const idle = { ...fixtureBus("forward"), sessionId: undefined, status: "offline", tripState: undefined } as ActiveBusEntry;
+    state.entries = [idle, { ...fixtureBus("forward"), busId: "qa-bus-2", sessionId: "qa-other-bus" } as ActiveBusEntry];
+    const view = render(<DashboardPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), no ride running" }));
+    state.entries = [idle, state.entries[1], { ...fixtureBus("forward"), routeId: "qa-route-2", sessionId: "qa-morning" } as ActiveBusEntry];
+    view.rerender(<DashboardPanel />);
+    expect(screen.getByText("Chat session qa-morning")).toBeTruthy();
+    // Bound now: the end of that ride closes it, whatever the other record says.
+    state.entries = [idle, state.entries[1]];
+    view.rerender(<DashboardPanel />);
+    expect(screen.queryByText(/Chat session/)).toBeNull();
+  });
+  it("shows how many passenger messages wait on each bus's ride, and none while its chat is open", () => {
+    chatUnread.counts = { "qa-session": 2, "qa-session-2": 10 };
+    state.entries = [fixtureBus("forward") as ActiveBusEntry, { ...fixtureBus("forward"), busId: "qa-bus-2", sessionId: "qa-session-2" } as ActiveBusEntry];
+    render(<DashboardPanel />);
+    const first = screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), 2 new messages" });
+    expect(first.textContent).toBe("Chat2");
+    expect(screen.getByRole("button", { name: "Open live chat for qa-bus-2, 9+ new messages" }).textContent).toBe("Chat9+");
+    fireEvent.click(first);
+    expect(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus)" }).textContent).toBe("Chat");
+    // The administrator's own count, and nothing watched without a ride.
+    expect(chatUnread.calls).toContainEqual(["qa-session", "qa-admin", true, "admin"]);
+  });
+  it("says one new message in the singular", () => {
+    chatUnread.counts = { "qa-session": 1 };
+    state.entries = [fixtureBus("forward") as ActiveBusEntry];
+    render(<DashboardPanel />);
+    expect(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), 1 new message" })).toBeTruthy();
+  });
+  it("watches no messages for a bus without an open ride", () => {
     state.entries = [{ ...fixtureBus("forward"), tripState: "completed" } as ActiveBusEntry];
     render(<DashboardPanel />);
-    const button = screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus)" });
-    expect(button.title).toBe("Device online; chat will unlock when a ride is armed");
-    fireEvent.click(button);
-    expect(screen.queryByText("Chat session qa-session")).toBeNull();
+    expect(chatUnread.calls.every(call => call[0] === "")).toBe(true);
   });
   it("binds a chat opened before a ride to the first ride armed, and closes it when another replaces that ride", () => {
     const idle = { ...fixtureBus("forward"), sessionId: undefined, status: "offline", tripState: undefined } as ActiveBusEntry;
     state.entries = [idle];
     const view = render(<DashboardPanel />);
-    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open live chat for QA bus (qa-bus), no ride running" }));
     state.entries = [{ ...fixtureBus("forward") } as ActiveBusEntry];
     view.rerender(<DashboardPanel />);
     expect(screen.getByText("Chat session qa-session")).toBeTruthy();

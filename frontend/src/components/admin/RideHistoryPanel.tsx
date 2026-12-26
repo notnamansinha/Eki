@@ -4,6 +4,8 @@ import { useBuses } from "@/hooks/useBuses";
 import { useCollection } from "@/hooks/useCollection";
 import { useDrivers } from "@/hooks/useDrivers";
 import { useRoutes } from "@/hooks/useRoutes";
+import RideHistoryMessages from "@/components/admin/RideHistoryMessages";
+import { formatServiceDate, formatServiceTime } from "@/lib/serviceTime";
 import {
   ARRIVAL_STOP_UNAVAILABLE,
   RIDE_HISTORY_DELETE_WARNING,
@@ -72,9 +74,6 @@ interface RideSession {
 
 interface RecordedLocation { lat: number; lng: number }
 interface ConnectionEvent { type: string; observedAt: TimestampValue; location?: RecordedLocation }
-
-const SERVICE_TIME_ZONE =
-  process.env.NEXT_PUBLIC_SERVICE_TIME_ZONE || "Asia/Kolkata";
 
 // Rides fetched per page. Mounting a page is the panel's dominant render cost,
 // so tests pass a smaller `pageSize` to exercise paging without a hundred rows.
@@ -162,35 +161,6 @@ function stopLogTime(stop: RideStopRecord): string {
     : `Not observed ${formatServiceTime(stop.timestamp)}`;
 }
 
-// Built once on first use: constructing a formatter per row cell dominated
-// re-rendering a hundred-ride page.
-let serviceDateFormat: Intl.DateTimeFormat | undefined;
-let serviceTimeFormat: Intl.DateTimeFormat | undefined;
-
-function formatServiceDate(value: TimestampValue): string {
-  const date = timestampDate(value);
-  if (!date) return "Date not recorded";
-  serviceDateFormat ??= new Intl.DateTimeFormat(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: SERVICE_TIME_ZONE,
-  });
-  return serviceDateFormat.format(date);
-}
-
-function formatServiceTime(value: TimestampValue): string {
-  const date = timestampDate(value);
-  if (!date) return "Not recorded";
-  serviceTimeFormat ??= new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    timeZone: SERVICE_TIME_ZONE,
-  });
-  return serviceTimeFormat.format(date);
-}
-
 /**
  * An end on another service day than the start carries its date, so an
  * overnight ride cannot read as ending before it started.
@@ -218,32 +188,6 @@ async function deleteRideHistoryRequest(sessionId: string): Promise<void> {
       validateResponse: value => acknowledgedField(value, "deleted"),
     },
   );
-}
-
-/** Subscribe only while this ride is expanded; older messages remain accessible. */
-function RideHistoryMessages({ sessionId }: { sessionId: string }) {
-  const [messageLimit, setMessageLimit] = useState(100);
-  type HistoricalMessage = {
-    id: string; text: string; senderName?: string; from?: string; timestamp: TimestampValue;
-  };
-  const options = { maxResults: messageLimit, orderByField: "timestamp", orderByDirection: "desc" as const };
-  const live = useCollection<HistoricalMessage>(`ride_sessions/${sessionId}/messages`, options);
-  const archive = useCollection<HistoricalMessage>(`ride_sessions/${sessionId}/archivedMessages`, options);
-  const data = [...new Map([...archive.data, ...live.data].map(message => [message.id, message])).values()]
-    .sort((a, b) => (timestampDate(a.timestamp)?.getTime() ?? 0) - (timestampDate(b.timestamp)?.getTime() ?? 0));
-  const loading = live.loading || archive.loading, error = live.error ?? archive.error;
-  const retry = () => { live.retry(); archive.retry(); };
-  return <section className="mt-4 border-t border-ui-line pt-4" aria-label="Ride chat history">
-    <h4 className="mb-3 text-xs font-semibold uppercase text-ui-muted">Chat history</h4>
-    {loading ? <p role="status">Loading messages…</p> : error ? <div role="alert">Messages unavailable. <button type="button" onClick={retry}>Retry messages</button></div> : <>
-      {!data.length && <p className="text-xs text-ui-muted">No messages recorded.</p>}
-      <ol className="space-y-2">{data.map(message => <li key={message.id} className="rounded border border-ui-line p-3 text-sm text-ui-ink">
-        <p className="text-xs text-ui-muted">{message.senderName || message.from || "Unknown sender"} · {formatServiceTime(message.timestamp)}</p>
-        <p className="whitespace-pre-wrap break-words">{message.text}</p>
-      </li>)}</ol>
-      {(live.data.length === messageLimit || archive.data.length === messageLimit) && <button type="button" className="mt-3 min-h-11 text-sm text-sky-300" onClick={() => setMessageLimit(limit => limit + 100)}>Load older messages</button>}
-    </>}
-  </section>;
 }
 
 export default function RideHistoryPanel({ pageSize = RIDE_HISTORY_PAGE_SIZE }: { pageSize?: number }) {

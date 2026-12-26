@@ -140,3 +140,52 @@ describe("ride chat unread count", () => {
     expect(hook.result.current).toBe(0);
   });
 });
+
+describe("ride chat unread count for an administrator", () => {
+  const from = (id: string, sender: "passenger" | "driver" | "admin", senderId = `qa-${sender}`) =>
+    ({ id, data: () => ({ senderId, from: sender, text: id }) });
+  async function watchAsAdmin(open = false) {
+    const hook = renderHook((props: { open: boolean }) => useRideChatUnread("qa-session", "qa-admin", props.open, "admin"), { initialProps: { open } });
+    await waitFor(() => expect(mocks.listen).toHaveBeenCalledOnce());
+    const deliver = (docs: ReturnType<typeof from>[], fromCache = false) =>
+      act(() => mocks.listen.mock.calls[0][1]({ docs, metadata: { fromCache } }));
+    return { hook, deliver };
+  }
+  it("counts what passengers wrote before the admin opened the page, since the last administrator reply", async () => {
+    const { hook, deliver } = await watchAsAdmin();
+    deliver([from("p1", "passenger"), from("a1", "admin"), from("p2", "passenger"), from("d1", "driver")]);
+    expect(hook.result.current).toBe(2);
+  });
+  it("counts every message of a chat no administrator has answered", async () => {
+    const { hook, deliver } = await watchAsAdmin();
+    deliver([from("p1", "passenger"), from("p2", "passenger")]);
+    expect(hook.result.current).toBe(2);
+  });
+  it("treats a reply from another administrator as an answer", async () => {
+    const { hook, deliver } = await watchAsAdmin();
+    deliver([from("p1", "passenger")]);
+    expect(hook.result.current).toBe(1);
+    deliver([from("p1", "passenger"), from("a1", "admin", "qa-colleague")]);
+    expect(hook.result.current).toBe(0);
+    deliver([from("p1", "passenger"), from("a1", "admin", "qa-colleague"), from("p2", "passenger")]);
+    expect(hook.result.current).toBe(1);
+  });
+  it("reads everything on screen and counts only what arrives after the chat closes", async () => {
+    const { hook, deliver } = await watchAsAdmin();
+    deliver([from("p1", "passenger")]);
+    hook.rerender({ open: true });
+    expect(hook.result.current).toBe(0);
+    deliver([from("p1", "passenger"), from("p2", "passenger")]);
+    hook.rerender({ open: false });
+    expect(hook.result.current).toBe(0);
+    deliver([from("p1", "passenger"), from("p2", "passenger"), from("p3", "passenger")]);
+    expect(hook.result.current).toBe(1);
+  });
+  it("counts nothing left over from a chat that was open while it first loaded", async () => {
+    const { hook, deliver } = await watchAsAdmin(true);
+    deliver([from("p1", "passenger")], true);
+    deliver([from("p1", "passenger"), from("p2", "passenger")]);
+    hook.rerender({ open: false });
+    expect(hook.result.current).toBe(0);
+  });
+});
