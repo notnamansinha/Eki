@@ -91,6 +91,37 @@ describe("From → To bar and stop picker", () => {
     expect([hidden("boarding-stop"), hidden("destination-station")]).toEqual(["alpha", "gamma"]);
   });
 
+  it("goes on to the destination when the boarding stop is changed too, on the one already chosen", async () => {
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service" />);
+    await chooseStops(user);
+    const chosen = hidden("destination-station");
+    const showTrip = await screen.findByRole("button", { name: "Show trip" }, { timeout: 3_000 });
+    await user.click(showTrip);
+    await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));
+    await user.click(screen.getByRole("option", { name: "Alpha" }));
+    const list = screen.getByRole("listbox", { name: "Destination station" });
+    expect(within(list).getAllByRole("option").find(option => option.getAttribute("aria-selected") === "true")).toBeTruthy();
+    // Closing the list keeps the trip as it was.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(hidden("destination-station")).toBe(chosen);
+  });
+
+  it("shows the page's quick ETA like any other, but never boards on it", async () => {
+    const fetched = vi.fn(); vi.stubGlobal("fetch", fetched);
+    const user = userEvent.setup();
+    render(<PassengerBoardingView sessionId="qa-session" route={route} tripState="in_service"
+      stopEstimates={{ context: "", provisional: true, minutes: { alpha: 0, beta: 4, gamma: 9 }, nextStopIndex: 0 }} />);
+    await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));
+    expect(screen.getByRole("option", { name: "Beta" }).textContent).toContain("4 min");
+    await user.click(screen.getByRole("option", { name: "Alpha" }));
+    await user.click(screen.getByRole("option", { name: "Gamma" }));
+    expect(await screen.findByText("You are marked on board when the bus reaches your stop. Your location is not used.")).toBeTruthy();
+    expect(fetched).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it("shows live ETA beside every stop, lists passed stops greyed in place and replaces ETAs when telemetry is delayed", async () => {
     const estimates = { context: "session", minutes: { beta: 3, gamma: 7 }, nextStopIndex: 1 };
     const props = { sessionId: "qa-session", route, tripState: "in_service" as const };

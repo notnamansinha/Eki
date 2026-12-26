@@ -859,11 +859,20 @@ describe("passenger map device and ride contexts", () => {
     rerender(<PassengerMap route={{ ...directed, polylineQuality: undefined }} targetStop={route.stops[1]} />);
     expect(state.arrivals).not.toHaveBeenCalled();
   });
-  it("withholds a rerouted bus's ETA until its own geometry arrives", () => {
-    state.snapshot = { bus: { ...fixtureBus("forward"), routeSource: "dynamic-reroute", routeVersion: 2 } };
-    render(<PassengerMap route={directed} targetStop={route.stops[1]} />);
-    expect(state.arrivals).not.toHaveBeenCalled();
-  });
+  // Each reroute used to send every stop back to "Calculating" until its line had been downloaded.
+  it.each([["a reroute whose line is still loading", { routeSource: "dynamic-reroute", routeVersion: 2 }, {}],
+    ["a route without a usable road line", {}, { polyline: "" }]])(
+    "gives the stops a quick ETA, but no road ETA and no boarding signal, for %s", (_, busFields, routeFields) => {
+      state.snapshot = { bus: { ...fixtureBus("forward"), currentStopIndex: 1, ...busFields } };
+      const changed = vi.fn();
+      render(<PassengerMap route={{ ...directed, ...routeFields }} targetStop={route.stops[1]} onStopEstimatesChange={changed} />);
+      expect(state.arrivals).not.toHaveBeenCalled();
+      const published = changed.mock.calls.at(-1)![0];
+      expect(published.unavailable).toBeUndefined();
+      expect(published.minutes.b).toEqual(expect.any(Number));
+      expect(published).not.toHaveProperty("withinMinuteStopIds");
+      expect(published).not.toHaveProperty("arrivingStopIds");
+    });
   it("renders stopped device coordinates and configured stops without computing ride ETAs or progress", async () => {
     state.snapshot = { bus: { ...fixtureBus(), sessionId: undefined, status: "offline", tripState: undefined, speed: 0 } };
     render(<PassengerMap route={directed} targetStop={route.stops[1]} preview selectedBusKey="bus:qa-route:qa-bus" />);

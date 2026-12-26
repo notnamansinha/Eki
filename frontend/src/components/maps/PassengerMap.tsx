@@ -33,6 +33,7 @@ import {
   decodeRoutePathForDisplay,
 } from "@/lib/mapRouteGeometry";
 import { busStopArrivalTimestamps, etaItineraryStartIndex, StopProjectionCache } from "@/lib/busEta";
+import { QuickArrivalAlignment, quickStopArrivals, withQuickArrivals } from "@/lib/quickStopArrivals";
 import { EtaCarryForward, plannedEtaSpeedKmh, VehicleSpeedHistory, VehicleSpeedSmoother } from "@/lib/vehicleEtaSpeed";
 import { useDynamicRouteGeometries } from "@/hooks/useDynamicRouteGeometries";
 import { useTelemetryRenderTrace } from "@/hooks/useTelemetryRenderTrace";
@@ -68,6 +69,8 @@ export interface PassengerMapProps {
 type IncomingBusData = PassengerMapBus;
 
 const NO_BOARDING_SIGNAL = "[[],[]]";
+const NO_PATH: LatLng[] = [];
+const NO_POSITIONS: ReadonlyMap<string, number | null> = new Map();
 /** The boarding-only stop lists of a publication; an empty list is left out. */
 function boardingSignals(key: string): Pick<PassengerStopEstimates, "arrivingStopIds" | "withinMinuteStopIds"> {
   const [arrivingStopIds, withinMinuteStopIds] = JSON.parse(key) as [string[], string[]];
@@ -341,6 +344,7 @@ function PassengerMapInner({
   // The workspace's history also outlives this map, so opening it again keeps it.
   const etaSpeeds = useMemo(() => speedHistory ?? new VehicleSpeedHistory(() => new VehicleSpeedSmoother()), [speedHistory]);
   const etaCarry = useRef(new Map<string, EtaCarryForward>());
+  const quickAlignments = useRef(new Map<string, QuickArrivalAlignment>());
   // What an ETA is priced at until a bus's own speed is stable.
   const plannedEtaKmh = plannedEtaSpeedKmh(route);
   useEffect(() => {
@@ -350,8 +354,10 @@ function PassengerMapInner({
     const projections = stopProjectionCache.current;
     // Carried ETA ceilings are per stop, so they are route state and go too.
     const carried = etaCarry.current;
+    const aligned = quickAlignments.current;
     return () => {
       carried.clear();
+      aligned.clear();
       selections.clear();
       inputs.clear();
       positions.clear();
@@ -386,8 +392,6 @@ function PassengerMapInner({
       ? !dynamicGeometries.has(bus.busId)
       : roadPath.length < 2,
   );
-  const anyGeometryAvailable = [...buses.values()].some(bus => bus.routeSource === "dynamic-reroute"
-    ? dynamicGeometries.has(bus.busId) : roadPath.length >= 2);
   const aggregateArrivals = !selectedBusKey && buses.size > 1;
   // A fleet has no single progress index. A selected/sole bus always follows
   // its current publication, including corrections and session replacement.
@@ -498,6 +502,7 @@ function PassengerMapInner({
           etaMarkerSelections.current.delete(id);
           etaSelectionInputs.current.delete(id);
           etaBusPositions.current.delete(id);
+          quickAlignments.current.delete(id);
         }
       }
       etaSpeeds.retain(route.id, buses);
@@ -521,8 +526,9 @@ function PassengerMapInner({
         // Each bus projects its position and stops along ITS OWN path so a
         // dynamic reroute on one bus never shifts another bus's ETA. Dynamic
         // geometry is fetched once per route version; until it resolves the
-        // bus falls back to the shared configured path.
-        if (bus.routeSource === "dynamic-reroute" && !dynamicGeometries.has(bus.busId)) continue;
+        // stops keep an ETA without it (`quickStopArrivals`), so a reroute
+        // never sends the whole list back to "Calculating".
+        const awaitingGeometry = bus.routeSource === "dynamic-reroute" && !dynamicGeometries.has(bus.busId);
         const dynamicFirstStopIndex = bus.routeSource === "dynamic-reroute"
           ? dynamicGeometries.get(bus.busId)?.firstStopIndex : undefined;
         // A reroute that left out stops the bus had passed starts its line, and
@@ -530,8 +536,7 @@ function PassengerMapInner({
         const nextStopIndex = etaItineraryStartIndex(publishedNextStopIndex, dynamicFirstStopIndex);
         const remainingStops = route.stops.slice(nextStopIndex);
         if (remainingStops.length === 0) continue;
-        const busPath = busEtaPath(bus.busId, dynamicGeometries, roadPath);
-        if (busPath.length < 2) continue;
+        const busPath = awaitingGeometry ? NO_PATH : busEtaPath(bus.busId, dynamicGeometries, roadPath);
         const previousSelection = etaMarkerSelections.current.get(bus.busId);
         const selection = etaSelectionInputs.current.get(bus.busId) === bus &&
           previousSelection && (previousSelection.pendingUntil === undefined || now < previousSelection.pendingUntil)
@@ -544,14 +549,14 @@ function PassengerMapInner({
           ? ["dynamic", bus.busId, bus.routeVersion]
           : ["configured", route.id, route.geometryVersion];
         const projectionKey = JSON.stringify([...geometryKey, route.rideDirection, route.configVersion]);
-        const stopPositions = stopProjectionCache.current.positions(
+        const stopPositions = busPath.length < 2 ? NO_POSITIONS : stopProjectionCache.current.positions(
           projectionKey, busPath, route.stops,
           dynamicFirstStopIndex ?? 0,
         );
         const cachedPosition = etaBusPositions.current.get(bus.busId);
         // The same coordinate/heading can belong to another loop visit.
         // Reuse only the same session, authoritative leg and itinerary revision.
-        const busPathPosition = cachedPosition?.path === busPath &&
+        const busPathPosition = busPath.length < 2 ? null : cachedPosition?.path === busPath &&
           cachedPosition.point.lat === busPoint.lat && cachedPosition.point.lng === busPoint.lng &&
           cachedPosition.heading === bus.heading && cachedPosition.routeVersion === bus.routeVersion &&
           cachedPosition.direction === bus.routeDirection && cachedPosition.sessionId === bus.sessionId &&
@@ -563,19 +568,24 @@ function PassengerMapInner({
           routeVersion: bus.routeVersion, direction: bus.routeDirection, position: busPathPosition,
           sessionId: bus.sessionId, nextStopIndex, stopPositions,
         });
-        const rawArrivals = busStopArrivalTimestamps({
+        const speedKmh = speedSmoother.priceKmh(plannedEtaKmh);
+        const roadArrivals = busPathPosition === null ? {} : busStopArrivalTimestamps({
           busPoint,
           heading: bus.heading,
-          speedKmh: speedSmoother.priceKmh(plannedEtaKmh),
+          speedKmh,
           path: busPath,
           remainingStops,
           now,
           stopPositions,
           busPathPosition,
         });
-        // Boarding reads the estimate itself, rounded up as the published
+        let alignment = quickAlignments.current.get(bus.busId);
+        if (!alignment) quickAlignments.current.set(bus.busId, alignment = new QuickArrivalAlignment());
+        const rawArrivals = withQuickArrivals(roadArrivals, alignment.apply(String(bus.sessionId), roadArrivals,
+          quickStopArrivals({ bus: busPoint, route: { stops: route.stops, distanceMeters: route.distanceMeters }, nextStopIndex, speedKmh, now }), now), remainingStops);
+        // Boarding reads the road estimate itself, rounded up as the published
         // minutes are: 0 is at the stop's point, 1 is at most 60 s away.
-        for (const [stopId, arrivalTimestamp] of Object.entries(rawArrivals)) {
+        for (const [stopId, arrivalTimestamp] of Object.entries(roadArrivals)) {
           const minutes = Math.ceil((arrivalTimestamp - now) / 60_000);
           if (minutes <= 0) arriving.add(stopId);
           if (minutes <= 1) withinMinute.add(stopId);
@@ -625,6 +635,7 @@ function PassengerMapInner({
     route.configVersion,
     route.geometryVersion,
     route.stops,
+    route.distanceMeters,
     roadPath,
     dynamicGeometries,
     trackableBusKey,
@@ -670,8 +681,7 @@ function PassengerMapInner({
     : buses.size > 0 && [...buses.values()].every(isAutomaticServicePaused) ? "Tracking paused"
     : preview ? (firstBus?.sessionId ? "Direction pending" : "Service not started")
     : buses.size === 0 ? "Waiting for bus"
-    : progressBus && activeBusStopIndex === undefined ? "Stop progress unavailable"
-    : !anyGeometryAvailable ? "Route unavailable" : undefined;
+    : progressBus && activeBusStopIndex === undefined ? "Stop progress unavailable" : undefined;
   const estimateContext = stopEstimateContext(route, selectedBusKey, buses.size === 1 ? firstBus?.routeVersion : undefined);
   const atStopIndex = activeBusProgress?.atStopIndex;
   const unobservedKey = activeBusProgress?.states.flatMap((state, index) => state === "unobserved" ? [index] : []).join(",") ?? "";

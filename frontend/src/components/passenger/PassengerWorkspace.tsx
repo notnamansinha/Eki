@@ -62,7 +62,9 @@ import PassengerDate from "@/components/passenger/ui/PassengerDate";
 import { useSheetSwipe } from "@/components/passenger/ui/useSheetSwipe";
 import { devicePresence, openRideSessionId } from "@/lib/activeBusEntries";
 import { stopEstimateContext, type PassengerStopEstimates } from "@/lib/passengerStopEstimates";
-import { VehicleSpeedHistory } from "@/lib/vehicleEtaSpeed";
+import { plannedEtaSpeedKmh, VehicleSpeedHistory } from "@/lib/vehicleEtaSpeed";
+import { quickStopArrivals } from "@/lib/quickStopArrivals";
+import { publishedStopIndex } from "@/lib/publishedStopIndex";
 import { isPermissionDeniedError, PASSENGER_LIVE_ACCESS_DENIED_MESSAGE } from "@/lib/liveDataErrors";
 import {
   passengerBusAvailabilities,
@@ -177,6 +179,8 @@ export default function PassengerWorkspace() {
     // connection at the moment of Track then cannot fail the import and unmount
     // the workspace. A failed download here is retried by Track itself.
     void import("@/components/maps/PassengerTrackingMap").catch(() => {});
+    // The stop picker's code too, so the first tap on a stop field opens it at once.
+    void import("@/components/passenger/PassengerBoardingView").catch(() => {});
   }, []);
 
   useLayoutEffect(() => {
@@ -744,8 +748,25 @@ export default function PassengerWorkspace() {
   // Forward order is only the configured preview, never a resolved direction.
   const preview = !directedRoute;
   const mapRoute = useMemo(() => directedRoute ?? (activeRoute ? routeInRideDirection(activeRoute, "forward") : undefined), [directedRoute, activeRoute]);
-  const stopEstimates = mapRoute && mapEstimates?.context === stopEstimateContext(mapRoute,
+  const mapStopEstimates = mapRoute && mapEstimates?.context === stopEstimateContext(mapRoute,
     activeBusOnRoute ? passengerLiveBusSelectionKey(activeBusOnRoute) : undefined, activeBusOnRoute?.routeVersion) ? mapEstimates : undefined;
+  // Every stop has an ETA from the first live fix: this quick one, until the map
+  // has loaded and publishes its own for this bus and route version.
+  const quickEstimates = ((): PassengerStopEstimates | undefined => {
+    if (mapStopEstimates || preview || !mapRoute || !activeBusOnRoute ||
+      typeof activeBusOnRoute.lat !== "number" || typeof activeBusOnRoute.lng !== "number") return undefined;
+    const now = availabilityNow;
+    const health = activeBusHealth?.state;
+    const nextStopIndex = publishedStopIndex(activeBusOnRoute.currentStopIndex, mapRoute.stops.length);
+    if ((health !== "live" && health !== "delayed") || nextStopIndex === undefined) return undefined;
+    const arrivals = quickStopArrivals({
+      bus: { lat: activeBusOnRoute.lat, lng: activeBusOnRoute.lng }, route: mapRoute, nextStopIndex, now,
+      speedKmh: etaSpeedHistory.smoother(mapRoute.id, activeBusOnRoute.busId, activeBusOnRoute.sessionId).priceKmh(plannedEtaSpeedKmh(mapRoute)),
+    });
+    return { context: "", provisional: true, nextStopIndex,
+      minutes: Object.fromEntries(Object.entries(arrivals).map(([id, at]) => [id, Math.max(0, Math.ceil((at - now) / 60_000))])) };
+  })();
+  const stopEstimates = mapStopEstimates ?? quickEstimates;
   const effectiveDestinationStopId =
     mapRoute?.stops?.some((stop) => stop.id === selectedDestinationStopId)
       ? selectedDestinationStopId
@@ -1452,7 +1473,8 @@ export default function PassengerWorkspace() {
               {tripChoiceShown && activeBusOnRoute && (
                 <div data-tracking-dock className="pp-trip-layer">
                   <PassengerBoardingView
-                    key={passengerLiveBusSelectionKey(activeBusOnRoute)}
+                    // One bar per bus, not per ride: the bus starting its ride must not close an open stop list.
+                    key={`${activeBusOnRoute.routeId}|${activeBusOnRoute.busId}`}
                     sessionId={hasSessionId(activeBusOnRoute) ? activeBusOnRoute.sessionId : undefined}
                     route={mapRoute}
                     stopEstimates={tripStopEstimates}
