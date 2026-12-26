@@ -522,24 +522,27 @@ const RETURN_END_RADIUS_M = 500;
  * Whether a ride whose tracker just woke is left over from an earlier service,
  * and would take over or hide the one that starts now:
  * - a new service window of its route began during the silence. The clock
- *   decides, as it does for a route change. Only a return whose bus still
- *   stands at the return's first stop stays, because that empty drive is still
- *   ahead and must stay admin-only;
- * - a return that never left, whose bus is at the return's last stop: it was
- *   driven with the tracker off.
+ *   decides, as it does for a route change. Two waiting rides stay: a return
+ *   whose bus still stands at the return's first stop, because that empty
+ *   drive is still ahead and must stay admin-only, and the passenger ride that
+ *   a finished return armed, because that is the coming service's own ride;
+ * - a return, unless passengers are riding it, whose bus is at the return's
+ *   last stop: it was driven with the tracker off.
  * A return woken on the way within the same service is kept, so the drive back
  * stays admin-only however late its first fix is.
  */
 function isLeftoverRide(data: Record<string, unknown>, naturalStops: RouteStop[]): boolean {
   const newService = silencePassedIntoNewService(data);
-  if (data.automaticTurnaround !== true || data.tripState !== "pre_departure") return newService;
+  const waiting = data.automaticTurnaround === true && data.tripState === "pre_departure";
   const direction = lifecycleDirection(data);
+  const adminOnly = data.adminOnlyReturn === true;
+  if (!adminOnly && !(waiting && direction === "reverse")) return newService && !waiting;
   const stops = direction ? stopsInRideDirection(naturalStops, direction) : [];
   if (stops.length < 2) return newService;
   const position = { lat: Number(data.lat), lng: Number(data.lng) };
   const toFirst = haversineMeters(position, stops[0]), toLast = haversineMeters(position, stops[stops.length - 1]);
   if (toLast <= RETURN_END_RADIUS_M && toLast < toFirst) return true;
-  return newService && toFirst > RETURN_END_RADIUS_M;
+  return newService && (!waiting || toFirst > RETURN_END_RADIUS_M);
 }
 
 /**
