@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 5.12 | Current | 2026-12-26 |
+| EKI-ARC-003 | 5.13 | Current | 2026-12-26 |
 
 ## 1. Introduction
 
@@ -136,6 +136,7 @@ All request budgets are divided by the replica shard factor (`backend/src/lib/ra
 | `routeCatalogWatcher.ts` | The process's one Firestore `routes` listener, shared by the route catalog watcher and the trip-state stop cache; reconnect backoff and replay to a late subscriber | `subscribeRouteCatalog` | Every replica |
 | `routeMatching.ts` | Pure projection, scoring, confidence and adherence | `matchRoutePosition`, `evaluateRouteAdherence`, `plausibleProgressBound` | Every replica |
 | `departureDirection.ts` | Direction from a departure trajectory | `inferDepartureDirection`, `departureSamples` | Every replica |
+| `routeTravel.ts` | Direction and turn back proved by net movement along the route ([tracking algorithms](TRACKING_ALGORITHMS.md)) | `advanceRouteTravel`, `pathReach`, `newRouteTravel` | Every replica |
 | `rerouteRetry.ts` | Per-ride backoff and process-wide provider circuit | `rerouteBackoffMs`, `RerouteProviderCircuit` | Every replica |
 | `rideSessionStart.ts` | Idempotent ride start and resume, bus lock, live claim | `startAssignedService`, `RideSessionStartError` | Every replica |
 | `automaticServiceAdmission.ts` | Automatic ride start from telemetry | `scheduleAutomaticServiceAdmission` | Every replica |
@@ -311,7 +312,7 @@ The frontend is a Next.js App Router project built as a static export.
 | Live bus pipeline | `createLiveBusStore.ts`, `liveBusStore.ts`, `liveBusSnapshot.ts`, `liveBusDelivery.ts`, `liveBusRetry.ts`, `activeBusEntries.ts`, `passengerLiveBus.ts`, `passengerBusAvailability.ts`, `serverClock.ts`, `serverClockSync.ts` | One shared RTDB subscription per path with initial snapshot then child deltas; expiry pruning; retry with equal jitter from 1 s to 30 s; server clock offset |
 | Live health | `liveBusFreshness.ts`, `liveBusHealth.ts`, `passengerAvailability.ts` | Freshness thresholds, health states, boarding eligibility ([tracking algorithms](TRACKING_ALGORITHMS.md#9-live-bus-health)) |
 | Map position and geometry | `liveBusMarkerPosition.ts`, `telemetryMarkerPosition.ts`, `markerHeading.ts`, `mapUtils.ts`, `polyline.ts`, `polylineDistance.ts`, `snapToPolyline.ts`, `activeRouteGeometry.ts`, `busRouteGeometry.ts`, `mapRouteGeometry.ts`, `routeDisplayPath.ts`, `routeLegPaths.ts`, `routeProgressPaths.ts` | Matched or raw marker choice with a 2 s hold; heading; path decoding, distance index and snapping; reroute geometry fetch and cache; drawn route and progress paths |
-| Ride progress and estimates | `busEta.ts`, `etaConstants.ts`, `passengerStopEstimates.ts`, `publishedStopIndex.ts`, `stopProgress.ts`, `stopLabel.ts`, `rideDirection.ts`, `passengerRouteStatus.ts`, `joinedRidePointer.ts`, `joinedRideStatus.ts` | Arrival estimates, per-stop states, direction handling, deviation notice, the joined ride kept for 24 h in local storage |
+| Ride progress and estimates | `busEta.ts`, `quickStopArrivals.ts`, `boardingBarRide.ts`, `etaConstants.ts`, `passengerStopEstimates.ts`, `publishedStopIndex.ts`, `stopProgress.ts`, `stopLabel.ts`, `rideDirection.ts`, `passengerRouteStatus.ts`, `joinedRidePointer.ts`, `joinedRideStatus.ts` | Arrival estimates along the road and the quick ones shown until those exist, which ride the From → To bar belongs to, per-stop states, direction handling, deviation notice, the joined ride kept for 24 h in local storage |
 | Ride chat | `rideChatMessages.ts` | The chat panel's query (latest 200 messages of a session, oldest first) and the passenger unread badge's own query (latest 10); window sizes live in `rideChatWindows.ts` |
 | History and feedback | `rideHistory.ts`, `rideFeedbackEligibility.ts`, `feedback.ts`, `feedbackStore.ts` | Ride history normalization and observed-arrival test; feedback eligibility; direct Firestore feedback create, list and review |
 | Administration | `adminValidation.ts`, `routeSaveClient.ts`, `routeStopPayload.ts`, `unsavedChanges.ts`, `predefinedRoutes.ts` | Form validation, including the passenger route schedule rules that mirror the backend (at most 50 routes, each existing once, a valid time for every stop); idempotent route save; unsaved-change guard; seed route definitions |

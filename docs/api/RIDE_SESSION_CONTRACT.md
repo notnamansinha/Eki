@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-API-003 | 4.5 | Current | 2026-12-26 |
+| EKI-API-003 | 4.6 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -93,7 +93,7 @@ The trip state engine remembers a failed bus-lock check for 30 s per bus and ses
 | Clear chat | Session exists | None |
 | Delete history | `completed`, `interrupted`, `failed` or already deleted | Deletes the session; 409 for a live session |
 
-No HTTP operation completes a ride. Telemetry completes it at the final stop; the only other completion is the worker's no-progress completion (Section 3), which records `completionReason: "no_progress_timeout"` because the bus did not reach its terminus. `GET /api/sessions/{sessionId}/status` returns that reason, so the passenger app says the ride ended before the terminus. There is no resource-style End ride early operation.
+No HTTP operation completes a ride. Telemetry completes it at the final stop, or when it shows the bus on its way back (Section 3), which records `completionReason: "turned_back"` and is reported to passengers as a normal completion. The only other completion is the worker's no-progress completion (Section 3), which records `completionReason: "no_progress_timeout"` because the bus did not reach its terminus. `GET /api/sessions/{sessionId}/status` returns that reason, so the passenger app says the ride ended before the terminus. There is no resource-style End ride early operation.
 
 ## 5. Ending a ride early
 
