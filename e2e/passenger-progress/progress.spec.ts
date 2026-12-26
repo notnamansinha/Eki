@@ -170,7 +170,8 @@ test("a detour replaces the original future road, retains covered road and resto
   await expect(grey).toHaveAttribute("points", before!);
   const picker = page.getByRole("combobox", { name: "Destination station" });
   await picker.click();
-  await expect(page.getByRole("option", { name: "Delta" })).toContainText("Route unavailable");
+  // The detour's own line has not arrived yet: the list keeps its ETAs instead of going blank.
+  await expect(page.getByRole("option", { name: "Delta" })).toContainText(/min/);
   await picker.press("Escape");
   await page.getByRole("button", { name: "Publish detour", exact: true }).click();
   await expect(page.locator('[data-road-color="#801214"]')).toHaveCount(2);
