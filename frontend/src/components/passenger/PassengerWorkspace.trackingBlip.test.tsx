@@ -71,6 +71,7 @@ async function openBoarding() {
 
 /** Chat is offered only on board (NEW-5): the bus reaches Alpha, then the chat opens. */
 async function openChatOnBoard() {
+  const mounted = chat.mounts;
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"joined":true}')));
   const user = await openBoarding();
   await chooseStops(user);
@@ -79,6 +80,8 @@ async function openChatOnBoard() {
   await waitFor(() => expect(screen.getByRole("group", { name: "Your trip" }).textContent).toContain("On board"));
   await user.click(await screen.findByRole("button", { name: "Open live chat" }));
   await screen.findByText("QA chat");
+  // Its text shows before its mount effect has run, so a count read now could miss it.
+  await waitFor(() => expect(chat.mounts).toBe(mounted + 1));
   return user;
 }
 
