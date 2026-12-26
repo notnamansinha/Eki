@@ -64,6 +64,7 @@ import { devicePresence, openRideSessionId } from "@/lib/activeBusEntries";
 import { stopEstimateContext, type PassengerStopEstimates } from "@/lib/passengerStopEstimates";
 import { plannedEtaSpeedKmh, VehicleSpeedHistory } from "@/lib/vehicleEtaSpeed";
 import { quickStopArrivals } from "@/lib/quickStopArrivals";
+import { nextBoardingBarRide, type BoardingBarRide } from "@/lib/boardingBarRide";
 import { publishedStopIndex } from "@/lib/publishedStopIndex";
 import { isPermissionDeniedError, PASSENGER_LIVE_ACCESS_DENIED_MESSAGE } from "@/lib/liveDataErrors";
 import {
@@ -707,6 +708,9 @@ export default function PassengerWorkspace() {
     if (key !== selectedLiveBusKey) { setSelectedLiveBusKey(key); setSelectedBusId(activeBusOnRoute.busId); }
   }
   const activeSessionId = activeBusOnRoute?.sessionId;
+  const [barRide, setBarRide] = useState<BoardingBarRide | null>(null);
+  const boardingBarRide = activeBusOnRoute ? nextBoardingBarRide(barRide, activeBusOnRoute) : barRide;
+  if (boardingBarRide !== barRide) setBarRide(boardingBarRide);
   const busSelectable = isConnected && !isResuming && !liveDataError && isPassengerBusSelectable(activeBusOnRoute, availabilityNow);
   const selectableBusesOnRoute = busesOnRoute.filter(bus => isConnected && !isResuming && !liveDataError && isPassengerBusSelectable(bus, availabilityNow));
   // Lifecycle ("in service") is not location freshness: say which one failed.
@@ -1473,8 +1477,7 @@ export default function PassengerWorkspace() {
               {tripChoiceShown && activeBusOnRoute && (
                 <div data-tracking-dock className="pp-trip-layer">
                   <PassengerBoardingView
-                    // One bar per bus, not per ride: the bus starting its ride must not close an open stop list.
-                    key={`${activeBusOnRoute.routeId}|${activeBusOnRoute.busId}`}
+                    key={boardingBarRide?.key}
                     sessionId={hasSessionId(activeBusOnRoute) ? activeBusOnRoute.sessionId : undefined}
                     route={mapRoute}
                     stopEstimates={tripStopEstimates}
