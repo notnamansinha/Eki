@@ -317,10 +317,10 @@ describe("production security configuration", () => {
     expect(passengerSource).toContain("recordSuccessfulJoin(");
     expect(passengerSource).toContain("postRideFeedbackPrompt(");
     expect(passengerSource).toContain("if (!hasSessionId(bus)) continue;");
-    // The boarding view is remounted per ride: its key is `session:<id>` for a ride
-    // (before the ride starts it is the bus, and nothing can be joined).
-    expect(passengerSource).toContain("key={passengerLiveBusSelectionKey(activeBusOnRoute)}");
-    expect(workspaceFile("frontend/src/lib/passengerLiveBus.ts")).toContain("`session:${bus.sessionId}`");
+    // The boarding view is remounted per ride (boardingBarRide.test.ts): only a bus
+    // that had no ride, in which nothing can be joined, keeps it for its first one.
+    expect(passengerSource).toContain("key={boardingBarRide?.key}");
+    expect(passengerSource).toContain("nextBoardingBarRide(barRide, activeBusOnRoute)");
     expect(passengerSource).toContain("sessionId={hasSessionId(activeBusOnRoute) ? activeBusOnRoute.sessionId : undefined}");
     expect(passengerSource).toContain("if (!hasSessionId(activeBusOnRoute)) return;");
     expect(passengerSource).toContain("sessionId={feedbackSessionId}");

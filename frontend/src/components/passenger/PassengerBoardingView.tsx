@@ -335,7 +335,7 @@ export default function PassengerBoardingView({
   const restorePending = Boolean(restoredBoarding) && shownConfirmed !== sessionId;
   const tripPassed = rideOrderKnown && !hasJoined && !restorePending && stopsChosen && isBehindBus(progress?.states[alightingIndex]);
   // Published minutes round up, so 1 means at most 60 s away.
-  const boardingMinutes = boarding && !stopEstimates?.unavailable ? stopEstimates?.minutes[boarding.id] : undefined;
+  const boardingMinutes = boarding && !stopEstimates?.unavailable && !stopEstimates?.provisional ? stopEstimates?.minutes[boarding.id] : undefined;
   // The map also says, from its estimate before any minute is carried (#666),
   // when the bus is a minute or less from the stop, or at the stop's point on
   // the road. Boarding uses either signal.
@@ -577,14 +577,11 @@ export default function PassengerBoardingView({
       onDestinationStopChange?.("");
     }
     selectionChanged();
-    if (keepDestination) {
-      setPicker(null);
-      settle();
-      return;
-    }
-    // Straight on to the destination, as the concept's single list does.
+    // Straight on to the destination, always (owner, 26 Dec 2026): with one
+    // already chosen its list opens on it, and closing the list keeps it.
     const later = stops.findIndex((_, stopIndex) => stopIndex > index);
-    const next = later >= 0 || rideOrderKnown ? later : stops.findIndex((_, stopIndex) => stopIndex !== index);
+    const next = keepDestination ? alightingIndex
+      : later >= 0 || rideOrderKnown ? later : stops.findIndex((_, stopIndex) => stopIndex !== index);
     setPicker(next >= 0 ? "destination" : null);
     setActiveIndex(next >= 0 ? next : undefined);
     if (next >= 0 && rootRef.current?.contains(document.activeElement)) {

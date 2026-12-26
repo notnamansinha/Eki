@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 4.6 | Current | 2026-12-26 |
+| EKI-CST-001 | 4.7 | Current | 2026-12-26 |
 
 ## 1. Purpose and scope
 
@@ -146,7 +146,7 @@ The Realtime Database bills stored data and downloaded data, not write operation
 |---|---|---|---|
 | Backend, one connection per process | `activeBuses` child events | `backend/src/services/tripStateEngine.ts:860,1428-1430`, `backend/src/services/liveBusProjection.ts:124,304` | Every write to any bus node, about four per fix |
 | Backend | `activeBuses/{busId}_{routeId}`, one read per public publication | `backend/src/services/liveBusProjection.ts:196` | One full bus node |
-| Passenger | `publicRouteBuses/route:{routeId}/buses` only while the tracking view is open, plus any joined ride's route | `frontend/src/lib/liveBusStore.ts:17`, `frontend/src/components/passenger/PassengerWorkspace.tsx:331,349,370` | Route snapshot, then the changed fields of each publication on that route |
+| Passenger | `publicRouteBuses/route:{routeId}/buses` only while the tracking view is open, plus any joined ride's route | `frontend/src/lib/liveBusStore.ts:17`, `frontend/src/components/passenger/PassengerWorkspace.tsx:336,354,375` | Route snapshot, then the changed fields of each publication on that route |
 | Passenger | `liveRouteCatalog/values` and `clientProjectionStatus/public` | `frontend/src/hooks/useLiveRouteCatalog.ts:41,49` | The whole catalog on each change |
 | Passenger | `activeRouteGeometry/{busId}_{routeId}/{version}`, one read | `frontend/src/lib/activeRouteGeometry.ts:73` | One encoded polyline per new route version |
 | Admin | `publicRouteBuses` (all routes) | `frontend/src/components/admin/DashboardPanel.tsx:727`, `frontend/src/components/admin/FleetManagementPanel.tsx:101` | The changed fields of each publication |
@@ -208,7 +208,7 @@ Usage that scales with the fleet and with passengers:
 | Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:481-494,759-811` |
 | Passenger app open: settings listener, user document, `routes` collection listener (one read per route), stored geometry, and the route schedule listener when the passenger opens the Routes tab | `R + 4` reads (upper bound: the Routes tab opened on every app open) | `frontend/src/hooks/useSettings.ts:68`, `frontend/src/hooks/useAuth.ts:294`, `frontend/src/hooks/useRoutes.ts:51`, `backend/src/services/routeGeometryReads.ts:22-24`, `frontend/src/hooks/usePassengerRouteConfig.ts:47` |
 | Ride chat opened by an administrator | Up to 200 reads per opening, then 1 per message while open | `frontend/src/components/shared/MessagingPanel.tsx:84-114`, `frontend/src/lib/rideChatMessages.ts:5-12` |
-| Passenger chat unread listener, for the whole joined ride | Up to 10 reads when the ride is joined or the page reloads during it (1 for an empty chat), then 1 per message. It is a separate query from the chat panel's, so opening the chat reads up to 200 more, and while the chat is open each new message is read twice | `frontend/src/hooks/useRideChatUnread.ts:98-110`, `frontend/src/components/passenger/PassengerWorkspace.tsx:788` |
+| Passenger chat unread listener, for the whole joined ride | Up to 10 reads when the ride is joined or the page reloads during it (1 for an empty chat), then 1 per message. It is a separate query from the chat panel's, so opening the chat reads up to 200 more, and while the chat is open each new message is read twice | `frontend/src/hooks/useRideChatUnread.ts:98-110`, `frontend/src/components/passenger/PassengerWorkspace.tsx:813` |
 | Administrator chat unread listeners on Live Ops, one per open ride | Up to 10 reads per open ride each time the Live Ops tab is opened, then 1 per message while it is open | `frontend/src/hooks/useRideChatUnread.ts`, `frontend/src/components/admin/DashboardPanel.tsx:510` |
 | Chat of a bus with no ride running, opened by an administrator | Up to 25 ride sessions and 200 messages per opening (100 current and 100 archived); **Look further back** reads 75 more sessions per press | `frontend/src/components/admin/LastRideChat.tsx`, `frontend/src/components/admin/RideHistoryMessages.tsx` |
 | Feedback submitted: one transaction over the feedback, cooldown and profile documents | 3 reads and 2 writes | `frontend/src/lib/feedbackStore.ts:76-104` |
@@ -287,7 +287,7 @@ The frontend loads the Maps JavaScript API with `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
 
 | SKU | Caller | Trigger | Existing bounds |
 |---|---|---|---|
-| Dynamic Maps | Passenger map (`frontend/src/components/maps/PassengerMap.tsx:734-736`) | The first opening of the tracking view in a page load (app launch, reload or new tab). The workspace downloads the map component's code in advance, but the Maps JavaScript API loads only when the tracking view mounts the map (`frontend/src/components/passenger/PassengerWorkspace.tsx:174-180`). The map unmounts in other views (`PassengerWorkspace.tsx:1515-1531`), but every later opening, route, direction or bus change in the same page reattaches the cached map | `reuseMaps` on every map (`frontend/src/config/maps.ts:1-15`) |
+| Dynamic Maps | Passenger map (`frontend/src/components/maps/PassengerMap.tsx:744-746`) | The first opening of the tracking view in a page load (app launch, reload or new tab). The workspace downloads the map component's code in advance, but the Maps JavaScript API loads only when the tracking view mounts the map (`frontend/src/components/passenger/PassengerWorkspace.tsx:177-185`). The map unmounts in other views (`PassengerWorkspace.tsx:1540-1556`), but every later opening, route, direction or bus change in the same page reattaches the cached map | `reuseMaps` on every map (`frontend/src/config/maps.ts:1-15`) |
 | Dynamic Maps | Admin dashboard and route editor maps (`frontend/src/components/admin/DashboardPanel.tsx:941-943`, `frontend/src/components/admin/RouteManagementPanel.tsx:689`) | Each administrator page load, because Live Ops is the default tab (`frontend/src/app/admin/page.tsx:45`). Switching tabs or opening the route editor (`frontend/src/app/admin/page.tsx:59-60`) reattaches the same map | Same as above |
 | Compute Routes Pro | Route save (`backend/src/routes/polyline.ts:199,288-291`) | Two requests per changed save, one per direction; skipped when the stops are unchanged (`polyline.ts:669-672`) | 10 compute requests per admin per minute (`backend/src/lib/routeComputeLimiter.ts:9`); 2 concurrent and 8 queued (`polyline.ts:46`) |
 | Compute Routes Pro | Route preview and `compute-polyline` (`polyline.ts:361-373,895-906`) | One request per preview | Same as above |
@@ -469,7 +469,7 @@ The credential cache TTL, the telemetry route cache TTL and the lease renewal in
 
 Current behaviour:
 
-- A passenger listens only to the selected route while tracking and a joined ride's route (`frontend/src/components/passenger/PassengerWorkspace.tsx:331,349,370`), not to the fleet.
+- A passenger listens only to the selected route while tracking and a joined ride's route (`frontend/src/components/passenger/PassengerWorkspace.tsx:336,354,375`), not to the fleet.
 - The public projection publishes only listed fields (`backend/src/services/liveBusProjection.ts:15-23,36-43`), about 1.35 KB for a record with every field, and each publication sends only the fields that changed (Section 3.3).
 - The admin fleet view listens to every route, so its download grows with `B`.
 

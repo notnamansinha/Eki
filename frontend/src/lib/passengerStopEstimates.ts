@@ -18,6 +18,8 @@ export interface PassengerStopEstimates {
   /** Passed stops the bus was never observed at. */
   unobservedStopIndices?: number[];
   unavailable?: string;
+  /** The page's quick estimate, until the map's own is there. Shown like any other, but never a reason to board. */
+  provisional?: true;
 }
 
 /** A map publication may only be used by controls for that exact itinerary and bus. */

@@ -24,6 +24,8 @@ export function setScenario(next: string) {
   scenario = next;
   const bus = fixtureBus(next === "pending" || next === "reconnecting" ? null : next === "reverse" ? "reverse" : "forward");
   snapshot = next === "empty" ? {} : next === "device" ? { bus: { busId: bus.busId, routeId: bus.routeId, deviceState: "online", status: "offline", timestamp: Date.now(), lat: 23.004, lng: 72.004, heading: 0, speed: 0, motionState: "stopped" } } : next === "multiple" ? { bus, second: fixtureBus("reverse", "qa-session-2", "qa-bus-2") } : { bus };
+  // A ride with published stop progress, as every real one has.
+  if (next === "progress") snapshot = { bus: { ...bus, currentStopIndex: 0 } };
   if (next === "completed") snapshot = { bus: { ...bus, tripState: "completed" } };
   if (next === "stale") snapshot = { bus: { ...bus, timestamp: Date.now() - 120_000, backendReceivedAt: Date.now() - 120_000 } };
   if (next === "offline") snapshot = { bus: { ...bus, deviceState: "offline" } };

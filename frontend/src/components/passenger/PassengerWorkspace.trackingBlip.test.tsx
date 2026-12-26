@@ -83,6 +83,16 @@ async function openChatOnBoard() {
 }
 
 describe("one untrusted packet must not reset the passenger's boarding card or chat", () => {
+  // The map of this test never publishes an estimate, as while the real one is still loading.
+  it("shows an ETA for the stops as soon as the list opens, before the map has one", async () => {
+    setScenario("progress");
+    const user = await openBoarding();
+    await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));
+    const list = screen.getByRole("listbox", { name: "Boarding stop" });
+    expect(list.textContent).toMatch(/\d+ min|<1 min/);
+    expect(list.textContent).not.toContain("Calculating");
+  });
+
   it("keeps a chosen boarding stop through a one-packet GNSS/held-jump blip", async () => {
     const user = await openBoarding();
     await user.click(screen.getByRole("combobox", { name: "Boarding stop" }));

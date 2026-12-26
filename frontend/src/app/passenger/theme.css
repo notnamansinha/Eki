@@ -1194,6 +1194,9 @@
 .pp-picker-subtitle { margin-top: 0.125rem; color: var(--text-secondary); font-size: 0.8125rem; }
 .pp-picker-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0.25rem 0.75rem 1rem; }
 .pp-picker-list { display: flex; flex-direction: column; }
+/* The boarding list gives way to the destination list from the right, as the next step. */
+.pp-picker[data-field="destination"] .pp-picker-list { animation: pp-picker-next 0.22s cubic-bezier(0.32, 0.72, 0, 1); }
+@keyframes pp-picker-next { from { opacity: 0; transform: translateX(24px); } }
 
 .pp-picker-row {
   position: relative;

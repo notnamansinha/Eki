@@ -365,8 +365,10 @@ export const criticalSourceTestMap = [{
 }, {
   caseId: 'PAX13',
   scope: 'Real joined-session transport with mocked auth/HTTP validates completion and rejects changed authentication; full journey acceptance remains separate. A completed ride whose bus still reports at the terminus, where the automatic return arms, does not read "Service ended"; the mounted workspace uses mocked live deliveries. A ride completed with completionReason no_progress_timeout ends for the joined passenger as one that ended before the terminus.',
-  sourcePaths: ['frontend/src/lib/joinedRideStatus.ts', 'frontend/src/lib/joinedRideStatusPoller.ts', 'frontend/src/lib/rideEndEvidence.ts', 'frontend/src/lib/rideCompletionReason.ts'],
-  tests: [link('frontend/src/lib/joinedRideStatus.acceptance.test.ts', 'joined-session recovery transport > accepts the reason a ride was completed before its terminus',
+  sourcePaths: ['frontend/src/lib/joinedRideStatus.ts', 'frontend/src/lib/joinedRideStatusPoller.ts', 'frontend/src/lib/rideEndEvidence.ts', 'frontend/src/lib/rideCompletionReason.ts', 'frontend/src/lib/boardingBarRide.ts'],
+  tests: [link('frontend/src/lib/boardingBarRide.test.ts', 'the ride a boarding bar belongs to > replaces it for the next ride, after a ride, and for another bus, so nothing joined carries over',
+    'The From → To bar is replaced between rides and buses, so a joined ride never carries its state or feedback into another; only a bus without a ride keeps it for its first one.'),
+  link('frontend/src/lib/joinedRideStatus.acceptance.test.ts', 'joined-session recovery transport > accepts the reason a ride was completed before its terminus',
     'The transport keeps completionReason no_progress_timeout, and only a completed ride with it counts as completed without its terminus.'),
   link('frontend/src/components/passenger/PassengerWorkspace.acceptance.test.tsx', 'scoped passenger acceptance > ends a joined ride completed for no progress as one that ended before the terminus',
     'The status poll answer ends the joined ride with "The ride ended before the terminus.", never "The bus has reached the terminus.", and clears the pointer.'),

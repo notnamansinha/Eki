@@ -76,7 +76,8 @@ export default function StopPickerSheet({
             <X aria-hidden="true" />
           </button>
         </div>
-        <div className="pp-picker-scroll">
+        {/* A new list per question, so moving on to the destination slides in instead of cutting over. */}
+        <div key={field} className="pp-picker-scroll">
           {/* Every stop is listed in route order; a stop the bus has passed is
               greyed in place (owner, 15 Dec 2026: no "N passed stops" fold). */}
           <ul id={listId} role="listbox" aria-label={label} aria-describedby={`${listId}-title`} className="pp-picker-list">
