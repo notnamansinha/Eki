@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { repositoryRoot } from './acceptance-catalog.mjs';
 import { safetyPreflight } from './safety-preflight.mjs';
 import { workingTreeState } from './working-tree.mjs';
-import { scaledTimeout } from './deadline-scale.mjs';
+import { REVIEWED_UNIT_WORKSPACE_MS, scaledTimeout } from './deadline-scale.mjs';
 
 export function campaignSeeds(commit, day) {
   if (!/^[a-f0-9]{40}$/.test(commit) || !/^\d{4}-\d{2}-\d{2}$/.test(day)
@@ -26,7 +26,7 @@ const CAMPAIGN_SUITES = ['gnss', 'emulator', 'browser', 'api', 'native', 'review
 export function campaignCommands(suite, seeds, env = process.env) {
   if (!CAMPAIGN_SUITES.includes(suite)) throw Error('Only named isolated QA suites are supported');
   return suite === 'gnss' ? seeds.map(seed => ({ args: ['scripts/qa/run-gnss.mjs'], seed, timeout: 150_000 }))
-    : suite === 'reviewedUnit' ? [{ args: ['scripts/qa/run-reviewed-unit.mjs'], timeout: 300_000 }]
+    : suite === 'reviewedUnit' ? [{ args: ['scripts/qa/run-reviewed-unit.mjs'], timeout: 2 * REVIEWED_UNIT_WORKSPACE_MS + 60_000 }]
       : suite === 'native' ? [{ args: ['scripts/qa/run-native.mjs'], timeout: 360_000 }]
       : [{ args: ['scripts/run-rules-emulator.mjs', ...(suite === 'browser' ? ['--browser'] : suite === 'api' ? ['--api'] : [])],
         timeout: scaledTimeout(suite === 'browser' ? 480_000 : 390_000, env) }];

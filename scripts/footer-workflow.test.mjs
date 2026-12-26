@@ -28,10 +28,10 @@ async function run(body, { event = 'issue', snapshots, author = 'suryaraj09' } =
   return { writes, warnings, reads };
 }
 
-test('privileged fork trigger never checks out or runs PR code', () => {
+test('starts on issues and same-repository pull requests, and never checks out or runs PR code', () => {
   assert.deepEqual(workflow.on, {
     issues: { types: ['opened', 'edited'] },
-    pull_request_target: { types: ['opened', 'edited'] },
+    pull_request: { types: ['opened', 'edited'] },
   });
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(job.permissions, { issues: 'write', 'pull-requests': 'write' });
@@ -39,7 +39,7 @@ test('privileged fork trigger never checks out or runs PR code', () => {
   assert.match(workflow.concurrency.group, /github.event.issue.number \|\| github.event.pull_request.number/);
   assert.equal(job['timeout-minutes'], 2);
   assert.match(job.if, /issue.user.login == 'suryaraj09'/);
-  assert.match(job.if, /pull_request.user.login == 'suryaraj09'/);
+  assert.match(job.if, /\(github\.event\.pull_request\.user\.login == 'suryaraj09' &&\s+github\.event\.pull_request\.head\.repo\.full_name == github\.repository\)/);
   assert.equal(job.steps.length, 1);
   assert.match(job.steps[0].uses, /^actions\/github-script@[a-f0-9]{40}$/);
   assert.doesNotMatch(job.steps[0].with.script, /\$\{\{|eval\(|exec\(|require\(/);
