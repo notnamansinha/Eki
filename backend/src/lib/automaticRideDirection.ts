@@ -115,6 +115,23 @@ export function automaticTurnaroundDirection(stops: readonly Coordinate[], compl
   return loop ? completed : oppositeRideDirection(completed);
 }
 
+/**
+ * Whether a ride in this direction is only the bus's drive back to the first
+ * stop, which passengers neither see nor board (#662): any reverse ride of a
+ * linear route that does not set `returnTripPassengerVisible: true` (a morning
+ * pickup route). It holds however the ride began: armed after a completed
+ * forward ride, or started because the tracker came back at the last stop or
+ * on the way back.
+ */
+export function isAdminOnlyDirection(
+  direction: RideDirection,
+  route: { stops?: unknown; returnTripPassengerVisible?: unknown } | undefined,
+): boolean {
+  if (direction !== "reverse" || route?.returnTripPassengerVisible === true) return false;
+  const stops = Array.isArray(route?.stops) ? route.stops as Coordinate[] : [];
+  return automaticTurnaroundDirection(stops, "forward") === "reverse";
+}
+
 interface TurnaroundReadinessInput {
   now: number;
   telemetryTimestamp: number;

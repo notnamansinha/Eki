@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-022 | 1.6 | Current | 2026-12-16 |
+| EKI-OPS-022 | 1.7 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -50,7 +50,7 @@ The current clients keep profiles and messages in Firestore. RTDB `users` and `m
 |---|---|---|
 | Legacy retention period | 180 days | `backend/src/services/rtdbRetention.ts:5` |
 | `GEOMETRY_UNREFERENCED_RETENTION_HOURS` | `24` by default; a whole number from 24 to 4,320, anything else refuses startup. The staging manifest sets `24` | `backend/src/services/rtdbRetention.ts:14-33`, `backend/src/services/retentionSweeper.ts:101` |
-| Publisher stall limit | 1 day | `backend/src/services/rtdbRetention.ts:7`, `backend/src/services/telemetryRouteService.ts:979` |
+| Publisher stall limit | 1 day | `backend/src/services/rtdbRetention.ts:7`, `backend/src/services/telemetryRouteService.ts:1040` |
 | Time fields (legacy trees) | `timestamp`, `createdAt`, `updatedAt`, `sentAt`, `endTime`, `completedAt` | `backend/src/services/rtdbRetention.ts:35` |
 | Nesting and size bound | 32 levels, 100,000 nodes | `backend/src/services/rtdbRetention.ts:72` |
 | RTDB page size | 25 keys | `backend/src/services/firebaseRtdbRetention.ts:8` |

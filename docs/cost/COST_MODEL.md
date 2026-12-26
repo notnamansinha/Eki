@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-CST-001 | 4.5 | Current | 2026-12-26 |
+| EKI-CST-001 | 4.6 | Current | 2026-12-26 |
 
 ## 1. Purpose and scope
 
@@ -144,7 +144,7 @@ The Realtime Database bills stored data and downloaded data, not write operation
 
 | Client | Path | Code | What it downloads |
 |---|---|---|---|
-| Backend, one connection per process | `activeBuses` child events | `backend/src/services/tripStateEngine.ts:830,1391-1393`, `backend/src/services/liveBusProjection.ts:124,304` | Every write to any bus node, about four per fix |
+| Backend, one connection per process | `activeBuses` child events | `backend/src/services/tripStateEngine.ts:860,1428-1430`, `backend/src/services/liveBusProjection.ts:124,304` | Every write to any bus node, about four per fix |
 | Backend | `activeBuses/{busId}_{routeId}`, one read per public publication | `backend/src/services/liveBusProjection.ts:196` | One full bus node |
 | Passenger | `publicRouteBuses/route:{routeId}/buses` only while the tracking view is open, plus any joined ride's route | `frontend/src/lib/liveBusStore.ts:17`, `frontend/src/components/passenger/PassengerWorkspace.tsx:331,349,370` | Route snapshot, then the changed fields of each publication on that route |
 | Passenger | `liveRouteCatalog/values` and `clientProjectionStatus/public` | `frontend/src/hooks/useLiveRouteCatalog.ts:41,49` | The whole catalog on each change |
@@ -201,19 +201,19 @@ Usage that scales with the fleet and with passengers:
 | Source | Formula (estimate) | Code |
 |---|---|---|
 | Device credential cache fills: 3 reads per device per 60 s while sending | `180 * H * B` reads per day | `backend/src/services/deviceTelemetryService.ts:49,462,480-483` |
-| Telemetry route cache: 1 read per route in use per 5 min while fixes arrive and the shared route listener is not current; none while it is ([issue #596](https://github.com/notnamansinha/Eki/issues/596)) | Up to `12 * H * R` reads per day (upper bound: the listener down all day) | `backend/src/services/telemetryRouteService.ts:67,186-208` |
+| Telemetry route cache: 1 read per route in use per 5 min while fixes arrive and the shared route listener is not current; none while it is ([issue #596](https://github.com/notnamansinha/Eki/issues/596)) | Up to `12 * H * R` reads per day (upper bound: the listener down all day) | `backend/src/services/telemetryRouteService.ts:68,188-211` |
 | Tracker diagnostics: the latest report replaces one `_device_diagnostics` document every 30 min while the tracker is healthy and every 5 min while a fault is active | `2 * H * B` writes per day when healthy; up to `12 * H * B` (the upper bound used below) | `backend/src/services/deviceDiagnostics.ts:138` |
 | Tracker powered without a ride: restore attempt (a blocked setup waits 30 s; an error waits 2 s, doubling to 60 s, and resets on success) | At most 2 reads per 30 s per bus | `backend/src/services/durableRideRecovery.ts:59-63,95` |
-| Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1362-1406` |
-| Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:466-479,744-796` |
+| Ride start and completion | About 10 reads and 10 writes per ride | `backend/src/services/rideSessionStart.ts:326-430`, `backend/src/services/tripStateEngine.ts:1398-1443` |
+| Each lifecycle change (stop reached, activation, delay) | About 4 reads and 3 writes | `backend/src/services/tripStateEngine.ts:481-494,759-811` |
 | Passenger app open: settings listener, user document, `routes` collection listener (one read per route), stored geometry, and the route schedule listener when the passenger opens the Routes tab | `R + 4` reads (upper bound: the Routes tab opened on every app open) | `frontend/src/hooks/useSettings.ts:68`, `frontend/src/hooks/useAuth.ts:294`, `frontend/src/hooks/useRoutes.ts:51`, `backend/src/services/routeGeometryReads.ts:22-24`, `frontend/src/hooks/usePassengerRouteConfig.ts:47` |
 | Ride chat opened by an administrator | Up to 200 reads per opening, then 1 per message while open | `frontend/src/components/shared/MessagingPanel.tsx:84-114`, `frontend/src/lib/rideChatMessages.ts:5-12` |
 | Passenger chat unread listener, for the whole joined ride | Up to 10 reads when the ride is joined or the page reloads during it (1 for an empty chat), then 1 per message. It is a separate query from the chat panel's, so opening the chat reads up to 200 more, and while the chat is open each new message is read twice | `frontend/src/hooks/useRideChatUnread.ts:98-110`, `frontend/src/components/passenger/PassengerWorkspace.tsx:788` |
 | Administrator chat unread listeners on Live Ops, one per open ride | Up to 10 reads per open ride each time the Live Ops tab is opened, then 1 per message while it is open | `frontend/src/hooks/useRideChatUnread.ts`, `frontend/src/components/admin/DashboardPanel.tsx:510` |
 | Chat of a bus with no ride running, opened by an administrator | Up to 25 ride sessions and 200 messages per opening (100 current and 100 archived); **Look further back** reads 75 more sessions per press | `frontend/src/components/admin/LastRideChat.tsx`, `frontend/src/components/admin/RideHistoryMessages.tsx` |
 | Feedback submitted: one transaction over the feedback, cooldown and profile documents | 3 reads and 2 writes | `frontend/src/lib/feedbackStore.ts:76-104` |
-| Admin dashboard day: drivers (up to 250), buses, bus locations and routes, ride history (2 x 100), feedback (up to 200), authorization check per admin request | About 1,000 reads per admin per day (assumption) | `frontend/src/hooks/useDrivers.ts:48-51`, `frontend/src/hooks/useBuses.ts:18`, `frontend/src/hooks/useRoutes.ts:51`, `frontend/src/components/admin/RideHistoryPanel.tsx:200-218`, `frontend/src/lib/feedbackStore.ts:120`, `backend/src/services/userAuthorization.ts:22-26` |
-| Live Ops `bus_locations` listener: 1 read per bus lifecycle change while a dashboard is open | Up to `A * B * r_b * L` reads per day (upper bound: every dashboard open during every change) | `frontend/src/hooks/useBusLocations.ts:15`, `frontend/src/components/admin/DashboardPanel.tsx:734`, `backend/src/services/tripStateEngine.ts:638-649` |
+| Admin dashboard day: drivers (up to 250), buses, bus locations and routes, ride history (2 x 100), feedback (up to 200), authorization check per admin request | About 1,000 reads per admin per day (assumption) | `frontend/src/hooks/useDrivers.ts:48-51`, `frontend/src/hooks/useBuses.ts:18`, `frontend/src/hooks/useRoutes.ts:51`, `frontend/src/components/admin/RideHistoryPanel.tsx:206-224`, `frontend/src/lib/feedbackStore.ts:120`, `backend/src/services/userAuthorization.ts:22-26` |
+| Live Ops `bus_locations` listener: 1 read per bus lifecycle change while a dashboard is open | Up to `A * B * r_b * L` reads per day (upper bound: every dashboard open during every change) | `frontend/src/hooks/useBusLocations.ts:15`, `frontend/src/components/admin/DashboardPanel.tsx:734`, `backend/src/services/tripStateEngine.ts:653-664` |
 
 Combined, for one backend process:
 
@@ -291,8 +291,8 @@ The frontend loads the Maps JavaScript API with `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
 | Dynamic Maps | Admin dashboard and route editor maps (`frontend/src/components/admin/DashboardPanel.tsx:941-943`, `frontend/src/components/admin/RouteManagementPanel.tsx:689`) | Each administrator page load, because Live Ops is the default tab (`frontend/src/app/admin/page.tsx:45`). Switching tabs or opening the route editor (`frontend/src/app/admin/page.tsx:59-60`) reattaches the same map | Same as above |
 | Compute Routes Pro | Route save (`backend/src/routes/polyline.ts:199,288-291`) | Two requests per changed save, one per direction; skipped when the stops are unchanged (`polyline.ts:669-672`) | 10 compute requests per admin per minute (`backend/src/lib/routeComputeLimiter.ts:9`); 2 concurrent and 8 queued (`polyline.ts:46`) |
 | Compute Routes Pro | Route preview and `compute-polyline` (`polyline.ts:361-373,895-906`) | One request per preview | Same as above |
-| Compute Routes Pro | Departure route (`backend/src/services/telemetryRouteService.ts:872-890,928-929`) | One request when a ride enters `pre_departure`; reused at departure for up to 5 min (`telemetryRouteService.ts:54`), otherwise one more; at most three attempts per phase | `LIVE_DEPARTURE_ROUTES_ENABLED` (`backend/.env.example`) |
-| Compute Routes Pro | Off-route reroute (`telemetryRouteService.ts:1263-1275`) | One request per off-route episode | Retry backoff 10 s to 5 min (`backend/src/services/rerouteRetry.ts:1-2`); process-wide circuit opens after 5 failures (`rerouteRetry.ts:23-50`); success rate guard: 60 s between reroute attempts (success or failure), 10 per leg, 20 per ride (a ride session has one direction, so with the defaults the per-leg cap of 10 is the one reached; the first hold of either cap is logged and counted in `/api/health`), no reroute within 300 m of the final stop (`REROUTE_MIN_INTERVAL_S`, `REROUTE_MAX_PER_LEG`, `REROUTE_MAX_PER_RIDE`, `REROUTE_TERMINUS_RADIUS_M`) |
+| Compute Routes Pro | Departure route (`backend/src/services/telemetryRouteService.ts:933-951,989-990`) | One request when a ride enters `pre_departure`; reused at departure for up to 5 min (`telemetryRouteService.ts:55`), otherwise one more; at most three attempts per phase | `LIVE_DEPARTURE_ROUTES_ENABLED` (`backend/.env.example`) |
+| Compute Routes Pro | Off-route reroute (`telemetryRouteService.ts:1324-1336`) | One request per off-route episode | Retry backoff 10 s to 5 min (`backend/src/services/rerouteRetry.ts:1-2`); process-wide circuit opens after 5 failures (`rerouteRetry.ts:23-50`); success rate guard: 60 s between reroute attempts (success or failure), 10 per leg, 20 per ride (a ride session has one direction, so with the defaults the per-leg cap of 10 is the one reached; the first hold of either cap is logged and counted in `/api/health`), no reroute within 300 m of the final stop (`REROUTE_MIN_INTERVAL_S`, `REROUTE_MAX_PER_LEG`, `REROUTE_MAX_PER_RIDE`, `REROUTE_TERMINUS_RADIUS_M`) |
 | Compute Routes Pro | `npm run seed --workspace=backend` (`backend/src/seed.ts:29-30`) | Two requests per seeded route | Manual |
 | Text Search Pro | Admin stop search (`backend/src/routes/places.ts:73-80`) | Typing at least 3 characters, after a 300 ms pause (`frontend/src/components/admin/RouteManagementPanel.tsx:65,105`) | 20 searches per admin per minute (`places.ts:19-22`); 5 min cache of 100 queries (`places.ts:8,128-132`) |
 
@@ -455,10 +455,10 @@ Google documents a lower per-day quota as the way to put a hard cap on a Maps AP
 |---|---|---|---|
 | Place search results | 5 min, 100 queries | Repeated searches make no Places call | `backend/src/routes/places.ts:8,128-132` |
 | Stored route geometry | Reused while stops are unchanged | Route saves without stop changes make no Routes call | `backend/src/routes/polyline.ts:669-672` |
-| Departure route preview | Reused for 5 min | One Routes call per ride when departure follows within 5 min | `backend/src/services/telemetryRouteService.ts:54,886-887` |
+| Departure route preview | Reused for 5 min | One Routes call per ride when departure follows within 5 min | `backend/src/services/telemetryRouteService.ts:55,947-948` |
 | Route catalog API | 5 s | Reduces Firestore reads for API clients under bursts; the web app reads the `routes` collection through a listener instead | `backend/src/services/apiReadCache.ts:35` |
 | Route geometry document | 60 s | At most one Firestore read per route per minute | `backend/src/services/routeGeometryReads.ts:22-24` |
-| Telemetry route data | Kept while the shared route listener is current; otherwise 5 min | No Firestore read while the listener is current; otherwise one per route in use per 5 min | `backend/src/services/telemetryRouteService.ts:67,190` |
+| Telemetry route data | Kept while the shared route listener is current; otherwise 5 min | No Firestore read while the listener is current; otherwise one per route in use per 5 min | `backend/src/services/telemetryRouteService.ts:68,192` |
 | Device credentials | 60 s | 3 Firestore reads per device per minute | `backend/src/services/deviceTelemetryService.ts:49` |
 | Static assets | One year, immutable | Returning devices fetch HTML only | `firebase.json:96-100` |
 | Images, including the transit artwork | 30 days, then 1 day stale-while-revalidate | A returning device fetches the artwork at most once per 30 days | `firebase.json:105-109` |

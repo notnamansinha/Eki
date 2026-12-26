@@ -825,6 +825,9 @@ function rideSilenceMarker(
   return newService ? { sessionId, since: last, newService } : silence > threshold ? { sessionId, since: last } : null;
 }
 
+/** A pause between a ride's fixes longer than this is recorded as an outage. */
+const RECORDED_OUTAGE_MS = 60_000;
+
 export function nextTelemetryValue(
   current: Record<string, unknown> | null,
   assignment: DeviceAssignment,
@@ -932,6 +935,13 @@ export function nextTelemetryValue(
   const rideSilence = rideSilenceMarker(current, backendReceivedAt, windowStart);
   if (rideSilence) currentState.rideSilence = rideSilence;
   else delete currentState.rideSilence; // Belongs to an earlier session.
+  // The server often stops during an outage, so the engine that sees this fix
+  // may not know the one before it: say when the ride was last heard.
+  const lastHeardAt = Number(current?.timestamp);
+  if (current?.tripState === "in_service" && typeof current.sessionId === "string" && Number.isFinite(lastHeardAt) &&
+      sample.timestamp - lastHeardAt > RECORDED_OUTAGE_MS) {
+    currentState.outage = { sessionId: current.sessionId, since: lastHeardAt, until: sample.timestamp };
+  }
 
   return {
     // Device presence is not a ride. Lifecycle fields are introduced only by

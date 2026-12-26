@@ -132,6 +132,14 @@ describe("ride-history controls", () => {
       expect(within(row).getByText(message)).toBeTruthy();
     } finally { delete session.completionReason; delete session.noProgressHours; }
   });
+  it("says that a ride ended on the bus's way back was not seen at its final stop", () => {
+    const session = state.sessions[0] as Record<string, unknown>;
+    session.completionReason = "turned_back";
+    try {
+      render(<RideHistoryPanel />);
+      expect(screen.getByText("Completed automatically: the bus was on its way back. The tracker did not see it at the final stop.")).toBeTruthy();
+    } finally { delete session.completionReason; }
+  });
   it("adds no completion note to a ride that reached its terminus, or to another status", () => {
     const session = state.sessions[0] as Record<string, unknown>;
     render(<RideHistoryPanel />);

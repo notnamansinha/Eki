@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-019 | 1.5 | Current | 2026-12-16 |
+| EKI-OPS-019 | 1.6 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -28,7 +28,7 @@ While the watcher is current, that is, it has delivered a snapshot and has not f
 
 - An observed edit or deletion increments the route's local generation and immediately publishes the new entry or a negative entry. It also clears that route's passenger geometry cache entry and the whole route list cache.
 - Generations are unique within the process, so an evicted route cannot revive work started under an old generation. Cleanup of an in-flight read compares the promise identity before removing a newer fill.
-- When the watcher fails, every entry and in-flight read is invalidated and later fixes use point reads until it reconnects. Entries cached by those reads expire after 5 min again. The shared listener reconnects after 1 s, doubling to 30 s, and the trip-state engine keeps its stop cache through the outage. Callbacks from an older subscription are ignored, and the first snapshot after reconnecting removes entries for routes that no longer exist. Every initial snapshot, on attach and after reconnecting, also invalidates any point read still in flight for a route it does not list, so a read that saw the route before it was deleted cannot cache it (`backend/src/services/telemetryRouteService.ts:256-262`).
+- When the watcher fails, every entry and in-flight read is invalidated and later fixes use point reads until it reconnects. Entries cached by those reads expire after 5 min again. The shared listener reconnects after 1 s, doubling to 30 s, and the trip-state engine keeps its stop cache through the outage. Callbacks from an older subscription are ignored, and the first snapshot after reconnecting removes entries for routes that no longer exist. Every initial snapshot, on attach and after reconnecting, also invalidates any point read still in flight for a route it does not list, so a read that saw the route before it was deleted cannot cache it (`backend/src/services/telemetryRouteService.ts:259-265`).
 
 The watcher keeps a listener on the whole collection, so snapshot reads are still billed: one read per route document each time the listener attaches or reattaches, and one per changed document. Sharing it halves those reads on the worker leader.
 
@@ -48,10 +48,10 @@ None of these values is configurable at run time.
 
 | Item | Value | Source |
 |---|---|---|
-| Entry lifetime | No expiry while the watcher is current; otherwise 5 min, monotonic | `backend/src/services/telemetryRouteService.ts:75`, `backend/src/services/telemetryRouteService.ts:198` |
-| Catalog and generation table size | 1,000 routes each, least recently used | `backend/src/services/telemetryRouteService.ts:120`, `backend/src/services/telemetryRouteService.ts:124` |
+| Entry lifetime | No expiry while the watcher is current; otherwise 5 min, monotonic | `backend/src/services/telemetryRouteService.ts:76`, `backend/src/services/telemetryRouteService.ts:201` |
+| Catalog and generation table size | 1,000 routes each, least recently used | `backend/src/services/telemetryRouteService.ts:122`, `backend/src/services/telemetryRouteService.ts:126` |
 | Watcher reconnect delay | 1 s, doubling to 30 s, shared by both subscribers | `backend/src/services/routeCatalogWatcher.ts:27` |
-| Largest accepted encoded polyline | 500,000 characters | `backend/src/services/telemetryRouteService.ts:78` |
+| Largest accepted encoded polyline | 500,000 characters | `backend/src/services/telemetryRouteService.ts:79` |
 | Watcher start | Every replica, with its workers (`WORKER_START_MODE`) | `backend/src/server.ts:341`, `backend/src/services/workerStartup.ts` |
 
 ## 5. Failure modes and recovery

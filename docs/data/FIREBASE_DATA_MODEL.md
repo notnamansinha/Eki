@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-DAT-001 | 7.5 | Current | 2026-12-26 |
+| EKI-DAT-001 | 7.6 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -81,7 +81,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 
 | Item | Value |
 |---|---|
-| Writers | Telemetry ingestion (`backend/src/services/deviceTelemetryService.ts:979`), matching and rerouting (`backend/src/services/telemetryRouteService.ts`), ride start and stop (`backend/src/services/rideSessionStart.ts`, `backend/src/routes/shifts.ts`), and on the leader the trip-state engine and stale sweep (`backend/src/services/tripStateEngine.ts`, `backend/src/services/staleBusSweeper.ts`). Every write is a transaction on the node. |
+| Writers | Telemetry ingestion (`backend/src/services/deviceTelemetryService.ts:989`), matching and rerouting (`backend/src/services/telemetryRouteService.ts`), ride start and stop (`backend/src/services/rideSessionStart.ts`, `backend/src/routes/shifts.ts`), and on the leader the trip-state engine and stale sweep (`backend/src/services/tripStateEngine.ts`, `backend/src/services/staleBusSweeper.ts`). Every write is a transaction on the node. |
 | Readers | Backend only. Browsers read the projection in Section 3.3. |
 | Client rule | Read and write denied (`database.rules.json:5`) |
 | Indexes | `routeId`, `busId`, `timestamp` (`database.rules.json:8`) |
@@ -119,7 +119,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `direction` | `forward`, `reverse`, null | Ride direction; null while pending |
 | `directionState` | `pending`, `resolved` | Direction resolution state |
 | `directionEndpointVersion` | string | Endpoint snapshot used for the direction |
-| `directionResolutionSource` | `endpoint_fix`, `departure_trajectory` | How a pending direction was resolved; removed with the other ride fields when a completed node is returned to device presence |
+| `directionResolutionSource` | `endpoint_fix`, `departure_trajectory`, `route_travel` | How a pending direction was resolved; removed with the other ride fields when a completed node is returned to device presence |
 | `directionResolvedAt` | RTDB server time | Resolution time |
 | `directionFirestoreSynced` | boolean | `false` while a telemetry-resolved direction still has to be written to the session |
 | `pendingDeparture` | object or null | `{context, samples[]}` departure evidence, at most 8 samples |
@@ -129,6 +129,8 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `terminalArrival` | object or null | `{startedAt, lastSampledAt}` terminal arrival evidence |
 | `gnssGap` | object or null | `{sessionId, since, until?, hiddenThrough?}` open GNSS gap; `until` is the sample time from which telemetry has been continuous again, and `hiddenThrough` the highest stop index the outage could have hidden |
 | `atStop` | object or null | `{sessionId, index}` stop the bus is at now; published as `atStopIndex` |
+| `outage` | object | `{sessionId, since, until}` the last pause of more than 60 s between this ride's fixes, written by ingest, so an engine that starts with the first fix after it knows when it began |
+| `turnedBack` | object or null | `{sessionId, at}` route processing proved that the bus drives against this ride's direction; the trip engine completes the ride on it |
 | `unobservedStops` | object or null | `{sessionId, indices}` stops credited `skipped_gnss_gap` or `passed_unobserved`; published as `unobservedStopIndices` |
 | `delayMinutes`, `delayUpdatedAt` | integer, epoch ms | Driver delay of 0 to 1440 min and its monotonic revision |
 | `completedAt`, `terminalArrivalConfirmedAt` | epoch ms | Completion time |
@@ -136,7 +138,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `turnaroundEligibleAt`, `turnaroundSampledAt` | epoch ms | Earliest return arming time and the minimum fix time for it |
 | `turnaroundClaimId`, `turnaroundClaimedAt` | string, epoch ms | Cross-replica turnaround claim; stale after 60 s |
 | `automaticTurnaround`, `previousSessionId` | boolean, string | Set on an automatically armed return ride |
-| `adminOnlyReturn` | boolean | The automatic return after a ride (#662): the reverse ride a turnaround arms after a forward ride, unless the route sets `returnTripPassengerVisible: true`. Published to admins only (`adminBuses`, Section 3.3), never boardable. Kept while the completed return waits to turn around; the next forward ride is never admin-only |
+| `adminOnlyReturn` | boolean | The automatic return after a ride (#662): the reverse ride a turnaround arms after a forward ride, or that automatic service starts at the last stop or on the way back, unless the route sets `returnTripPassengerVisible: true`. Published to admins only (`adminBuses`, Section 3.3), never boardable. Kept while the completed return waits to turn around; the next forward ride is never admin-only |
 | `serviceSetupPending` | boolean | Automatic start is still writing its projections |
 | `automaticServicePaused` | boolean | Set by End ride early; released automatically when the bus reports from within 100 m of the first stop (`automaticPauseReason`, `automaticPauseDeparted`, `automaticPausedAt` track this) |
 | `automaticServiceState` | `assignment_required`, `paused`, `awaiting_return`, `setup_pending`, null | Why automatic start is blocked |
@@ -153,7 +155,7 @@ The authoritative live node for one device assignment. Telemetry ingestion creat
 | `routeDirection`, `routeSessionId`, `routeGeometryVersion` | string, string, integer | Context the match belongs to; `routeSessionId` is `device-only` without a ride |
 | `routeState` | `ON_ROUTE`, `POSSIBLE_OFF_ROUTE`, `OFF_ROUTE`, `REROUTING`, `ON_NEW_ROUTE` | Route adherence |
 | `offRouteSampleCount` | integer | Deviation count, 0 to 2 |
-| `matchedLocation` | object or null | `{lat, lng, segmentIndex, segmentFraction, alongRouteDistanceM, distanceToRouteM, headingDifference, matchConfidence, seq, sampledAt, routeVersion, speed, uncertain?}`. `speed` (km/h) is not public. `uncertain: true` marks a match made from a GNSS-loss fix: it is displayed but never becomes `routeMatchAnchor` (`backend/src/services/telemetryRouteService.ts:730-734`) |
+| `matchedLocation` | object or null | `{lat, lng, segmentIndex, segmentFraction, alongRouteDistanceM, distanceToRouteM, headingDifference, matchConfidence, seq, sampledAt, routeVersion, speed, uncertain?}`. `speed` (km/h) is not public. `uncertain: true` marks a match made from a GNSS-loss fix: it is displayed but never becomes `routeMatchAnchor` (`backend/src/services/telemetryRouteService.ts:791-795`) |
 | `routeMatchAnchor` | object or null | Same shape: the last confident match of a reliable fix, used as the progress anchor |
 | `routeMatchHistory` | array | Up to 4 `{lat, lng, seq, sampledAt}` for the trajectory heading |
 | `matchConfidence`, `distanceToActiveRoute` | number | Latest confidence (0 to 1) and distance to the path in metres |
@@ -181,7 +183,7 @@ Reroute polylines, written once per version so that the live node never carries 
 
 | Item | Value |
 |---|---|
-| Writer | Backend reroute and departure-route activation (`telemetryRouteService.ts:950`) |
+| Writer | Backend reroute and departure-route activation (`telemetryRouteService.ts:1011`) |
 | Readers | Backend matcher; passenger map when `routeSource` is `dynamic-reroute` (`frontend/src/hooks/useDynamicRouteGeometries.ts`, `frontend/src/lib/activeRouteGeometry.ts:73`). The admin Live Ops map draws no route lines and does not read this path |
 | Client rule | Read, signed in (`database.rules.json:13`) |
 | Retention | The leader's retention sweep always keeps the node's current `routeVersion` and deletes any other version once a sweep has seen it unreferenced for `GEOMETRY_UNREFERENCED_RETENTION_HOURS` (default 24 h), whatever its `createdAt` (`backend/src/services/rtdbRetention.ts:3-33`, `rtdbRetention.ts:121-127`, `rtdbRetention.ts:152`). A superseded version is normally gone 24 to 48 h after it stops being current; with lazy worker start, add the time to the next worker start. See [RTDB retention](../operations/RTDB_RETENTION.md). |
@@ -243,7 +245,7 @@ Retention: the leader prunes routes deleted in Firestore, 5 minutes after it sta
 | `_userAuthorization/{uid}` | `version`, `role` (`passenger`, `driver`, `admin`, `blocked`), `driverId`, `assignedBusId` | Written by `publishUserAuthorization` together with the Firestore copy (`backend/src/services/userAuthorization.ts:44`). Read by the `publicRouteBuses` root rule and by `authorizationIsCurrent`. Role sync writes it for every profile, passengers included | Deleted with a passenger account (`privacyDeletionWorker.ts:73`); kept for operators and administrators |
 | `driverRouteAssignments/{driverId}` | `{ {busId}: { {routeId}: true } }` | Written and removed by fleet management and role sync (`backend/src/routes/fleet.ts:127`, `backend/src/syncRoleClaims.ts:82`); read only by fleet reconciliation | Removed on unassignment |
 | `_deviceRateLimits/{deviceId}` | `{startedAt, count}`, a fixed one-minute window | Distributed device rate limiter (`deviceTelemetryService.ts:697`) | Overwritten each window |
-| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:398`, `deviceTelemetryService.ts:1271`) | Kept |
+| `_deviceCredentialVersions/{deviceId}` | `{nonce, updatedAt}` | Written on device disable, reassignment or provisioning; every replica listens and evicts its credential cache (`deviceTelemetryService.ts:398`, `deviceTelemetryService.ts:1281`) | Kept |
 | `_health` | None | Read on every 30 s health probe to open the connection (`backend/src/lib/healthState.ts:7`) | Not applicable |
 | `users`, `messages` | Legacy trees | No writer or reader | Deleted by the retention sweep after 180 days without activity when `LEGACY_RTDB_RETIRED=true` (`rtdbRetention.ts:142`) |
 
@@ -343,8 +345,8 @@ The durable record of one ride.
 
 | Item | Value |
 |---|---|
-| Writers | Ride start (`rideSessionStart.ts`), boarding (`sessions.ts:325`), trip-state engine progress and completion (`tripStateEngine.ts:958-967`, `tripStateEngine.ts:1382-1390`), stop endpoint (`shifts.ts:354`), abandoned-ride reconciler |
-| Readers | Admin Ride History (`frontend/src/components/admin/RideHistoryPanel.tsx:200`, ordered by `armedAt` and by `startTime`) and feedback rules. The client rule also admits the assigned current driver, but no browser screen reads the document as a driver |
+| Writers | Ride start (`rideSessionStart.ts`), boarding (`sessions.ts:325`), trip-state engine progress and completion (`tripStateEngine.ts:989-998`, `tripStateEngine.ts:1418-1427`), stop endpoint (`shifts.ts:354`), abandoned-ride reconciler |
+| Readers | Admin Ride History (`frontend/src/components/admin/RideHistoryPanel.tsx:206`, ordered by `armedAt` and by `startTime`) and feedback rules. The client rule also admits the assigned current driver, but no browser screen reads the document as a driver |
 | Client rule | Read by a current admin or the assigned current driver; no writes (`firestore.rules:111`) |
 | Retention | Terminal sessions are deleted recursively 180 days after `endTime` (`RIDE_SESSION_RETENTION_DAYS`) and on admin history deletion (Section 7) |
 
@@ -372,11 +374,11 @@ A per-bus lifecycle projection, written when lifecycle state changes rather than
 | `automaticServiceEpoch` | integer | Automatic start generation; one automatic ride per epoch |
 | `terminalJourney` | object | `{busId, routeId, driverId, sessionId, direction, directionEndpointVersion, completedAt, turnaroundEligibleAt, turnaroundSampledAt, consumedBy, currentStopIndex, hasDepartedOrigin, originStopId, destinationStopId, adminOnlyReturn}`, the completion checkpoint for the automatic return. A completed admin-only return rebuilt from it stays admin-only; a checkpoint without `adminOnlyReturn` is a passenger ride |
 
-Writers: leader (`tripStateEngine.ts:621`, `tripStateEngine.ts:1406`), ride start and stop. Readers: admin Live Ops (`frontend/src/hooks/useBusLocations.ts:15`), the analytics endpoint and automatic start. Client rule: read by a current admin (`firestore.rules:94`). Retention: kept per bus.
+Writers: leader (`tripStateEngine.ts:636`, `tripStateEngine.ts:1443`), ride start and stop. Readers: admin Live Ops (`frontend/src/hooks/useBusLocations.ts:15`), the analytics endpoint and automatic start. Client rule: read by a current admin (`firestore.rules:94`). Retention: kept per bus.
 
 ### 4.9 `completed_trips/{sessionId}`
 
-Fields: `busId`, `driverId`, `routeId`, `direction`, `originStopId`, `destinationStopId`, `completedAt` (ISO string), `automaticTurnaroundEligibleAt` (epoch ms), `stopCount`, `stopNames[]` (travel order) and `sessionId`. Writer: leader at completion (`tripStateEngine.ts:1362`). Readers: the analytics endpoint (forward and reverse counts) and history deletion. Client rule: read by a current admin (`firestore.rules:158`). Retention: 180 days after `completedAt` (`COMPLETED_TRIP_RETENTION_DAYS`), and with admin history deletion.
+Fields: `busId`, `driverId`, `routeId`, `direction`, `originStopId`, `destinationStopId`, `completedAt` (ISO string), `automaticTurnaroundEligibleAt` (epoch ms), `stopCount`, `stopNames[]` (travel order) and `sessionId`. Writer: leader at completion (`tripStateEngine.ts:1398`). Readers: the analytics endpoint (forward and reverse counts) and history deletion. Client rule: read by a current admin (`firestore.rules:158`). Retention: 180 days after `completedAt` (`COMPLETED_TRIP_RETENTION_DAYS`), and with admin history deletion.
 
 ### 4.10 `feedbacks/{feedbackId}` and `feedbackCooldowns/{uid}`
 
@@ -396,7 +398,7 @@ Clients cannot read or write any of these collections, by explicit rule or throu
 | Collection | Fields | Writer and purpose | Retention |
 |---|---|---|---|
 | `devices/{deviceId}` | `deviceId`, `busId`, `routeId`, `enabled`, `assignmentRevision`, `secretHash` (salt and scrypt key in hex), `credentialRotatedAt`, `updatedAt`, optional `disabledAt`, `pendingAssignmentRetirement` and `scheduledRouteSwitchAt` (epoch ms of the last move to a scheduled route) | Provisioning script, admin device endpoints and the scheduled route switch on telemetry ingest (`backend/src/provisionDevice.ts:80`, `backend/src/routes/devices.ts:427`, `backend/src/services/scheduledRouteSwitch.ts`); one device per bus and route | Admin |
-| `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields (including `adminOnlyReturn`) on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:970`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:1225`) | Deleted at completion, early end or reconciliation |
+| `active_rides/{busId}_{routeId}` | `sessionId`, `busId`, `routeId`, `driverId`, `direction`, `originStopId`, `destinationStopId`, `status: active`, `tripState`, `currentStopIndex`, `hasDepartedOrigin`, `terminalArrival`, `gnssGapSince`, `hasTelemetry`, `lastRouteVersion`, `delayMinutes`, `delayUpdatedAt`, `updatedAt`; direction and turnaround fields (including `adminOnlyReturn`) on automatic rides | Ride start, the leader's progress checkpoint (`tripStateEngine.ts:1001`) and the delay endpoint. Recovery source after a restart; `currentStopIndex` never decreases. The leader skips the checkpoint when it replays an offline node whose fix differs from the server clock by more than 60 s, so `updatedAt` keeps the last real activity that the abandoned-ride reconciler reads (`tripStateEngine.ts:1259`) | Deleted at completion, early end or reconciliation |
 | `_active_bus_locks/{busId}` | `busId`, `routeId`, `driverId`, `sessionId`, `direction`, optional `automaticTurnaround`, `adminOnlyReturn` and direction fields, `createdAt`, `updatedAt` | One non-terminal ride per bus; created in the ride-start transaction (`rideSessionStart.ts:420`) | Deleted with the ride's terminal state |
 | `_ride_session_creation_keys/{hash}` | `driverId`, `busId`, `routeId`, `sessionId`, `createdAt` | Idempotency binding of a ride start; the ID is the SHA-256 of the principal scope and the `Idempotency-Key` (`rideSessionStart.ts:138`) | Kept; survives session deletion |
 | `_userAuthorization/{uid}` | As RTDB Section 3.6 | `publishUserAuthorization`; read by rules (`firestore.rules:21`) | Deleted with a passenger account (`privacyDeletionWorker.ts:67`); kept for operators and administrators |

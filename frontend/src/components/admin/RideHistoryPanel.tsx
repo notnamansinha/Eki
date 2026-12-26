@@ -54,7 +54,10 @@ interface RideSession {
   endTime?: TimestampValue;
   status: "pending" | "armed" | "active" | "completed" | "failed" | "interrupted";
   interruptionReason?: string;
-  /** "no_progress_timeout": the worker completed a ride that reached no stop for `noProgressHours`. */
+  /**
+   * "no_progress_timeout": the worker completed a ride that reached no stop for `noProgressHours`.
+   * "turned_back": the bus was found driving back, so the ride ended without being seen at its last stop.
+   */
   completionReason?: string;
   noProgressHours?: number;
   passengers?: PassengerRecord[] | Record<string, PassengerRecord>;
@@ -103,8 +106,11 @@ function interruptionMessage(reason: RideSession["interruptionReason"]): string 
     : "The interruption reason was not recorded.";
 }
 
-/** Set only when the worker completed a ride that stopped reaching stops; such a ride did not reach its terminus. */
+/** Set only when a ride was completed without the bus being seen at its terminus. */
 function noProgressCompletionMessage(session: Pick<RideSession, "status" | "completionReason" | "noProgressHours">): string | null {
+  if (session.status === "completed" && session.completionReason === "turned_back") {
+    return "Completed automatically: the bus was on its way back. The tracker did not see it at the final stop.";
+  }
   if (session.status !== "completed" || session.completionReason !== "no_progress_timeout") return null;
   const hours = session.noProgressHours;
   const span = typeof hours === "number" && Number.isFinite(hours) && hours > 0
