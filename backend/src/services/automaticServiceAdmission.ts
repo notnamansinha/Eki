@@ -108,7 +108,8 @@ async function admit(assignment:DeviceAssignment,sample:TelemetryPayload,rearms=
     if (typeof consumedBy==="string" && safeId.test(consumedBy)) {
       const consumed=(await db.collection("ride_sessions").doc(consumedBy).get()).data();
       // On whichever route: its schedule may have moved the bus since, and an ended ride never comes back for the intent.
-      if (consumed?.busId===assignment.busId && ["failed","interrupted"].includes(consumed.status)) {
+      // A missing one was deleted from history: the turnaround stores the ride and the marker in one transaction.
+      if (!consumed || (consumed.busId===assignment.busId && ["failed","interrupted"].includes(consumed.status))) {
         if (rearms>0 && await rearmAfterEarlyEnd(assignment.busId,Number(locationData.automaticServiceEpoch??0),release)!=="refused")
           return admit(assignment,sample,rearms-1);
         throw new AdmissionBlocked("paused");
@@ -234,7 +235,7 @@ const manualPauseCheckedAt=new Map<string,number>();
  * Bounded: one check per bus per MANUAL_PAUSE_CHECK_INTERVAL_MS, run through
  * the same keyed executor as admission. The next accepted fix then admits the new ride.
  */
-export function scheduleManualPauseRelease(assignment:DeviceAssignment,sample:TelemetryPayload,state:ManualPauseState):void {
+export function scheduleManualPauseRelease(assignment:DeviceAssignment,sample:TelemetryPayload,state:ManualPauseState,windowStart:number|null=null):void {
   const now=Date.now();
   if (now-sample.timestamp>60000 || sample.timestamp>now+10000 || typeof sample.gpsHdop!=="number" ||
       !Number.isFinite(sample.gpsHdop) || sample.gpsHdop<0 || sample.gpsHdop>4 || sample.motionState==="uncertain") return;
@@ -246,7 +247,7 @@ export function scheduleManualPauseRelease(assignment:DeviceAssignment,sample:Te
     const route=(await db.collection("routes").doc(assignment.routeId).get()).data();
     const first=Array.isArray(route?.stops)?route.stops[0]:undefined;
     if (!first || !Number.isFinite(first.lat) || !Number.isFinite(first.lng)) return;
-    const decision=decideManualPauseRelease(state,sample,{lat:Number(first.lat),lng:Number(first.lng)},now);
+    const decision=decideManualPauseRelease(state,sample,{lat:Number(first.lat),lng:Number(first.lng)},now,windowStart);
     const nodeRef=rtdb.ref(`activeBuses/${assignment.busId}_${assignment.routeId}`);
     if (decision==="mark_departed") {
       await nodeRef.transaction(value=>{

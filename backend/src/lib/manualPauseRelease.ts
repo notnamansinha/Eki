@@ -9,6 +9,15 @@ export const MANUAL_PAUSE_RELEASE_RADIUS_M = 100;
  * "returns" to it. After this long still within the radius, the pause is released anyway.
  */
 export const MANUAL_PAUSE_MAX_HOLD_MS = 10 * 60_000;
+/**
+ * An End ride early pause belongs to the ride that was ended. After this long
+ * it is released wherever the bus is, so a bus that never returns to within the
+ * radius still gets its next service. It lasts out the bus's day, so a bus the
+ * admin ended does not show up again on its way home. A bus with route times
+ * loses it earlier: when its route's next window begins, or at once when the
+ * tracker changes route (`scheduledRouteSwitch.ts`).
+ */
+export const MANUAL_PAUSE_MAX_AGE_MS = 12 * 60 * 60_000;
 /** Per-bus minimum spacing between release checks (each check reads the route). */
 export const MANUAL_PAUSE_CHECK_INTERVAL_MS = 15_000;
 
@@ -28,17 +37,21 @@ export type ManualPauseDecision = "release" | "mark_departed" | "hold";
 
 /**
  * Releases the pause when the bus is back at the first stop of its route after
- * the ended ride (or has sat there for MANUAL_PAUSE_MAX_HOLD_MS). Never releases
- * from a position that is not within the radius.
+ * the ended ride (or has sat there for MANUAL_PAUSE_MAX_HOLD_MS), or wherever
+ * the bus is once the route's current service window (`windowStart`) began
+ * after the pause or the pause is MANUAL_PAUSE_MAX_AGE_MS old.
  */
 export function decideManualPauseRelease(
   state: ManualPauseState,
   position: LatLng,
   firstStop: LatLng,
   now: number,
+  windowStart: number | null = null,
 ): ManualPauseDecision {
   const distance = haversineMeters(position, firstStop);
   if (!Number.isFinite(distance)) return "hold";
+  if (state.pausedAt !== null &&
+      (now - state.pausedAt >= MANUAL_PAUSE_MAX_AGE_MS || (windowStart !== null && state.pausedAt < windowStart))) return "release";
   if (distance > MANUAL_PAUSE_RELEASE_RADIUS_M) return state.departed ? "hold" : "mark_departed";
   if (state.departed) return "release";
   return state.pausedAt !== null && now - state.pausedAt >= MANUAL_PAUSE_MAX_HOLD_MS ? "release" : "hold";

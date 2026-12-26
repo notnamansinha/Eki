@@ -643,7 +643,7 @@ export default function FleetManagementPanel({ mode = "combined" }: Props) {
                             <fieldset className="flex flex-col gap-2">
                               <legend className="text-xs text-ui-quiet uppercase tracking-[0.2em] font-bold">Route times</legend>
                               <p className="text-xs text-ui-quiet">
-                                A tracker reporting inside a window switches to that route once no ride is in progress. Outside every window it keeps its last route. Times are in {SERVICE_TIME_ZONE}.
+                                When a window begins, the tracker switches to that route with its next GPS fix. A ride still open on the other route ends then, so begin each window when no bus is running. Outside every window the tracker keeps its last route. Times are in {SERVICE_TIME_ZONE}.
                               </p>
                               {editBusSchedule.map((window, index) => (
                                 <div key={index} className="flex flex-wrap items-center gap-2" role="group" aria-label={`Time window ${index + 1}`}>

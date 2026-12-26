@@ -11167,8 +11167,8 @@
         "tags": [
           "Health"
         ],
-        "summary": "Start the background workers (daily Cloud Scheduler tick)",
-        "description": "Internal. Verifies the OIDC token before any database call, starts the background workers once per process and waits up to 45 s for the worker lease. Answers 204 even when another instance holds the lease, and 503 when the workers did not start.",
+        "summary": "Start the background workers and end rides left open (Cloud Scheduler tick)",
+        "description": "Internal. Verifies the OIDC token before any database call, starts the background workers once per process, waits up to 45 s for the worker lease and, holding it, for the sweep that ends rides left open. Answers 204 even when another instance holds the lease or the sweep is still running at 45 s, and 503 when the workers did not start or the sweep failed.",
         "security": [
           {
             "SchedulerOidc": []
@@ -11177,7 +11177,7 @@
         "parameters": [],
         "responses": {
           "204": {
-            "description": "Workers started; the call waited for the lease for at most 45 s."
+            "description": "Workers started; the call waited for the lease and the ride sweep for at most 45 s."
           },
           "401": {
             "description": "Missing, invalid, expired, wrong-audience or wrong-account credential, or the tick is not configured.",
@@ -11190,7 +11190,7 @@
             }
           },
           "503": {
-            "description": "The background workers did not start (a starter failed, or shutdown began); Retry-After is 60 s and Cloud Scheduler retries.",
+            "description": "The background workers did not start (a starter failed, or shutdown began) or the ride sweep failed; Retry-After is 60 s and Cloud Scheduler retries.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11202,9 +11202,9 @@
         },
         "x-auth-class": "scheduler-oidc",
         "x-body-limit-bytes": 16384,
-        "x-rate-limit": "Exempt from browser ingress and UID quotas; called once a day by Cloud Scheduler.",
+        "x-rate-limit": "Exempt from browser ingress and UID quotas; called on a schedule by Cloud Scheduler.",
         "x-cache-policy": "Cache-Control: no-store.",
-        "x-timeout-policy": "Waits for the worker lease for at most 45 s, then answers 204.",
+        "x-timeout-policy": "Waits for the worker lease and the ride sweep for at most 45 s, then answers 204.",
         "x-retry-policy": "Cloud Scheduler retries non-2xx answers; the call is idempotent.",
         "x-idempotency": "Idempotent: workers start once per process."
       }
@@ -12912,7 +12912,7 @@
             "maxItems": 50
           },
           "routeSchedule": {
-            "description": "Time windows in the service time zone (SERVICE_TIME_ZONE, default Asia/Kolkata) during which the vehicle's trackers run one of its assignedRoutes. A tracker reporting inside another route's window is moved to it once the vehicle has no ride in progress. Windows must not overlap and must end after they start on the same day. An empty list removes the schedule; omitted keeps the saved one (409 when the request removes a route it names).",
+            "description": "Time windows in the service time zone (SERVICE_TIME_ZONE, default Asia/Kolkata) during which the vehicle's trackers run one of its assignedRoutes. A tracker reporting inside another route's window is moved to it at once, and a ride still open on the old route is ended. Windows must not overlap and must end after they start on the same day. An empty list removes the schedule; omitted keeps the saved one (409 when the request removes a route it names).",
             "type": "array",
             "maxItems": 12,
             "items": {

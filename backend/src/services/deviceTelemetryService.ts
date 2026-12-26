@@ -21,9 +21,9 @@ import { ExecutionDeadline, TelemetryExecutionFailure, currentExecutionDeadline 
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { evaluateOutageReacquisition, isPlausibleTelemetryTransition, PROVISIONAL_ANCHOR_CONFIRM_MS, TELEMETRY_REACQUIRE_AFTER_MS } from "../lib/telemetryMotion";
 import { restoreDurableRide } from "./durableRideRecovery";
-import { scheduledRouteAt, serviceTimeZone, storedRouteSchedule, type RouteWindow } from "../lib/busRouteSchedule";
+import { scheduledRouteAt, scheduledWindowStart, serviceTimeZone, storedRouteSchedule, type RouteWindow } from "../lib/busRouteSchedule";
 import { switchToScheduledRoute, type ScheduledSwitchOutcome, type ScheduledSwitchRequest } from "./scheduledRouteSwitch";
-import { abandonedRideThresholdMs, RIDE_SILENCE_CHECK_MS, rideSilenceSince } from "./abandonedRideReconciliationLogic";
+import { abandonedRideThresholdMs, RIDE_SILENCE_CHECK_MS, rideNoProgressThresholdMs, rideSilenceSince } from "./abandonedRideReconciliationLogic";
 export { durableLifecycle, freshestDelayMinutes, shouldApplyRestoreTelemetry } from "./durableRideRecoveryPolicy";
 export type { DelayPreference } from "./durableRideRecoveryPolicy";
 import type { TelemetryPayload } from "./telemetryPayload";
@@ -803,19 +803,26 @@ export function previousTelemetryGpsHdop(
  * A ride under way is marked after RIDE_SILENCE_CHECK_MS already: when its last
  * stop is past the no-progress threshold the leader completes it before the
  * waking fix can credit a stop and keep it running; else it drops the marker.
+ * So is a return still waiting at its first stop, whose bus may have driven it
+ * with the tracker off. `newService` says that the route's current service
+ * window (`windowStart`) began during a silence at least as long as the
+ * no-progress threshold: the ride is from an earlier service.
  */
-function rideSilenceMarker(current: Record<string, unknown> | null, receivedAt: number): Record<string, unknown> | null {
+function rideSilenceMarker(
+  current: Record<string, unknown> | null,
+  receivedAt: number,
+  windowStart: number | null,
+): Record<string, unknown> | null {
   const sessionId = current?.sessionId;
   if (typeof sessionId !== "string" || !sessionId) return null;
   if (rideSilenceSince(current) !== null) return current!.rideSilence as Record<string, unknown>;
   const last = Number(current!.timestamp);
-  const threshold = current!.tripState === "in_service"
-    ? RIDE_SILENCE_CHECK_MS
-    : abandonedRideThresholdMs();
-  return (current!.tripState === "pre_departure" || current!.tripState === "in_service") &&
-    Number.isFinite(last) && receivedAt - last > threshold
-    ? { sessionId, since: last }
-    : null;
+  if ((current!.tripState !== "pre_departure" && current!.tripState !== "in_service") || !Number.isFinite(last)) return null;
+  const silence = receivedAt - last;
+  const threshold = current!.tripState === "in_service" || current!.automaticTurnaround === true
+    ? RIDE_SILENCE_CHECK_MS : abandonedRideThresholdMs();
+  const newService = windowStart !== null && last < windowStart && silence >= rideNoProgressThresholdMs();
+  return newService ? { sessionId, since: last, newService } : silence > threshold ? { sessionId, since: last } : null;
 }
 
 export function nextTelemetryValue(
@@ -823,6 +830,7 @@ export function nextTelemetryValue(
   assignment: DeviceAssignment,
   sample: TelemetryPayload,
   backendReceivedAt: number,
+  windowStart: number | null = null,
 ): Record<string, unknown> | undefined {
   if (typeof current?.retiredAssignmentRevision === "number" &&
       (!assignment.deviceId || assignment.deviceId === current.deviceId) &&
@@ -921,7 +929,7 @@ export function nextTelemetryValue(
     delete currentState.routeMatchHistory;
     delete currentState.matchedLocation;
   }
-  const rideSilence = rideSilenceMarker(current, backendReceivedAt);
+  const rideSilence = rideSilenceMarker(current, backendReceivedAt, windowStart);
   if (rideSilence) currentState.rideSilence = rideSilence;
   else delete currentState.rideSilence; // Belongs to an earlier session.
 
@@ -972,6 +980,7 @@ async function persistTelemetry(
   assignment: DeviceAssignment,
   sample: TelemetryPayload,
   backendReceivedAt: number,
+  windowStart: number | null,
 ): Promise<{ committed: boolean; hasSession: boolean; silenced: boolean; needsServiceSetup: boolean; allowAutomaticAdmission: boolean; claimId: string | null; recoverTerminal: boolean; manualPause: ManualPauseState | null }> {
   const deadline = currentExecutionDeadline();
   deadline?.markWriteDispatched();
@@ -987,6 +996,7 @@ async function persistTelemetry(
       assignment,
       sample,
       backendReceivedAt,
+      windowStart,
     );
   }, undefined, false);
   const value = transaction.snapshot.val() as Record<string, unknown> | null;
@@ -1039,6 +1049,7 @@ async function executeDeviceTelemetry(
   sample: TelemetryPayload,
   now: number,
   deadline: ExecutionDeadline,
+  windowStart: number | null,
 ): Promise<TelemetryIngestResult> {
   // One server ingress timestamp for the whole request boundary. `now` is
   // captured when the handler enters, so `backendReceivedAt` and the network
@@ -1053,10 +1064,10 @@ async function executeDeviceTelemetry(
     return { ok: false, reason: "rate_limit", retryAfterMs };
   }
 
-  const persisted = await deadline.dependency("telemetry commit", () => persistTelemetry({ ...assignment, deviceId }, sample, serverReceivedAt));
-  // After "End ride early" the bus stays paused only until it is back at the first stop.
+  const persisted = await deadline.dependency("telemetry commit", () => persistTelemetry({ ...assignment, deviceId }, sample, serverReceivedAt, windowStart));
+  // After "End ride early" the bus stays paused until it is back at the first stop or its next service begins.
   if (persisted.committed && persisted.manualPause) {
-    scheduleManualPauseRelease({ ...assignment, deviceId }, sample, persisted.manualPause);
+    scheduleManualPauseRelease({ ...assignment, deviceId }, sample, persisted.manualPause, windowStart);
   }
   const allowAdmission = persisted.needsServiceSetup || (persisted.committed && persisted.allowAutomaticAdmission);
   if (allowAdmission && isAutomaticServiceAdmissionDeferred({ ...assignment, deviceId })) {
@@ -1094,7 +1105,7 @@ async function executeDeviceTelemetry(
   return { ok: true, duplicate: !persisted.committed };
 }
 
-/** After a scheduled switch that did not happen (ride in progress, changed registry, failure), wait this long before trying again. */
+/** After a scheduled switch that did not happen (bus held, changed registry, failure), wait this long before trying again. */
 export const SCHEDULED_SWITCH_RETRY_MS = 60_000;
 const scheduledSwitchRetryAt = new Map<string, number>();
 
@@ -1146,8 +1157,9 @@ export interface ScheduledAssignmentOptions {
  * (`scheduledRouteSwitch.ts`), so the first fix of a window already runs on
  * the scheduled route. Without a schedule, inside the current route's window
  * or outside every window, this is the verified assignment unchanged and
- * costs no reads. A switch that cannot happen yet (a ride holds the bus),
- * fails, or is still running after SCHEDULED_SWITCH_WAIT_MS is retried after
+ * costs no reads. A ride still open on the old route does not delay the
+ * switch; it is ended. A switch that cannot happen yet, fails, or is still
+ * running after SCHEDULED_SWITCH_WAIT_MS is retried after
  * SCHEDULED_SWITCH_RETRY_MS; the fix is never rejected for it.
  */
 export async function scheduledAssignment(
@@ -1227,7 +1239,8 @@ export async function ingestDeviceTelemetry(
           reauthenticate: () => authenticateTelemetryDevice(deviceId, secret, now, deadline, context),
         });
         deadline.assert();
-        return executeDeviceTelemetry(deviceId, assignment, sample, now, deadline);
+        return executeDeviceTelemetry(deviceId, assignment, sample, now, deadline,
+          scheduledWindowStart(credential.routeSchedule, assignment.routeId, now, serviceTimeZone()));
       });
     });
     return await deadline.waitForResponse(operation);

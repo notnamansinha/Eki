@@ -72,15 +72,31 @@ it("does not release a pause that is no longer an End ride early pause (admin re
   expect(state.location).not.toHaveProperty("released");
 });
 
+it("releases a pause left from an earlier service on a fix far from the first stop", async () => {
+  const { scheduleManualPauseRelease } = await import("./automaticServiceAdmission");
+  scheduleManualPauseRelease(assignment, sample(23.08), { departed: true, pausedAt: Date.now() - 12 * 3_600_000 });
+  await flush();
+  expect(state.location).toMatchObject({ automaticServicePaused: false, released: true });
+  expect(state.node).toMatchObject({ automaticServicePaused: false });
+});
+
+it("releases a pause from before the route's current service window on a fix far from the first stop", async () => {
+  const { scheduleManualPauseRelease } = await import("./automaticServiceAdmission");
+  scheduleManualPauseRelease(assignment, sample(23.08), { departed: true, pausedAt: Date.now() - 7 * 3_600_000 }, Date.now() - 5 * 3_600_000);
+  await flush();
+  expect(state.location).toMatchObject({ automaticServicePaused: false, released: true });
+  expect(state.node).toMatchObject({ automaticServicePaused: false });
+});
+
 it("ignores stale, low-quality or uncertain fixes and throttles checks per bus", async () => {
   const { scheduleManualPauseRelease } = await import("./automaticServiceAdmission");
   scheduleManualPauseRelease(assignment, { ...sample(23.0003), gpsHdop: 9 }, { departed: true, pausedAt: 1 });
   scheduleManualPauseRelease(assignment, { ...sample(23.0003), motionState: "uncertain" }, { departed: true, pausedAt: 1 });
   await flush();
   expect(state.location).not.toHaveProperty("released");
-  scheduleManualPauseRelease(assignment, sample(23.02), { departed: false, pausedAt: 1 });
+  scheduleManualPauseRelease(assignment, sample(23.02), { departed: false, pausedAt: Date.now() });
   state.node = paused({ automaticPauseDeparted: true });
-  scheduleManualPauseRelease(assignment, sample(23.0003), { departed: true, pausedAt: 1 });
+  scheduleManualPauseRelease(assignment, sample(23.0003), { departed: true, pausedAt: Date.now() });
   await flush();
   expect(state.location).not.toHaveProperty("released");
 });

@@ -1,4 +1,5 @@
-import { assertWorkerLeadership, workerTransaction, workerRtdbTransaction } from "../lib/workerFence";
+import { bindWorkerContext, assertWorkerLeadership, workerTransaction, workerRtdbTransaction } from "../lib/workerFence";
+import { publishRideSweep } from "../lib/rideSweep";
 import { FieldValue, type DocumentReference, type Firestore } from "firebase-admin/firestore";
 import type { Database, Reference } from "firebase-admin/database";
 import { db, rtdb } from "../lib/firebaseAdmin";
@@ -12,6 +13,7 @@ import {
   reconciliationDecision,
   rideNoProgressThresholdMs,
   timestampMillis,
+  LEFTOVER_ACTIVITY_GUARD_MS,
 } from "./abandonedRideReconciliationLogic";
 import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
 import { newerJourneyLocation } from "./journeyLocation";
@@ -132,6 +134,7 @@ interface ReconciliationContext {
   noProgressThresholdMs: number;
   now: number;
   dryRun: boolean;
+  leftover?: boolean;
 }
 
 /**
@@ -176,6 +179,7 @@ async function reconcileSession(
       initialLiveBus,
       cutoff,
       now,
+      context.leftover,
     );
     if (!initialDecision.stale) {
       summary.protectedIds.push(sessionId);
@@ -228,6 +232,7 @@ async function reconcileSession(
         retiredLiveRecord,
         cutoff,
         now,
+        context.leftover,
       );
       if (!decision.stale || decision.lastActivity === null) {
         return { interrupted: false, deleted: false };
@@ -361,11 +366,13 @@ async function completeStalledRide(
  * when a ride's tracker comes back after a silence that ingest marked
  * (`rideSilence`), before that fix can move or checkpoint the ride. It is the
  * sweep's own decision and writes, so the ride ends exactly when a sweep just
- * before the waking fix would have ended it, and is otherwise left alone.
+ * before the waking fix would have ended it, and is otherwise left alone. The
+ * one thing the sweep cannot know is where and when the bus woke: `leftover`
+ * says that the ride belongs to an earlier service, so no time limit applies.
  */
 export async function reconcileSilentRide(
   sessionId: string,
-  options: Omit<AbandonedRideReconciliationOptions, "cursor" | "dryRun"> = {},
+  options: Omit<AbandonedRideReconciliationOptions, "cursor" | "dryRun"> & { leftover?: boolean } = {},
 ): Promise<"interrupted" | "completed" | "protected" | "skipped"> {
   assertWorkerLeadership();
   const now = options.now ?? Date.now();
@@ -376,7 +383,8 @@ export async function reconcileSilentRide(
   if (!session.exists) return "skipped";
   const summary = emptySummary(false, now, thresholdMs, noProgressThresholdMs);
   summary.scanned = 1;
-  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - thresholdMs, noProgressThresholdMs, now, dryRun: false },
+  await reconcileSession({ firestore, realtimeDatabase, cutoff: now - (options.leftover ? LEFTOVER_ACTIVITY_GUARD_MS : thresholdMs),
+    noProgressThresholdMs, now, dryRun: false, leftover: options.leftover },
     sessionId, session.data() ?? {}, summary);
   if (summary.interruptedIds.includes(sessionId)) return "interrupted";
   if (summary.completedIds.includes(sessionId)) return "completed";
@@ -485,13 +493,12 @@ export async function runStaleLiveNodeRetirement(
 }
 
 export function startAbandonedRideReconciler(): () => void {
-  let stopped = false; let inFlight = false;
+  let stopped = false; let inFlight: Promise<boolean> | null = null;
   // In memory only: a new leader starts the stale-node rotation from the first key.
   let staleResumeAfter: string | null = null;
   const cursorRef = db.collection("_reconciliation_cursors").doc("abandoned-sessions");
-  const run = async () => {
-    if (stopped || inFlight) return;
-    inFlight = true;
+  const sweep = async (): Promise<boolean> => {
+    let succeeded = true;
     try {
       await backgroundScans.run("abandoned", async () => {
         if (stopped) return;
@@ -509,7 +516,7 @@ export function startAbandonedRideReconciler(): () => void {
             console.log("[RideReconciliation] Page complete", summary);
             cursor = summary.nextCursor ?? undefined;
           } while (!stopped && cursor);
-        } catch (error) { console.error("[RideReconciliation] Sweep failed; cursor retained:", error); }
+        } catch (error) { succeeded = false; console.error("[RideReconciliation] Sweep failed; cursor retained:", error); }
         // A failed abandoned-ride page does not cost the stale-node pass its hour.
         if (stopped) return;
         try {
@@ -517,13 +524,17 @@ export function startAbandonedRideReconciler(): () => void {
           const live = await runStaleLiveNodeRetirement({ resumeAfter: staleResumeAfter });
           staleResumeAfter = live.nextResumeAfter;
           console.log("[RideReconciliation] Stale live nodes", live);
-        } catch (error) { console.error("[RideReconciliation] Stale live node pass failed:", error); }
+        } catch (error) { succeeded = false; console.error("[RideReconciliation] Stale live node pass failed:", error); }
       });
-    } catch (error) { console.error("[RideReconciliation] Sweep not admitted:", error); }
-    finally { inFlight = false; }
+    } catch (error) { succeeded = false; console.error("[RideReconciliation] Sweep not admitted:", error); }
+    return succeeded && !stopped;
   };
+  /** One sweep at a time: a caller that arrives during one gets its result. */
+  const run = (): Promise<boolean> => inFlight ??= sweep().finally(() => { inFlight = null; });
   void run();
+  // The worker tick calls it from an HTTP request; bound, it keeps this leader's authority.
+  const withdraw = publishRideSweep(bindWorkerContext(run));
   const timer = setInterval(() => { void run(); }, RECONCILIATION_INTERVAL_MS);
   timer.unref();
-  return () => { stopped = true; clearInterval(timer); };
+  return () => { stopped = true; withdraw(); clearInterval(timer); };
 }

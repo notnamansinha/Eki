@@ -3,7 +3,8 @@
  * which its tracker runs one of the bus's assigned routes. For example
  * route_01 from 06:00 to 12:00 and route_02 from 17:00 to 21:00. A tracker
  * whose fix arrives inside a window for another route is moved to that route
- * once the bus has no ride in progress (`services/scheduledRouteSwitch.ts`).
+ * at once, and a ride still open on the old route is ended
+ * (`services/scheduledRouteSwitch.ts`).
  * Outside every window the tracker stays on the route it last ran.
  */
 export interface RouteWindow {
@@ -105,6 +106,19 @@ export function serviceMinuteOfDay(at: number, timeZone: string): number {
   const hour = Number(parts.find(part => part.type === "hour")?.value);
   const minute = Number(parts.find(part => part.type === "minute")?.value);
   return hour * 60 + minute;
+}
+
+/**
+ * When the window of `routeId` that contains `at` began (epoch ms), or null
+ * outside the route's windows. A ride or pause from before it belongs to an
+ * earlier service.
+ */
+export function scheduledWindowStart(windows: readonly RouteWindow[] | undefined, routeId: string, at: number, timeZone: string): number | null {
+  if (!windows?.length || !Number.isFinite(at)) return null;
+  const minute = serviceMinuteOfDay(at, timeZone);
+  const window = windows.find(entry => entry.routeId === routeId &&
+    minutesOfDay(entry.start) <= minute && minute < minutesOfDay(entry.end));
+  return window ? (Math.floor(at / 60_000) - (minute - minutesOfDay(window.start))) * 60_000 : null;
 }
 
 /** The route whose window contains `at`, or null outside every window. */

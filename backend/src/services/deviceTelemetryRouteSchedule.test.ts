@@ -41,6 +41,7 @@ vi.mock("./scheduledRouteSwitch", () => ({
 }));
 import { hashDeviceSecret, ingestDeviceTelemetry, invalidateDeviceCredentialCache, resetScheduledSwitchRetriesForTests, SCHEDULED_SWITCH_RETRY_MS } from "./deviceTelemetryService";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
+import { scheduleManualPauseRelease } from "./automaticServiceAdmission";
 vi.mock("../lib/backgroundFailureTracker", () => ({ recordBackgroundFailure: vi.fn() }));
 
 const secret = "route-schedule-secret-with-sufficient-entropy";
@@ -94,7 +95,31 @@ describe("a tracker on a bus with a route schedule", () => {
     expect(store.nodes.get("activeBuses/Bus01_route_02")).toMatchObject({ routeId: "route_02" });
   });
 
-  it("keeps fixes on the current route while a ride holds the bus, and asks again only after a minute", async () => {
+  it("marks a ride left over from an earlier window of the same route, when no fix came in between to switch the route", async () => {
+    const ride = { busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3, sessionId: "yesterday",
+      tripState: "pre_departure", automaticTurnaround: true, adminOnlyReturn: true, status: "active", lat: 23.03, lng: 72.5, seq: 0 };
+    const last = ist("19:00") - 24 * 60 * 60_000;
+    store.nodes.set("activeBuses/Bus01_route_02", { ...ride, timestamp: last });
+    await post(ist("17:20"));
+    expect(switching.calls).toEqual([]);
+    expect(store.nodes.get("activeBuses/Bus01_route_02")).toMatchObject({ sessionId: "yesterday", rideSilence: { sessionId: "yesterday", since: last, newService: true } });
+    // The same silence with no new window, and a new window after a short dropout, leave the mark plain.
+    for (const [since, at] of [[ist("17:05"), ist("20:50")], [ist("16:40"), ist("17:20")]]) {
+      store.nodes.set("activeBuses/Bus01_route_02", { ...ride, timestamp: since });
+      await post(at);
+      expect(store.nodes.get("activeBuses/Bus01_route_02")!.rideSilence).toEqual({ sessionId: "yesterday", since });
+    }
+  });
+
+  it("tells the pause check when the window began", async () => {
+    store.nodes.set("activeBuses/Bus01_route_02", { busId: "Bus01", routeId: "route_02", deviceId: "device_01", assignmentRevision: 3, status: "offline",
+      automaticServicePaused: true, automaticPauseReason: "manual_end_early", automaticPausedAt: ist("10:00"), lat: 23.03, lng: 72.5, timestamp: ist("10:00"), seq: 0 });
+    await post(ist("17:20"));
+    expect(scheduleManualPauseRelease).toHaveBeenLastCalledWith(expect.objectContaining({ busId: "Bus01", routeId: "route_02" }),
+      expect.anything(), { departed: false, pausedAt: ist("10:00") }, ist("17:00"));
+  });
+
+  it("keeps fixes on the current route while the switch reports the bus held, and asks again only after a minute", async () => {
     switching.outcome = "ride_in_progress";
     await post(ist("06:00:05"));
     await post(ist("06:00:30"));

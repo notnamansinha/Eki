@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-ARC-003 | 5.7 | Current | 2026-12-23 |
+| EKI-ARC-003 | 5.8 | Current | 2026-12-26 |
 
 ## 1. Introduction
 
@@ -245,13 +245,13 @@ The whole request has an 8 s response deadline and 5 s per dependency stage (`ba
 | Reroute scheduler | Every replica | On confirmed deviation | 2 running, 64 waiting nodes | `telemetryRouteService.ts:1619` |
 | Automatic start | Every replica | Per eligible fix | 8 running, 128 waiting, 10 s queue age; 30 s retry | `backend/src/services/automaticServiceAdmission.ts:14` |
 | Durable ride recovery | Every replica | On a node without a ride | 16 running, 1,000 queued; a miss is cached 30 s, or 1 s while a turnaround claim exists | `backend/src/services/durableRideRecovery.ts:12`, `durableRideRecovery.ts:95` |
-| Trip-state engine | Leader | `activeBuses` child events | One event at a time per node; durable writes 8 running, 256 waiting, 5 s | `backend/src/services/tripStateEngine.ts:65`, `tripStateEngine.ts:1491` |
-| Lifecycle replay | Leader | 1 s tick, on request | Pages of 25 live nodes then `bus_locations` | `tripStateEngine.ts:1021` |
-| Stale sweep | Leader | 1 s tick | 25 nodes per page, 4 writes at once, failure backoff up to 30 s | `tripStateEngine.ts:1564`, `backend/src/services/staleBusSweeper.ts:4` |
-| Completed ride retirement | Leader | 30 s after completion | One timer per node | `tripStateEngine.ts:1476` |
+| Trip-state engine | Leader | `activeBuses` child events | One event at a time per node; durable writes 8 running, 256 waiting, 5 s | `backend/src/services/tripStateEngine.ts:66`, `tripStateEngine.ts:1533` |
+| Lifecycle replay | Leader | 1 s tick, on request | Pages of 25 live nodes then `bus_locations` | `tripStateEngine.ts:1063` |
+| Stale sweep | Leader | 1 s tick | 25 nodes per page, 4 writes at once, failure backoff up to 30 s | `tripStateEngine.ts:1606`, `backend/src/services/staleBusSweeper.ts:4` |
+| Completed ride retirement | Leader | 30 s after completion | One timer per node | `tripStateEngine.ts:1518` |
 | Route watcher reconnect | Every replica | On listener error | 1 s doubling to 30 s, once for all subscribers | `backend/src/services/routeCatalogWatcher.ts:27` |
 | Public projection readiness and repair | Leader | 1 s and 60 s | One readiness write at a time | `backend/src/services/liveBusProjection.ts:328` |
-| Abandoned-ride reconciliation | Leader | Startup and every hour | Pages of 100 | `backend/src/services/abandonedRideReconciler.ts:24`, `backend/src/lib/reconciliationPages.ts:2` |
+| Abandoned-ride reconciliation | Leader | Startup and every hour | Pages of 100 | `backend/src/services/abandonedRideReconciler.ts:26`, `backend/src/lib/reconciliationPages.ts:2` |
 | Fleet authorization reconciliation | Leader | Startup, every hour, and 30 s after the last administrator fleet change | 30 s budget per page; cursor persisted | `workerCoordinator.ts:147`, `workerCoordinator.ts:171` |
 | Privacy deletion queue | Leader | Startup, every 15 min, and when a deletion request is created | Pages of 20 requests | `backend/src/services/privacyDeletionWorker.ts:132` |
 | Retention sweep | Leader | Gate check at startup and every hour; sweeps at most once per 24 h | Batches of 200 | `backend/src/services/retentionSweeper.ts:207`, `backend/src/services/retentionSweepMarker.ts:14` |
@@ -260,7 +260,7 @@ Admission limits and their evidence are in [work admission](../operations/WORK_A
 
 ### 4.4 Shutdown
 
-On `SIGTERM` or `SIGINT`, `server.ts` stops the health timer and the route watcher, closes the HTTP server, and in parallel stops the workers and drains HTTP operations, fleet mutations and privacy deletions. It then drains matching, durable recovery, automatic start and telemetry export, and deletes the Firebase app (`server.ts:326`). The engine gives handlers 6 s and lifecycle writes 8 s in total (`tripStateEngine.ts:124`). A 10 s backstop forces exit, and the process exits 500 ms after the drains settle (`server.ts:330`, `server.ts:324`). An orderly shutdown releases the lease and keeps its generation (`workerCoordinator.ts:216`).
+On `SIGTERM` or `SIGINT`, `server.ts` stops the health timer and the route watcher, closes the HTTP server, and in parallel stops the workers and drains HTTP operations, fleet mutations and privacy deletions. It then drains matching, durable recovery, automatic start and telemetry export, and deletes the Firebase app (`server.ts:326`). The engine gives handlers 6 s and lifecycle writes 8 s in total (`tripStateEngine.ts:125`). A 10 s backstop forces exit, and the process exits 500 ms after the drains settle (`server.ts:330`, `server.ts:324`). An orderly shutdown releases the lease and keeps its generation (`workerCoordinator.ts:216`).
 
 ## 5. Frontend logical view
 
@@ -385,7 +385,7 @@ Native tests are described in the [hardware test guide](../../hardware/test/READ
 | Telemetry | Dependency failure or deadline | `503`, `Retry-After: 1`, `commitState` `not_dispatched` or `unknown` | `devices.ts:162` |
 | Background work | Matching, rerouting, recovery, admission, projection failures | `recordBackgroundFailure` counts per source and flags sustained failures in `/api/health` without failing readiness | `backend/src/lib/backgroundFailureTracker.ts` |
 | Leader writes | Lost lease during a write | The fence aborts the transaction; the job stops | `backend/src/lib/workerFence.ts:83` |
-| Lifecycle persistence | Firestore write fails or lock check fails | The fingerprint is released for retry and a paged replay is requested | `backend/src/services/tripStateEngine.ts:943` |
+| Lifecycle persistence | Firestore write fails or lock check fails | The fingerprint is released for retry and a paged replay is requested | `backend/src/services/tripStateEngine.ts:985` |
 | RTDB transactions | Cold local cache returns `null` | The update returns `null` so the SDK retries against the server value | `backend/src/routes/shifts.ts:398` |
 | Reroute | Provider error, bad geometry, lost publication | Node back to `OFF_ROUTE` with persisted backoff; circuit counts provider failures only | `backend/src/services/telemetryRouteService.ts:1224` |
 | Browser | RTDB disconnect, listener error | "Live tracking paused" notice, cache invalidation, jittered resubscription; inside the reconnect grace the last routes and fleet stay under a reconnecting banner | `frontend/src/hooks/useRTDBResume.ts`, `frontend/src/lib/liveBusRetry.ts` |
@@ -401,17 +401,17 @@ Native tests are described in the [hardware test guide](../../hardware/test/READ
 |---|---|---|
 | Telemetry retry | Fix ordering by time and sequence; a repeat returns `200 duplicate` | `backend/src/services/deviceTelemetryService.ts:277` |
 | Ride start | `Idempotency-Key` header (16 to 128 characters) bound in `_ride_session_creation_keys`; the bus lock admits one non-terminal ride per bus; the RTDB claim admits one live session per node | `backend/src/routes/shifts.ts:476`, `backend/src/services/rideSessionStart.ts:138` |
-| Automatic start | Key `automatic-service-v1` scoped to device, assignment revision and `automaticServiceEpoch` | `backend/src/services/automaticServiceAdmission.ts:113` |
+| Automatic start | Key `automatic-service-v1` scoped to device, assignment revision and `automaticServiceEpoch` | `backend/src/services/automaticServiceAdmission.ts:114` |
 | Boarding | Firestore transaction updates only the caller's manifest entry | `backend/src/routes/sessions.ts:282` |
 | Chat message | Document ID from UID and client `requestId`; message and rate record in one transaction | `sessions.ts:395` |
 | Feedback | Document ID from UID and client `requestId`; cooldown in the same transaction | `frontend/src/lib/feedbackStore.ts:76` |
 | Route save | `saveId` with payload hash and lease in `_route_save_operations`, committed with the route | `backend/src/routes/polyline.ts:700` |
 | Geometry preview, fleet reconciliation | `Idempotency-Key` operation records with executor identity and generation | `backend/src/services/httpOperations.ts:124` |
 | Delay update | `delayUpdatedAt` revision increases monotonically; the durable mirror ignores older revisions | `shifts.ts:187` |
-| Stop progress | `active_rides.currentStopIndex` never decreases; existing `stopsReached` entries are not rewritten | `backend/src/services/tripStateEngine.ts:900`, `backend/src/services/rideProgressHistory.ts:38` |
-| Completion | One transaction writes history and deletes only the lock and recovery record of the completing session | `tripStateEngine.ts:1270` |
-| Turnaround | RTDB claim plus a Firestore transaction that checks the lock and `terminalJourney.consumedBy` | `tripStateEngine.ts:241` |
-| Signal-loss record | One `connectionEvents.lost_<sampledAt>_<seq>` entry per raw fix (`<seq>` is 0 when the fix has none), checked inside the session transaction; when the entry exists, a later write for the same fix (an engine restart replay or the node's removal) leaves `lastSignalLostAt` and the event time unchanged | `tripStateEngine.ts:574` |
+| Stop progress | `active_rides.currentStopIndex` never decreases; existing `stopsReached` entries are not rewritten | `backend/src/services/tripStateEngine.ts:942`, `backend/src/services/rideProgressHistory.ts:38` |
+| Completion | One transaction writes history and deletes only the lock and recovery record of the completing session | `tripStateEngine.ts:1312` |
+| Turnaround | RTDB claim plus a Firestore transaction that checks the lock and `terminalJourney.consumedBy` | `tripStateEngine.ts:242` |
+| Signal-loss record | One `connectionEvents.lost_<sampledAt>_<seq>` entry per raw fix (`<seq>` is 0 when the fix has none), checked inside the session transaction; when the entry exists, a later write for the same fix (an engine restart replay or the node's removal) leaves `lastSignalLostAt` and the event time unchanged | `tripStateEngine.ts:608` |
 
 RTDB holds the latest state and Firestore the durable record; no transaction spans both. Each cross-store sequence is ordered so that a retry or the paged replay converges, and session IDs guard every write against a newer ride. Recovery limits across stores are in [reconciliation](../operations/RECONCILIATION.md).
 
@@ -431,7 +431,7 @@ Environment variables and their defaults are listed in [configuration](../CONFIG
 | Body limits | 512 B, 1 KiB, 64 KiB, 16 KiB | `backend/src/server.ts:177` |
 | Google Routes timeouts | 10 s for saves, 3.5 s for live reroutes | `backend/src/lib/googleMaps.ts:23` |
 | Route stops per route | 2 to 100 | `backend/src/lib/orderedRouteGeometry.ts:3` |
-| Stale node threshold | `BUS_STALE_MS`, 300 s, minimum 90 s | `backend/src/services/tripStateEngine.ts:116` |
+| Stale node threshold | `BUS_STALE_MS`, 300 s, minimum 90 s | `backend/src/services/tripStateEngine.ts:117` |
 | Reconciliation page size | 100 | `backend/src/lib/reconciliationPages.ts:2` |
 | Browser API timeout | 10 s | `frontend/src/lib/apiClient.ts:1` |
 | Passenger route schedules | At most 50 routes; times match `^([01]\d\|2[0-3]):[0-5]\d$` | `backend/src/routes/settings.ts:108`, `frontend/src/lib/passengerRouteSchedule.ts:12` |

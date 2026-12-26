@@ -2,7 +2,7 @@
 
 | Document ID | Version | Status | Last updated |
 |---|---|---|---|
-| EKI-OPS-029 | 1.14 | Current | 2026-12-13 |
+| EKI-OPS-029 | 1.15 | Current | 2026-12-26 |
 
 ## 1. Purpose
 
@@ -138,12 +138,13 @@ Whenever the service has no minimum instance, the first request after an idle pe
 
 ## 9. Daily worker tick
 
-With `WORKER_START_MODE=lazy` a quiet day starts no workers, so retention, ride reconciliation and privacy deletion need a daily call. `POST /internal/worker-tick` starts the workers and waits up to 45 s for the lease. The owner creates the job; the repository creates no Scheduler job or service account.
+With `WORKER_START_MODE=lazy` a quiet day starts no workers, so retention, ride reconciliation and privacy deletion need a daily call. `POST /internal/worker-tick` starts the workers and waits up to 45 s for the lease and for the sweep that ends rides left open. The owner creates the job; the repository creates no Scheduler job or service account.
 
 1. After the code is deployed, open Console > IAM > Service accounts and create `eki-worker-tick` with no project roles.
-2. Cloud Scheduler > `asia-south2` > Create job `eki-worker-tick`: frequency `30 23 * * *`, time zone `Asia/Kolkata`, target HTTP, method POST, URL `https://eki-backend-staging-449313371438.asia-south2.run.app/internal/worker-tick`, auth header "Add OIDC token" with service account `eki-worker-tick@bustrack-be165.iam.gserviceaccount.com` and audience equal to that URL.
+2. Cloud Scheduler > `asia-south2` > Create job `eki-worker-tick`: frequency `30 23 * * *`, time zone `Asia/Kolkata`, target HTTP, method POST, URL `https://eki-backend-staging-449313371438.asia-south2.run.app/internal/worker-tick`, auth header "Add OIDC token" with service account `eki-worker-tick@bustrack-be165.iam.gserviceaccount.com` and audience equal to that URL. Under "Configure optional settings", set max retry attempts to `3` and min backoff to `60s`: the default is no retry, and a 503 would then wait for the next scheduled run.
 3. Delete the two paused jobs `eki-workers-up` and `eki-workers-down` (`eki-workers-*`), so the tick is the only job.
-4. Force-run the job once. Expect one `[Worker] Tick accepted` log line and a 204; a call without a valid token gets 401 and starts nothing. A 503 with `[Worker] Tick could not start the background workers` means the workers failed to start; Cloud Scheduler retries it.
-5. Rollback: pause or delete `eki-worker-tick` (the endpoint stays harmless), and set `WORKER_START_MODE: eager` in the manifest.
+4. Force-run the job once. Expect one `[Worker] Tick accepted` log line and a 204; a call without a valid token gets 401 and starts nothing. A 503 with `[Worker] Tick could not start the background workers` means the workers failed to start; Cloud Scheduler retries it when step 2's retry setting is in place. A job created before 2026-12-26 has no retry setting; edit it.
+5. Optional, needs the owner's approval: run the job every hour (`30 * * * *`). A ride whose tracker was switched off is then closed within about an hour of its limit instead of at 23:30: 3 h after its last stop, or 12 h after its last activity when it reached no stop. An unused return keeps its 24 h. The next service never waits for this, because the bus's first fix ends such a ride.
+6. Rollback: pause or delete `eki-worker-tick` (the endpoint stays harmless), and set `WORKER_START_MODE: eager` in the manifest.
 
 An alert on a missing daily `[Worker] Tick accepted` log line catches a misconfigured token or workers that failed to start. Key it on that line, not on `trigger: tick`: the tick logs `Tick accepted` on every authenticated call that finds the workers running, but `Background workers started (trigger: tick)` only when the tick itself started them, so a day on which a tracker or admin request started them first would look like a missed tick. The tracker warm-up `GET /live` at boot is firmware work for #588 and #589.

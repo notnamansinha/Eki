@@ -1,12 +1,13 @@
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import { FieldValue, type DocumentSnapshot, type Firestore } from "firebase-admin/firestore";
 import type { Database } from "firebase-admin/database";
 import { db, rtdb } from "../lib/firebaseAdmin";
 import { scheduledRouteAt, serviceTimeZone, storedRouteSchedule } from "../lib/busRouteSchedule";
 import { retireRideLifecycle } from "../lib/rideLifecycleRetirement";
 import { recordBackgroundFailure } from "../lib/backgroundFailureTracker";
 import { retiredDevicePresence } from "./deviceAssignmentRetirement";
+import { MANUAL_END_EARLY_PAUSE_REASON } from "../lib/manualPauseRelease";
 
-/** Interruption reason for a ride ended because its bus's next route window began: undeparted, or an admin-only return. */
+/** Interruption reason for a ride that was still open when its bus's next route window began. */
 export const ROUTE_SCHEDULE_SWITCH_REASON = "route_schedule_switch";
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -23,7 +24,7 @@ export interface ScheduledSwitchRequest {
 
 export type ScheduledSwitchOutcome =
   | { result: "switched"; revision: number; endedSessionId: string | null }
-  /** A passenger ride that has departed (or that this switch cannot prove has not) holds the bus. */
+  /** Something other than this bus's own open ride on the old route holds the bus or the target route; nothing was written. */
   | { result: "ride_in_progress" }
   /** The registry, bus, schedule or route changed since the credential was read; nothing was written. */
   | { result: "stale" }
@@ -49,6 +50,11 @@ function pendingRetirement(value: unknown): PendingRetirement | null {
     : null;
 }
 
+/** True when a stored record names a ride that is over or was deleted, so the record is a leftover that holds nothing. */
+function rideIsOver(session: DocumentSnapshot | null): boolean {
+  return session !== null && (!session.exists || ["completed", "interrupted", "failed"].includes(String(session.data()?.status)));
+}
+
 /** When a departed ride ended: its bus's last fix, or the switch when the live node has no usable one. */
 function departedRideEnd(ride: Record<string, unknown> | undefined, live: Record<string, unknown> | null, now: number): number {
   const lastFix = live?.timestamp, started = Number(ride?.startTime ?? 0);
@@ -62,17 +68,17 @@ function departedRideEnd(ride: Record<string, unknown> | undefined, live: Record
  * and the move bumps the assignment revision and tombstones the old live
  * node, so a request authenticated before the move cannot revive it.
  *
- * A ride holds the bus: the switch waits for it to finish. Two rides on the
- * old route do not: one that is still `pending` or `armed` and has not left
- * its first stop (a bus idling between services arms one), and an admin-only
- * return (#662) even after it departed. No passenger sees or boards that
- * return, and a bus parked away from the first stop leaves it open overnight,
- * so waiting for it would run the morning service on last evening's route.
- * Such a ride is ended as `interrupted` with
+ * The clock alone decides, not the state of the last ride. A ride still open
+ * on the old route is ended whether or not it left its first stop: a driver
+ * who turns back before the last stop leaves it open (24 December 2026), and
+ * waiting for the no-progress sweep to close it would start the next service
+ * on the old route. It is ended as `interrupted` with
  * `interruptionReason: "route_schedule_switch"`, and its lock, its ride record
  * and the return intent it consumed are released, so the bus can start its
- * scheduled route. Firestore is written first, guarded by the revision and
- * session ID.
+ * scheduled route. A window must therefore begin when no service is running.
+ * Records of a ride that is already over are removed, and an "End ride early"
+ * pause is lifted: it belonged to the ride that was ended.
+ * Firestore is written first, guarded by the revision and session ID.
  */
 export async function switchToScheduledRoute(
   request: ScheduledSwitchRequest,
@@ -89,21 +95,24 @@ export async function switchToScheduledRoute(
   const deviceRef = firestore.collection("devices").doc(deviceId);
   const oldNodeRef = realtimeDatabase.ref(`activeBuses/${busId}_${routeId}`);
 
-  // Read outside the transaction, as a guard only: a node showing a departed
-  // ride is never ended. The transaction re-checks the durable state.
+  // Read outside the transaction, only for when the bus was last heard. The
+  // transaction decides from the durable state.
   const liveBefore = (await oldNodeRef.once("value")).val() as Record<string, unknown> | null;
 
   const decision = await firestore.runTransaction(async (transaction) => {
     const lockRef = firestore.collection("_active_bus_locks").doc(busId);
     const oldRideRef = firestore.collection("active_rides").doc(`${busId}_${routeId}`);
-    const [device, bus, targetRoute, targetRide, lock, oldRide, targetDevices] = await Promise.all([
+    const busLocationRef = firestore.collection("bus_locations").doc(busId);
+    const targetRideRef = firestore.collection("active_rides").doc(`${busId}_${targetRouteId}`);
+    const [device, bus, targetRoute, targetRide, lock, oldRide, targetDevices, busLocation] = await Promise.all([
       transaction.get(deviceRef),
       transaction.get(firestore.collection("buses").doc(busId)),
       transaction.get(firestore.collection("routes").doc(targetRouteId)),
-      transaction.get(firestore.collection("active_rides").doc(`${busId}_${targetRouteId}`)),
+      transaction.get(targetRideRef),
       transaction.get(lockRef),
       transaction.get(oldRideRef),
       transaction.get(firestore.collection("devices").where("busId", "==", busId).where("routeId", "==", targetRouteId)),
+      transaction.get(busLocationRef),
     ]);
     const registry = device.data();
     const revision = Number.isSafeInteger(registry?.assignmentRevision) ? Number(registry?.assignmentRevision) : 0;
@@ -118,46 +127,72 @@ export async function switchToScheduledRoute(
     const fleet = bus.data();
     const assignedRoutes: string[] = Array.isArray(fleet?.assignedRoutes) ? fleet.assignedRoutes : [];
     if (!bus.exists || fleet?.active === false || !targetRoute.exists || !assignedRoutes.includes(targetRouteId) ||
-        scheduledRouteAt(storedRouteSchedule(fleet?.routeSchedule, assignedRoutes), now, timeZone) !== targetRouteId ||
-        targetDevices.docs.some(candidate => candidate.id !== deviceId)) {
-      return { result: "stale" as const };
+        scheduledRouteAt(storedRouteSchedule(fleet?.routeSchedule, assignedRoutes), now, timeZone) !== targetRouteId) {
+      return { result: "stale" as const, reason: "the bus, its schedule or the scheduled route changed" };
     }
-    if (targetRide.exists) return { result: "ride_in_progress" as const };
+    // A disabled tracker cannot report, so a spare left on the route does not hold it.
+    if (targetDevices.docs.some(candidate => candidate.id !== deviceId && candidate.data().enabled !== false)) {
+      return { result: "stale" as const, reason: "another enabled tracker is on the scheduled route" };
+    }
+    const rideOf = async (record: DocumentSnapshot): Promise<DocumentSnapshot | null> => {
+      const id = record.data()?.sessionId;
+      return typeof id === "string" && SAFE_ID.test(id) ? transaction.get(firestore.collection("ride_sessions").doc(id)) : null;
+    };
+    // A firmware update reserves the bus with a lock of its own kind, which no ride state releases.
+    const [targetSession, lockSession, oldSession] = await Promise.all([
+      targetRide.exists ? rideOf(targetRide) : null,
+      lock.exists && lock.data()?.kind !== "firmware" ? rideOf(lock) : null,
+      oldRide.exists ? rideOf(oldRide) : null,
+    ]);
+    if (targetRide.exists && !rideIsOver(targetSession)) {
+      return { result: "ride_in_progress" as const, reason: "the scheduled route has an open ride on this bus" };
+    }
+    const lockIsLeftover = lock.exists && rideIsOver(lockSession);
+    const oldRideIsLeftover = oldRide.exists && rideIsOver(oldSession);
 
     let endSessionId: string | null = null;
     const lockSessionId = lock.data()?.sessionId;
-    if (lock.exists || oldRide.exists) {
-      if (typeof lockSessionId !== "string" || !SAFE_ID.test(lockSessionId)) return { result: "ride_in_progress" as const };
-      if (oldRide.exists && oldRide.data()?.sessionId !== lockSessionId) return { result: "ride_in_progress" as const };
-      const sessionRef = firestore.collection("ride_sessions").doc(lockSessionId);
-      const busLocationRef = firestore.collection("bus_locations").doc(busId);
-      const [session, busLocation] = await Promise.all([transaction.get(sessionRef), transaction.get(busLocationRef)]);
-      const ride = session.data();
+    if ((lock.exists && !lockIsLeftover) || (oldRide.exists && !oldRideIsLeftover)) {
+      const held = { result: "ride_in_progress" as const, reason: "the bus is held by something other than its own open ride" };
+      if (lockSession === null || typeof lockSessionId !== "string") return held;
+      if (oldRide.exists && !oldRideIsLeftover && oldRide.data()?.sessionId !== lockSessionId) return held;
+      const ride = lockSession.data();
       const durable = oldRide.data();
       const live = liveBefore?.sessionId === lockSessionId ? liveBefore : null;
-      const ownRide = session.exists && ride?.busId === busId && ride?.routeId === routeId;
-      const waiting = ride?.status === "pending" || ride?.status === "armed";
-      const undeparted = ownRide && waiting && ride?.startTime == null &&
-        durable?.hasDepartedOrigin !== true && durable?.tripState !== "in_service" &&
-        live?.hasDepartedOrigin !== true && live?.tripState !== "in_service";
-      // Only the durable session says a ride is admin-only; the live node is a copy.
-      const adminOnlyReturn = ownRide && (waiting || ride?.status === "active") && ride?.adminOnlyReturn === true;
-      if (!undeparted && !adminOnlyReturn) return { result: "ride_in_progress" as const };
+      const ownOpenRide = lockSession.exists && ride?.busId === busId && ride?.routeId === routeId &&
+        ["pending", "armed", "active"].includes(String(ride?.status));
+      if (!ownOpenRide) return held;
+      const departed = ride?.status === "active" || ride?.startTime != null ||
+        [durable, live].some(record => record?.hasDepartedOrigin === true || record?.tripState === "in_service");
       endSessionId = lockSessionId;
-      transaction.set(sessionRef, {
+      transaction.set(firestore.collection("ride_sessions").doc(lockSessionId), {
         status: "interrupted",
         interruptionReason: ROUTE_SCHEDULE_SWITCH_REASON,
-        endTime: undeparted ? now : departedRideEnd(ride, live, now),
+        endTime: departed ? departedRideEnd(ride, live, now) : now,
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
-      if (oldRide.exists) transaction.delete(oldRideRef);
-      transaction.delete(lockRef);
-      // Admission releases a return intent only for a ride on the bus's current
-      // route, so one this ride consumed would hold the new route at "awaiting return".
-      const journey = busLocation.data()?.terminalJourney as { consumedBy?: unknown } | null | undefined;
-      if (journey?.consumedBy === lockSessionId) {
-        transaction.set(busLocationRef, { terminalJourney: FieldValue.delete() }, { merge: true });
-      }
+    }
+    // Admission releases a return intent only for a ride on the bus's current
+    // route, so one the ended ride consumed would hold the new route at "awaiting
+    // return". One nothing consumed yet goes too: the turnaround reads it to arm
+    // a return, so this write makes a return being armed right now either visible
+    // to this transaction, which ends it, or impossible.
+    const journey: unknown = busLocation.data()?.terminalJourney;
+    const consumedBy = journey && typeof journey === "object" && !Array.isArray(journey)
+      ? (journey as { consumedBy?: unknown }).consumedBy ?? null : undefined;
+    const releaseReturnIntent = consumedBy === null || (endSessionId !== null && consumedBy === endSessionId);
+    if (targetRide.exists) transaction.delete(targetRideRef);
+    if (oldRide.exists) transaction.delete(oldRideRef);
+    if (lock.exists) transaction.delete(lockRef);
+    const location = busLocation.data();
+    const liftPause = location?.automaticServicePaused === true && location.automaticPauseReason === MANUAL_END_EARLY_PAUSE_REASON;
+    if (releaseReturnIntent || liftPause) {
+      transaction.set(busLocationRef, {
+        ...(releaseReturnIntent ? { terminalJourney: FieldValue.delete() } : {}),
+        // A new epoch releases the start key pinned to the ended ride, as Resume tracking does.
+        ...(liftPause ? { automaticServicePaused: false, automaticServiceEpoch: FieldValue.increment(1),
+          automaticPauseReason: FieldValue.delete(), automaticPausedAt: FieldValue.delete() } : {}),
+      }, { merge: true });
     }
     const nextRevision = revision + 1;
     transaction.set(deviceRef, {
@@ -174,7 +209,13 @@ export async function switchToScheduledRoute(
     await finishRetirement(firestore, realtimeDatabase, deviceId, decision.pending);
     return { result: "retirement_completed" };
   }
-  if (decision.result !== "switched") return decision;
+  if (decision.result !== "switched") {
+    // A registry that merely moved on is routine; anything else keeps the bus on the wrong route until someone acts.
+    if ("reason" in decision) {
+      console.warn("[RouteSchedule] Tracker stays on its route", { deviceId, busId, from: routeId, to: targetRouteId, reason: decision.reason });
+    }
+    return { result: decision.result };
+  }
 
   // RTDB after Firestore. Each step is guarded, so repeating it is harmless.
   if (decision.endSessionId) {
