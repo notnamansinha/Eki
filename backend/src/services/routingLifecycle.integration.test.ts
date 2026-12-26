@@ -580,8 +580,8 @@ describe("a service whose last stop the tracker did not see", () => {
     await f.drive(lat(0) + STEP, lat(4));
     f.silence(12);
     const endedAt = await f.drive(lat(8), lat(0), () => f.session().status !== "active");
-    // Proved within 600 m, plus the 10 s in which every fix must agree.
-    expect((lat(8) - endedAt!) * 111_195).toBeLessThan(900);
+    // Proved within 600 m, plus the 20 s in which every fix must agree.
+    expect((lat(8) - endedAt!) * 111_195).toBeLessThan(1_000);
     expect(f.session()).toMatchObject({ status: "completed", completionReason: "turned_back" });
     // Feedback and the "service ended" notice need the completed ride to be published once.
     expect(passengersSee(f)).toMatchObject({ tripState: "completed", lastCompletedSessionId: f.sessionId });
@@ -624,7 +624,7 @@ describe("a service whose last stop the tracker did not see", () => {
   it("hides a ride first heard on the way back from passengers", async () => {
     const f = await ride(); pending(f);
     const at = await f.drive(lat(8), lat(1), () => f.live().direction === "reverse");
-    expect((lat(8) - at!) * 111_195).toBeLessThan(900);
+    expect((lat(8) - at!) * 111_195).toBeLessThan(1_100);
     expect(f.live()).toMatchObject({ directionResolutionSource: "route_travel", adminOnlyReturn: true });
     expect(f.session()).toMatchObject({ direction: "reverse", adminOnlyReturn: true });
     expect(passengersSee(f)).toBeNull();
@@ -645,7 +645,7 @@ describe("a service whose last stop the tracker did not see", () => {
     expect(passengersSee(f)).toBeNull();
     f.silence(30);
     const at = await f.drive(lat(0), lat(LAST), () => passengersSee(f) !== null);
-    expect((at! - lat(0)) * 111_195).toBeLessThan(1_100);
+    expect((at! - lat(0)) * 111_195).toBeLessThan(1_200);
     expect(f.live()).toMatchObject({ direction: "forward", adminOnlyReturn: false });
     await f.drive(at! + STEP, lat(LAST)); await f.park(lat(LAST), 8);
     expect(f.session(f.live().lastCompletedSessionId)).toMatchObject({ status: "completed", direction: "forward" });

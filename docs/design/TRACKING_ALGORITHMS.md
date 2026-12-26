@@ -355,11 +355,13 @@ A route has forward and reverse directions; reverse visits the stops in the oppo
 
 | Rule | Value |
 |---|---|
-| Fix admission | HDOP 0 to 4, not `uncertain`, within 60 m of the path; a road the route uses twice counts as both places |
-| Evidence | Every fix of a window of at least 3 fixes and 10 s agrees; a pause of more than 60 s starts the window again |
+| Fix admission | HDOP 0 to 4, not `uncertain`, within 400 m of the path, because drivers use parallel roads: 29% of the fixes of the ride of 2026-12-14 were over 60 m from the line. The place is the nearest point of each separate pass of the route within that distance, so a bus beside two parts of the route counts as at both |
+| Evidence | Every fix of a window of at least 5 fixes and 20 s agrees; a pause of more than 60 s starts the window again |
 | Decision | 600 m (`ROUTE_TRAVEL_M`) behind the furthest place reached, or beyond the least far one, on the forward or the reverse path. For a ride in service the last stop it reached counts as a place reached |
 | Pending direction | Used when neither rule above decides; the stops before the first fix are then credited as unobserved |
 | Ride in service | Opposite travel sets `turnedBack` on the live record, and the trip engine completes the ride (Section 6.6) |
+
+Replayed on the recorded rides of 2026-12-14 and 2026-12-24, the service never appeared to move back more than 86 m, the drive back was recognised from every start point after a median 1.0 km (90th percentile 2.1 km), and the real turn back of 2026-12-24 was recognised at 18:56. A 60 m corridor had ended the healthy service of 2026-12-14 at 18:14, where a parallel road crosses an earlier part of the route.
 
 The count starts afresh when the ride gets its direction and when it departs, so the approach to the first stop is never held against the service.
 

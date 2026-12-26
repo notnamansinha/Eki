@@ -23,7 +23,7 @@ describe("travel along a route", () => {
     const back = drive(newRouteTravel(), steps(8_000, 4_000))!;
     expect(back.verdict).toBe("reverse");
     expect(back.index * 50).toBeGreaterThanOrEqual(ROUTE_TRAVEL_M);
-    expect(back.index * 50).toBeLessThanOrEqual(ROUTE_TRAVEL_M + 300);
+    expect(back.index * 50).toBeLessThanOrEqual(ROUTE_TRAVEL_M + 450);
     expect(drive(newRouteTravel(), steps(4_000, 8_000))!.verdict).toBe("forward");
     expect(drive(newRouteTravel(), steps(8_000, 7_500))).toBeNull();
   });
@@ -40,24 +40,37 @@ describe("travel along a route", () => {
 
   it("does not take a parked bus, GPS drift or one outlier for travel", () => {
     expect(drive(newRouteTravel(), Array.from({ length: 200 }, (_, i) => at(5_000 + (i * 37) % 60 - 30, (i * 13) % 20)))).toBeNull();
-    const outlier = [...steps(5_000, 5_200), at(9_000), ...steps(5_250, 5_500), at(1_000), at(1_000), ...steps(5_500, 5_550)];
+    const outlier = [...steps(5_000, 5_200), at(9_000), ...steps(5_250, 5_500), at(1_000), at(1_000), at(1_000), at(1_000), ...steps(5_500, 5_550)];
     expect(drive(newRouteTravel(), outlier)).toBeNull();
   });
 
   it("notices a bus that came back past a stop it served while the tracker was off", () => {
     const travel = newRouteTravel();
     drive(travel, steps(5_000, 5_300));
-    // An hour later it stands 2 km before that stop; three fixes over 10 s are needed.
-    expect(drive(travel, [at(3_000), at(3_000), at(3_000)], { start: 3_600_000 })).toEqual({ verdict: "reverse", index: 2 });
+    // An hour later it stands 2 km before that stop; five fixes over 20 s are needed.
+    const parked = (y: number) => Array.from({ length: 5 }, () => at(y));
+    expect(drive(travel, parked(3_000), { start: 3_600_000 })).toEqual({ verdict: "reverse", index: 4 });
     // The same after a server restart, from the stop alone.
-    expect(drive(newRouteTravel(), [at(3_000), at(3_000), at(3_000)], { served: at(5_000) })).toEqual({ verdict: "reverse", index: 2 });
-    expect(drive(newRouteTravel(), [at(4_700), at(4_700), at(4_700)], { served: at(5_000) })).toBeNull();
+    expect(drive(newRouteTravel(), parked(3_000), { served: at(5_000) })).toEqual({ verdict: "reverse", index: 4 });
+    expect(drive(newRouteTravel(), parked(4_500), { served: at(5_000) })).toBeNull();
+  });
+
+  // 14 Dec 2026, 18:14: the driver took a parallel road, which crosses the route's earlier part on its way.
+  it("does not take a parallel road that crosses an earlier part of the route for a turn back", () => {
+    // North 3 km, 2 km east, then south again 300 m beside the first leg's end, and on to the east.
+    const bend = [...line(0, 3_000), at(3_000, 300), ...Array.from({ length: 41 }, (_, i) => at(3_000 - i * 50, 300)), ...Array.from({ length: 61 }, (_, i) => at(1_000, 300 + i * 50))];
+    const paths = { forward: bend, reverse: [...bend].reverse() };
+    const travel = newRouteTravel();
+    drive(travel, steps(2_000, 3_000), { paths });
+    // Instead of the short link the bus drives down between the two legs, nearer the one it has finished.
+    const parallel = Array.from({ length: 41 }, (_, i) => at(3_000 - i * 50, 40));
+    expect(drive(travel, parallel, { paths, start: 200_000 })?.verdict).not.toBe("reverse");
   });
 
   it("says nothing off the route, and carries on where the bus rejoins it", () => {
     const travel = newRouteTravel();
     drive(travel, steps(7_000, 7_500));
-    expect(drive(travel, Array.from({ length: 40 }, (_, i) => at(7_500 - i * 50, 900)), { start: 200_000 })).toBeNull();
+    expect(drive(travel, Array.from({ length: 40 }, (_, i) => at(7_500 - i * 50, 1_500)), { start: 200_000 })).toBeNull();
     expect(drive(travel, steps(5_500, 5_300), { start: 500_000 })!.verdict).toBe("reverse");
   });
 
@@ -71,7 +84,7 @@ describe("travel along a route", () => {
   });
 
   it("follows a return that uses another road, by the reverse line", () => {
-    const paths = { forward: line(0, 10_000), reverse: line(10_000, 0, 500) };
-    expect(drive(newRouteTravel(), steps(9_000, 7_000).map(point => ({ ...point, lng: at(0, 500).lng })), { paths })!.verdict).toBe("reverse");
+    const paths = { forward: line(0, 10_000), reverse: line(10_000, 0, 1_200) };
+    expect(drive(newRouteTravel(), steps(9_000, 7_000).map(point => ({ ...point, lng: at(0, 1_200).lng })), { paths })!.verdict).toBe("reverse");
   });
 });

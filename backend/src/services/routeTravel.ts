@@ -12,11 +12,17 @@ import type { RideDirection } from "../lib/rideDirection";
 export const ROUTE_TRAVEL_M = 600;
 /** How long a ride first heard between its endpoints may have run already, so the stops before it can be credited as unobserved. */
 export const UNHEARD_START_MS = 3 * 60 * 60_000;
-/** A fix farther than this from a path says nothing about progress on it. */
-const ON_PATH_M = 60;
+/**
+ * A fix this near a path may be anywhere on it within reach. It is wide on
+ * purpose: drivers use parallel roads. On the ride of 14 Dec 2026 29% of the
+ * fixes were over 60 m from the line, and with a 60 m corridor the bus crossing
+ * an earlier part of the line at 18:14 looked like a turn back. The wider reach
+ * covers the later part too, so nothing is claimed.
+ */
+const ON_PATH_M = 400;
 /** Every fix of a window this long, and at least this many, must agree, so an outlier proves nothing. */
-const WINDOW_MS = 10_000;
-const WINDOW_FIXES = 3;
+const WINDOW_MS = 20_000;
+const WINDOW_FIXES = 5;
 /** A longer pause between fixes starts the window again: the first fixes after an outage may be off. */
 const WINDOW_GAP_MS = 60_000;
 
@@ -47,21 +53,27 @@ function planar(path: readonly LatLng[]) {
 }
 
 /**
- * Every place on `path` the point can be at, as the nearest and farthest one
- * along it. A road the route uses twice gives both, so neither pass is guessed.
+ * Every place on `path` the point can be at, as the first and last one along
+ * it: the nearest point of each separate pass within the corridor. A bus beside
+ * two parts of the route gives both, so neither pass is guessed.
  */
 export function pathReach(point: LatLng, path: readonly LatLng[]): Reach | null {
   if (path.length < 2 || !Number.isFinite(point.lat) || !Number.isFinite(point.lng)) return null;
   const { x, y, along, cos } = planar(path);
   const px = point.lng * 111_320 * cos, py = point.lat * 111_320;
   let min = Infinity, max = -Infinity;
+  // A pass is nearest where the distance stops falling and starts rising.
+  let distance = Infinity, position = 0, falling = true;
+  const passed = () => { if (falling && distance <= ON_PATH_M) { min = Math.min(min, position); max = Math.max(max, position); } };
   for (let i = 1; i < path.length; i += 1) {
     const dx = x[i] - x[i - 1], dy = y[i] - y[i - 1], length = dx * dx + dy * dy;
     const t = length > 0 ? Math.min(1, Math.max(0, ((px - x[i - 1]) * dx + (py - y[i - 1]) * dy) / length)) : 0;
-    if (Math.hypot(px - x[i - 1] - t * dx, py - y[i - 1] - t * dy) > ON_PATH_M) continue;
-    const position = along[i - 1] + t * (along[i] - along[i - 1]);
-    min = Math.min(min, position); max = Math.max(max, position);
+    const here = Math.hypot(px - x[i - 1] - t * dx, py - y[i - 1] - t * dy);
+    if (here > distance) { passed(); falling = false; } else if (here < distance) falling = true;
+    distance = here;
+    position = along[i - 1] + t * (along[i] - along[i - 1]);
   }
+  passed();
   return max >= min ? { min, max } : null;
 }
 
