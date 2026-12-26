@@ -16,10 +16,11 @@ import {
   type RideDirection,
   stopsInRideDirection,
 } from "../lib/rideDirection";
-import { inferRideDirectionFromTelemetry } from "../lib/automaticRideDirection";
+import { inferRideDirectionFromTelemetry, isAdminOnlyDirection } from "../lib/automaticRideDirection";
 import { rideSilenceSince } from "./abandonedRideReconciliationLogic";
 import { haversineMeters } from "../lib/geo";
 import { departureSamples, inferDepartureDirection } from "./departureDirection";
+import { advanceRouteTravel, newRouteTravel, UNHEARD_START_MS, type RouteTravel } from "./routeTravel";
 import {
   adaptiveGnssErrorMeters,
   GNSS_HDOP_MAX,
@@ -99,6 +100,7 @@ interface StoredRoute {
   configVersion: number;
   geometrySignature: string;
   cacheGeneration: number;
+  returnTripPassengerVisible: boolean;
 }
 
 interface RouteCacheEntry {
@@ -182,12 +184,13 @@ function catalogEntry(data: Record<string, unknown> | undefined, cacheGeneration
   const reverse = decodeStoredPolyline(data?.reversePolyline);
   const configVersion = routeDocumentVersion(data), geometryVersion = routeGeometryVersion(data);
   const geometrySignature = routeGeometrySignature(stops);
-  const signature = createHash("sha256").update(JSON.stringify([Boolean(data), configVersion, geometryVersion, geometrySignature, forward?.encoded ?? null, reverse?.encoded ?? null])).digest("hex");
+  const signature = createHash("sha256").update(JSON.stringify([Boolean(data), configVersion, geometryVersion, geometrySignature, forward?.encoded ?? null, reverse?.encoded ?? null, data?.returnTripPassengerVisible === true])).digest("hex");
   return { signature, expiresAt: performance.now() + ROUTE_CACHE_MS,
     value: forward && reverse && stops.length >= 2 ? {
       forwardPolyline: forward.encoded, reversePolyline: reverse.encoded,
       forwardCoordinates: forward.path, reverseCoordinates: reverse.path,
       stops, endpointVersion: endpointSnapshotVersion(stops)!, geometryVersion, configVersion, geometrySignature, cacheGeneration,
+      returnTripPassengerVisible: data?.returnTripPassengerVisible === true,
     } : null };
 }
 /** Read-only route data. Legacy repair belongs to explicit authorized admin work. */
@@ -458,6 +461,7 @@ async function persistResolvedSessionDirection(
       sessionData?.directionEndpointVersion === route.endpointVersion &&
       sessionData?.originStopId === origin.id &&
       sessionData?.destinationStopId === destination.id &&
+      (sessionData?.adminOnlyReturn === true) === (live.adminOnlyReturn === true) &&
       lockData?.direction === direction;
     if (alreadySynchronized) return true;
     transaction.set(sessionRef, {
@@ -472,6 +476,7 @@ async function persistResolvedSessionDirection(
       ...(!sessionDirection && typeof live.directionResolutionSource === "string"
         ? { directionResolutionSource: live.directionResolutionSource }
         : {}),
+      adminOnlyReturn: live.adminOnlyReturn === true,
       originStopId: origin.id,
       destinationStopId: destination.id,
       ...(sessionData?.directionResolvedAt == null
@@ -520,14 +525,62 @@ async function resetRefusedDirection(assignment: DeviceAssignment, live: Record<
         current.directionEndpointVersion !== live.directionEndpointVersion || current.direction !== live.direction ||
         current.directionFirestoreSynced !== false || current.tripState !== "pre_departure") return;
     return { ...withoutLiveRouteContext(current, { preserveVersion: true }), direction: null, directionState: "pending", directionEndpointVersion: null,
-      originStopId: null, destinationStopId: null, directionResolvedAt: null };
+      adminOnlyReturn: false, originStopId: null, destinationStopId: null, directionResolvedAt: null };
   }, undefined, false);
+}
+
+/** Movement along the route per live ride; lost with the process, and rebuilt from the next fixes. */
+const routeTravels = new LruCache<string, { ride: string; travel: RouteTravel }>(1_000);
+
+/** The direction this fix proves by the bus's own movement along its route, or null (`routeTravel.ts`). */
+function provenTravel(nodeKey: string, live: Record<string, unknown>, route: StoredRoute): RideDirection | null {
+  const point = { lat: Number(live.lat), lng: Number(live.lng) };
+  if (!validLatLng(point) || live.motionState === "uncertain" || typeof live.gpsHdop !== "number" ||
+      !(live.gpsHdop >= 0 && live.gpsHdop <= 4) || !Number.isFinite(Number(live.timestamp))) return null;
+  // Each phase counts its own movement: a ride opened while the bus still drove
+  // to the first stop must not hold that approach against the service itself.
+  const ride = JSON.stringify([live.sessionId ?? null, live.direction ?? null, live.tripState === "in_service",
+    route.geometrySignature, route.geometryVersion]);
+  let entry = routeTravels.get(nodeKey);
+  if (entry?.ride !== ride) routeTravels.set(nodeKey, entry = { ride, travel: newRouteTravel() });
+  // The stop before the next one is behind a forward ride for good, unless an outage only presumed it passed.
+  const reached = live.direction === "forward" && live.tripState === "in_service" && !live.gnssGap &&
+    Number.isInteger(live.currentStopIndex) ? route.stops[Number(live.currentStopIndex) - 1] : undefined;
+  return advanceRouteTravel(entry.travel, { ...point, timestamp: Number(live.timestamp) },
+    { forward: route.forwardCoordinates, reverse: route.reverseCoordinates }, reached);
+}
+
+/**
+ * Marks a ride whose bus has proved to drive the other way, so the trip state
+ * engine completes it:
+ * - a passenger ride driven backwards has been to the last stop while the
+ *   tracker was off, or turned back before it. Either way the service is over;
+ * - an admin-only return driven forwards has been to the first stop unheard,
+ *   and would hide the service that is now running from passengers.
+ */
+async function markTurnedBack(
+  nodeKey: string,
+  live: Record<string, unknown>,
+  sample: TelemetryPayload,
+  travelled: RideDirection,
+): Promise<boolean> {
+  if (live.tripState !== "in_service" || typeof live.sessionId !== "string" || live.direction === travelled ||
+      (live.direction !== "forward" && !(live.direction === "reverse" && live.adminOnlyReturn === true))) return false;
+  const marked = await rtdb.ref(`activeBuses/${nodeKey}`).transaction((current) => {
+    // An empty local SDK cache must retry against the authoritative server value.
+    if (current === null) return null;
+    const node = current as Record<string, unknown>;
+    if (node.sessionId !== live.sessionId || node.direction !== live.direction || node.tripState !== "in_service") return;
+    return { ...node, turnedBack: { sessionId: live.sessionId, at: sample.timestamp } };
+  }, undefined, false);
+  return marked.committed;
 }
 
 async function resolvePendingDirection(
   assignment: DeviceAssignment,
   sample: TelemetryPayload,
   route: StoredRoute,
+  travelled: RideDirection | null,
 ): Promise<{ live: Record<string, unknown>; direction: RideDirection | null } | null> {
   const nodeKey = `${assignment.busId}_${assignment.routeId}`;
   const now = Date.now();
@@ -556,8 +609,11 @@ async function resolvePendingDirection(
       gpsHdop: live.gpsHdop,
       position: { lat: Number(live.lat), lng: Number(live.lng) },
     });
-    const direction = endpointDirection ?? inferDepartureDirection({ samples: pendingDeparture.samples, stops: route.stops,
+    const departed = endpointDirection ?? inferDepartureDirection({ samples: pendingDeparture.samples, stops: route.stops,
       forwardPath: route.forwardCoordinates, reversePath: route.reverseCoordinates, now });
+    // The endpoints decide where they can. A ride first heard between them
+    // would otherwise stay pending for its whole length.
+    const direction = departed ?? travelled;
     const pendingDepartureValue = pendingDeparture.samples.length ? pendingDeparture : null;
     if (!direction) {
       return (live.direction === null || live.direction === undefined) &&
@@ -582,7 +638,12 @@ async function resolvePendingDirection(
       direction,
       directionState: "resolved",
       pendingDeparture: null,
-      directionResolutionSource: endpointDirection ? "endpoint_fix" : "departure_trajectory",
+      directionResolutionSource: endpointDirection ? "endpoint_fix" : departed ? "departure_trajectory" : "route_travel",
+      ...(typeof live.sessionId === "string" ? {
+        adminOnlyReturn: isAdminOnlyDirection(direction, route),
+        // It began unheard, so stops before this fix may have passed unobserved.
+        ...(departed ? {} : { gnssGap: { sessionId: live.sessionId, since: Number(live.timestamp) - UNHEARD_START_MS } }),
+      } : {}),
       directionEndpointVersion: route.endpointVersion,
       originStopId: origin.id,
       destinationStopId: destination.id,
@@ -1321,7 +1382,8 @@ async function processTelemetryRoute(
     !telemetryRouteSnapshotIsCurrent(assignment.routeId, route.cacheGeneration)
   ) return;
 
-  const resolution = await resolvePendingDirection(assignment, sample, route);
+  const travelled = provenTravel(nodeKey, initialLive!, route);
+  const resolution = await resolvePendingDirection(assignment, sample, route, travelled);
   if (!resolution?.direction) return;
   const { direction, live } = resolution;
   if (directionProjectionNeedsSync(live)) {
@@ -1338,6 +1400,8 @@ async function processTelemetryRoute(
     }
     await markDirectionProjectionSynchronized(assignment, live, route, direction);
   }
+  // The engine ends the ride on this mark; matching it further could only reroute it.
+  if (travelled && await markTurnedBack(nodeKey, live, sample, travelled)) return;
 
   const routeSessionId =
     typeof live?.sessionId === "string" ? live.sessionId : "device-only";

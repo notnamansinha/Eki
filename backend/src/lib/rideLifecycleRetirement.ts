@@ -35,6 +35,8 @@ export function retireRideLifecycle(
     "delayUpdatedAt",
     "automaticTurnaround",
     "adminOnlyReturn",
+    "turnedBack",
+    "outage",
     "previousSessionId",
     "completedAt",
     "turnaroundEligibleAt",

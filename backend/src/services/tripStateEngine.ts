@@ -20,6 +20,7 @@ import { SerializedChangeWriter } from "./serializedChangeWriter";
 import { subscribeRouteCatalog } from "./routeCatalogWatcher";
 import { restoreDurableRide } from "./durableRideRecovery";
 import { returnIntentHolds } from "./durableRideRecoveryPolicy";
+import { UNHEARD_START_MS } from "./routeTravel";
 import { reconcileSilentRide } from "./abandonedRideReconciler";
 import { rideSilenceSince, silencePassedIntoNewService } from "./abandonedRideReconciliationLogic";
 import { lifecycleIntakeFingerprint } from "./lifecycleIntake";
@@ -183,6 +184,33 @@ function normalizedDelayMinutes(value: unknown): number {
  * lap (it keeps the completed lap's direction) and the return on a route that
  * sets `returnTripPassengerVisible: true` (a morning pickup route).
  */
+export const TURNED_BACK_COMPLETION_REASON = "turned_back";
+
+/** Whether route processing proved that this ride's bus is driving its route backwards (`routeTravel.ts`). */
+function rideTurnedBack(data: Record<string, unknown>): boolean {
+  const mark = data.turnedBack as { sessionId?: unknown } | null | undefined;
+  return typeof data.sessionId === "string" && mark?.sessionId === data.sessionId;
+}
+
+/**
+ * The return of a ride that ended because its bus turned back arms on any
+ * fresh, reliable fix: the bus is under way, so it never stands at the
+ * destination as `automaticTurnaroundIsReady` asks.
+ */
+function turnaroundReady(live: Record<string, unknown>, destination: RouteStop, now: number): boolean {
+  const position = { lat: Number(live.lat), lng: Number(live.lng) };
+  return automaticTurnaroundIsReady({
+    now,
+    telemetryTimestamp: Number(live.timestamp),
+    eligibleAt: Number(live.turnaroundEligibleAt),
+    minimumSampleTimestamp: Number(live.turnaroundSampledAt ?? live.turnaroundEligibleAt),
+    motionState: rideTurnedBack(live) && live.motionState !== "uncertain" ? "stopped" : live.motionState,
+    gpsHdop: live.gpsHdop,
+    position,
+    destination: rideTurnedBack(live) ? position : destination,
+  });
+}
+
 export function adminOnlyReturnTrip(
   completedDirection: RideDirection,
   direction: RideDirection,
@@ -220,21 +248,15 @@ async function maybeArmAutomaticTurnaround(
     !busId ||
     !routeId ||
     !driverId ||
-    !automaticTurnaroundIsReady({
-      now,
-      telemetryTimestamp: Number(data.timestamp),
-      eligibleAt: Number(data.turnaroundEligibleAt),
-      minimumSampleTimestamp: Number(data.turnaroundSampledAt ?? data.turnaroundEligibleAt),
-      motionState: data.motionState,
-      gpsHdop: data.gpsHdop,
-      position: { lat: Number(data.lat), lng: Number(data.lng) },
-      destination: completedDestination,
-    })
+    !turnaroundReady(data, completedDestination, now)
   ) {
     return false;
   }
 
-  const direction = automaticTurnaroundDirection(naturalStops, previousDirection);
+  // A bus that turned back and is already at the first stop has made its return: the next service is what is ahead.
+  const alreadyBack = rideTurnedBack(data) && previousDirection === "forward" &&
+    haversineMeters({ lat: Number(data.lat), lng: Number(data.lng) }, naturalStops[0]) <= RETURN_END_RADIUS_M;
+  const direction = alreadyBack ? previousDirection : automaticTurnaroundDirection(naturalStops, previousDirection);
   const stops = stopsInRideDirection(naturalStops, direction);
   const origin = stops[0];
   const destination = stops.at(-1)!;
@@ -251,16 +273,7 @@ async function maybeArmAutomaticTurnaround(
       live.sessionId !== previousSessionId ||
       live.tripState !== "completed" ||
       claimIsFresh ||
-      !automaticTurnaroundIsReady({
-        now,
-        telemetryTimestamp: Number(live.timestamp),
-        eligibleAt: Number(live.turnaroundEligibleAt),
-        minimumSampleTimestamp: Number(live.turnaroundSampledAt ?? live.turnaroundEligibleAt),
-        motionState: live.motionState,
-        gpsHdop: live.gpsHdop,
-        position: { lat: Number(live.lat), lng: Number(live.lng) },
-        destination: completedDestination,
-        })
+      !turnaroundReady(live, completedDestination, now)
     ) {
       return;
     }
@@ -415,7 +428,8 @@ async function maybeArmAutomaticTurnaround(
         currentStopIndex: 0,
         hasDepartedOrigin: false,
         terminalArrival: null,
-        gnssGap: null,
+        // It began before this fix, so stops already behind it may have passed unobserved.
+        gnssGap: rideTurnedBack(live) && direction === "forward" ? { sessionId: sessionRef.id, since: now - UNHEARD_START_MS } : null,
         delayMinutes: 0,
         delayUpdatedAt: 0,
         directionState: "resolved",
@@ -429,6 +443,7 @@ async function maybeArmAutomaticTurnaround(
         turnaroundSampledAt: null,
         turnaroundClaimId: null,
         turnaroundClaimedAt: null,
+        turnedBack: null,
         // A literal time: telemetry transactions copy the node back, so a
         // server-value placeholder would return as the SDK's local estimate.
         lifecycleUpdatedAt: Date.now(),
@@ -463,7 +478,7 @@ const EXPIRED_COMPLETION_FIELDS = [
   "originStopId", "destinationStopId", "tripState", "currentStopIndex", "hasDepartedOrigin", "terminalArrival",
   "terminalArrivalConfirmedAt", "gnssGap", "atStop", "unobservedStops", "delayMinutes", "delayUpdatedAt",
   "automaticTurnaround", "previousSessionId", "completedAt", "turnaroundEligibleAt", "turnaroundSampledAt",
-  "turnaroundClaimId", "turnaroundClaimedAt", "adminOnlyReturn",
+  "turnaroundClaimId", "turnaroundClaimedAt", "adminOnlyReturn", "turnedBack",
 ] as const;
 
 /**
@@ -816,6 +831,21 @@ function liveGnssGapSince(data: Record<string, unknown>): number | null {
     typeof gap.since === "number" && Number.isFinite(gap.since) ? gap.since : null;
 }
 
+/** How long after an outage its start still matters to an engine that has no earlier fix of the ride. */
+const RECENT_OUTAGE_MS = 5 * 60_000;
+
+/**
+ * When the outage that just ended for this ride began, as ingest recorded it.
+ * An engine that started with the first fix after it has not seen the fix
+ * before, and would otherwise measure the outage from now.
+ */
+function recentOutageSince(data: Record<string, unknown>): number | null {
+  const outage = data.outage as { sessionId?: unknown; since?: unknown; until?: unknown } | null | undefined;
+  return outage && typeof data.sessionId === "string" && outage.sessionId === data.sessionId &&
+    typeof outage.since === "number" && typeof outage.until === "number" &&
+    Number(data.timestamp) - outage.until <= RECENT_OUTAGE_MS ? outage.since : null;
+}
+
 /** When telemetry became continuous again after this session's open gap, if it has. */
 function liveGnssGapUntil(data: Record<string, unknown>): number | null {
   const since = liveGnssGapSince(data);
@@ -899,6 +929,7 @@ function persistActiveRideLifecycle(
     hasDepartedOrigin,
     terminalArrival,
     gnssGapSince,
+    adminOnlyReturn: data.adminOnlyReturn === true,
     hasTelemetry: journeyLocation(data) !== null,
     lastRouteVersion: Number.isSafeInteger(data.routeVersion) && Number(data.routeVersion) > 0 ? Number(data.routeVersion) : 0,
     delayMinutes,
@@ -1187,7 +1218,7 @@ export function startTripStateEngine(): () => Promise<void> {
       // With no earlier fix on record for this in-service ride (restart, leader
       // handoff or a restored live record), stops may have passed unobserved.
       gnssGapSince: liveGnssGapSince(data) ??
-        (!previousTelemetry && data.tripState === "in_service" ? telemetryTimestamp : null),
+        (!previousTelemetry && data.tripState === "in_service" ? recentOutageSince(data) ?? telemetryTimestamp : null),
       gnssGapUntil: liveGnssGapUntil(data),
       gnssGapHiddenThrough: liveGnssGapHiddenThrough(data),
       rideDirection: direction,
@@ -1211,6 +1242,9 @@ export function startTripStateEngine(): () => Promise<void> {
           unobservedStopIndices: undefined,
         };
     let { tripState, currentStopIndex, hasDepartedOrigin, terminalArrival } = reduced;
+    // The bus is driving the other way, so this ride is over wherever the tracker last saw it.
+    const turnedBack = tripState === "in_service" && rideTurnedBack(data);
+    if (turnedBack) { tripState = "completed"; terminalArrival = null; }
     const gnssGapSince = reduced.gnssGapSince ?? null;
     const gnssGapUntil = gnssGapSince !== null && typeof reduced.gnssGapUntil === "number" &&
       reduced.gnssGapUntil >= gnssGapSince ? reduced.gnssGapUntil : null;
@@ -1301,7 +1335,9 @@ export function startTripStateEngine(): () => Promise<void> {
     if (tripState === "completed" && data.tripState !== "completed") {
       let completionTimeMs = Date.now();
       let completionTimestamp = new Date(completionTimeMs).toISOString();
-      let turnaroundEligibleAt = completionTimeMs + AUTOMATIC_TURNAROUND_DWELL_MS;
+      // A passenger ride stays published as completed for the dwell, so its passengers are told it
+      // ended. An admin-only return has nobody to tell, and the next service is already running.
+      let turnaroundEligibleAt = completionTimeMs + (turnedBack && directTerminalLeg ? 0 : AUTOMATIC_TURNAROUND_DWELL_MS);
       const completionId =
         typeof data.sessionId === "string" && data.sessionId
           ? data.sessionId
@@ -1368,15 +1404,15 @@ export function startTripStateEngine(): () => Promise<void> {
             destinationStopId:
               normalizeIdentifier(data.destinationStopId) ?? stops.at(-1)?.id ?? null,
             completedAt: completionTimestamp,
-            automaticTurnaroundEligibleAt:
-              completionTimeMs + AUTOMATIC_TURNAROUND_DWELL_MS,
+            automaticTurnaroundEligibleAt: turnaroundEligibleAt,
             stopCount: stops.length,
             stopNames: stops.map(s => s.name),
             sessionId: typeof data.sessionId === "string" ? data.sessionId : null,
           }, { merge: true });
           if (typeof data.sessionId === "string") {
             const stopsReached = missingStopHistory(
-              stops, tripState, currentStopIndex, session?.data()?.stopsReached,
+              // It was not seen at the last stop, so that stop is not recorded as reached.
+              stops, turnedBack ? "in_service" : tripState, currentStopIndex, session?.data()?.stopsReached,
               FieldValue.serverTimestamp(), Number(data.currentStopIndex),
             );
             transaction.set(sessionRef!, {
@@ -1384,6 +1420,7 @@ export function startTripStateEngine(): () => Promise<void> {
               ...(newerJourneyLocation(data, session?.data()?.lastKnownLocation)
                 ? { lastKnownLocation: newerJourneyLocation(data, session?.data()?.lastKnownLocation) } : {}),
               terminalArrivalConfirmedAt: completionTimeMs,
+              ...(turnedBack ? { completionReason: TURNED_BACK_COMPLETION_REASON } : {}),
               endTime: Date.now(),
               ...(Object.keys(stopsReached).length > 0 ? { stopsReached } : {}),
               updatedAt: FieldValue.serverTimestamp(),
@@ -1445,7 +1482,7 @@ export function startTripStateEngine(): () => Promise<void> {
             completedAt: completionTimeMs,
             ...(typeof data.sessionId === "string" ? { lastCompletedSessionId: data.sessionId, lastCompletedAt: completionTimeMs, lastCompletedRouteId: data.routeId } : {}),
             turnaroundEligibleAt,
-            turnaroundSampledAt: AUTOMATIC_TURNAROUND_DWELL_MS === 0
+            turnaroundSampledAt: turnaroundEligibleAt === completionTimeMs
               ? Number(data.timestamp)
               : turnaroundEligibleAt,
             turnaroundClaimId: null,

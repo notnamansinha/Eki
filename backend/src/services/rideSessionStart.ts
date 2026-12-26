@@ -5,7 +5,7 @@ import type { Reference } from "firebase-admin/database";
 import { db, rtdb } from "../lib/firebaseAdmin";
 import { endpointSnapshotVersion } from "../lib/endpointSnapshotVersion";
 import { routeDocumentVersion } from "../lib/routeSaveContract";
-import { inferRideDirectionFromTelemetry } from "../lib/automaticRideDirection";
+import { inferRideDirectionFromTelemetry, isAdminOnlyDirection } from "../lib/automaticRideDirection";
 import { withoutLiveRouteContext } from "../lib/liveRouteContext";
 import { isRideDirection, stopsInRideDirection, type RideDirection } from "../lib/rideDirection";
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -453,6 +453,8 @@ export async function startAssignedService(assignment: ServiceAssignment, option
     : [];
   const claimedOrigin = claimedStops[0] ?? null;
   const claimedDestination = claimedStops.at(-1) ?? null;
+  // An operator's own start stays what they chose; an automatic one at the last stop is the drive back.
+  const adminOnlyReturn = options.automatic === true && direction !== null && isAdminOnlyDirection(direction, routeDoc.data());
   let claimedTripState = direction && !options.automatic && current?.automaticServicePaused !== true ? "in_service" : "pre_departure";
   let claimedStopIndex = 0;
   let claimedHasDepartedOrigin = false;
@@ -530,7 +532,7 @@ export async function startAssignedService(assignment: ServiceAssignment, option
       delayMinutes: claimedDelayMinutes,
       delayUpdatedAt: claimedDelayUpdatedAt,
       automaticTurnaround: false,
-      adminOnlyReturn: false,
+      adminOnlyReturn,
       previousSessionId: null,
       completedAt: null,
       turnaroundEligibleAt: null,
@@ -591,6 +593,7 @@ export async function startAssignedService(assignment: ServiceAssignment, option
     direction,
     directionState: direction ? "resolved" : "pending",
     directionEndpointVersion: direction ? routeEndpointVersion : null,
+    adminOnlyReturn,
     originStopId: typeof claimedOrigin?.id === "string" ? claimedOrigin.id : null,
     destinationStopId:
       typeof claimedDestination?.id === "string" ? claimedDestination.id : null,
@@ -618,6 +621,7 @@ export async function startAssignedService(assignment: ServiceAssignment, option
       routeId: assignment.routeId,
       status: "active",
       direction,
+      adminOnlyReturn,
       originStopId: typeof claimedOrigin?.id === "string" ? claimedOrigin.id : null,
       destinationStopId:
         typeof claimedDestination?.id === "string" ? claimedDestination.id : null,

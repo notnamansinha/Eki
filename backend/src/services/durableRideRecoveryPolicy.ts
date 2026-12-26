@@ -130,15 +130,17 @@ export function returnIntentExpired(
 /**
  * True while an unconsumed return intent may still arm: inside its window, or
  * with the bus back within the turnaround radius of the completed destination
- * (a bus parked overnight at the terminal still gets its return).
+ * (a bus parked overnight at the terminal still gets its return). A finished
+ * admin-only return holds only there: once the bus leaves the first stop it is
+ * running the next service, which the window would hide from passengers.
  */
 export function returnIntentHolds(
-  intent: { turnaroundEligibleAt?: unknown; completedAt?: unknown } | null | undefined,
+  intent: { turnaroundEligibleAt?: unknown; completedAt?: unknown; adminOnlyReturn?: unknown } | null | undefined,
   now: number,
   position: Position,
   destination: Position,
 ): boolean {
-  if (!returnIntentExpired(intent, now)) return true;
+  if (intent?.adminOnlyReturn !== true && !returnIntentExpired(intent, now)) return true;
   const at = { lat: Number(position?.lat), lng: Number(position?.lng) };
   const end = { lat: Number(destination?.lat), lng: Number(destination?.lng) };
   return [at.lat, at.lng, end.lat, end.lng].every(Number.isFinite) &&

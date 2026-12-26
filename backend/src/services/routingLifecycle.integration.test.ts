@@ -551,3 +551,103 @@ describe("routing lifecycle through actual ingestion and listeners", () => {
     expect(state.docs.get(`ride_sessions/${returns[0].id}`)?.status).toBe("armed");
   });
 });
+
+// Eleven stops 222 m apart. The bus drives 55 m between fixes 5 s apart.
+describe("a service whose last stop the tracker did not see", () => {
+  const STEP = 0.0005, LAST = 10;
+  const lat = (stop: number) => 23 + stop * 0.002;
+  async function ride() {
+    const f = await fixture(true, LAST + 1);
+    let clock = 0;
+    const drive = async (from: number, to: number, until: () => boolean = () => false) => {
+      const step = to > from ? STEP : -STEP;
+      for (let at = from; step > 0 ? at <= to + 1e-9 : at >= to - 1e-9; at += step) {
+        await f.send(at, clock += 5_000);
+        if (until()) return at;
+      }
+      return null;
+    };
+    const park = async (at: number, fixes: number) => { for (let i = 0; i < fixes; i++) await f.send(at, clock += 5_000, "stopped"); };
+    const session = (id = f.sessionId) => state.docs.get(`ride_sessions/${id}`);
+    return { ...f, drive, park, session, silence: (minutes: number) => { clock += minutes * 60_000; },
+      restart: async () => { await stop!(); stop = startTripStateEngine(); } };
+  }
+  const passengersSee = (f: { live: () => any }) => publicLiveBus(f.live());
+
+  it("ends for passengers when the bus is on its way back, and tracks the rest of the way for admins only", async () => {
+    const f = await ride();
+    await f.park(lat(0), 2);
+    await f.drive(lat(0) + STEP, lat(4));
+    f.silence(12);
+    const endedAt = await f.drive(lat(8), lat(0), () => f.session().status !== "active");
+    // Proved within 600 m, plus the 20 s in which every fix must agree.
+    expect((lat(8) - endedAt!) * 111_195).toBeLessThan(1_000);
+    expect(f.session()).toMatchObject({ status: "completed", completionReason: "turned_back" });
+    // Feedback and the "service ended" notice need the completed ride to be published once.
+    expect(passengersSee(f)).toMatchObject({ tripState: "completed", lastCompletedSessionId: f.sessionId });
+    expect(Object.values(f.session().stopsReached).some((stop: any) => stop.stopId === `s${LAST}`)).toBe(false);
+    await f.drive(endedAt! - STEP, lat(2));
+    expect(f.live()).toMatchObject({ direction: "reverse", adminOnlyReturn: true, tripState: "in_service", previousSessionId: f.sessionId });
+    expect(passengersSee(f)).toBeNull();
+    const back = f.live().sessionId;
+    await f.drive(lat(2) - STEP, lat(0)); await f.park(lat(0), 8);
+    expect(f.session(back)).toMatchObject({ status: "completed", adminOnlyReturn: true });
+  });
+
+  it.each([4, 12, 45])("ends normally when the tracker comes back parked at the last stop after %i min, also on a server that just started", async minutes => {
+    const f = await ride();
+    await f.park(lat(0), 2);
+    await f.drive(lat(0) + STEP, lat(4));
+    f.silence(minutes);
+    await f.restart();
+    await f.park(lat(LAST), 8);
+    expect(f.session().status).toBe("completed");
+    expect(f.session()).not.toHaveProperty("completionReason");
+  });
+
+  it("does not end a ride for a wrong turn or a U-turn", async () => {
+    const f = await ride();
+    await f.park(lat(0), 2);
+    await f.drive(lat(0) + STEP, lat(6));
+    await f.drive(lat(6), lat(6) - 0.004);
+    await f.drive(lat(6) - 0.004, lat(LAST));
+    expect(f.session().status).toBe("active");
+    await f.park(lat(LAST), 8);
+    expect(f.session()).toMatchObject({ status: "completed" });
+    expect(f.session()).not.toHaveProperty("completionReason");
+  });
+
+  const pending = (f: Awaited<ReturnType<typeof ride>>) => {
+    Object.assign(f.session(), { status: "pending", direction: null, directionState: "pending" });
+    Object.assign(f.live(), { direction: null, directionState: "pending", tripState: "pre_departure" });
+  };
+  it("hides a ride first heard on the way back from passengers", async () => {
+    const f = await ride(); pending(f);
+    const at = await f.drive(lat(8), lat(1), () => f.live().direction === "reverse");
+    expect((lat(8) - at!) * 111_195).toBeLessThan(1_100);
+    expect(f.live()).toMatchObject({ directionResolutionSource: "route_travel", adminOnlyReturn: true });
+    expect(f.session()).toMatchObject({ direction: "reverse", adminOnlyReturn: true });
+    expect(passengersSee(f)).toBeNull();
+  });
+  it("gives a ride first heard in the middle of its service its direction, and finishes it", async () => {
+    const f = await ride(); pending(f);
+    await f.drive(lat(3) + STEP, lat(LAST), () => f.live().direction === "forward");
+    expect(f.live()).toMatchObject({ directionResolutionSource: "route_travel", adminOnlyReturn: false });
+    await f.drive(lat(7), lat(LAST)); await f.park(lat(LAST), 8);
+    expect(f.session()).toMatchObject({ status: "completed", direction: "forward" });
+  });
+
+  it("shows the next service when it starts while the way back is still open", async () => {
+    const f = await ride();
+    Object.assign(f.session(), { direction: "reverse", adminOnlyReturn: true });
+    Object.assign(f.live(), { direction: "reverse", adminOnlyReturn: true });
+    await f.drive(lat(LAST), lat(5));
+    expect(passengersSee(f)).toBeNull();
+    f.silence(30);
+    const at = await f.drive(lat(0), lat(LAST), () => passengersSee(f) !== null);
+    expect((at! - lat(0)) * 111_195).toBeLessThan(1_200);
+    expect(f.live()).toMatchObject({ direction: "forward", adminOnlyReturn: false });
+    await f.drive(at! + STEP, lat(LAST)); await f.park(lat(LAST), 8);
+    expect(f.session(f.live().lastCompletedSessionId)).toMatchObject({ status: "completed", direction: "forward" });
+  });
+});
