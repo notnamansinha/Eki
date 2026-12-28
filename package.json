@@ -91,7 +91,7 @@
     "@stryker-mutator/vitest-runner": "10.1.1",
     "concurrently": "^10.1.0",
     "fast-glob": "file:tools/next-lint-glob",
-    "markdown-it": "15.0.3",
+    "markdown-it": "15.1.1",
     "parse5": "8.1.1"
   }
 }
