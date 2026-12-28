@@ -113,7 +113,7 @@ jobs:
           FIREBASE_DATABASE_URL="$(awk '/^[[:space:]]*- name: FIREBASE_DATABASE_URL[[:space:]]*$/ { if ((getline line) <= 0 || line !~ /^[[:space:]]*value: /) exit 2; sub(/^[[:space:]]*value: */, "", line); gsub(/^"|"[[:space:]]*$/, "", line); print line; exit }' deploy/cloud-run/staging.service.yaml)"
           export FIREBASE_DATABASE_URL
           node scripts/rtdb-instance-config.mjs --require-region
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ env.WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ env.DEPLOY_SERVICE_ACCOUNT }}
@@ -425,7 +425,7 @@ jobs:
         id: gcp-auth
         if: always() && steps.checkout.outcome == 'success'
         continue-on-error: true
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/449313371438/locations/global/workloadIdentityPools/github/providers/github-actions
           service_account: eki-github-deployer@bustrack-be165.iam.gserviceaccount.com
